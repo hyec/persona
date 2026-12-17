@@ -23,7 +23,7 @@ func liveRow(sid string, subagent bool, at time.Time) proto.Session {
 // interrupted when in interrupted.
 func roundProofsOf(listed []proto.Session, round time.Time, spawned []string, clean map[string]time.Time, interrupted ...string) RoundProofs {
 	return NewRoundProofs(listed, func(c proto.Session) (bool, RoundStart) {
-		return c.IsSubagent || slices.Contains(spawned, c.SessionID), RoundStart{Close: round}
+		return c.IsSubagent || slices.Contains(spawned, c.SessionID), RoundStart{closed: round}
 	}, func(c proto.Session) (bool, bool, time.Time) {
 		end, ok := clean[c.SessionID]
 		return ok, slices.Contains(interrupted, c.SessionID), end
@@ -95,10 +95,10 @@ func TestRoundStartCounts(t *testing.T) {
 	open := time.Date(2026, 12, 17, 11, 0, 0, 0, time.UTC)
 	closed := open.Add(time.Hour) // the round before was judged or reviewed, or this one first started, then
 	skew, ns := RoundClockSkew, time.Nanosecond
-	first, next := RoundStart{Open: open}, RoundStart{Open: open, Close: closed}
-	heard := RoundStart{Open: open, Close: closed, Heard: closed}                         // the session started the round's turn
-	heardLate := RoundStart{Open: open, Close: closed, Heard: closed.Add(time.Minute)}    // ... or a later one in the round
-	heardBefore := RoundStart{Open: open, Close: closed, Heard: closed.Add(-time.Minute)} // its last start was the round before's
+	first, next := RoundStart{opened: open}, RoundStart{opened: open, closed: closed}
+	heard := RoundStart{opened: open, closed: closed, heard: closed}                         // the session started the round's turn
+	heardLate := RoundStart{opened: open, closed: closed, heard: closed.Add(time.Minute)}    // ... or a later one in the round
+	heardBefore := RoundStart{opened: open, closed: closed, heard: closed.Add(-time.Minute)} // its last start was the round before's
 	for _, tc := range []struct {
 		name string
 		r    RoundStart
@@ -122,7 +122,7 @@ func TestRoundStartCounts(t *testing.T) {
 		{"heard later in the round: its own end", heardLate, closed.Add(2 * time.Minute), true},
 		{"heard only the round before: a clock 5s ahead", heardBefore, closed.Add(5 * time.Second), false},
 		{"heard only the round before: clearly within the round", heardBefore, closed.Add(time.Minute), true},
-		{"heard, but before its link", RoundStart{Open: closed, Heard: closed}, closed.Add(-time.Minute), false},
+		{"heard, but before its link", RoundStart{opened: closed, heard: closed}, closed.Add(-time.Minute), false},
 	} {
 		if got := tc.r.Counts(tc.end); got != tc.want {
 			t.Errorf("%s: Counts = %v, want %v", tc.name, got, tc.want)

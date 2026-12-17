@@ -270,23 +270,23 @@ type RoundProofs struct {
 // RoundClockSkew is how far a computer's clock, which stamps the turn ends in its transcripts, may be off the hub's.
 const RoundClockSkew = 10 * time.Second
 
-// RoundStart is where the round a session's turns count for began, in the hub's time: Open, the latest of the task's
-// creation and the session's link; Close, the latest of the hub's marks that an earlier round of the task was judged,
-// reviewed or reopened, or that the round's first turn started (zero: there was no earlier round); Heard, when the hub
-// last heard the session start a turn (zero: not since the hub itself started).
-type RoundStart struct{ Open, Close, Heard time.Time }
+// RoundStart is where the round a session's turns count for began, in the hub's time (NewRoundLink): opened, the latest
+// of the task's creation and the session's link; closed, the latest of the hub's marks that an earlier round of the task
+// was judged, reviewed or reopened, or that the round's first turn started (zero: there was no earlier round); heard,
+// when the hub last heard the session start a turn (zero: not since the hub itself started).
+type RoundStart struct{ opened, closed, heard time.Time }
 
 // Counts reports whether a turn that closed at end, by its computer's clock, counts for the round. A session the hub
 // heard start a turn within the round counts its end from that start, less the skew. Otherwise only an end clearly
 // after the round's start counts: one within the skew of it may be the earlier round's on a clock running ahead.
 func (r RoundStart) Counts(end time.Time) bool {
-	if !end.After(r.Open.Add(-RoundClockSkew)) {
+	if !end.After(r.opened.Add(-RoundClockSkew)) {
 		return false
 	}
-	if !r.Heard.IsZero() && !r.Heard.Before(r.Close) {
-		return end.After(r.Heard.Add(-RoundClockSkew))
+	if !r.heard.IsZero() && !r.heard.Before(r.closed) {
+		return end.After(r.heard.Add(-RoundClockSkew))
 	}
-	return r.Close.IsZero() || end.After(r.Close.Add(RoundClockSkew))
+	return r.closed.IsZero() || end.After(r.closed.Add(RoundClockSkew))
 }
 
 // RoundLink says whether a session is a sub-agent of the task and where the round its turns count for began.
@@ -298,17 +298,17 @@ type RoundLink func(proto.Session) (sub bool, round RoundStart)
 // last heard it start a turn.
 func NewRoundLink(created time.Time, closes []*time.Time, link func(proto.Session) (linked bool, at time.Time, spawned bool),
 	heard func(proto.Session) time.Time) RoundLink {
-	r := RoundStart{Open: created}
+	r := RoundStart{opened: created}
 	for _, at := range closes {
-		if at != nil && at.After(r.Close) {
-			r.Close = *at
+		if at != nil && at.After(r.closed) {
+			r.closed = *at
 		}
 	}
 	return func(c proto.Session) (bool, RoundStart) {
 		r := r
 		linked, at, spawned := link(c)
-		if r.Heard = heard(c); at.After(r.Open) {
-			r.Open = at
+		if r.heard = heard(c); at.After(r.opened) {
+			r.opened = at
 		}
 		return c.IsSubagent || linked && spawned, r
 	}
