@@ -934,11 +934,6 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 			s.taskTurnEndedAfter(ctx, machine, sid, limitLookAgain(c, now))
 			return settleLater
 		}
-		cStopped := provenStopped[[2]string{c.MachineID, c.SessionID}]
-		lastStopped := last.SessionID != "" && provenStopped[[2]string{last.MachineID, last.SessionID}]
-		if last.SessionID == "" || (!cStopped && lastStopped) || (cStopped == lastStopped && c.UpdatedAt.After(last.UpdatedAt)) {
-			last = c
-		}
 		// The node's word, whatever the state now; or, once it stopped, Claude Code's last words when they are the
 		// error ("API Error: …", "Not logged in · …"): the node's raw list has no turn error for those (fleet.go
 		// turnError reads them for the apps).
@@ -954,7 +949,8 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 			cut.TurnError, cut.TurnErrorKind = text, kind
 		}
 	}
-	if inboxRecipient.SessionID != "" {
+	proofs := s.roundProofs(curRaw)
+	if last, _ = taskapp.SelectRankedSession(agents, proofs.Rank); inboxRecipient.SessionID != "" {
 		last = inboxRecipient // another Agent's newer timestamp cannot choose this event's transcript
 	}
 	var items []proto.Item
@@ -1278,7 +1274,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 	if body.Summary == "" {
 		body.Summary = i18n.T(s.lang(cctx), "assistant-tasks.done")
 	}
-	if aborted := s.abortedStoppedChildLabels(curRaw, last); len(aborted) > 0 {
+	if aborted := proofs.AbortedLabels(last); len(aborted) > 0 {
 		body.Summary = taskapp.AnnotateAbortedSubagentReceipt(body.Summary, aborted)
 	}
 	// One receipt, one judgment and one supervision signal for each turn the runtime closed, whatever tells of its end

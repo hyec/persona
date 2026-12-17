@@ -1,11 +1,9 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -1059,8 +1057,6 @@ func (s *Service) openRowCachedLocked(ref SessionRef, look proofLook, now time.T
 	return false
 }
 
-func hasLivePeer(agents []proto.Session) bool { return taskapp.HasLivePeer(agents) }
-
 func (s *Service) noteProofRowAt(c proto.Session, conn time.Time, gen uint64, aborted bool) {
 	if c.MachineID == "" || c.SessionID == "" {
 		return
@@ -1083,15 +1079,25 @@ func (s *Service) noteProofRowAt(c proto.Session, conn time.Time, gen uint64, ab
 	delete(b.openRow, ref)
 }
 
-func (s *Service) proofMatchesLocked(c proto.Session, livePeer bool) bool {
-	if !s.machineFresh(c.MachineID) {
-		return false
-	}
-	b := &s.tasks.turns
-	ref := SessionRef{MachineID: c.MachineID, SessionID: c.SessionID}
+// proofLocked says whether c, as listed, has a transcript proof in proofs on its computer's current connection.
+func (s *Service) proofLocked(proofs map[SessionRef]proofLook, c proto.Session) bool {
 	gen, conn := s.machineProofEpochLocked(c.MachineID)
-	plook := proofLookOf(c, conn, gen)
-	return b.closed[ref] == plook || livePeer && taskapp.NonRunnableStoppedChild(c) && b.abortedStopped[ref] == plook
+	return s.machineFresh(c.MachineID) && proofs[SessionRef{MachineID: c.MachineID, SessionID: c.SessionID}] == proofLookOf(c, conn, gen)
+}
+
+// roundProofs is what the cached transcript proofs say of agents, as listed (taskapp.RoundProofs).
+func (s *Service) roundProofs(agents []proto.Session) taskapp.RoundProofs {
+	b := &s.tasks.turns
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return taskapp.NewRoundProofs(agents, func(c proto.Session) (bool, bool) {
+		return s.proofLocked(b.closed, c), s.proofLocked(b.abortedStopped, c)
+	})
+}
+
+func (s *Service) proofMatchesLocked(c proto.Session, p taskapp.RoundProofs) bool {
+	b := &s.tasks.turns
+	return s.proofLocked(b.closed, c) || p.Released(c) && s.proofLocked(b.abortedStopped, c)
 }
 
 func (s *Service) noteOpenRowEpoch(c proto.Session, conn time.Time, gen uint64) {
@@ -1133,38 +1139,19 @@ func (s *Service) invalidateMachineProofs(machine string) {
 }
 
 func (s *Service) provenClosedSet(agents []proto.Session) map[[2]string]bool {
-	b := &s.tasks.turns
+	b, p := &s.tasks.turns, s.roundProofs(agents)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(b.closed) == 0 && len(b.abortedStopped) == 0 {
 		return nil
 	}
-	livePeer, out := hasLivePeer(agents), map[[2]string]bool(nil)
+	var out map[[2]string]bool
 	for _, c := range agents {
-		if s.proofMatchesLocked(c, livePeer) {
+		if s.proofMatchesLocked(c, p) {
 			if out == nil {
 				out = map[[2]string]bool{}
 			}
 			out[[2]string{c.MachineID, c.SessionID}] = true
-		}
-	}
-	return out
-}
-
-func (s *Service) abortedStoppedChildLabels(agents []proto.Session, rep proto.Session) []string {
-	b := &s.tasks.turns
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if len(b.abortedStopped) == 0 {
-		return nil
-	}
-	var out []string
-	for _, c := range agents {
-		if c.MachineID == rep.MachineID && c.SessionID == rep.SessionID || !taskapp.NonRunnableStoppedChild(c) || !s.machineFresh(c.MachineID) {
-			continue
-		}
-		if gen, conn := s.machineProofEpochLocked(c.MachineID); b.abortedStopped[SessionRef{MachineID: c.MachineID, SessionID: c.SessionID}] == proofLookOf(c, conn, gen) {
-			out = append(out, c.MachineID+" / "+cmp.Or(strings.TrimSpace(c.Title), short(c.SessionID)))
 		}
 	}
 	return out
@@ -1193,9 +1180,10 @@ func (s *Service) rowsProven(agents []proto.Session) []proto.Session {
 
 // proveStoppedAgents applies rowsProven and verifies any uncached node-proven stopped, history-only, or archived row
 // against its transcript (requiring a native turn end on the current reachable connection; a non-representative
-// read-only stopped child with a live peer may settle as stopped-non-representative even if its last turn aborted).
-func (s *Service) proveStoppedAgents(ctx context.Context, agents []proto.Session) []proto.Session {
-	livePeer, agents, now := hasLivePeer(agents), s.rowsProven(agents), s.taskActivityNow()
+// read-only stopped child may settle as stopped-non-representative even if its last turn aborted, next to a live
+// peer or, for a sub-agent, a peer whose last turn was proven to close cleanly: taskapp.AbortedChildReleased).
+func (s *Service) proveStoppedAgents(ctx context.Context, listed []proto.Session) []proto.Session {
+	p, agents, now, held := s.roundProofs(listed), s.rowsProven(listed), s.taskActivityNow(), false
 	var out []proto.Session
 	b := &s.tasks.turns
 	for i, c := range agents {
@@ -1207,7 +1195,7 @@ func (s *Service) proveStoppedAgents(ctx context.Context, agents []proto.Session
 		b.mu.Lock()
 		cachedOpen := s.openRowCachedLocked(ref, proofLookOf(c, conn, gen), now)
 		b.mu.Unlock()
-		if cachedOpen {
+		if held = held || cachedOpen && p.Releasable(c); cachedOpen {
 			continue
 		}
 		items, read := s.lastTurnItems(ctx, c.MachineID, c.SessionID)
@@ -1216,15 +1204,25 @@ func (s *Service) proveStoppedAgents(ctx context.Context, agents []proto.Session
 		}
 		_, closed := turnEndForSession(c, items)
 		interrupted := closed && taskapp.TurnEndInterrupted(items)
-		if !closed || interrupted && !(livePeer && taskapp.NonRunnableStoppedChild(c)) {
+		if !closed || interrupted && !p.Releasable(c) {
 			s.noteOpenRowEpoch(c, conn, gen)
 			continue
 		}
-		s.noteProofRowAt(c, conn, gen, interrupted)
+		if s.noteProofRowAt(c, conn, gen, interrupted); interrupted && !p.Released(c) {
+			s.noteOpenRowEpoch(c, conn, gen) // its interrupted end stays on record until a peer's clean end stands for it
+			held = true
+			continue
+		}
+		if !interrupted {
+			p.SawClean()
+		}
 		if out == nil {
 			out = slices.Clone(agents)
 		}
 		out[i].Status = proto.StatusIdle
+	}
+	if held && p.Clean() {
+		return s.rowsProven(listed) // a clean end read above may stand for a held child: the cached proofs settle both
 	}
 	if out != nil {
 		return out
@@ -1263,8 +1261,7 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 		agents = append(slices.Clone(agents), pending)
 	}
 	now := time.Now()
-	actNow := s.taskActivityNow()
-	livePeer := hasLivePeer(agents)
+	actNow, p := s.taskActivityNow(), s.roundProofs(agents)
 	allFresh := true
 	b := &s.tasks.turns
 	b.mu.Lock()
@@ -1284,14 +1281,14 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 		gen, conn := s.machineProofEpochLocked(c.MachineID)
 		plook := proofLookOf(c, conn, gen)
 		if fresh && (c.Status == proto.StatusUnknown ||
-			taskapp.ProvenStoppedRow(c) && (!s.openRowCachedLocked(ref, plook, actNow) || livePeer && taskapp.NonRunnableStoppedChild(c) && b.abortedStopped[ref] == plook)) {
-			probe[i].Status = proto.StatusIdle // the transcript says whether it stopped
+			taskapp.ProvenStoppedRow(c) && (!s.openRowCachedLocked(ref, plook, actNow) || p.Releasable(c) && b.abortedStopped[ref] == plook)) {
+			probe[i].Status = proto.StatusIdle // the transcript says whether it stopped, or a peer's whether its end stands for it
 		}
 		if limitTakenUp(c, now) {
 			waiting = true // another Agent's wait must not hide a recorded event recipient
 		}
 	}
-	last, _ := taskapp.SelectRepresentativeSession(agents, func(c proto.Session) bool { return !taskapp.ProvenStoppedRow(c) })
+	last, _ := taskapp.SelectRankedSession(agents, p.Rank)
 	if missing {
 		last = pending
 	}
@@ -1300,7 +1297,7 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 		key := turnRecoveryKey{Todo: t.ID, Machine: c.MachineID, Session: c.SessionID}
 		retry, retrying := b.retry[key]
 		// A closed row can still need its settlement read retried.
-		if s.proofMatchesLocked(c, livePeer) && (!retrying || retry.look != lookOf(c)) ||
+		if s.proofMatchesLocked(c, p) && (!retrying || retry.look != lookOf(c)) ||
 			!taskAgentSettledIn(t, probe, probe[i]) || limitTakenUp(c, now) {
 			continue
 		}
@@ -1415,8 +1412,8 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 			if skip || !s.machineFresh(row.MachineID) {
 				continue
 			}
-			ranRecover = true
 			looked := s.recoverTurn(recoveryCtx, t, row)
+			ranRecover = ranRecover || s.roundProofs(agents).Rank(row) < 2 // an aborted stopped child leaves the round to its peers
 			b.mu.Lock()
 			if looked {
 				b.looked[key] = look
@@ -1542,13 +1539,9 @@ func (s *Service) recoverUnjudgedResumed(ctx context.Context, t Todo, curRaw []p
 	}
 	b.mu.Unlock()
 
-	provenStopped := map[[2]string]bool{}
 	for _, c := range curRaw {
 		if !s.machineFresh(c.MachineID) {
 			return
-		}
-		if taskapp.ProvenStoppedRow(c) {
-			provenStopped[[2]string{c.MachineID, c.SessionID}] = true
 		}
 	}
 	agents := s.proveStoppedAgents(ctx, curRaw)
@@ -1562,9 +1555,7 @@ func (s *Service) recoverUnjudgedResumed(ctx context.Context, t Todo, curRaw []p
 			return
 		}
 	}
-	target, ok := taskapp.SelectRepresentativeSession(agents, func(c proto.Session) bool {
-		return !provenStopped[[2]string{c.MachineID, c.SessionID}]
-	})
+	target, ok := taskapp.SelectRankedSession(agents, s.roundProofs(curRaw).Rank)
 	if !ok {
 		return
 	}
@@ -1722,6 +1713,9 @@ func (s *Service) recoverTurn(ctx context.Context, t Todo, last proto.Session) (
 	}
 	end, closed := turnEndForSession(last, items)
 	interrupted := closed && taskapp.TurnEndInterrupted(items)
+	if interrupted && taskapp.AbortedChildReleased(last, false, true) {
+		s.noteProofRowAt(last, conn, gen, true) // ranks it after a peer whose clean end can stand for the round
+	}
 	ref := SessionRef{MachineID: last.MachineID, SessionID: last.SessionID}
 	b := &s.tasks.turns
 	b.mu.Lock()

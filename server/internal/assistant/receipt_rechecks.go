@@ -89,7 +89,7 @@ func (s *Service) verifyReconnectRows(ctx context.Context, machine string, connA
 	if !connAt.IsZero() && !curConn.Equal(connAt) {
 		return proto.Session{}, false, false
 	}
-	livePeer, prev := hasLivePeer(rows), s.fleetPrevious(machine)
+	livePeer, prev := taskapp.HasLivePeer(rows), s.fleetPrevious(machine)
 	for _, row := range rows {
 		items, read := s.lastTurnItems(ctx, machine, row.SessionID)
 		if !read {

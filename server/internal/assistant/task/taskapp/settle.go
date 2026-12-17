@@ -251,6 +251,70 @@ func NonRunnableStoppedChild(c proto.Session) bool {
 	return ProvenStoppedRow(c) && (c.Capabilities == nil || !c.Capabilities.Send)
 }
 
+// AbortedChildReleased reports whether c, a stopped row whose last turn closed with an interruption, no longer holds
+// its task's settlement: it can never run again and another link stands for the round, either a live one or, for a
+// sub-agent, one whose last turn was proven to close cleanly (a parent that ended its turn and then exited). A sub-agent's
+// clean end never stands for an interrupted main session.
+func AbortedChildReleased(c proto.Session, livePeer, cleanPeer bool) bool {
+	return NonRunnableStoppedChild(c) && (livePeer || cleanPeer && c.IsSubagent)
+}
+
+// RoundProofs is what the cached transcript proofs say of a task's sessions as listed: whether one is live, whether
+// one's last turn was proven to close cleanly, and which are stopped children proven stopped only through an
+// interrupted last turn. The zero RoundProofs knows of no session.
+type RoundProofs struct {
+	live, clean bool
+	aborted     map[[2]string]string // the label of each such child, for the receipt
+	rank        map[[2]string]int
+}
+
+// NewRoundProofs reads, for each session of listed, whether its last turn was proven on its computer's current
+// connection to close cleanly, or to close with an interruption.
+func NewRoundProofs(listed []proto.Session, proven func(proto.Session) (clean, interrupted bool)) RoundProofs {
+	p := RoundProofs{aborted: map[[2]string]string{}, rank: map[[2]string]int{}}
+	for _, c := range listed {
+		clean, interrupted := proven(c)
+		key, stopped := [2]string{c.MachineID, c.SessionID}, ProvenStoppedRow(c)
+		p.live, p.clean = p.live || !stopped, p.clean || clean
+		switch {
+		case interrupted && NonRunnableStoppedChild(c):
+			p.aborted[key] = c.MachineID + " / " + cmp.Or(strings.TrimSpace(c.Title), shortSessionID(c.SessionID))
+			p.rank[key] = 2
+		case stopped:
+			p.rank[key] = 1
+		}
+	}
+	return p
+}
+
+// Releasable reports whether c's interrupted last turn would stop holding the round once another link's last turn
+// is proven to close cleanly (AbortedChildReleased).
+func (p RoundProofs) Releasable(c proto.Session) bool { return AbortedChildReleased(c, p.live, true) }
+
+// Released reports whether c's interrupted last turn no longer holds the round (AbortedChildReleased).
+func (p RoundProofs) Released(c proto.Session) bool { return AbortedChildReleased(c, p.live, p.clean) }
+
+// SawClean records that a link's last turn was proven to close cleanly after p was read.
+func (p *RoundProofs) SawClean() { p.clean = true }
+
+// Clean reports whether a link's last turn was proven to close cleanly.
+func (p RoundProofs) Clean() bool { return p.clean }
+
+// Rank orders a task's sessions for the one whose turn stands for the round, lowest first: one not proven stopped,
+// then a proven-stopped one, then a stopped child proven only through an interrupted last turn (SelectRankedSession).
+func (p RoundProofs) Rank(c proto.Session) int { return p.rank[[2]string{c.MachineID, c.SessionID}] }
+
+// AbortedLabels names the stopped children proven only through an interrupted last turn, other than rep.
+func (p RoundProofs) AbortedLabels(rep proto.Session) []string {
+	var out []string
+	for key, label := range p.aborted {
+		if key != [2]string{rep.MachineID, rep.SessionID} {
+			out = append(out, label)
+		}
+	}
+	return out
+}
+
 // ReconnectBackoff returns exponential backoff starting at base and capped at maxDelay.
 func ReconnectBackoff(retryCount int, base, maxDelay time.Duration) time.Duration {
 	if base <= 0 {
@@ -457,13 +521,22 @@ func FormatResumedAcceptWaitForRound(
 // sessions for which preferred returns true (for example, a live settled primary session over a
 // proven-stopped spawned sub-agent).
 func SelectRepresentativeSession(sessions []proto.Session, preferred func(proto.Session) bool) (proto.Session, bool) {
+	return SelectRankedSession(sessions, func(c proto.Session) int {
+		if preferred == nil || preferred(c) {
+			return 0
+		}
+		return 1
+	})
+}
+
+// SelectRankedSession picks the most recently updated session among those of sessions with the lowest rank (the
+// first listed on a tie).
+func SelectRankedSession(sessions []proto.Session, rank func(proto.Session) int) (proto.Session, bool) {
 	var best proto.Session
-	bestPref := false
-	found := false
+	bestRank, found := 0, false
 	for _, c := range sessions {
-		pref := preferred == nil || preferred(c)
-		if !found || (pref && !bestPref) || (pref == bestPref && c.UpdatedAt.After(best.UpdatedAt)) {
-			best, bestPref, found = c, pref, true
+		if r := rank(c); !found || r < bestRank || r == bestRank && c.UpdatedAt.After(best.UpdatedAt) {
+			best, bestRank, found = c, r, true
 		}
 	}
 	return best, found
