@@ -74,19 +74,21 @@ func (b *RoundBases) Of(todo string) func(proto.Session) (end string, at time.Ti
 }
 
 // Mark records where task todo's round starts on each of links (its active links) link knows no start of: the start
-// prev knew of a link that was linked then as well (prev: the task before a link was written; a link linked again
-// stands on its start), or else the end read of it now (read; ok false: it cannot be read now, and none of its ends
-// counts for the round until a later Mark reads it). The later of two starts of a link recorded at once stands.
+// prev knew of a link that was linked then as well, when it stands for the round as it is now (prev: the task before a
+// link was written; a link linked again stands on its start), or else the end read of it now (read; ok false: it
+// cannot be read now, and none of its ends counts for the round until a later Mark reads it). The later of two starts
+// of a link recorded at once stands.
 func (b *RoundBases) Mark(ctx context.Context, st RoundStore, todo string, links []proto.Session, link, prev RoundLink,
 	read func(proto.Session) (end string, ok bool)) {
 	var marks []roundBase
 	for _, c := range links {
 		at := time.Now().UTC() // before the read: what it reads closed by then, or later
-		if _, r := link(c, ""); r.known {
+		_, now := link(c, "")
+		if now.known {
 			continue
 		}
 		if prev != nil {
-			if _, r := prev(c, ""); r.linked && r.known {
+			if _, r := prev(c, ""); now.opened && r.linked && r.known {
 				marks = append(marks, roundBase{Machine: c.MachineID, Session: c.SessionID, End: r.base, At: at})
 				continue
 			}

@@ -129,6 +129,18 @@ func TestRoundBasesLinkedAgain(t *testing.T) {
 	if _, r := link(session("back"), "b2"); r.Counts() {
 		t.Error("a link released and linked again kept its old start: an end from before the link counts")
 	}
+	// A mark since the start was read (a review) and a link written again before the review read new starts: the old
+	// start does not stand for the new round.
+	var c RoundBases
+	c.Open(ctx, &memoryRoundStore{}, "todo", false)
+	c.Mark(ctx, nil, "todo", []proto.Session{session("parent")}, roundOf(&c, "todo", opened, first, "parent"), nil, read)
+	_, read2, _ := c.Of("todo")(session("parent"))
+	review := read2.Add(time.Nanosecond)
+	before := roundOf(&c, "todo", opened, first, "parent")
+	c.Mark(ctx, nil, "todo", []proto.Session{session("parent")}, roundOf(&c, "todo", review, review, "parent"), before, func(proto.Session) (string, bool) { return "", false })
+	if _, r := roundOf(&c, "todo", review, review, "parent")(session("parent"), "k3"); r.known {
+		t.Error("a start read before a later mark was carried over a link written again")
+	}
 }
 
 // TestRoundBasesKeep: the starts of tasks no longer open go, all at once; an open task's stay, for every one of its

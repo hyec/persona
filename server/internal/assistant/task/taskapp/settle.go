@@ -270,10 +270,11 @@ type RoundProofs struct {
 // RoundStart is where a session's part of its task's round starts (NewRoundLink, RoundBases), for end, the key of the
 // native end its last turn closed with ("" when it has none): base, the end its last turn had closed with ("" when
 // none) when the hub read it on its computer's current connection after the round opened, and known, that the hub has
-// read it since; linked, that the session is linked to the task.
+// read it since and since the session's link (opened: since the round opened, whatever the link); linked, that the
+// session is linked to the task.
 type RoundStart struct {
-	end, base     string
-	known, linked bool
+	end, base             string
+	known, opened, linked bool
 }
 
 // Counts reports whether end counts for the round: a native end that is not where the round starts on the session. As
@@ -303,8 +304,8 @@ func NewRoundLink(opens []*time.Time, link func(proto.Session) (linked bool, at 
 	return func(c proto.Session, end string) (bool, RoundStart) {
 		linked, at, spawned := link(c)
 		key, read, ok := base(c)
-		known := ok && !read.Before(opened) && !read.Before(at)
-		return c.IsSubagent || linked && spawned, RoundStart{end: end, base: key, known: known, linked: linked}
+		since := ok && !read.Before(opened)
+		return c.IsSubagent || linked && spawned, RoundStart{end: end, base: key, known: since && !read.Before(at), opened: since, linked: linked}
 	}
 }
 
