@@ -101,8 +101,8 @@ func (s *Service) verifyReconnectRows(ctx context.Context, machine string, connA
 		if s.devs != nil && !connAt.IsZero() && !s.devs.ConnectedAt(machine).Equal(connAt) {
 			return proto.Session{}, false, false
 		}
-		end, closed := turnEndForSession(row, items)
-		ends[row.SessionID], interrupted[row.SessionID] = end.Key, closed && taskapp.TurnEndInterrupted(items)
+		_, closed := turnEndForSession(row, items)
+		ends[row.SessionID], interrupted[row.SessionID] = taskapp.RoundEnd(items), closed && taskapp.TurnEndInterrupted(items)
 		if p, present := prev[row.SessionID]; !closed || taskTurnAwaitingAnswer(items) || !present && scheduleOnReadFail || present && p.Status == proto.StatusWorking {
 			return proto.Session{}, false, false
 		}

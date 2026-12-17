@@ -209,7 +209,6 @@ func (s *Service) lastTurnItems(ctx context.Context, machine, sid string) (items
 		return nil, false
 	}
 	_, items = splitLastTurn(res.Items)
-	s.tasks.seen.Read(machine, sid, items, time.Now()) // the end it closes with, for its task's round (roundLink)
 	return items, true
 }
 
@@ -225,7 +224,6 @@ func (s *Service) lastTwoTurns(ctx context.Context, machine, sid string) (earlie
 		return nil, nil, false
 	}
 	earlier, last = splitLastTurn(res.Items)
-	s.tasks.seen.Read(machine, sid, last, time.Now())
 	return earlier, last, true
 }
 
@@ -563,6 +561,7 @@ func (s *Service) autoFinishTaskMode(t Todo, work time.Time, worked bool, immedi
 // (accepted, cancelled, closed by hand, or a review that has written its acceptance and not closed the to-do yet)
 // gets none of it: the judgment is of work that is over (#7539).
 func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, worked bool, c taskDoneCheck, err error) {
+	defer s.markRound(ctx, t.ID, true) // the round its judgment closes: the next starts where its links are now
 	if cur, ok := s.todoNow(t.ID); ok && cur.hasTaskRuntime() && !sameTaskRuntime(t, cur) {
 		s.discardTurnJudgment(ctx, t.ID, work, false)
 		return

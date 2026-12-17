@@ -255,13 +255,13 @@ func (s *Service) reconnectedTurnEnd(machine string, sess proto.Session, observe
 	ctx := context.Background()
 	gen, conn := s.machineProofEpoch(machine)
 	items, read := s.lastTurnItems(ctx, machine, sess.SessionID)
-	end, closed := turnEndForSession(sess, items)
+	_, closed := turnEndForSession(sess, items)
 	if !read || !closed || taskapp.TurnEndInterrupted(items) {
 		s.logf("agent %s/%s listed stopped as its node connected again, with no turn end in its transcript: not taken as one", machine, short(sess.SessionID))
 		return
 	}
 	if taskapp.ProvenStoppedRow(sess) || sess.Status == proto.StatusUnknown {
-		s.noteProofRowAt(sess, conn, gen, false, end.Key)
+		s.noteProofRowAt(sess, conn, gen, false, taskapp.RoundEnd(items))
 	}
 	if p, ok := s.fleetPrevious(machine)[sess.SessionID]; !ok || p.Status == proto.StatusWorking {
 		return // no longer listed, or working again: that is its turn now
@@ -508,7 +508,7 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) ([]p
 	if f.shown == nil {
 		f.shown = map[string][]proto.Session{}
 	}
-	f.shown[machine] = awaitingReply(s.withoutHubDeleted(machine, list))
+	f.shown[machine] = fleetstate.AwaitingReply(s.withoutHubDeleted(machine, list)) // replyWaits' first check (shownList)
 	f.shownMu.Unlock()
 	event, payload := f.sent.Prepare(s.toldList(machine, list, &f.spaces), hello.SessionsPatch)
 	if event == "" {
@@ -600,17 +600,6 @@ func (s *Service) tellArchived(machine string, part archivedPart, hide map[[2]st
 		MachineID: wireids.MachineID(machine),
 		Sessions:  rows,
 	})
-}
-
-// awaitingReply are the rows of list the reply reminders can pick (replyWaits' first check), copied: only those are read of the list told last, and the whole decorated list is several KB a session. Never nil, even when none qualifies: a machine told once is not decorated again for the reminders (shownList).
-func awaitingReply(list []proto.Session) []proto.Session {
-	out := []proto.Session{}
-	for i := range list {
-		if list[i].AwaitsReply && list[i].State == proto.StateIdle {
-			out = append(out, list[i])
-		}
-	}
-	return out
 }
 
 // decoratedUnarchived returns a machine's sessions with the unified states, the pending interaction counts, what the assistant says of its conversations, the work and todos.
@@ -1035,26 +1024,8 @@ func (s *Service) supervisedSessionDigested(machine, session string) bool {
 	return true
 }
 
-// clearStoppedAgentFromAssistant strips terminal stopped-agent read-only capabilities that an older node mistakenly applied to a non-default manager's offline assistant conversation (when the node's ownPersona.assistantProject did not recognize assistant-m-<hex> / health-m-<hex> directories).
 func clearStoppedAgentFromAssistant(row *proto.Session) {
-	if row == nil || !row.Assistant || row.LogicalPlaceholder || row.PaneID != "" || row.SourceKind != "" {
-		return
-	}
-	if row.Status != proto.StatusOffline && row.Status != proto.StatusInterrupted {
-		return
-	}
-	c := row.Capabilities
-	if c == nil || !c.Read || c.Send || !c.Terminal {
-		return
-	}
-	caps := *c
-	caps.Send = true
-	caps.Interrupt = true
-	caps.Approve = true
-	caps.Terminal = false
-	caps.StopCause = ""
-	row.Capabilities = &caps
-	row.ReadOnlyReason = ""
+	fleetstate.ClearStoppedAgentFromAssistant(row)
 }
 
 // applySupervisedQuietUnread keeps opt-in supervisor-digested task sessions out of Unread while preserving Needs you escalations, awaiting-reply questions, and sessions the owner personally replied to.

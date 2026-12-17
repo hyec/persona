@@ -218,16 +218,6 @@ func (s *Service) taskRuntimeSettled(ctx context.Context, t Todo) bool {
 	return reached && taskAgentsSettledCurrent(t, s.proveStoppedAgents(ctx, t, cur), gone)
 }
 
-func findListedMachineSession(list []proto.Session, machine, id string) (proto.Session, bool) {
-	var machineRows []proto.Session
-	for _, c := range list {
-		if c.MachineID == "" || c.MachineID == machine {
-			machineRows = append(machineRows, c)
-		}
-	}
-	return findListedSession(machineRows, id)
-}
-
 func activeUnsupersededAgents(t Todo, gone map[[2]string]bool) []TodoAgent {
 	active := make([]TodoAgent, 0, len(t.Agents))
 	for _, a := range t.Agents {
@@ -246,7 +236,7 @@ func taskSettleHolders(t Todo, agents []proto.Session, proven map[[2]string]bool
 		if unreachable[a.MachineID] {
 			return a.MachineID, a.SessionID, a.Title, false, true, false, proto.Session{}
 		}
-		c, ok := findListedMachineSession(cur, a.MachineID, a.SessionID)
+		c, ok := taskapp.FindListedMachineSession(cur, a.MachineID, a.SessionID)
 		if !ok {
 			return a.MachineID, a.SessionID, a.Title, false, false, false, proto.Session{}
 		}
@@ -273,7 +263,7 @@ func (s *Service) resumedAcceptWaitDetail(ctx context.Context, t Todo) string {
 		if !s.machineFresh(a.MachineID) || lists[a.MachineID].err != nil {
 			return a.MachineID, a.SessionID, a.Title, false, true, false, false, "", proto.Session{}
 		}
-		c, ok := findListedMachineSession(cur, a.MachineID, a.SessionID)
+		c, ok := taskapp.FindListedMachineSession(cur, a.MachineID, a.SessionID)
 		if !ok {
 			return a.MachineID, a.SessionID, a.Title, false, false, false, false, "", proto.Session{}
 		}

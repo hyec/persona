@@ -270,7 +270,6 @@ func (s *Service) taskWorking(ctx context.Context, mid, sid string, row startRow
 		}
 		s.logf("task %s: reopened: its agent works again", t.ID)
 	}
-	s.tasks.seen.Started(t.ID, mid, sid, time.Now()) // a start the task took: its round's (roundLink)
 	s.cancelTaskSettleTimer(mid, sid)
 	s.clearDoneProgress(ctx, t.ID)
 	s.taskWorks(ctx, t, row.NativeLoop || row.GoalTurn, false)

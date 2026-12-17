@@ -975,6 +975,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	if err != nil {
 		return "", s.taskCloseToolError(ctx, err, taskCloseGuideLeader)
 	}
+	s.markRound(ctx, t.ID, true) // reviewed: a new round starts where its links are now
 	if findingErr != nil {
 		return "", findingErr
 	}

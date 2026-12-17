@@ -19,15 +19,11 @@ func liveRow(sid string, subagent bool, at time.Time) proto.Session {
 }
 
 // roundProofsOf reads the sessions named in spawned as sub-agents a task's link says were spawned, and each session's
-// last turn as closed cleanly with the end in clean, or interrupted when in interrupted. Of the round begun at round,
-// the hub read an end named "within" after a start of its session within the round; any other end, in the round before.
-func roundProofsOf(listed []proto.Session, round time.Time, spawned []string, clean map[string]string, interrupted ...string) RoundProofs {
+// last turn as closed cleanly with the end in clean, or interrupted when in interrupted. The round starts on every
+// session at an end named "before": the hub read it after the round opened.
+func roundProofsOf(listed []proto.Session, spawned []string, clean map[string]string, interrupted ...string) RoundProofs {
 	return NewRoundProofs(listed, func(c proto.Session, end string) (bool, RoundStart) {
-		r := RoundStart{closed: round, first: round.Add(-time.Minute), start: round.Add(-2 * time.Minute)}
-		if end == "within" {
-			r.first, r.start = round.Add(2*time.Minute), round.Add(time.Minute)
-		}
-		return c.IsSubagent || slices.Contains(spawned, c.SessionID), r
+		return c.IsSubagent || slices.Contains(spawned, c.SessionID), RoundStart{end: end, base: "before", known: true}
 	}, func(c proto.Session) (bool, bool, string) {
 		end, ok := clean[c.SessionID]
 		return ok, slices.Contains(interrupted, c.SessionID), end
@@ -59,7 +55,7 @@ func TestRoundProofsRelease(t *testing.T) {
 		{"main session next to a live main session", parent, []proto.Session{parent, liveRow("main", false, within)}, nil, true, true},
 		{"a row that can run again", sendable, []proto.Session{sendable, liveRow("main", false, within)}, nil, false, false},
 	} {
-		p := roundProofsOf(tc.listed, round, []string{"spawned"}, tc.clean, tc.c.SessionID)
+		p := roundProofsOf(tc.listed, []string{"spawned"}, tc.clean, tc.c.SessionID)
 		if got := p.Released(tc.c); got != tc.released {
 			t.Errorf("%s: Released = %v, want %v", tc.name, got, tc.released)
 		}
@@ -75,7 +71,7 @@ func TestRoundProofsRelease(t *testing.T) {
 func TestRoundProofsSawCountsOnlyTheRound(t *testing.T) {
 	round := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 	child, parent := historyRow("child", true, round.Add(time.Hour)), historyRow("parent", false, round.Add(time.Minute))
-	p := roundProofsOf([]proto.Session{child, parent}, round, nil, nil, "child")
+	p := roundProofsOf([]proto.Session{child, parent}, nil, nil, "child")
 	if p.Released(child) || !p.Releasable(child) || p.Clean() || !p.Aborted(child) || p.Aborted(parent) {
 		t.Fatalf("no clean end yet: released=%v releasable=%v clean=%v", p.Released(child), p.Releasable(child), p.Clean())
 	}
@@ -83,7 +79,7 @@ func TestRoundProofsSawCountsOnlyTheRound(t *testing.T) {
 		t.Fatal("an interrupted child with nothing standing for the round must hold it")
 	}
 	if p.Saw(parent, false, "before") || p.Clean() || p.Released(child) {
-		t.Fatal("a clean end the hub read in the round before must not release the child")
+		t.Fatal("the end the round starts at must not release the child")
 	}
 	if p.Saw(parent, false, "within") || !p.Clean() || !p.Released(child) || !p.Proven(child) {
 		t.Fatalf("a clean end that counts for the round releases the child: clean=%v released=%v", p.Clean(), p.Released(child))
@@ -93,130 +89,80 @@ func TestRoundProofsSawCountsOnlyTheRound(t *testing.T) {
 	}
 }
 
-// TestRoundStartCounts: which turn ends count for a round, by what the hub itself saw of them (never by the clock of
-// the computer that stamped them): when it first read the end, and what it saw of the session before.
+// TestRoundStartCounts: an end counts for a round when it is not where the round starts on its session, as the hub
+// read that after the round opened; never by a clock.
 func TestRoundStartCounts(t *testing.T) {
-	linked := time.Date(2026, 12, 17, 11, 0, 0, 0, time.UTC)
-	closed := linked.Add(time.Hour) // the round before was judged, waited out, reviewed or reopened then
-	m := time.Minute
-	next := func(first, read, start time.Time) RoundStart {
-		return RoundStart{opened: linked, closed: closed, first: first, read: read, start: start}
-	}
 	for _, tc := range []struct {
-		name string
-		r    RoundStart
-		want bool
+		name            string
+		r               RoundStart
+		counts, earlier bool
 	}{
-		{"first round: read after a start the task took", RoundStart{opened: linked, first: linked.Add(2 * m), start: linked.Add(m)}, true},
-		{"first round: read with nothing seen of the session before (another task's end, or one before a restart)",
-			RoundStart{opened: linked, first: linked.Add(2 * m)}, false},
-		{"first round: a different end read only before the link", RoundStart{opened: linked, first: linked.Add(2 * m), read: linked.Add(-m)}, false},
-		{"read after a start within the round", next(closed.Add(2*m), time.Time{}, closed.Add(m)), true},
-		{"a start at the round's mark", next(closed.Add(2*m), time.Time{}, closed), true},
-		{"read before the start it would answer", next(closed.Add(m), time.Time{}, closed.Add(2*m)), false},
-		{"a start only in the round before", next(closed.Add(2*m), time.Time{}, closed.Add(-m)), false},
-		{"read in the round before (an earlier round's judgment read it)", next(closed.Add(-m), time.Time{}, closed.Add(-2*m)), false},
-		{"read at the round's mark", next(closed, time.Time{}, closed.Add(-2*m)), false},
-		{"an unheard turn: a new end after one read in the round before", next(closed.Add(2*m), closed.Add(-m), time.Time{}), true},
-		{"an unheard turn: a new end after one read at the link", next(closed.Add(2*m), linked, time.Time{}), true},
-		{"a new end after one read only before the link", next(closed.Add(2*m), linked.Add(-m), time.Time{}), false},
-		{"never read", next(time.Time{}, closed.Add(m), closed.Add(m)), false},
-		{"the end the ledger judged", RoundStart{opened: linked, closed: closed, first: closed.Add(2 * m), start: closed.Add(m), judged: true}, false},
+		{"a new end after the one the round starts at", RoundStart{end: "k2", base: "k1", known: true}, true, false},
+		{"a first end where the round started on none", RoundStart{end: "k1", known: true}, true, false},
+		{"the end the round starts at (an earlier round's, or another task's before the link)", RoundStart{end: "k1", base: "k1", known: true}, false, true},
+		{"no read since the round opened (a computer offline then, a judgment since)", RoundStart{end: "k2", base: "k1"}, false, false},
+		{"no native end (a runtime without one)", RoundStart{base: "k1", known: true}, false, false},
+		{"the end the ledger judged", RoundStart{end: "k2", base: "k1", known: true, judged: true}, false, true},
 	} {
-		if got := tc.r.Counts(); got != tc.want {
-			t.Errorf("%s: Counts = %v, want %v", tc.name, got, tc.want)
+		if got := tc.r.Counts(); got != tc.counts {
+			t.Errorf("%s: Counts = %v, want %v", tc.name, got, tc.counts)
 		}
-	}
-	for _, tc := range []struct {
-		name string
-		r    RoundStart
-		want bool
-	}{
-		{"read in the round before", next(closed.Add(-m), time.Time{}, time.Time{}), true},
-		{"judged", RoundStart{closed: closed, first: closed.Add(m), judged: true}, true},
-		{"read in the round, nothing seen before it", next(closed.Add(m), time.Time{}, time.Time{}), false},
-		{"never read", next(time.Time{}, time.Time{}, time.Time{}), false},
-	} {
-		if got := tc.r.Earlier(); got != tc.want {
-			t.Errorf("%s: Earlier = %v, want %v", tc.name, got, tc.want)
+		if got := tc.r.Earlier(); got != tc.earlier {
+			t.Errorf("%s: Earlier = %v, want %v", tc.name, got, tc.earlier)
 		}
 	}
 }
 
-// TestNewRoundLinkMarks: a round opens at the latest of the marks that closed the one before, the reopening among them;
-// a different end read before the session's link or the task's reopening says nothing of the round.
+// TestNewRoundLinkMarks: where a round starts on a session is known from a read after the latest of the round's marks
+// (a judgment, a review, a reopening) and after the session's own link; one read before either says nothing.
 func TestNewRoundLinkMarks(t *testing.T) {
 	created := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 	m := time.Minute
 	linked, review, reopened := created.Add(30*m), created.Add(60*m), created.Add(120*m)
 	for _, tc := range []struct {
-		name                string
-		c                   string
-		reopened            *time.Time
-		linked, read, first time.Time
-		want, sub           bool
+		name         string
+		c            string
+		reopened     *time.Time
+		linked, read time.Time
+		based        bool
+		want, sub    bool
 	}{
-		{"reopened: a different end read after the reopening", "parent", &reopened, linked, reopened.Add(m), reopened.Add(2 * m), true, false},
-		{"reopened: a different end read only before the reopening", "parent", &reopened, linked, linked.Add(m), reopened.Add(2 * m), false, false},
-		{"reopened: read before the reopening", "parent", &reopened, linked, linked.Add(m), reopened.Add(-m), false, false},
-		{"read after the review", "spawned", nil, linked, linked.Add(m), review.Add(m), true, true},
-		{"read before the review", "parent", nil, linked, linked.Add(m), review.Add(-m), false, false},
-		{"a different end read before a later link", "parent", nil, review.Add(30 * m), review.Add(10 * m), review.Add(40 * m), false, false},
+		{"reopened: read after the reopening", "parent", &reopened, linked, reopened.Add(m), true, true, false},
+		{"reopened: read only before the reopening", "parent", &reopened, linked, review.Add(m), true, false, false},
+		{"read after the review", "spawned", nil, linked, review.Add(m), true, true, true},
+		{"read at the review", "parent", nil, linked, review, true, true, false},
+		{"read before the review", "parent", nil, linked, review.Add(-m), true, false, false},
+		{"read before a later link", "parent", nil, review.Add(30 * m), review.Add(10 * m), true, false, false},
+		{"never read", "parent", nil, linked, time.Time{}, false, false, false},
 	} {
 		link := func(c proto.Session) (bool, time.Time, bool) { return true, tc.linked, c.SessionID == "spawned" }
-		r := NewRoundLink(created, tc.reopened, []*time.Time{nil, &review}, link, func(proto.Session, string) (time.Time, time.Time, time.Time, bool) {
-			return tc.first, tc.read, time.Time{}, false
-		})
-		sub, round := r(proto.Session{MachineID: "box", SessionID: tc.c}, "end")
-		if got := round.Counts(); got != tc.want || sub != tc.sub {
-			t.Errorf("%s: Counts = %v (sub %v), want %v (sub %v)", tc.name, got, sub, tc.want, tc.sub)
+		base := func(proto.Session) (string, time.Time, bool) { return "k1", tc.read, tc.based }
+		r := NewRoundLink([]*time.Time{&created, nil, &review, tc.reopened}, link, base, func(proto.Session, string) bool { return false })
+		sub, round := r(proto.Session{MachineID: "box", SessionID: tc.c}, "k2")
+		if got := round.Counts(); got != tc.want || sub != tc.sub || round.known != tc.want || !round.linked {
+			t.Errorf("%s: Counts = %v (sub %v, known %v), want %v (sub %v)", tc.name, got, sub, round.known, tc.want, tc.sub)
 		}
 	}
 }
 
-// TestSightingsRound: what the hub read and accepted, as a task's round sees it. A task's start counts for that task
-// only; an end read again keeps the time it was first read; a session's ends read before an end are what it came after.
-func TestSightingsRound(t *testing.T) {
-	t0 := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
-	end := func(key string) []proto.Item {
-		return []proto.Item{{ID: "end-" + key, Kind: "turn_duration", TS: t0, TurnDuration: &proto.TurnDuration{TurnID: key}}}
-	}
-	link := func(proto.Session) (bool, time.Time, bool) { return true, t0, false }
-	notJudged := func(proto.Session, string) bool { return false }
-	var s Sightings
-	parent := proto.Session{MachineID: "box", SessionID: "parent"}
-	s.Read("box", "parent", end("k1"), t0.Add(time.Minute))
-	s.Judged("todo", t0.Add(2*time.Minute))                                      // round 1 judged on k1
-	s.Read("box", "parent", end("k1"), t0.Add(3*time.Minute))                    // read again in round 2
-	s.Read("box", "parent", []proto.Item{{Role: "user"}}, t0.Add(4*time.Minute)) // an open turn records nothing
-	round := func(todo, key string) bool {
-		_, r := s.Round(todo, t0, nil, nil, link, notJudged)(parent, key)
-		return r.Counts()
-	}
-	if round("todo", "k1") {
-		t.Fatal("an end first read before the round's judgment counted")
-	}
-	s.Read("box", "parent", end("k2"), t0.Add(5*time.Minute))
-	if !round("todo", "k2") {
-		t.Fatal("a new end read after one read since the link did not count")
-	}
-	s.Read("box", "parent", end("k1"), t0.Add(6*time.Minute)) // a stale read of an end read before
-	if round("todo", "k1") {
-		t.Fatal("an end read before counted when read again")
-	}
-	s.Started("other", "box", "parent", t0.Add(7*time.Minute))
-	s.Read("box", "parent", end("k3"), t0.Add(8*time.Minute))
-	_, r := s.Round("todo", t0, nil, nil, link, notJudged)(parent, "k3")
-	if !r.start.IsZero() || r.first != t0.Add(8*time.Minute) || r.read != t0.Add(6*time.Minute) {
-		t.Fatalf("another task's start or the wrong reads: %+v", r)
-	}
-	s.Started("todo", "box", "parent", t0.Add(9*time.Minute))
-	if _, r := s.Round("todo", t0, nil, nil, link, notJudged)(parent, "k3"); r.start != t0.Add(9*time.Minute) ||
-		(RoundStart{opened: r.opened, closed: r.closed, first: r.first, start: r.start}).Counts() {
-		t.Fatalf("a start after the end was read stands for it: %+v", r)
-	}
-	if _, r := s.Round("todo", t0, nil, nil, link, func(proto.Session, string) bool { return true })(parent, "k2"); r.Counts() {
-		t.Fatal("the end the ledger judged counted")
+// TestRoundEnd: where a round starts, and what may count for one, is a native end of a turn: none for an open turn or
+// a reply a runtime marks no end of.
+func TestRoundEnd(t *testing.T) {
+	at := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		items []proto.Item
+		want  string
+	}{
+		{"a native end", []proto.Item{{Role: "user", Kind: proto.KindText, Text: "go", TS: at},
+			{ID: "end-1", Kind: "turn_duration", TS: at, TurnDuration: &proto.TurnDuration{TurnID: "k1"}}}, "k1"},
+		{"an open turn", []proto.Item{{ID: "end-1", Kind: "turn_duration", TS: at}, {Role: "user", Kind: proto.KindText, Text: "go", TS: at}}, ""},
+		{"a reply with no native end", []proto.Item{{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "done", TS: at}}, ""},
+		{"nothing", nil, ""},
+	} {
+		if got := RoundEnd(tc.items); got != tc.want {
+			t.Errorf("%s: RoundEnd = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -230,7 +176,7 @@ func TestRoundProofsRankAndLabels(t *testing.T) {
 	live := liveRow("live", false, round.Add(-time.Hour))
 	clean := map[string]string{"in-round": "within", "stale": "before"}
 	all := []proto.Session{inRound, stale, aborted, abortedMain, unread, live}
-	p := roundProofsOf(all, round, nil, clean, "aborted", "aborted-main")
+	p := roundProofsOf(all, nil, clean, "aborted", "aborted-main")
 	for sid, want := range map[string]int{"live": 0, "in-round": 1, "unread": 1, "stale": 2, "aborted": 3, "aborted-main": 3} {
 		if got := p.Rank(proto.Session{MachineID: "box", SessionID: sid}); got != want {
 			t.Errorf("Rank(%s) = %d, want %d", sid, got, want)
