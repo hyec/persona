@@ -102,7 +102,6 @@ func TestRoundStartCounts(t *testing.T) {
 		{"the end the round starts at (an earlier round's, or another task's before the link)", RoundStart{end: "k1", base: "k1", known: true}, false, true},
 		{"no read since the round opened (a computer offline then, a judgment since)", RoundStart{end: "k2", base: "k1"}, false, false},
 		{"no native end (a runtime without one)", RoundStart{base: "k1", known: true}, false, false},
-		{"the end the ledger judged", RoundStart{end: "k2", base: "k1", known: true, judged: true}, false, true},
 	} {
 		if got := tc.r.Counts(); got != tc.counts {
 			t.Errorf("%s: Counts = %v, want %v", tc.name, got, tc.counts)
@@ -137,7 +136,7 @@ func TestNewRoundLinkMarks(t *testing.T) {
 	} {
 		link := func(c proto.Session) (bool, time.Time, bool) { return true, tc.linked, c.SessionID == "spawned" }
 		base := func(proto.Session) (string, time.Time, bool) { return "k1", tc.read, tc.based }
-		r := NewRoundLink([]*time.Time{&created, nil, &review, tc.reopened}, link, base, func(proto.Session, string) bool { return false })
+		r := NewRoundLink([]*time.Time{&created, nil, &review, tc.reopened}, link, base)
 		sub, round := r(proto.Session{MachineID: "box", SessionID: tc.c}, "k2")
 		if got := round.Counts(); got != tc.want || sub != tc.sub || round.known != tc.want || !round.linked {
 			t.Errorf("%s: Counts = %v (sub %v, known %v), want %v (sub %v)", tc.name, got, sub, round.known, tc.want, tc.sub)

@@ -561,7 +561,7 @@ func (s *Service) autoFinishTaskMode(t Todo, work time.Time, worked bool, immedi
 // (accepted, cancelled, closed by hand, or a review that has written its acceptance and not closed the to-do yet)
 // gets none of it: the judgment is of work that is over (#7539).
 func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, worked bool, c taskDoneCheck, err error) {
-	defer s.markRound(ctx, t.ID, true) // the round its judgment closes: the next starts where its links are now
+	defer s.markRound(ctx, t.ID, true, nil) // the round its judgment closes: the next starts where its links are now
 	if cur, ok := s.todoNow(t.ID); ok && cur.hasTaskRuntime() && !sameTaskRuntime(t, cur) {
 		s.discardTurnJudgment(ctx, t.ID, work, false)
 		return

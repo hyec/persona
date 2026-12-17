@@ -45,7 +45,7 @@ func roundOf(b *RoundBases, todo string, opened, linked time.Time, links ...stri
 			}
 		}
 		return false, time.Time{}, false
-	}, b.Of(todo), func(proto.Session, string) bool { return false })
+	}, b.Of(todo))
 }
 
 func session(id string) proto.Session { return proto.Session{MachineID: "box", SessionID: id} }

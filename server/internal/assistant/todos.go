@@ -2551,7 +2551,7 @@ func (s *Service) linkTodoAgentMembership(ctx context.Context, todoID, mid, sid,
 		s.dispatchRolePipelineForTodo(ctx, todoID)
 	}
 	s.noteTodoCustody(ctx, todoID, mid, sid, source)
-	s.markRound(ctx, todoID, false, was) // where its round starts on the link: what the session had closed with before it
+	s.markRound(ctx, todoID, false, s.roundLink(was)) // where its round starts on the link: what the session had closed with before it
 	if !mode.allowDone && startError == "" {
 		if todo, ok := s.todoNow(todoID); ok {
 			s.reconcileOpenPlansForTodo(ctx, todo)
