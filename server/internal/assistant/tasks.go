@@ -479,10 +479,11 @@ type tasksState struct {
 	plans map[string]*TaskPlan
 	feed  map[string][]FeedItem
 	// working: when one of a task's agents last started a turn; receipted: when its last receipt went out. A
-	// receipt is due when the task settles after working since the last one.
-	working      map[string]time.Time
-	receipted    map[string]time.Time
-	stageReplies map[SessionRef][3]string // task id, last snippet and turn time; a new turn must recheck its evidence
+	// receipt is due when the task settles after working since the last one. round: a supervised task's first start
+	// since its resumed_at was clear, which set it as later starts move it on (taskWorks).
+	working, round map[string]time.Time
+	receipted      map[string]time.Time
+	stageReplies   map[SessionRef][3]string // task id, last snippet and turn time; a new turn must recheck its evidence
 	// awaitingAnswer remembers a stopped status whose transcript still ends in a tool.
 	awaitingAnswer map[SessionRef]bool
 	// limitLooks: when a task agent's usage-limit wait is looked at again (taskTurnEndedAfter), one look per agent
@@ -589,7 +590,7 @@ type tasksState struct {
 
 func newTasksState() tasksState {
 	return tasksState{recoverBefore: time.Now(), plans: map[string]*TaskPlan{}, feed: map[string][]FeedItem{}, sendFailures: taskapp.NewSendFailureWatch(),
-		working: map[string]time.Time{}, receipted: map[string]time.Time{}, retrying: map[string]*taskStart{},
+		working: map[string]time.Time{}, round: map[string]time.Time{}, receipted: map[string]time.Time{}, retrying: map[string]*taskStart{},
 		outcomes: map[string]time.Time{}, reusing: map[string]bool{}, taking: map[string]*taskStart{}, sendsOut: map[[2]string]*sendsOut{},
 		workspaceDispatching: map[string]bool{},
 		sendsRetryAfter:      sendsRetryEvery,

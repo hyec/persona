@@ -258,25 +258,70 @@ func NonRunnableStoppedChild(c proto.Session) bool {
 // Such a child stops holding the round once another link stands for it (Released): for a sub-agent, a live link or one
 // whose last turn was proven to close cleanly within the round (a parent that ended its turn and then exited); for a
 // main session, only a live main session. A sub-agent never stands for an interrupted main session, and a turn that
-// closed before the round began stands for nothing in it.
+// closed before the round began stands for nothing in it (RoundStart).
 type RoundProofs struct {
 	liveMain, liveSub, clean bool
-	link                     func(proto.Session) (sub bool, since time.Time)
+	link                     RoundLink
 	closed                   map[[2]string]bool   // sessions whose last turn was proven to close cleanly
 	aborted                  map[[2]string]string // such children; a sub-agent's label, for the receipt
 	rank                     map[[2]string]int
 }
 
+// RoundClockSkew is how far a computer's clock, which stamps the turn ends in its transcripts, may be off the hub's.
+const RoundClockSkew = 10 * time.Second
+
+// RoundStart is where the round a session's turns count for began, in the hub's time: Open, the latest of the task's
+// creation and the session's link; Close, the latest of the hub's marks that an earlier round of the task was judged,
+// reviewed or reopened, or that the round's first turn started (zero: there was no earlier round); Heard, when the hub
+// last heard the session start a turn (zero: not since the hub itself started).
+type RoundStart struct{ Open, Close, Heard time.Time }
+
+// Counts reports whether a turn that closed at end, by its computer's clock, counts for the round. A session the hub
+// heard start a turn within the round counts its end from that start, less the skew. Otherwise only an end clearly
+// after the round's start counts: one within the skew of it may be the earlier round's on a clock running ahead.
+func (r RoundStart) Counts(end time.Time) bool {
+	if !end.After(r.Open.Add(-RoundClockSkew)) {
+		return false
+	}
+	if !r.Heard.IsZero() && !r.Heard.Before(r.Close) {
+		return end.After(r.Heard.Add(-RoundClockSkew))
+	}
+	return r.Close.IsZero() || end.After(r.Close.Add(RoundClockSkew))
+}
+
+// RoundLink says whether a session is a sub-agent of the task and where the round its turns count for began.
+type RoundLink func(proto.Session) (sub bool, round RoundStart)
+
+// NewRoundLink is the RoundLink of a task created at created whose earlier rounds closed at the latest of closes (its
+// reopening, its latest review, its entering review, its round's first start: nil when there is none). link says of a
+// session whether it is linked to the task, since when and whether the link says it was spawned; heard when the hub
+// last heard it start a turn.
+func NewRoundLink(created time.Time, closes []*time.Time, link func(proto.Session) (linked bool, at time.Time, spawned bool),
+	heard func(proto.Session) time.Time) RoundLink {
+	r := RoundStart{Open: created}
+	for _, at := range closes {
+		if at != nil && at.After(r.Close) {
+			r.Close = *at
+		}
+	}
+	return func(c proto.Session) (bool, RoundStart) {
+		r := r
+		linked, at, spawned := link(c)
+		if r.Heard = heard(c); at.After(r.Open) {
+			r.Open = at
+		}
+		return c.IsSubagent || linked && spawned, r
+	}
+}
+
 // NewRoundProofs reads, for each session of listed, whether its last turn was proven on its computer's current
-// connection to close cleanly, or to close with an interruption, and when it closed. link says whether a session is a
-// sub-agent of the task and when the round its turns count for began (the round's start, or its link if later).
-func NewRoundProofs(listed []proto.Session, link func(proto.Session) (sub bool, since time.Time),
-	proven func(proto.Session) (clean, interrupted bool, end time.Time)) RoundProofs {
+// connection to close cleanly, or to close with an interruption, and when it closed.
+func NewRoundProofs(listed []proto.Session, link RoundLink, proven func(proto.Session) (clean, interrupted bool, end time.Time)) RoundProofs {
 	p := RoundProofs{link: link, closed: map[[2]string]bool{}, aborted: map[[2]string]string{}, rank: map[[2]string]int{}}
 	for _, c := range listed {
 		clean, interrupted, end := proven(c)
-		sub, since := link(c)
-		key, stopped, inRound := [2]string{c.MachineID, c.SessionID}, ProvenStoppedRow(c), clean && end.After(since)
+		sub, round := link(c)
+		key, stopped, inRound := [2]string{c.MachineID, c.SessionID}, ProvenStoppedRow(c), clean && round.Counts(end)
 		p.liveMain, p.liveSub = p.liveMain || !stopped && !sub, p.liveSub || !stopped && sub
 		p.clean, p.closed[key] = p.clean || inRound, clean
 		switch {
@@ -325,9 +370,58 @@ func (p *RoundProofs) Saw(c proto.Session, interrupted bool, end time.Time) (hol
 	if interrupted {
 		return !p.Released(c)
 	}
-	_, since := p.link(c)
-	p.clean = p.clean || end.After(since)
+	_, round := p.link(c)
+	p.clean = p.clean || round.Counts(end)
 	return false
+}
+
+// Holds reports whether a session of listed is a stopped child that still holds the round (Aborted, not Released).
+func (p RoundProofs) Holds(listed []proto.Session) bool {
+	return slices.ContainsFunc(listed, func(c proto.Session) bool { return p.Aborted(c) && !p.Released(c) })
+}
+
+// WithRows is rows, then each session of listed that rows does not have.
+func WithRows(rows, listed []proto.Session) []proto.Session {
+	out := slices.Clone(rows)
+	for _, c := range listed {
+		if !slices.ContainsFunc(rows, func(r proto.Session) bool { return r.MachineID == c.MachineID && r.SessionID == c.SessionID }) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// ProvenSet is the sessions of listed whose last turn was proven to end their part of the round (Proven); nil when none.
+func (p RoundProofs) ProvenSet(listed []proto.Session) map[[2]string]bool {
+	var out map[[2]string]bool
+	for _, c := range listed {
+		if p.Proven(c) {
+			if out == nil {
+				out = map[[2]string]bool{}
+			}
+			out[[2]string{c.MachineID, c.SessionID}] = true
+		}
+	}
+	return out
+}
+
+// SettledRows is listed with each proven session (Proven) whose row says it stopped, or not what it does, read as idle;
+// listed itself when there is none.
+func (p RoundProofs) SettledRows(listed []proto.Session) []proto.Session {
+	var out []proto.Session
+	for i, c := range listed {
+		if c.Status != proto.StatusUnknown && !ProvenStoppedRow(c) || !p.Proven(c) {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(listed)
+		}
+		out[i].Status = proto.StatusIdle
+	}
+	if out == nil {
+		return listed
+	}
+	return out
 }
 
 // Clean reports whether a link's last turn was proven to close cleanly within the round.
@@ -1392,16 +1486,6 @@ func FilterTaskRouteAgents(agents []proto.Session, restricted bool, liveOf func(
 		live = slices.DeleteFunc(live, func(c proto.Session) bool { return c.Capabilities != nil && !c.Capabilities.Send })
 	}
 	return live, last
-}
-
-// HasLivePeer reports whether any session in agents is not a ProvenStoppedRow.
-func HasLivePeer(agents []proto.Session) bool {
-	for _, c := range agents {
-		if !ProvenStoppedRow(c) {
-			return true
-		}
-	}
-	return false
 }
 
 // ReceiptResolution classifies how an interrupted receipt was resolved given its todo state.

@@ -81,7 +81,7 @@ func (s *Service) runReconnectEndRecheck(ctx context.Context, w schedule.Delayed
 }
 
 // verifyReconnectRows checks that every row in a reconnect batch has a readable, closed, non-awaiting transcript
-// on connection connAt (an interrupted one only once another row of the batch stands for its task's round:
+// on connection connAt (an interrupted one only once another link of its task stands for its round:
 // taskapp.RoundProofs) and picks the representative session. On read failure it returns retry=true (and when
 // scheduleOnReadFail is true, persists a batch ReconnectConfirm recheck).
 func (s *Service) verifyReconnectRows(ctx context.Context, machine string, connAt time.Time, rows []proto.Session, scheduleOnReadFail bool) (rep proto.Session, retry, ok bool) {
@@ -108,16 +108,23 @@ func (s *Service) verifyReconnectRows(ctx context.Context, machine string, connA
 		}
 	}
 	t, _ := s.taskOf(ctx, machine, rows[0].SessionID)
-	p := taskapp.NewRoundProofs(rows, roundLink(t), func(c proto.Session) (bool, bool, time.Time) {
+	p := taskapp.NewRoundProofs(rows, s.roundLink(t), func(c proto.Session) (bool, bool, time.Time) {
 		return !interrupted[c.SessionID], interrupted[c.SessionID], ends[c.SessionID]
 	})
 	for _, row := range rows {
 		aborted := interrupted[row.SessionID]
-		if aborted && !p.Released(row) {
+		if aborted && !p.Releasable(row) {
 			return proto.Session{}, false, false
 		}
 		if aborted || taskapp.ProvenStoppedRow(row) || row.Status == proto.StatusUnknown {
 			s.noteProofRowAt(row, curConn, gen, aborted, ends[row.SessionID])
+		}
+	}
+	if p.Holds(rows) { // the task's links outside the batch, on any computer, as listed and proven now, may stand for it
+		raw := s.taskAgentsIn(ctx, t, machineSessions{})
+		all := taskapp.WithRows(rows, currentTaskAgents(raw, supersededAgents(t, raw)))
+		if s.proveStoppedAgents(ctx, t, all); s.roundProofs(t, all).Holds(rows) {
+			return proto.Session{}, false, false
 		}
 	}
 	rep, ok = taskapp.SelectRankedSession(rows, p.Rank)

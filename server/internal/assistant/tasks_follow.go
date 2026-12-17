@@ -296,6 +296,9 @@ func (s *Service) taskWorks(ctx context.Context, t Todo, nativeLoop, keepReporte
 	now := time.Now()
 	s.tasks.mu.Lock()
 	s.tasks.working[t.ID] = now
+	if t.Supervision != nil && t.Supervision.ResumedAt == nil {
+		s.tasks.round[t.ID] = now.UTC().Truncate(time.Microsecond) // resumed_at, if this start sets it (supervisedWorking)
+	}
 	s.tasks.mu.Unlock()
 	s.discardTurnJudgment(ctx, t.ID, time.Time{}, true)
 	if err := s.recordTodoCloseDecline(ctx, t.ID, time.Time{}); err != nil {

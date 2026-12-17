@@ -19,10 +19,11 @@ func liveRow(sid string, subagent bool, at time.Time) proto.Session {
 }
 
 // roundProofsOf reads the sessions named in spawned as sub-agents a task's link says were spawned, the round as begun
-// at round, and each session's last turn as closed cleanly at the time in clean, or interrupted when in interrupted.
+// at round (a review closed the one before), and each session's last turn as closed cleanly at the time in clean, or
+// interrupted when in interrupted.
 func roundProofsOf(listed []proto.Session, round time.Time, spawned []string, clean map[string]time.Time, interrupted ...string) RoundProofs {
-	return NewRoundProofs(listed, func(c proto.Session) (bool, time.Time) {
-		return c.IsSubagent || slices.Contains(spawned, c.SessionID), round
+	return NewRoundProofs(listed, func(c proto.Session) (bool, RoundStart) {
+		return c.IsSubagent || slices.Contains(spawned, c.SessionID), RoundStart{Close: round}
 	}, func(c proto.Session) (bool, bool, time.Time) {
 		end, ok := clean[c.SessionID]
 		return ok, slices.Contains(interrupted, c.SessionID), end
@@ -69,34 +70,75 @@ func TestRoundProofsRelease(t *testing.T) {
 
 func TestRoundProofsSawCountsOnlyTheRound(t *testing.T) {
 	round := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
-	child, parent := historyRow("child", true, round.Add(2*time.Second)), historyRow("parent", false, round.Add(time.Second))
+	child, parent := historyRow("child", true, round.Add(time.Hour)), historyRow("parent", false, round.Add(time.Minute))
 	p := roundProofsOf([]proto.Session{child, parent}, round, nil, nil, "child")
 	if p.Released(child) || !p.Releasable(child) || p.Clean() || !p.Aborted(child) || p.Aborted(parent) {
 		t.Fatalf("no clean end yet: released=%v releasable=%v clean=%v", p.Released(child), p.Releasable(child), p.Clean())
 	}
-	if !p.Saw(child, true, round.Add(2*time.Second)) {
+	if !p.Saw(child, true, round.Add(time.Hour)) {
 		t.Fatal("an interrupted child with nothing standing for the round must hold it")
 	}
-	if p.Saw(parent, false, round.Add(-time.Second)) || p.Clean() || p.Released(child) {
-		t.Fatal("a clean end from before the round must not release the child")
+	if p.Saw(parent, false, round.Add(RoundClockSkew)) || p.Clean() || p.Released(child) {
+		t.Fatal("a clean end no later than the round's start and the clock skew must not release the child")
 	}
-	if p.Saw(parent, false, round.Add(time.Second)) || !p.Clean() || !p.Released(child) || !p.Proven(child) {
+	if p.Saw(parent, false, round.Add(time.Minute)) || !p.Clean() || !p.Released(child) || !p.Proven(child) {
 		t.Fatalf("a clean end within the round releases the child: clean=%v released=%v", p.Clean(), p.Released(child))
 	}
-	if p.Saw(child, true, round.Add(2*time.Second)) {
+	if p.Saw(child, true, round.Add(time.Hour)) {
 		t.Fatal("a released child no longer holds the round")
+	}
+}
+
+// TestRoundStartCounts: which turn ends count for a round when the computer's clock that stamps them is off the hub's,
+// in both directions and at the boundaries.
+func TestRoundStartCounts(t *testing.T) {
+	open := time.Date(2026, 12, 17, 11, 0, 0, 0, time.UTC)
+	closed := open.Add(time.Hour) // the round before was judged or reviewed, or this one first started, then
+	skew, ns := RoundClockSkew, time.Nanosecond
+	first, next := RoundStart{Open: open}, RoundStart{Open: open, Close: closed}
+	heard := RoundStart{Open: open, Close: closed, Heard: closed}                         // the session started the round's turn
+	heardLate := RoundStart{Open: open, Close: closed, Heard: closed.Add(time.Minute)}    // ... or a later one in the round
+	heardBefore := RoundStart{Open: open, Close: closed, Heard: closed.Add(-time.Minute)} // its last start was the round before's
+	for _, tc := range []struct {
+		name string
+		r    RoundStart
+		end  time.Time
+		want bool
+	}{
+		{"first round: after the link", first, open.Add(time.Second), true},
+		{"first round: a clock behind, within the skew", first, open.Add(-skew + ns), true},
+		{"first round: a clock behind, at the skew", first, open.Add(-skew), false},
+		{"first round: before the link", first, open.Add(-time.Minute), false},
+		{"unheard: earlier round's end, a clock 5s ahead", next, closed.Add(5 * time.Second), false},
+		{"unheard: at the round's start and the skew", next, closed.Add(skew), false},
+		{"unheard: past the round's start and the skew", next, closed.Add(skew + ns), true},
+		{"unheard: before the round's start", next, closed.Add(-time.Second), false},
+		{"heard: a clock 500ms behind the hub", heard, closed.Add(-500 * time.Millisecond), true},
+		{"heard: exactly at the round's start", heard, closed, true},
+		{"heard: right after the start", heard, closed.Add(20 * time.Millisecond), true},
+		{"heard: at the start less the skew", heard, closed.Add(-skew), false},
+		{"heard: within the start less the skew", heard, closed.Add(-skew + ns), true},
+		{"heard later in the round: an end before that start", heardLate, closed.Add(time.Second), false},
+		{"heard later in the round: its own end", heardLate, closed.Add(2 * time.Minute), true},
+		{"heard only the round before: a clock 5s ahead", heardBefore, closed.Add(5 * time.Second), false},
+		{"heard only the round before: clearly within the round", heardBefore, closed.Add(time.Minute), true},
+		{"heard, but before its link", RoundStart{Open: closed, Heard: closed}, closed.Add(-time.Minute), false},
+	} {
+		if got := tc.r.Counts(tc.end); got != tc.want {
+			t.Errorf("%s: Counts = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
 func TestRoundProofsRankAndLabels(t *testing.T) {
 	round := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
-	inRound := historyRow("in-round", true, round.Add(time.Second))
+	inRound := historyRow("in-round", true, round.Add(time.Minute))
 	stale := historyRow("stale", false, round.Add(time.Hour)) // exited late, but its last turn closed before the round
 	aborted := historyRow("aborted", true, round.Add(2*time.Hour))
 	abortedMain := historyRow("aborted-main", false, round.Add(3*time.Hour))
 	unread := historyRow("unread", false, round)
 	live := liveRow("live", false, round.Add(-time.Hour))
-	clean := map[string]time.Time{"in-round": round.Add(time.Second), "stale": round.Add(-time.Hour)}
+	clean := map[string]time.Time{"in-round": round.Add(time.Minute), "stale": round.Add(-time.Hour)}
 	all := []proto.Session{inRound, stale, aborted, abortedMain, unread, live}
 	p := roundProofsOf(all, round, nil, clean, "aborted", "aborted-main")
 	for sid, want := range map[string]int{"live": 0, "in-round": 1, "unread": 1, "stale": 2, "aborted": 3, "aborted-main": 3} {

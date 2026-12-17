@@ -96,7 +96,7 @@ func startStaleRound(t *testing.T) staleRound {
 	rr5BackdateLedger(t, database) // a hub that kept its ledger since before round 1
 	s.Close()
 	r.s = rr5Restart(t, hub, database, true)
-	r.t1 = time.Now().UTC().Add(50 * time.Millisecond)
+	r.t1 = time.Now().UTC()
 	hub.setItems(parentID, closedCodexItems(r.t1, "turn-1-stale", r.reply)...)
 	runDoneCheck(t, r.s, todoID)
 	waitSettleUntil(t, "round 1 pending_review", 3*time.Second, func() bool {
@@ -166,7 +166,7 @@ func TestStaleCleanParentKeepsNextRoundAbortedChildHeld(t *testing.T) {
 
 		// Round 1 settles through the helper's turn end: the ledger has the helper's turn, not the parent's.
 		linkSpawnedChild(t, s, todoID, "box", helperID, "Round 1 helper", "box/"+parentID)
-		t1 := time.Now().UTC().Add(50 * time.Millisecond)
+		t1 := time.Now().UTC()
 		hub.setItems(parentID, closedCodexItems(t1, "p-r1-clean", "Round 1 parent reply.")...)
 		hub.setItems(helperID, closedCodexItems(t1.Add(time.Second), "h-r1-clean", "Round 1 helper reply.")...)
 		hub.setSessions("box",
