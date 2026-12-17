@@ -14,81 +14,116 @@ func historyRow(sid string, subagent bool, at time.Time) proto.Session {
 		Capabilities: &proto.SessionCapabilities{Read: true}, UpdatedAt: at}
 }
 
-func TestAbortedChildReleased(t *testing.T) {
-	child, parent := historyRow("child", true, time.Time{}), historyRow("parent", false, time.Time{})
+func liveRow(sid string, subagent bool, at time.Time) proto.Session {
+	return proto.Session{MachineID: "box", SessionID: sid, Agent: "codex", Status: proto.StatusDone, IsSubagent: subagent, UpdatedAt: at}
+}
+
+// roundProofsOf reads the sessions named in spawned as sub-agents a task's link says were spawned, the round as begun
+// at round, and each session's last turn as closed cleanly at the time in clean, or interrupted when in interrupted.
+func roundProofsOf(listed []proto.Session, round time.Time, spawned []string, clean map[string]time.Time, interrupted ...string) RoundProofs {
+	return NewRoundProofs(listed, func(c proto.Session) (bool, time.Time) {
+		return c.IsSubagent || slices.Contains(spawned, c.SessionID), round
+	}, func(c proto.Session) (bool, bool, time.Time) {
+		end, ok := clean[c.SessionID]
+		return ok, slices.Contains(interrupted, c.SessionID), end
+	})
+}
+
+func TestRoundProofsRelease(t *testing.T) {
+	round := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	before, within := round.Add(-time.Minute), round.Add(time.Minute)
+	child, parent := historyRow("child", true, within), historyRow("parent", false, within)
+	spawned := historyRow("spawned", false, within) // a spawned session whose row does not say it is a sub-agent
 	sendable := child
 	sendable.SourceKind, sendable.Capabilities = "", &proto.SessionCapabilities{Read: true, Send: true, Terminal: true}
 	for _, tc := range []struct {
-		name        string
-		c           proto.Session
-		live, clean bool
-		want        bool
+		name               string
+		c                  proto.Session
+		listed             []proto.Session
+		clean              map[string]time.Time
+		released, holdable bool
 	}{
-		{"no peer", child, false, false, false},
-		{"live peer", child, true, false, true},
-		{"clean stopped peer", child, false, true, true},
-		{"main session next to a clean child", parent, false, true, false},
-		{"main session next to a live peer", parent, true, false, true},
-		{"a row that can run again", sendable, true, true, false},
+		{"sub-agent with no peer", child, []proto.Session{child}, nil, false, true},
+		{"sub-agent next to a live main session", child, []proto.Session{child, liveRow("main", false, within)}, nil, true, true},
+		{"sub-agent next to a live sub-agent", child, []proto.Session{child, liveRow("sib", true, within)}, nil, true, true},
+		{"sub-agent next to a parent that closed within the round", child, []proto.Session{child, parent}, map[string]time.Time{"parent": within}, true, true},
+		{"sub-agent next to a parent that closed before the round", child, []proto.Session{child, parent}, map[string]time.Time{"parent": before}, false, true},
+		{"spawned link next to a parent that closed within the round", spawned, []proto.Session{spawned, parent}, map[string]time.Time{"parent": within}, true, true},
+		{"main session next to a live sub-agent", parent, []proto.Session{parent, liveRow("sib", true, within)}, nil, false, false},
+		{"main session next to a sub-agent that closed within the round", parent, []proto.Session{parent, historyRow("sib", true, within)}, map[string]time.Time{"sib": within}, false, false},
+		{"main session next to a live main session", parent, []proto.Session{parent, liveRow("main", false, within)}, nil, true, true},
+		{"a row that can run again", sendable, []proto.Session{sendable, liveRow("main", false, within)}, nil, false, false},
 	} {
-		if got := AbortedChildReleased(tc.c, tc.live, tc.clean); got != tc.want {
-			t.Errorf("%s: AbortedChildReleased = %v, want %v", tc.name, got, tc.want)
+		p := roundProofsOf(tc.listed, round, []string{"spawned"}, tc.clean, tc.c.SessionID)
+		if got := p.Released(tc.c); got != tc.released {
+			t.Errorf("%s: Released = %v, want %v", tc.name, got, tc.released)
+		}
+		if got := p.Releasable(tc.c); got != tc.holdable {
+			t.Errorf("%s: Releasable = %v, want %v", tc.name, got, tc.holdable)
+		}
+		if got := p.Proven(tc.c); got != tc.released {
+			t.Errorf("%s: Proven = %v, want %v", tc.name, got, tc.released)
 		}
 	}
 }
 
-func TestRoundProofsRankAndRelease(t *testing.T) {
-	at := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
-	parent, child := historyRow("parent", false, at), historyRow("child", true, at.Add(time.Second))
-	live := proto.Session{MachineID: "box", SessionID: "live", Agent: "codex", Status: proto.StatusDone, UpdatedAt: at.Add(-time.Hour)}
-	proofs := func(clean, interrupted []string) func(proto.Session) (bool, bool) {
-		return func(c proto.Session) (bool, bool) {
-			return slices.Contains(clean, c.SessionID), slices.Contains(interrupted, c.SessionID)
-		}
-	}
-
-	p := NewRoundProofs([]proto.Session{child, parent}, proofs(nil, []string{"child"}))
-	if p.Released(child) || !p.Releasable(child) || p.Clean() {
+func TestRoundProofsSawCountsOnlyTheRound(t *testing.T) {
+	round := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	child, parent := historyRow("child", true, round.Add(2*time.Second)), historyRow("parent", false, round.Add(time.Second))
+	p := roundProofsOf([]proto.Session{child, parent}, round, nil, nil, "child")
+	if p.Released(child) || !p.Releasable(child) || p.Clean() || !p.Aborted(child) || p.Aborted(parent) {
 		t.Fatalf("no clean end yet: released=%v releasable=%v clean=%v", p.Released(child), p.Releasable(child), p.Clean())
 	}
-	if rep, _ := SelectRankedSession([]proto.Session{child, parent}, p.Rank); rep.SessionID != "parent" {
-		t.Fatalf("representative = %s, want the parent over the newer aborted child", rep.SessionID)
+	if !p.Saw(child, true, round.Add(2*time.Second)) {
+		t.Fatal("an interrupted child with nothing standing for the round must hold it")
 	}
-	if got := p.AbortedLabels(parent); len(got) != 1 || got[0] != "box / child" {
-		t.Fatalf("AbortedLabels = %v", got)
+	if p.Saw(parent, false, round.Add(-time.Second)) || p.Clean() || p.Released(child) {
+		t.Fatal("a clean end from before the round must not release the child")
 	}
-	if got := p.AbortedLabels(child); len(got) != 0 {
-		t.Fatalf("AbortedLabels must leave out the representative: %v", got)
+	if p.Saw(parent, false, round.Add(time.Second)) || !p.Clean() || !p.Released(child) || !p.Proven(child) {
+		t.Fatalf("a clean end within the round releases the child: clean=%v released=%v", p.Clean(), p.Released(child))
 	}
-	if p.Proven(child) || p.Proven(parent) {
-		t.Fatalf("nothing is proven before a clean end: child=%v parent=%v", p.Proven(child), p.Proven(parent))
+	if p.Saw(child, true, round.Add(2*time.Second)) {
+		t.Fatal("a released child no longer holds the round")
 	}
-	p.SawClean()
-	if !p.Released(child) || p.Released(parent) || !p.Proven(child) {
-		t.Fatalf("after a clean end: child released=%v proven=%v, parent released=%v", p.Released(child), p.Proven(child), p.Released(parent))
-	}
+}
 
-	p = NewRoundProofs([]proto.Session{child, parent}, proofs([]string{"parent"}, []string{"child"}))
-	if !p.Clean() || !p.Released(child) || !p.Proven(child) || !p.Proven(parent) {
-		t.Fatalf("a cached clean end must release the child: clean=%v released=%v proven=%v/%v",
-			p.Clean(), p.Released(child), p.Proven(child), p.Proven(parent))
+func TestRoundProofsRankAndLabels(t *testing.T) {
+	round := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	inRound := historyRow("in-round", true, round.Add(time.Second))
+	stale := historyRow("stale", false, round.Add(time.Hour)) // exited late, but its last turn closed before the round
+	aborted := historyRow("aborted", true, round.Add(2*time.Hour))
+	abortedMain := historyRow("aborted-main", false, round.Add(3*time.Hour))
+	unread := historyRow("unread", false, round)
+	live := liveRow("live", false, round.Add(-time.Hour))
+	clean := map[string]time.Time{"in-round": round.Add(time.Second), "stale": round.Add(-time.Hour)}
+	all := []proto.Session{inRound, stale, aborted, abortedMain, unread, live}
+	p := roundProofsOf(all, round, nil, clean, "aborted", "aborted-main")
+	for sid, want := range map[string]int{"live": 0, "in-round": 1, "unread": 1, "stale": 2, "aborted": 3, "aborted-main": 3} {
+		if got := p.Rank(proto.Session{MachineID: "box", SessionID: sid}); got != want {
+			t.Errorf("Rank(%s) = %d, want %d", sid, got, want)
+		}
 	}
-
-	p = NewRoundProofs([]proto.Session{child, parent}, proofs([]string{"child"}, []string{"parent"}))
-	if p.Proven(parent) || !p.Proven(child) {
-		t.Fatalf("an interrupted main session stays unproven next to a clean child: parent=%v child=%v", p.Proven(parent), p.Proven(child))
+	pick := func(sessions ...proto.Session) string {
+		rep, _ := SelectRankedSession(sessions, p.Rank)
+		return rep.SessionID
 	}
-
-	p = NewRoundProofs([]proto.Session{child, parent, live}, proofs(nil, []string{"child"}))
-	if rep, _ := SelectRankedSession([]proto.Session{child, parent, live}, p.Rank); rep.SessionID != "live" {
-		t.Fatalf("representative = %s, want the live session first", rep.SessionID)
+	if got := pick(all...); got != "live" {
+		t.Errorf("representative = %s, want the live session", got)
 	}
-	if !p.Released(child) {
-		t.Fatal("a live peer must release the aborted child")
+	if got := pick(stale, aborted, inRound); got != "in-round" {
+		t.Errorf("representative = %s, want the session that closed within the round over a newer stale one", got)
 	}
-
-	p = NewRoundProofs([]proto.Session{child, parent}, proofs(nil, nil))
-	if rep, _ := SelectRankedSession([]proto.Session{child, parent}, p.Rank); rep.SessionID != "child" {
-		t.Fatalf("with nothing proven the newest row stands: got %s", rep.SessionID)
+	if got := pick(stale, aborted); got != "stale" {
+		t.Errorf("representative = %s, want a stopped session over an aborted child", got)
+	}
+	if got := pick(inRound, unread); got != "in-round" {
+		t.Errorf("representative = %s, want the newest of the same rank", got)
+	}
+	if got := p.AbortedLabels(live); len(got) != 1 || got[0] != "box / aborted" {
+		t.Errorf("AbortedLabels = %v, want only the aborted sub-agent (never a main session)", got)
+	}
+	if got := p.AbortedLabels(aborted); len(got) != 0 {
+		t.Errorf("AbortedLabels must leave out the representative: %v", got)
 	}
 }

@@ -235,9 +235,14 @@ func TestHistoryParentRunningChildNotJudged(t *testing.T) {
 			r.s.TurnEnded(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: r.parentID})
 			r.assertNotJudged(t, r.s, tc.name)
 
+			// The child stops, then its transcript ends with the abort and its row moves with it, as a node lists them:
+			// a live row is never paired with the interrupted end (that is a live session's native abort, told as such).
 			t3 := t2.Add(2 * time.Second)
-			r.hub.setItems(hpChildID, abortedCodexItems(t3, "c-aborted", "Half done before abort")...)
 			r.hub.setSessions("box", tc.stopped(r.parentID, t3), parent)
+			r.hub.setItems(hpChildID, abortedCodexItems(t3, "c-aborted", "Half done before abort")...)
+			stopped := tc.stopped(r.parentID, t3)
+			stopped.Rev++
+			r.hub.setSessions("box", stopped, parent)
 			r.waitJudged(t)
 		})
 	}

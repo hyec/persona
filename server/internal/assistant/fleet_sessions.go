@@ -254,13 +254,13 @@ func (s *Service) reconnectedTurnEnd(machine string, sess proto.Session, observe
 	ctx := context.Background()
 	gen, conn := s.machineProofEpoch(machine)
 	items, read := s.lastTurnItems(ctx, machine, sess.SessionID)
-	_, closed := turnEndForSession(sess, items)
+	end, closed := turnEndForSession(sess, items)
 	if !read || !closed || taskapp.TurnEndInterrupted(items) {
 		s.logf("agent %s/%s listed stopped as its node connected again, with no turn end in its transcript: not taken as one", machine, short(sess.SessionID))
 		return
 	}
 	if taskapp.ProvenStoppedRow(sess) || sess.Status == proto.StatusUnknown {
-		s.noteProofRowAt(sess, conn, gen, false)
+		s.noteProofRowAt(sess, conn, gen, false, end.At)
 	}
 	if p, ok := s.fleetPrevious(machine)[sess.SessionID]; !ok || p.Status == proto.StatusWorking {
 		return // no longer listed, or working again: that is its turn now

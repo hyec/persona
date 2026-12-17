@@ -215,7 +215,7 @@ func (s *Service) taskRuntimeSettled(ctx context.Context, t Todo) bool {
 			}
 		}
 	}
-	return reached && taskAgentsSettledCurrent(t, s.proveStoppedAgents(ctx, cur), gone)
+	return reached && taskAgentsSettledCurrent(t, s.proveStoppedAgents(ctx, t, cur), gone)
 }
 
 func findListedMachineSession(list []proto.Session, machine, id string) (proto.Session, bool) {
@@ -265,7 +265,7 @@ func (s *Service) resumedAcceptWaitDetail(ctx context.Context, t Todo) string {
 	lists := machineSessions{}
 	rawAgents := s.withPersonWait(s.taskAgentsIn(ctx, t, lists))
 	gone := supersededAgents(t, rawAgents)
-	cur, active, now := s.proveStoppedAgents(ctx, currentTaskAgents(rawAgents, gone)), activeUnsupersededAgents(t, gone), time.Now()
+	cur, active, now := s.proveStoppedAgents(ctx, t, currentTaskAgents(rawAgents, gone)), activeUnsupersededAgents(t, gone), time.Now()
 	e, known := s.turnOf(ctx, t.ID)
 	lastRoundInterrupted := known && e.State == turnInterrupted && !e.At.Before(t.Supervision.ResumedAt.Add(-time.Second))
 	return taskapp.FormatResumedAcceptWaitForRound(len(active), func(i int) (string, string, string, bool, bool, bool, bool, string, proto.Session) {

@@ -251,73 +251,98 @@ func NonRunnableStoppedChild(c proto.Session) bool {
 	return ProvenStoppedRow(c) && (c.Capabilities == nil || !c.Capabilities.Send)
 }
 
-// AbortedChildReleased reports whether c, a stopped row whose last turn closed with an interruption, no longer holds
-// its task's settlement: it can never run again and another link stands for the round, either a live one or, for a
-// sub-agent, one whose last turn was proven to close cleanly (a parent that ended its turn and then exited). A sub-agent's
-// clean end never stands for an interrupted main session.
-func AbortedChildReleased(c proto.Session, livePeer, cleanPeer bool) bool {
-	return NonRunnableStoppedChild(c) && (livePeer || cleanPeer && c.IsSubagent)
-}
-
-// RoundProofs is what the cached transcript proofs say of a task's sessions as listed: whether one is live, whether
-// one's last turn was proven to close cleanly, and which are stopped children proven stopped only through an
-// interrupted last turn. The zero RoundProofs knows of no session.
+// RoundProofs is what the transcript proofs say of a task's sessions as listed, for the round the task is on: whether a
+// main session or a sub-agent is live, whether one's last turn was proven to close cleanly within the round, and which
+// are stopped children proven stopped only through an interrupted last turn.
+//
+// Such a child stops holding the round once another link stands for it (Released): for a sub-agent, a live link or one
+// whose last turn was proven to close cleanly within the round (a parent that ended its turn and then exited); for a
+// main session, only a live main session. A sub-agent never stands for an interrupted main session, and a turn that
+// closed before the round began stands for nothing in it.
 type RoundProofs struct {
-	live, clean bool
-	closed      map[[2]string]bool   // sessions whose last turn was proven to close cleanly
-	aborted     map[[2]string]string // the label of each such child, for the receipt
-	rank        map[[2]string]int
+	liveMain, liveSub, clean bool
+	link                     func(proto.Session) (sub bool, since time.Time)
+	closed                   map[[2]string]bool   // sessions whose last turn was proven to close cleanly
+	aborted                  map[[2]string]string // such children; a sub-agent's label, for the receipt
+	rank                     map[[2]string]int
 }
 
 // NewRoundProofs reads, for each session of listed, whether its last turn was proven on its computer's current
-// connection to close cleanly, or to close with an interruption.
-func NewRoundProofs(listed []proto.Session, proven func(proto.Session) (clean, interrupted bool)) RoundProofs {
-	p := RoundProofs{closed: map[[2]string]bool{}, aborted: map[[2]string]string{}, rank: map[[2]string]int{}}
+// connection to close cleanly, or to close with an interruption, and when it closed. link says whether a session is a
+// sub-agent of the task and when the round its turns count for began (the round's start, or its link if later).
+func NewRoundProofs(listed []proto.Session, link func(proto.Session) (sub bool, since time.Time),
+	proven func(proto.Session) (clean, interrupted bool, end time.Time)) RoundProofs {
+	p := RoundProofs{link: link, closed: map[[2]string]bool{}, aborted: map[[2]string]string{}, rank: map[[2]string]int{}}
 	for _, c := range listed {
-		clean, interrupted := proven(c)
-		key, stopped := [2]string{c.MachineID, c.SessionID}, ProvenStoppedRow(c)
-		p.live, p.clean, p.closed[key] = p.live || !stopped, p.clean || clean, clean
+		clean, interrupted, end := proven(c)
+		sub, since := link(c)
+		key, stopped, inRound := [2]string{c.MachineID, c.SessionID}, ProvenStoppedRow(c), clean && end.After(since)
+		p.liveMain, p.liveSub = p.liveMain || !stopped && !sub, p.liveSub || !stopped && sub
+		p.clean, p.closed[key] = p.clean || inRound, clean
 		switch {
+		case !stopped:
 		case interrupted && NonRunnableStoppedChild(c):
-			p.aborted[key] = c.MachineID + " / " + cmp.Or(strings.TrimSpace(c.Title), shortSessionID(c.SessionID))
+			p.aborted[key], p.rank[key] = "", 3
+			if sub {
+				p.aborted[key] = c.MachineID + " / " + cmp.Or(strings.TrimSpace(c.Title), shortSessionID(c.SessionID))
+			}
+		case clean && !inRound:
 			p.rank[key] = 2
-		case stopped:
+		default:
 			p.rank[key] = 1
 		}
 	}
 	return p
 }
 
-// Releasable reports whether c's interrupted last turn would stop holding the round once another link's last turn
-// is proven to close cleanly (AbortedChildReleased).
-func (p RoundProofs) Releasable(c proto.Session) bool { return AbortedChildReleased(c, p.live, true) }
+// Releasable reports whether c's interrupted last turn would stop holding the round once another link's last turn is
+// proven to close cleanly within it.
+func (p RoundProofs) Releasable(c proto.Session) bool { return p.released(c, true) }
 
-// Released reports whether c's interrupted last turn no longer holds the round (AbortedChildReleased).
-func (p RoundProofs) Released(c proto.Session) bool { return AbortedChildReleased(c, p.live, p.clean) }
+// Released reports whether c's interrupted last turn no longer holds the round.
+func (p RoundProofs) Released(c proto.Session) bool { return p.released(c, p.clean) }
 
-// Proven reports whether c's last turn was proven to end the round's work: it closed cleanly, or with an interruption
-// that no longer holds the round (Released).
-func (p RoundProofs) Proven(c proto.Session) bool {
-	key := [2]string{c.MachineID, c.SessionID}
-	_, aborted := p.aborted[key]
-	return p.closed[key] || aborted && p.Released(c)
+func (p RoundProofs) released(c proto.Session, clean bool) bool {
+	sub, _ := p.link(c)
+	return NonRunnableStoppedChild(c) && (p.liveMain || sub && (p.liveSub || clean))
 }
 
-// SawClean records that a link's last turn was proven to close cleanly after p was read.
-func (p *RoundProofs) SawClean() { p.clean = true }
+// Aborted reports whether c is a stopped child proven stopped only through an interrupted last turn.
+func (p RoundProofs) Aborted(c proto.Session) bool {
+	_, aborted := p.aborted[[2]string{c.MachineID, c.SessionID}]
+	return aborted
+}
 
-// Clean reports whether a link's last turn was proven to close cleanly.
+// Proven reports whether c's last turn was proven to end its part of the round: it closed cleanly, or with an
+// interruption that no longer holds the round (Released).
+func (p RoundProofs) Proven(c proto.Session) bool {
+	return p.closed[[2]string{c.MachineID, c.SessionID}] || p.Aborted(c) && p.Released(c)
+}
+
+// Saw records a transcript read after p was made: c's last turn closed at end, cleanly unless interrupted. A clean end
+// within the round may stand for the children p holds (Clean). Saw reports whether c, interrupted, still holds the round.
+func (p *RoundProofs) Saw(c proto.Session, interrupted bool, end time.Time) (holds bool) {
+	if interrupted {
+		return !p.Released(c)
+	}
+	_, since := p.link(c)
+	p.clean = p.clean || end.After(since)
+	return false
+}
+
+// Clean reports whether a link's last turn was proven to close cleanly within the round.
 func (p RoundProofs) Clean() bool { return p.clean }
 
-// Rank orders a task's sessions for the one whose turn stands for the round, lowest first: one not proven stopped,
-// then a proven-stopped one, then a stopped child proven only through an interrupted last turn (SelectRankedSession).
+// Rank orders a task's sessions for the one whose turn stands for the round, lowest first (SelectRankedSession): one
+// not proven stopped; a proven-stopped one whose last turn closed within the round, or is not read yet; one whose last
+// turn closed before the round began; a stopped child proven only through an interrupted last turn.
 func (p RoundProofs) Rank(c proto.Session) int { return p.rank[[2]string{c.MachineID, c.SessionID}] }
 
-// AbortedLabels names the stopped children proven only through an interrupted last turn, other than rep.
+// AbortedLabels names the stopped sub-agents proven only through an interrupted last turn, other than rep.
 func (p RoundProofs) AbortedLabels(rep proto.Session) []string {
 	var out []string
 	for key, label := range p.aborted {
-		if key != [2]string{rep.MachineID, rep.SessionID} {
+		if label != "" && key != [2]string{rep.MachineID, rep.SessionID} {
 			out = append(out, label)
 		}
 	}

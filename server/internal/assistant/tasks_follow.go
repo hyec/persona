@@ -610,7 +610,7 @@ func (s *Service) canFastSettleDoneReport(ctx context.Context, machine, sid stri
 		}
 	}
 	gone := supersededAgents(t, rawAgents)
-	agents := s.proveStoppedAgents(ctx, currentTaskAgents(rawAgents, gone))
+	agents := s.proveStoppedAgents(ctx, t, currentTaskAgents(rawAgents, gone))
 	if !taskAgentsSettledCurrent(t, agents, gone) {
 		return false
 	}
@@ -882,7 +882,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 			provenStopped[[2]string{c.MachineID, c.SessionID}] = true
 		}
 	}
-	agents := s.proveStoppedAgents(ctx, curRaw) // unknown or node-proven stopped rows whose transcript showed the turn closed settle (task_turns.go)
+	agents := s.proveStoppedAgents(ctx, t, curRaw) // unknown or node-proven stopped rows whose transcript showed the turn closed settle (task_turns.go)
 	var inboxRecipient proto.Session
 	if s.taskInboxRecipient(ctx, t.ID, machine, sid) {
 		for _, c := range agents {
@@ -949,7 +949,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 			cut.TurnError, cut.TurnErrorKind = text, kind
 		}
 	}
-	proofs := s.roundProofs(curRaw)
+	proofs := s.roundProofs(t, curRaw)
 	if last, _ = taskapp.SelectRankedSession(agents, proofs.Rank); inboxRecipient.SessionID != "" {
 		last = inboxRecipient // another Agent's newer timestamp cannot choose this event's transcript
 	}
