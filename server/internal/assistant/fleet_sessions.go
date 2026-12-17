@@ -261,7 +261,7 @@ func (s *Service) reconnectedTurnEnd(machine string, sess proto.Session, observe
 		return
 	}
 	if taskapp.ProvenStoppedRow(sess) || sess.Status == proto.StatusUnknown {
-		s.noteProofRowAt(sess, conn, gen, false, end.At)
+		s.noteProofRowAt(sess, conn, gen, false, end.Key)
 	}
 	if p, ok := s.fleetPrevious(machine)[sess.SessionID]; !ok || p.Status == proto.StatusWorking {
 		return // no longer listed, or working again: that is its turn now

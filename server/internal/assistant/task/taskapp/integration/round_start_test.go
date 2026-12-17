@@ -316,10 +316,10 @@ func unsupervisedTask(t *testing.T, todoID, parentMachine, parentID, childMachin
 }
 
 // TestUnsupervisedParentStopsBeforeAbortedChild: an unsupervised task's parent closes its turn cleanly and exits while
-// its sub-agent still works, and the hub takes the parent's stop up (and restarts, so nothing of it is left pending);
-// the sub-agent then ends interrupted and exits, in a later list of the same computer or on another computer. Its stop
-// comes in alone, yet the parent's end still stands for the round: it is receipted on the parent's words with the
-// sub-agent named, and judged exactly once.
+// its sub-agent still works, and the hub reads the parent's stop (nothing is judged while the sub-agent works); the
+// sub-agent then ends interrupted and exits, in a later list of the same computer or on another computer. Its stop comes
+// in alone, yet the parent's end still stands for the round: it is receipted on the parent's words with the sub-agent
+// named, and judged exactly once, also across a restart after the judgment.
 func TestUnsupervisedParentStopsBeforeAbortedChild(t *testing.T) {
 	restore := assistant.SetSuperviseTimings(10*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond)
 	t.Cleanup(restore)
@@ -350,9 +350,10 @@ func TestUnsupervisedParentStopsBeforeAbortedChild(t *testing.T) {
 			reads := hub.itemReads.Load()
 			list(s, parent, working)
 			waitSettleUntil(t, "the parent's stop taken up", 3*time.Second, func() bool { return hub.itemReads.Load() > reads })
-			s.Close()
-			s = rr5Restart(t, hub, database, true)
-			list(s, parent, working)
+			runSupervisionSweeps(t, s, hub.settleIntegrationHub, 4)
+			if judged := hub.judgeCalls.Load() - callsBefore; judged != 0 {
+				t.Fatalf("judged %d times while the sub-agent still works", judged)
+			}
 
 			list(s, parent, stoppedRow(tc.childMachine, childID, "Aborted child", "codex", true, parentID, t2.Add(time.Second), 6))
 			waitSettleUntil(t, "the round judged", 10*time.Second, func() bool { return hub.judgeCalls.Load()-callsBefore >= 1 })

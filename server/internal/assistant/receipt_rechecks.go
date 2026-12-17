@@ -86,10 +86,10 @@ func (s *Service) runReconnectEndRecheck(ctx context.Context, w schedule.Delayed
 // scheduleOnReadFail is true, persists a batch ReconnectConfirm recheck).
 func (s *Service) verifyReconnectRows(ctx context.Context, machine string, connAt time.Time, rows []proto.Session, scheduleOnReadFail bool) (rep proto.Session, retry, ok bool) {
 	gen, curConn := s.machineProofEpoch(machine)
-	if !connAt.IsZero() && !curConn.Equal(connAt) {
+	if !connAt.IsZero() && !curConn.Equal(connAt) || len(rows) == 0 {
 		return proto.Session{}, false, false
 	}
-	ends, interrupted, prev := map[string]time.Time{}, map[string]bool{}, s.fleetPrevious(machine)
+	ends, interrupted, prev := map[string]string{}, map[string]bool{}, s.fleetPrevious(machine)
 	for _, row := range rows {
 		items, read := s.lastTurnItems(ctx, machine, row.SessionID)
 		if !read {
@@ -102,13 +102,13 @@ func (s *Service) verifyReconnectRows(ctx context.Context, machine string, connA
 			return proto.Session{}, false, false
 		}
 		end, closed := turnEndForSession(row, items)
-		ends[row.SessionID], interrupted[row.SessionID] = end.At, closed && taskapp.TurnEndInterrupted(items)
+		ends[row.SessionID], interrupted[row.SessionID] = end.Key, closed && taskapp.TurnEndInterrupted(items)
 		if p, present := prev[row.SessionID]; !closed || taskTurnAwaitingAnswer(items) || !present && scheduleOnReadFail || present && p.Status == proto.StatusWorking {
 			return proto.Session{}, false, false
 		}
 	}
 	t, _ := s.taskOf(ctx, machine, rows[0].SessionID)
-	p := taskapp.NewRoundProofs(rows, s.roundLink(t), func(c proto.Session) (bool, bool, time.Time) {
+	p := taskapp.NewRoundProofs(rows, s.roundLink(t), func(c proto.Session) (bool, bool, string) {
 		return !interrupted[c.SessionID], interrupted[c.SessionID], ends[c.SessionID]
 	})
 	for _, row := range rows {

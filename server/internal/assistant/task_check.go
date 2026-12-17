@@ -172,7 +172,7 @@ func keepTaskCheckLocked(ctx context.Context, s *Service, t Todo, work time.Time
 		return
 	}
 	check := checkOf(s.lang(ctx), c, work, time.Now().UTC())
-	if s.storeTaskCheck(ctx, t.ID, &check) {
+	if s.tasks.seen.Judged(t.ID, check.At); s.storeTaskCheck(ctx, t.ID, &check) { // the round it closes (roundLink)
 		s.todosChanged(ctx)
 	}
 }

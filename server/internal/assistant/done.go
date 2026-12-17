@@ -209,6 +209,7 @@ func (s *Service) lastTurnItems(ctx context.Context, machine, sid string) (items
 		return nil, false
 	}
 	_, items = splitLastTurn(res.Items)
+	s.tasks.seen.Read(machine, sid, items, time.Now()) // the end it closes with, for its task's round (roundLink)
 	return items, true
 }
 
@@ -224,6 +225,7 @@ func (s *Service) lastTwoTurns(ctx context.Context, machine, sid string) (earlie
 		return nil, nil, false
 	}
 	earlier, last = splitLastTurn(res.Items)
+	s.tasks.seen.Read(machine, sid, last, time.Now())
 	return earlier, last, true
 }
 

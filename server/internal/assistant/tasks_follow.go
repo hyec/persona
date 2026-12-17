@@ -270,6 +270,7 @@ func (s *Service) taskWorking(ctx context.Context, mid, sid string, row startRow
 		}
 		s.logf("task %s: reopened: its agent works again", t.ID)
 	}
+	s.tasks.seen.Started(t.ID, mid, sid, time.Now()) // a start the task took: its round's (roundLink)
 	s.cancelTaskSettleTimer(mid, sid)
 	s.clearDoneProgress(ctx, t.ID)
 	s.taskWorks(ctx, t, row.NativeLoop || row.GoalTurn, false)
@@ -296,9 +297,6 @@ func (s *Service) taskWorks(ctx context.Context, t Todo, nativeLoop, keepReporte
 	now := time.Now()
 	s.tasks.mu.Lock()
 	s.tasks.working[t.ID] = now
-	if t.Supervision != nil && t.Supervision.ResumedAt == nil {
-		s.tasks.round[t.ID] = now.UTC().Truncate(time.Microsecond) // resumed_at, if this start sets it (supervisedWorking)
-	}
 	s.tasks.mu.Unlock()
 	s.discardTurnJudgment(ctx, t.ID, time.Time{}, true)
 	if err := s.recordTodoCloseDecline(ctx, t.ID, time.Time{}); err != nil {

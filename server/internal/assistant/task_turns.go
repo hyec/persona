@@ -260,11 +260,12 @@ type proofLook struct {
 	Gen                      uint64
 }
 
-// rowProof is what a transcript read for a row (look) proved of its last turn: at is when that turn closed (closed,
-// abortedStopped) or when it was seen open (openRow).
+// rowProof is what a transcript read for a row (look) proved of its last turn: end, the key of the end that turn closed
+// with (closed, abortedStopped); at, when it was seen open (openRow).
 type rowProof struct {
 	look proofLook
 	at   time.Time
+	end  string
 }
 
 type resumedLook struct {
@@ -1057,7 +1058,7 @@ func (s *Service) openRowCachedLocked(ref SessionRef, look proofLook, now time.T
 	return false
 }
 
-func (s *Service) noteProofRowAt(c proto.Session, conn time.Time, gen uint64, aborted bool, end time.Time) {
+func (s *Service) noteProofRowAt(c proto.Session, conn time.Time, gen uint64, aborted bool, end string) {
 	if c.MachineID == "" || c.SessionID == "" {
 		return
 	}
@@ -1074,7 +1075,7 @@ func (s *Service) noteProofRowAt(c proto.Session, conn time.Time, gen uint64, ab
 	if *dst == nil {
 		*dst = map[SessionRef]rowProof{}
 	}
-	(*dst)[ref] = rowProof{look: proofLookOf(c, conn, gen), at: end}
+	(*dst)[ref] = rowProof{look: proofLookOf(c, conn, gen), end: end}
 	delete(*other, ref)
 	delete(b.openRow, ref)
 }
@@ -1083,10 +1084,10 @@ func (s *Service) noteProofRowAt(c proto.Session, conn time.Time, gen uint64, ab
 // agents, as listed, for its round (link: roundLink, taskapp.RoundProofs). s.tasks.turns.mu is held.
 func (s *Service) roundProofsLocked(link taskapp.RoundLink, agents []proto.Session) taskapp.RoundProofs {
 	b := &s.tasks.turns
-	return taskapp.NewRoundProofs(agents, link, func(c proto.Session) (bool, bool, time.Time) {
+	return taskapp.NewRoundProofs(agents, link, func(c proto.Session) (bool, bool, string) {
 		gen, conn := s.machineProofEpochLocked(c.MachineID)
 		ref, look, fresh := SessionRef{MachineID: c.MachineID, SessionID: c.SessionID}, proofLookOf(c, conn, gen), s.machineFresh(c.MachineID)
-		return fresh && b.closed[ref].look == look, fresh && b.abortedStopped[ref].look == look, b.closed[ref].at
+		return fresh && b.closed[ref].look == look, fresh && b.abortedStopped[ref].look == look, b.closed[ref].end
 	})
 }
 
@@ -1098,36 +1099,33 @@ func (s *Service) roundProofs(t Todo, agents []proto.Session) taskapp.RoundProof
 }
 
 // roundLink says of a session of t whether it is a sub-agent (its row says so, or its link's source is "spawned") and
-// where t's round began for it (taskapp.NewRoundLink): the round's first start stands for resumed_at, which later
-// starts move on. It takes the task lock: call it without s.tasks.turns.mu.
+// what the hub saw of its last turn's end against t's round (taskapp.Sightings.Round): the round opened at the latest
+// judgment, owner wait, review or reopening of t, as its ledger, its supervision and the hub itself keep them. It takes
+// the ledger's lock: call it without s.tasks.turns.mu.
 func (s *Service) roundLink(t Todo) taskapp.RoundLink {
-	closes, heard := []*time.Time{t.ReopenedAt}, map[[2]string]time.Time{}
+	b, closes := &s.tasks.turns, []*time.Time{}
+	b.mu.Lock()
+	e := b.doc.Turns[t.ID]
+	b.mu.Unlock()
+	if e.Judged != nil {
+		closes = append(closes, &e.Judged.At)
+	}
 	if v := t.Supervision; v != nil {
-		s.tasks.mu.Lock()
-		if round, ok := s.tasks.round[t.ID]; ok && v.ResumedAt != nil && !round.After(*v.ResumedAt) {
-			closes = append(closes, &round)
-		} else {
-			closes = append(closes, v.ResumedAt)
-		}
-		s.tasks.mu.Unlock()
 		for _, r := range v.Reviews {
 			closes = append(closes, &r.At)
 		}
-		closes = append(closes, v.PendingSince)
+		if closes = append(closes, v.PendingSince); v.Waits != nil {
+			closes = append(closes, &v.Waits.At)
+		}
 	}
-	s.work.mu.Lock()
-	for _, a := range t.Agents {
-		heard[[2]string{a.MachineID, a.SessionID}] = s.work.started[[2]string{a.MachineID, a.SessionID}]
-	}
-	s.work.mu.Unlock()
-	return taskapp.NewRoundLink(t.CreatedAt, closes, func(c proto.Session) (bool, time.Time, bool) {
+	return s.tasks.seen.Round(t.ID, t.CreatedAt, t.ReopenedAt, closes, func(c proto.Session) (bool, time.Time, bool) {
 		for _, a := range t.Agents {
 			if a.active() && a.MachineID == c.MachineID && a.SessionID == c.SessionID {
 				return true, a.LinkedAt, a.Source == sourceSpawned
 			}
 		}
 		return false, time.Time{}, false
-	}, func(c proto.Session) time.Time { return heard[[2]string{c.MachineID, c.SessionID}] })
+	}, func(c proto.Session, end string) bool { return e.Judged != nil && e.of(c, turnClose{Key: end}) })
 }
 
 func (s *Service) noteOpenRowEpoch(c proto.Session, conn time.Time, gen uint64) {
@@ -1203,7 +1201,7 @@ func (s *Service) proveStoppedAgents(ctx context.Context, t Todo, listed []proto
 			s.noteOpenRowEpoch(c, conn, gen)
 			continue
 		}
-		if s.noteProofRowAt(c, conn, gen, interrupted, end.At); p.Saw(c, interrupted, end.At) {
+		if s.noteProofRowAt(c, conn, gen, interrupted, end.Key); p.Saw(c, interrupted, end.Key) {
 			held = true
 			continue
 		}
@@ -1704,7 +1702,7 @@ func (s *Service) recoverTurn(ctx context.Context, t Todo, last proto.Session) (
 	end, closed := turnEndForSession(last, items)
 	interrupted := closed && taskapp.TurnEndInterrupted(items)
 	if interrupted && s.roundProofs(t, []proto.Session{last}).Releasable(last) {
-		s.noteProofRowAt(last, conn, gen, true, end.At) // ranks it after a peer whose clean end can stand for the round
+		s.noteProofRowAt(last, conn, gen, true, end.Key) // ranks it after a peer whose clean end can stand for the round
 	}
 	ref := SessionRef{MachineID: last.MachineID, SessionID: last.SessionID}
 	b := &s.tasks.turns
@@ -1734,7 +1732,7 @@ func (s *Service) recoverTurn(ctx context.Context, t Todo, last proto.Session) (
 			if b.closed == nil {
 				b.closed = map[SessionRef]rowProof{}
 			}
-			b.closed[ref] = rowProof{look: proofLookOf(last, conn, gen), at: end.At}
+			b.closed[ref] = rowProof{look: proofLookOf(last, conn, gen), end: end.Key}
 			delete(b.openRow, ref)
 		}
 	} else {
