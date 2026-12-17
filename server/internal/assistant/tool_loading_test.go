@@ -117,10 +117,7 @@ func TestToolLoadingMarksAssistantTools(t *testing.T) {
 func TestLoadAllToolsSetting(t *testing.T) {
 	ctx := context.Background()
 	s := newTestService(t, newFakeHub().withMachine())
-	tool := func(args string) (string, bool) {
-		r := s.Tool(ctx, ToolCall{Name: "persona_settings", Arguments: json.RawMessage(args), MachineID: "server", SessionID: "c1"})
-		return r.Content[0].Text, r.IsError
-	}
+	tool := settingsToolAs(ctx, s, "c1")
 	get := func() string { out, _ := tool(`{"action":"get","key":"assistant.load_all_tools"}`); return out }
 	deferred := func() bool {
 		return s.withToolLoading(ctx, "", []proto.Tool{{Name: "inbox_move"}}, true)[0].DeferLoading

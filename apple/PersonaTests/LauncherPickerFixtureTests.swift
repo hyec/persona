@@ -47,6 +47,19 @@ struct LauncherPickerFixtureTests {
         #expect(accounts.rows[4].usage == "Gemini \(unknown) · Claude/GPT \(unknown)")
     }
 
+    @Test func agyAccountsKeepProfileOrderThenLauncherOnlyRows() {
+        let launchers = ["agy", "agy@work", "agy@one", "agy@work"].map { Launcher(name: $0) }
+        let accounts = AgyAccounts(launchers: launchers, profiles: [
+            .init(displayName: "Earlier", launcher: "agy@work", signedIn: true),
+            .init(launcher: "agy@one", signedIn: true),
+            .init(displayName: "Latest", launcher: "agy@work", signedIn: true),
+            .init(launcher: "claude", signedIn: true),
+        ])
+        #expect(accounts.rows.map { $0.id } == ["agy@work", "agy@one", "agy"])
+        #expect(accounts.rows.first?.profile?.displayName == "Latest")
+        #expect(accounts.rows.last?.launcher?.name == "agy")
+    }
+
     @Test func agyRequiresExplicitPickAfterMachineChangeEvenForSavedOrInheritedNames() {
         let target = MachineRef(id: "other")
         let accounts = AgyAccounts(launchers: [Launcher(name: "agy"), Launcher(name: "agy@work")],

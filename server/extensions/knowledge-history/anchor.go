@@ -1300,7 +1300,7 @@ func (d *historyDriver) windowQuery(ps *history.PositionState, a, b int64, menti
 				continue
 			}
 			if historyCovered(ps.Have, x.Pos) {
-				return history.HistoryQuery{Around: strconv.FormatInt(x.Pos, 10), Limit: 1}
+				return checkQuery(ps, x.Pos, mentionSpan)
 			}
 		}
 	}
@@ -1316,11 +1316,11 @@ func (d *historyDriver) windowQuery(ps *history.PositionState, a, b int64, menti
 	}
 	for i := len(ps.Anchors) - 1; i >= 0; i-- {
 		if p := ps.Anchors[i].Pos; p >= a && p <= b && !historyCovered(ps.Have, p) {
-			q.Around = strconv.FormatInt(p, 10)
 			if a == b {
 				// Only the center is missing. Unlike a visibility probe, this read still needs coverage.
-				q.Limit = 1
+				return checkQuery(ps, p, mentionSpan)
 			}
+			q.Around = strconv.FormatInt(p, 10)
 			return q
 		}
 	}
@@ -1328,6 +1328,34 @@ func (d *historyDriver) windowQuery(ps *history.PositionState, a, b int64, menti
 		return history.HistoryQuery{After: strconv.FormatInt(a-1, 10)}
 	}
 	return history.HistoryQuery{Before: strconv.FormatInt(b+1, 10)}
+}
+
+// historyCheckReach is how far from its center a check read reaches for other pending checks: a remote Around
+// answers at most 50 neighbors, so a read of up to 2*24+1 = 49 positions stays within one page.
+const historyCheckReach = (historyPageLimit - 1) / 2
+
+// checkQuery reads the one position t needs (a mention center a page already covered before search found it, whose
+// sender and @all flags are still unchecked, or the only missing center of a window). It used to read t alone. Mention
+// centers in the same state close by need the same one-message read, so the query reaches as far as the farthest of
+// them within historyCheckReach and one page checks them all: the page loop checks every anchor it returns
+// (MentionChecked, or dropped by the exclusions) exactly as a read of each alone would. t stays the center, so the
+// progress rule and a deleted center behave as before; a source that answers fewer neighbors only leaves the rest
+// for their own reads.
+func checkQuery(ps *history.PositionState, t int64, mentionSpan int) history.HistoryQuery {
+	reach := int64(0)
+	if mentionSpan > 0 {
+		for _, x := range ps.Anchors {
+			if d := max(x.Pos-t, t-x.Pos); d > reach && d <= historyCheckReach && pendingCheck(ps, x) {
+				reach = d
+			}
+		}
+	}
+	return history.HistoryQuery{Around: strconv.FormatInt(t, 10), Limit: int(2*reach + 1)}
+}
+
+// pendingCheck: x is a mention anchor whose center is already covered and whose full message was not checked yet.
+func pendingCheck(ps *history.PositionState, x history.PositionAnchor) bool {
+	return !x.Mine && !x.MentionChecked && historyCovered(ps.Have, x.Pos)
 }
 
 func (d *historyDriver) stepPositional(ctx context.Context, e Assets, w historyWork, st *history.HistoryState) (bool, error) {
@@ -1408,6 +1436,8 @@ func (d *historyDriver) stepPositionalMode(ctx context.Context, e Assets, w hist
 		if err := d.saveState(ctx, e, w, st); err != nil {
 			return false, err
 		}
+		// The proof page is deliberately empty; it is still a page this chat answered.
+		d.observeYield(w.id, 0)
 		done := searching && !hasUnreadWindow(ps.Have, windows)
 		return done, d.after(ctx, c)
 	}
@@ -1614,6 +1644,7 @@ func (d *historyDriver) stepPositionalMode(ctx context.Context, e Assets, w hist
 	if err := d.saveState(ctx, e, w, st); err != nil {
 		return false, err
 	}
+	d.observeYield(w.id, len(page.Messages))
 	if h := d.takeHalt(); h != nil {
 		return false, h
 	}
@@ -1869,6 +1900,7 @@ func (d *historyDriver) probeStart(ctx context.Context, e Assets, w historyWork,
 	if err := d.saveState(ctx, e, w, st); err != nil {
 		return false, err
 	}
+	d.observeYield(w.id, len(page.Messages))
 	return false, d.after(ctx, c)
 }
 
@@ -1975,6 +2007,7 @@ func (d *historyDriver) stepFallback(ctx context.Context, e Assets, w historyWor
 	if err := d.saveState(ctx, e, w, st); err != nil {
 		return false, err
 	}
+	d.observeYield(w.id, len(msgs))
 	if h := d.takeHalt(); h != nil {
 		return false, h
 	}

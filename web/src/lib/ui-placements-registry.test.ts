@@ -17,6 +17,7 @@ import { selectionToolbarPlacementBinding } from "../views/chat/selection-toolba
 import { conversationTaskTrayPlacementBinding } from "../views/assistant/conversation-task-tray-placements";
 import { inboxDetailToolbarPlacementBinding } from "../views/inbox/inbox-detail-toolbar-placements";
 import { inboxListToolbarPlacementBinding } from "../views/inbox/inbox-list-toolbar-placements";
+import { onlineMeetingsPlacementBinding } from "../views/meetings/online-meetings-placements";
 import { webPreviewToolbarPlacementBinding } from "../views/link/web-preview-toolbar-placements";
 import { devicesActionsPlacementBinding } from "../views/machines/devices-actions-placements";
 import { messagesWorkspaceToolbarPlacementBinding } from "../views/messages/messages-workspace-placements";
@@ -112,6 +113,8 @@ const boundHosts: Readonly<Record<string, { region: string; entries: Readonly<Re
   "core/message.footer:web/src/views/chat/ReplyTranslationButton.tsx": messageFooterPlacementBinding,
   "core/message.selection-toolbar:web/src/views/chat/CommentBar.tsx": selectionToolbarPlacementBinding,
   "core/message.selection-toolbar:web/src/views/chat/PinnedMessagePanel.tsx": selectionToolbarPlacementBinding,
+  "core/media.online-meetings:web/src/modules/recording/meetings/MeetingsPage.tsx": onlineMeetingsPlacementBinding,
+  "core/media.online-meetings:web/src/modules/recording/meetings/OnlineMeetings.tsx": onlineMeetingsPlacementBinding,
   "core/messages.workspace-toolbar:web/src/views/messages/CollabThread.tsx": messagesWorkspaceToolbarPlacementBinding,
   "core/settings.meeting-auto-join:web/src/views/settings/integrations/FeishuBotSection.tsx": meetingAutoJoinPlacementBinding,
   "core/settings.meeting-auto-join:web/src/views/settings/integrations/MeetingRules.tsx": meetingAutoJoinPlacementBinding,

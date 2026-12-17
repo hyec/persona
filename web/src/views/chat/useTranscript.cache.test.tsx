@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearFeedCache, FEED_CACHE_MAX_BYTES, feedCacheScope, readFeedCache, readMemoryPage, writeFeedCache, writeMemoryPage, type FeedCache } from "../../lib/feed-cache";
+import { clearFeedCache, FEED_CACHE_MAX_BYTES, feedCacheRunner, feedCacheScope, readFeedCache, readMemoryPage, writeFeedCache, writeMemoryPage, type FeedCache } from "../../lib/feed-cache";
 import { displayLines, loadedFrom, type FeedItem } from "../../lib/feed";
 import { chatLines } from "../../lib/turns";
 import { getState, markConversationDeleted, type listenSession, type ItemsEvent } from "../../lib/store";
@@ -40,11 +40,13 @@ const item = (id: string, seq: number, text = id, role: Item["role"] = "assistan
 const saved = (patch: Partial<FeedCache> = {}): FeedCache => ({
   machineID: "m", sessionID: "main", items: [item("question", 10, "Question", "user"), item("answer", 11, "Cached answer")], hasMore: true, history: "v1", ...patch,
 });
-function Probe({ sid = "main", main = true, manager = "", isFollowing, readOnly, updatedAt, rev, clearFloorSeq, cachedAssistant }: {
+function Probe({ sid = "main", main = true, manager = "", isFollowing, readOnly, updatedAt, rev, clearFloorSeq, cachedAssistant, cacheMain }: {
   sid?: string; main?: boolean; manager?: string; isFollowing?: () => boolean; readOnly?: boolean;
-  updatedAt?: string; rev?: number; clearFloorSeq?: number; cachedAssistant?: boolean;
+  updatedAt?: string; rev?: number; clearFloorSeq?: number; cachedAssistant?: boolean; cacheMain?: boolean;
 }) {
-  const cache = cachedAssistant ? { scope, manager, main: false } : main ? { scope, manager } : undefined;
+  const cache = cachedAssistant ? { scope, manager, main: false }
+    : cacheMain !== undefined ? { scope, manager, main: cacheMain }
+    : main ? { scope, manager } : undefined;
   shown = useTranscript("m", sid, { cache, isFollowing, readOnly, updatedAt, rev, clearFloorSeq });
   renders.push({ loading: shown.loading, ids: shown.items.map((row) => row.id) });
   return <div>{shown.items.map((row) => row.text).join("|")}</div>;
@@ -1321,5 +1323,197 @@ describe("recovering from a failed first read", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].path).toContain("after_seq=2");
     expect((readMemoryPage(scope, "m", "agent")?.items ?? []).map((row) => row.id)).not.toContain("a3");
+  });
+});
+
+describe("main cache identity resolved after mount", () => {
+  const first = { history: "v1", items: [item("question", 10, "Question", "user"), item("answer", 11, "Answer")], to_seq: 11, has_more: false };
+
+  it("mirrors the page to main localStorage once a linked chat is known to be main", async () => {
+    vi.useFakeTimers();
+    writeFeedCache(scope, saved({ items: [item("stale", 1, "Stale")], history: "v0" }));
+    render({ cacheMain: false });
+    expect(renders[0]).toEqual({ loading: true, ids: [] });
+    await answer(first);
+    await act(async () => void vi.advanceTimersByTime(FEED_CACHE_SAVE_MS + 100));
+    expect(readMemoryPage(scope, "m", "main")?.items.map((row) => row.id)).toEqual(["question", "answer"]);
+    expect(readFeedCache(scope)?.items.map((row) => row.id)).toEqual(["stale"]);
+    render({ cacheMain: true });
+    expect(readFeedCache(scope)?.items.map((row) => row.id)).toEqual(["question", "answer"]);
+    push({ items: [item("next", 12)], history: "v1", from_seq: 11, to_seq: 12 });
+    await act(async () => void vi.advanceTimersByTime(FEED_CACHE_SAVE_MS + 100));
+    expect(readFeedCache(scope)?.items.map((row) => row.id)).toEqual(["question", "answer", "next"]);
+  });
+
+  it("drops a stale main snapshot cleared before the chat was known to be main", async () => {
+    vi.useFakeTimers();
+    writeFeedCache(scope, saved({ items: [item("stale", 1, "Stale")], history: "v0" }));
+    render({ cacheMain: false });
+    await answer(first);
+    await act(async () => void vi.advanceTimersByTime(FEED_CACHE_SAVE_MS + 100));
+    push({ history: "v2", items: [], clear_floor_seq: 50 });
+    expect(readMemoryPage(scope, "m", "main")).toBeNull();
+    render({ cacheMain: true });
+    expect(readFeedCache(scope)).toBeNull();
+    await answer({ history: "v2", items: [], to_seq: 50, has_more: false, clear_floor_seq: 50 });
+  });
+
+  it("drops the main snapshot when a chat already known to be main is cleared", async () => {
+    vi.useFakeTimers();
+    render({ cacheMain: false });
+    await answer(first);
+    await act(async () => void vi.advanceTimersByTime(FEED_CACHE_SAVE_MS + 100));
+    render({ cacheMain: true });
+    expect(readFeedCache(scope)?.items.map((row) => row.id)).toEqual(["question", "answer"]);
+    push({ history: "v2", items: [], clear_floor_seq: 50 });
+    const after = readFeedCache(scope);
+    expect(after?.items ?? []).toEqual([]);
+    expect(after?.clearFloorSeq).toBe(50);
+    await answer({ history: "v2", items: [], to_seq: 50, has_more: false, clear_floor_seq: 50 });
+  });
+});
+
+describe("Batch 2 cached continuation and reconcile fencing", () => {
+  const seedComplete = (patch: Partial<FeedCache> = {}) =>
+    writeFeedCache(scope, saved({
+      items: [item("question", 10, "Question", "user"), item("answer", 11, "Cached answer")],
+      hasMore: false, history: "v1", coveredSeq: 11, clearFloorSeq: 0, rev: 9, updatedAt: 1_000_000,
+      ...patch,
+    }));
+
+  it("continues a multi-page cold backlog with no pushes and keeps the complete snapshot until catch-up closes", async () => {
+    vi.useFakeTimers();
+    seedComplete();
+    render();
+    expect(calls[0].path).toContain("after_seq=11");
+
+    await answer({ history: "v1", items: [item("p1-12", 12), item("p1-13", 13)], to_seq: 13, from_seq: 11, more_after: true });
+    await settle();
+    // The partial first page must not overwrite the last complete cached snapshot.
+    expect(readFeedCache(scope)?.items.map((row) => row.id)).toEqual(["question", "answer"]);
+    expect(readFeedCache(scope)?.coveredSeq).toBe(11);
+
+    // The continuation requirement survives the unified commit and schedules the follow-up fetch.
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].path).toContain("after_seq=13");
+
+    await answer({ history: "v1", items: [item("p2-14", 14), item("p2-15", 15)], to_seq: 15, more_after: true });
+    expect(calls[0].path).toContain("after_seq=15");
+    await answer({ history: "v1", items: [item("p3-16", 16)], to_seq: 16, more_after: false });
+    await act(async () => { await vi.advanceTimersByTimeAsync(FEED_CACHE_SAVE_MS + 100); });
+
+    expect(readFeedCache(scope)?.items.map((row) => row.id)).toEqual([
+      "question", "answer", "p1-12", "p1-13", "p2-14", "p2-15", "p3-16",
+    ]);
+    expect(readFeedCache(scope)?.coveredSeq).toBe(16);
+  });
+
+  it("continues the cold backlog in read-only mode", async () => {
+    vi.useFakeTimers();
+    seedComplete();
+    render({ readOnly: true });
+    expect(calls[0].path).toContain("after_seq=11");
+
+    await answer({ history: "v1", items: [item("p1-12", 12), item("p1-13", 13)], to_seq: 13, more_after: true });
+    await settle();
+    expect(readFeedCache(scope)?.coveredSeq).toBe(11);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].path).toContain("after_seq=13");
+    await answer({ history: "v1", items: [item("p2-14", 14)], to_seq: 14, more_after: false });
+    await act(async () => { await vi.advanceTimersByTimeAsync(FEED_CACHE_SAVE_MS + 100); });
+    expect(readFeedCache(scope)?.coveredSeq).toBe(14);
+  });
+
+  it("refetches the authoritative latest page on a same-generation tail shrink while keeping the old frame", async () => {
+    seedComplete();
+    render();
+    await answer({ history: "v1", items: [], to_seq: 8 });
+    await settle();
+
+    // The rendered cached frame stays visible until the authoritative page commits.
+    expect(ids()).toEqual(["question", "answer"]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].path).toContain("turns=2");
+
+    await answer({ history: "v1", items: [item("fresh-1", 1, "Fresh", "user")], to_seq: 1, has_more: false });
+    await settle();
+    expect(ids()).toEqual(["fresh-1"]);
+  });
+
+  it("falls back to the authoritative page when the lazy reconcile chunk fails to load and never commits an empty delta", async () => {
+    const runner = feedCacheRunner as Required<typeof feedCacheRunner>;
+    const originalRun = runner.run;
+    vi.spyOn(runner, "run").mockImplementation((op: number, ...args: unknown[]) => {
+      if (op === 6) return Promise.resolve(undefined); // lazy reconciliation module failed to load
+      return originalRun(op, ...args);
+    });
+
+    seedComplete();
+    render();
+    // An empty delta is the dangerous case: it must not become a full-page commit that wipes the cache.
+    await answer({ history: "v1", items: [], to_seq: 11 });
+    await settle();
+
+    expect(ids()).toEqual(["question", "answer"]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].path).toContain("turns=2");
+    expect(readFeedCache(scope)?.items.map((row) => row.id)).toEqual(["question", "answer"]);
+
+    await answer({ history: "v1", items: [item("fresh-12", 12)], to_seq: 12, has_more: false });
+    await settle();
+    expect(ids()).toEqual(["fresh-12"]);
+  });
+
+  it("ignores a stale reconcile result when a clear lands while reconciliation is pending and keeps the frame hidden", async () => {
+    let resolveReconcile: (verdict: unknown) => void = () => {};
+    const held = new Promise((resolve) => { resolveReconcile = resolve; });
+    const runner = feedCacheRunner as Required<typeof feedCacheRunner>;
+    const originalRun = runner.run;
+    vi.spyOn(runner, "run").mockImplementation((op: number, ...args: unknown[]) => {
+      if (op === 6) return held;
+      return originalRun(op, ...args);
+    });
+
+    seedComplete();
+    render();
+    await answer({ history: "v1", items: [item("late-12", 12)], to_seq: 12 });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    // Clear arrives while the lazy reconciliation is still in flight.
+    act(() => shown.applyClear!("v2", 20));
+    expect(ids()).toEqual([]);
+    // The clear rewrites the snapshot as an empty page at the new floor; the stale items must not survive it.
+    expect(readFeedCache(scope)?.items ?? []).toEqual([]);
+    expect(readFeedCache(scope)?.clearFloorSeq).toBe(20);
+    // The clear's authoritative read is queued.
+    expect(calls.some((call) => call.path.includes("turns=2"))).toBe(true);
+
+    // The stale reconciliation resolves afterwards; it must not resurrect the cleared frame.
+    await act(async () => {
+      resolveReconcile({ status: "merged", page: { history: "v1", items: [item("late-12", 12)], to_seq: 12 } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(ids()).toEqual([]);
+
+    const authoritative = calls.find((call) => call.path.includes("turns=2"))!;
+    await act(async () => { authoritative.resolve({ history: "v2", items: [item("after-clear-21", 21)], to_seq: 21, clear_floor_seq: 20, has_more: false }); });
+    await settle();
+    expect(ids()).toEqual(["after-clear-21"]);
+  });
+
+  it("hides the frame immediately when the conversation is removed during a cold reconcile", async () => {
+    seedComplete();
+    render();
+    expect(calls[0].path).toContain("after_seq=11");
+    act(() => { markConversationDeleted("m", "main"); });
+    expect(ids()).toEqual([]);
+    // The late delta must not repopulate the removed conversation.
+    await answer({ history: "v1", items: [item("late-12", 12)], to_seq: 12, more_after: true });
+    await settle();
+    expect(ids()).toEqual([]);
   });
 });

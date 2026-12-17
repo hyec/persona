@@ -35,8 +35,47 @@ struct ConversationEntryPlacementTests {
             #expect(!SidebarConversationPlacement.directionBadge.shows(in: sidebar))
             #expect((reader.projection(in: MessageFooterPlacement.region.id) != nil) == (scope != .mac))
             #expect((reader.projection(in: ComposerActionPlacement.region.id) != nil) == (scope != .mac))
+            #expect((reader.projection(in: AgyAccountsPlacement.region.id) != nil) == (scope != .mac))
             #expect((reader.projection(in: PhoneTabPlacement.region.id) != nil) == (scope == .iPhone))
         }
+    }
+
+    @Test func agyManageShortcutDefaultsHiddenOnlyThroughTheDeviceProjection() async throws {
+        struct Snapshot: Encodable {
+            let layout: UIPlacementLayout
+            let recommendation: UIPlacementRecommendation
+        }
+        let placement = AgyAccountsPlacement.manageAccounts
+        let region = AgyAccountsPlacement.region.id
+        let owner = UIPlacementOwnerRef(kind: .hubPublic, hubScope: "example", managerId: .init("layout"))
+        let hello = UIPlacementHello(features: [UIPlacementHello.feature], owner: owner)
+        let hidden = UIPlacementBucket(scope: .init("global"), regionId: region, entries: [
+            .init(id: placement.id, binding: .init(hosts: ["ios"]), visibility: .hidden),
+        ])
+        let reader = HubLink.placementReader(for: .iPhone)
+        func shown() -> Bool {
+            placement.shows(in: reader.currentProjection(in: region))
+        }
+
+        #expect(shown())
+        let accepted = try JSONEncoder().encode(Snapshot(
+            layout: .init(owner: owner, revision: .init("1"), baseline: [hidden], overrides: []),
+            recommendation: .init(digest: "test", baseline: [hidden])
+        ))
+        await reader.hello(hello) { accepted }?.value
+        #expect(!shown())
+
+        let legacy = try JSONEncoder().encode(Snapshot(
+            layout: .init(owner: owner, revision: .init("2"), baseline: [], overrides: []),
+            recommendation: .init(digest: "test", baseline: [])
+        ))
+        await reader.hello(hello) { legacy }?.value
+        #expect(shown())
+        reader.hello(.init(features: [], owner: nil)) {
+            Issue.record("Legacy hubs do not read placements")
+            return Data()
+        }
+        #expect(shown())
     }
 
     @Test func directionBadgeFollowsOnlyTheSelectedDeviceAndClearsOnLegacyHello() async throws {

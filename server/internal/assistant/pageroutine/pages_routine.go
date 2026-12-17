@@ -92,6 +92,18 @@ func (c *Component) Finish(ctx context.Context, id string, startErr error) {
 	}
 }
 
+// StartingVisitor says, of conversation session on machine that the hub started for a routine's run (Begin) and that is
+// still pending, whether the routine is not the owner's (schedule.Task.Visitor; one gone since is not the owner's
+// either), for what the run asks before its start notes it. starting is false for any other conversation.
+func (c *Component) StartingVisitor(ctx context.Context, machine, session string) (visitor, starting bool) {
+	pending, starting := c.pendingBound(machine, session)
+	if !starting {
+		return false, false
+	}
+	t, ok := c.host.Schedule().PeekTask(ctx, pending.Routine())
+	return !ok || t.Visitor, true
+}
+
 func (c *Component) pendingBound(machine, session string) (*sessionauth.PageRoutineStart, bool) {
 	machine = c.host.CanonicalMachine(machine)
 	return c.host.PageRoutineRuntime().Starts().Bound(machine, session, time.Now().UTC())

@@ -571,13 +571,7 @@ func (h *humanSends) claimReply(session string, owner proto.Item) bool {
 // userOpened: conversation id is one the user opened, as noted when it was started (never a backfill's guess), and no
 // extension's token opened it.
 func (s *Service) userOpened(ctx context.Context, id string) bool {
-	b := &s.origins
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.originsLocked(ctx) {
-		return false
-	}
-	o := b.m[id]
+	o, _ := s.originOf(ctx, id)
 	return o != nil && o.Origin == OriginUser && o.By == originByStart && o.Ext == ""
 }
 

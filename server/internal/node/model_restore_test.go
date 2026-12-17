@@ -657,7 +657,7 @@ func TestRestoreModelRefusesActiveRecovery(t *testing.T) {
 				e.setProc(p)
 			}
 			e.n.mu.Lock()
-			e.n.recoveries = map[string]*assistantTurnRecovery{rsID: {proc: p}}
+			e.n.recoveryReg().Replace(map[string]*assistantTurnRecovery{rsID: {proc: p}})
 			e.n.mu.Unlock()
 
 			if _, err := e.n.restoreModel(context.Background(), rsID); codeOf(err) != restoreBusy {
@@ -679,7 +679,7 @@ func TestRestoreModelRefusesActiveRecovery(t *testing.T) {
 			}
 
 			e.n.mu.Lock()
-			delete(e.n.recoveries, rsID)
+			e.n.recoveryReg().Delete(rsID)
 			e.n.mu.Unlock()
 
 			res, err := e.n.restoreModel(context.Background(), rsID)

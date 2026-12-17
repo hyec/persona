@@ -233,7 +233,7 @@ func (s *Recordings) roomStart(ctx context.Context, w *writers.Writers, id strin
 func (s *Recordings) roomCreate(ctx context.Context, machine, sid string, r recordingwire.Recording) (string, string, error) {
 	lang := cmp.Or(strings.TrimSpace(r.Language), string(s.lang(ctx)))
 	lean := r.Conv != nil && r.Conv.Room != nil && r.Conv.Room.Batching >= recordingwire.RoomBatchingLean // an older room keeps its own
-	wantWebRead := s.meetingRoomWebRead(ctx)
+	wantWebRead := s.meetingPolicy(ctx).RoomWebRead
 	owner := s.owner(ctx)
 	assistantName := s.hello(ctx).AssistantName
 	renderMD := func(webSearch, webRead bool) string {
@@ -277,7 +277,7 @@ func (s *Recordings) roomCreate(ctx context.Context, machine, sid string, r reco
 			return "", "", err
 		}
 	}
-	roomTools := meetingRoomStartToolNames(prep.MaxTools, s.roomWorkTools())
+	roomTools := meetingRoomStartToolNames(prep.MaxTools, s.h.RoomWorkTools())
 	if err := s.guestSetRoom(ctx, machine, sid, string(r.ID), roomTools...); err != nil {
 		return "", "", err // its tool calls could not be told from an ordinary guest's
 	}
@@ -290,11 +290,11 @@ func (s *Recordings) roomCreate(ctx context.Context, machine, sid string, r reco
 		"client_msg_id":  "meeting-" + r.ID}
 	// The In-meeting conversation's launcher and model (the main chat's while it follows it). A room keeps them until
 	// it is deleted.
-	if err := s.applyModel(ctx, purposeMeetingRoom, params); err != nil {
+	if err := s.h.ApplyModel(ctx, purposeMeetingRoom, params); err != nil {
 		return "", "", err
 	}
 	delete(params, "permission_mode")
-	finish := s.beginAssistantStart(machine)
+	finish := s.h.BeginAssistantStart(machine)
 	defer finish()
 	var res struct {
 		SessionID    string `json:"session_id"`
@@ -689,5 +689,5 @@ func (s *Recordings) roomRefusesSend(ctx context.Context, machine, session, lang
 	if err == nil && m.Room != nil && m.Room.SessionID == session && m.Room.State != recordingwire.RoomEnded && m.Room.State != recordingwire.RoomDeleted {
 		return nil
 	}
-	return &rpc.Error{Code: CodeMeetingEnded, Message: i18n.T(s.appLang(ctx, lang), "assistant-meeting.meeting_ended")}
+	return &rpc.Error{Code: CodeMeetingEnded, Message: i18n.T(s.h.AppLang(ctx, lang), "assistant-meeting.meeting_ended")}
 }

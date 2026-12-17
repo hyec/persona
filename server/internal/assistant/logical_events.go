@@ -79,7 +79,10 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 		// Project all affected roots from the same snapshot as the alias lookup.
 		sessions := s.devs.Sessions
 		if d, ok := s.devs.(*logicalDevices); ok {
-			sessions = func(root string) ([]proto.Session, bool) { return d.projectSessions(nil, root, rows, index) }
+			sessions = func(root string) ([]proto.Session, bool) {
+				list, known, _ := d.projectSessions(nil, root, rows, index)
+				return list, known
+			}
 		}
 		for root := range roots {
 			if list, known := sessions(root); known {

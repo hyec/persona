@@ -859,11 +859,22 @@ type InboxMute struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
+// InboxSinceHead carries the manager's delta metadata alongside the Inbox rows.
+// A partial response identifies the exact subset supplied for catch-up.
+type InboxSinceHead struct {
+	Cursor  string            `json:"cursor"`
+	Delta   bool              `json:"delta"`
+	Partial bool              `json:"partial"`
+	Removed []json.RawMessage `json:"removed"`
+}
+
 // InboxNeedsYou is EventInboxNeedsYou's params: how many open items are in "Needs you" (status action; the ones not
 // triaged yet count), the connectors' among them, read or not: this manager's inbox part of the switchers' badges. The
 // apps' Inbox badge is not this number: it counts only the unread ones.
 type InboxNeedsYou struct {
-	Count int `json:"count"`
+	Count           int   `json:"count"`
+	Unread          *int  `json:"unread,omitempty"` // absent from older managers
+	HasOpenHandoffs *bool `json:"has_open_handoffs,omitempty"`
 }
 
 // InboxChanged is EventInboxChanged's params: the items that changed and were stored (the extension manager tells the

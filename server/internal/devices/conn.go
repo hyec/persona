@@ -390,7 +390,7 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 	launchersReady, listed, now := make(chan struct{}), make(chan struct{}), time.Now().UTC()
 	m.mu.Lock()
 	m.peer, m.info, m.online, m.err, m.lastSeen, m.connectedAt = c.peer, c.info, true, "", now, now
-	m.launchersReady, m.sessionsListed, m.sessionsReady = launchersReady, false, listed
+	m.launchersReady, m.sessionsListed, m.initialListDone, m.sessionsComplete, m.sessionsReady = launchersReady, false, false, false, listed
 	m.sessionsUnforwarded = false
 	m.reloadUntil, m.herdrAsked, m.via, m.path = time.Time{}, time.Time{}, via, ""
 	m.active, m.transport, m.uid, m.routeRev = p, via, c.info.MachineUID, rev
@@ -461,7 +461,7 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 		lcancel()
 		listedOK := err == nil
 		if listedOK {
-			m.acceptSessionsList(snap, list.Sessions, true)
+			m.acceptSessionsListWithCompleteness(snap, list.Sessions, !list.Incomplete, true)
 			m.notePersonaFilterCounts(list.PersonaFilter)
 			updates = true
 		} else if ctx.Err() == nil {
@@ -583,7 +583,7 @@ func (m *Machine) retryInitialSessionGate(ctx context.Context, peer *rpc.Peer, i
 
 		m.mu.Lock()
 		samePeer := m.peer == peer
-		alreadyListed := m.sessionsListed
+		alreadyListed := m.initialListDone
 		m.mu.Unlock()
 		if !samePeer {
 			return
@@ -605,7 +605,7 @@ func (m *Machine) retryInitialSessionGate(ctx context.Context, peer *rpc.Peer, i
 		if !listedOK {
 			m.mu.Lock()
 			samePeer = m.peer == peer
-			alreadyListed = m.sessionsListed
+			alreadyListed = m.initialListDone
 			m.mu.Unlock()
 			if !samePeer {
 				return
@@ -618,7 +618,7 @@ func (m *Machine) retryInitialSessionGate(ctx context.Context, peer *rpc.Peer, i
 				list, err := buswire.Call(lctx, peer, devicewire.SessionsListMethod, buswire.None{})
 				lcancel()
 				if err == nil {
-					m.acceptSessionsList(snapshot, list.Sessions, true)
+					m.acceptSessionsListWithCompleteness(snapshot, list.Sessions, !list.Incomplete, true)
 					m.notePersonaFilterCounts(list.PersonaFilter)
 					listedOK = true
 					m.d.logf("[%s] retried initial sessions.list succeeded (%d session(s))", m.cfg.ID, len(list.Sessions))

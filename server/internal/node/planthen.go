@@ -12,9 +12,15 @@ import (
 func planThenOf(mode, then string) string {
 	return readonlyguard.PlanThenOf(mode, then, permissionModes)
 }
-
 func planThenFlags(mode, then string) string {
 	return readonlyguard.PlanThenFlags(mode, then, permissionModes)
+}
+func (n *Node) isDispatchReadonly(id string) bool {
+	if n.state != nil {
+		st, ok := n.state.get(id)
+		return ok && st.DispatchReadonly
+	}
+	return false
 }
 
 // planThen is the mode session id goes on in after its plan, "" when its start named none.

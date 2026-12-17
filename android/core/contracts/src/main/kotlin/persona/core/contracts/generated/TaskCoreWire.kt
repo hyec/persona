@@ -216,7 +216,7 @@ data class TaskSummary(
      * The effective direction id after the same explicit, supervisor, origin and parent-chain resolution as the
      * To-dos board; absent when the task resolves to no direction.
      */
-    @SerialName("effective_direction_id") val effectiveDirectionId: String? = null,
+    @SerialName("effective_direction_id") val effectiveDirectionId: ConversationID? = null,
     /**
      * The label of effective_direction_id from the owner's direction settings; absent when no label is known.
      */

@@ -2625,8 +2625,8 @@ items:
         status: experiment
         note: "Provider-neutral meetings layer with persisted bookings, series following, overlap rule and the Feishu provider behind the meetingwire.Provider seam (#33037)."
       web:
-        status: gap
-        note: "The booking interface follows in a separate change; the Feishu meeting option keeps working on the Feishu-only routes."
+        status: experiment
+        note: "Online meetings card on /meetings against the generic API: upcoming meetings by day with one action each, a pasted link or number with an optional start, the bookings with skip and cancel, and the join's states; an optional placement (module/recording/online-meetings) the owner turns on in Settings › Labs › Integrations, hidden by default; while it is off the Feishu meeting option keeps working on the Feishu-only routes."
       ios:
         status: gap
         note: "Follows in a separate task."

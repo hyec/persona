@@ -438,7 +438,7 @@ a summary up to 40 characters, and a short reason:
     runs to its note, whatever its lines start with, so a pasted log line, a forwarded message or the plugin's older form
     with no time in front stays one message) or a message whose sender carries the @-me note, before the plugin's
     full-width colon or lark-cli's `: ` (a bare `:` may be part of the name; see the tier criteria's markers above); and a
-    message a policy of the owner's puts in Needs you (its newest sender, chat or repository, "Policies" below). Names and
+    message a policy of the owner's puts in Needs you, or holds there (its newest sender, chat or repository, "Policies" below). Names and
     notes are looked for in every line that came since the last sort: the item remembers the hashes of the conversation's
     lines its last sort covered (its newest 1024), in order, and reads them both as edited in place and as a window that
     scrolled, a line either reading finds new being new; so a repeated line does not hide what came between, and an
@@ -709,6 +709,16 @@ On owner Inbox reads, the manager supplies optional projections for clients that
 - `external_entities` lists bindable references from the most specific source entity outward. GitHub and GitLab pull requests and issues offer binding by default and `agent_if_live` delivery. Feishu threads and chats and email threads offer `supervisor_first` delivery with binding opt-in.
 
 The manager reads links in batches and attaches the projection at response time, before computing the Inbox delta. Task-only changes can therefore update a row on the next delta read.
+
+### Reusing a complete list during refresh (#34634)
+
+A cursor still names the rows the client actually received. The manager keeps one complete ordered list for reuse and a bounded set of older cursor hashes. A first page never replaces that complete list. List shape includes language, access role, sources, folded visibility and chain detail. A different shape or an expired cursor cannot recover another view.
+
+The manager records list changes under the Inbox lock. It can reuse the list until the next completed item ages out. A single edit to a visible open row can move that row within the previous order when its source and visibility hold and no duplicate resolution is involved. The reader copies the affected indexes and reuses the other row bytes. Other changes rebuild membership and reuse unchanged row encodings where possible. A reader that finishes encoding after a newer edit cannot publish its earlier list as current.
+
+Task links, external bindings, task summaries, stored source history and triage have their own lifetimes. Each read still checks the relevant dependencies. The manager compares fresh projections before reusing projected bytes. Unchanged refreshes therefore still pay for live lookups. A new list order can also require a linear copy of the indexes.
+
+The Hub scans a normal manager response once for its list and metadata. It localizes rows, stamps manager identity and writes the merged cursor and removals in the same response. Unusual JSON shapes keep the decoded path. Mixed manager versions retain their full-read fallback, and a partial first page is only valid for a single manager.
 
 ## Muting (2026-11-03, connector v2 · V3, #670)
 

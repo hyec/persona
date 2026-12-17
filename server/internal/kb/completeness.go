@@ -124,7 +124,14 @@ func (c *searchCoverage) match(rel, raw string) {
 }
 
 func (e *Engine) SearchCoverageText(query, kind string, messages bool, limit int, skipPath func(string) bool, skip ...func(string) bool) (string, int, []string, bool) {
+	text, total, ids, truncated, _ := e.SearchCoverage(query, kind, messages, limit, skipPath, skip...)
+	return text, total, ids, truncated
+}
+
+// SearchCoverage runs one search and returns its rendered text, coverage counters, truncation state and whether
+// alias OR groups were active. The multiple return values avoid adding an exported legacy-package record type.
+func (e *Engine) SearchCoverage(query, kind string, messages bool, limit int, skipPath func(string) bool, skip ...func(string) bool) (string, int, []string, bool, bool) {
 	c := &searchCoverage{maxCount: max(10*limit, 500), ids: []string{}}
 	report := e.searchTieredCovered(c, query, kind, messages, limit, skipPath, skip...)
-	return formatScopedSearch(report, kind), c.total, c.ids, c.full() || c.total > len(report.Hits)
+	return formatScopedSearch(report, kind), c.total, c.ids, c.full() || c.total > len(report.Hits), report.AliasExpanded
 }

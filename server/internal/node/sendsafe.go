@@ -719,7 +719,7 @@ func (n *Node) resumeEngineRefusal(ctx context.Context, id string) error {
 
 func (n *Node) execution() *sessionexec.Directory { return n.assistantExec().Execution() }
 
-func (n *Node) assistantExec() *assistant.Sessions { return n.switches().sessions }
+func (n *Node) assistantExec() *assistant.Sessions { return &n.switches().sessions }
 
 // Wait outside the input reservation. A start supplies its own first prompt.
 func (n *Node) inputTurn(ctx context.Context, id string) (func(), error) {

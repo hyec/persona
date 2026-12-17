@@ -6,6 +6,8 @@ package assistantwire
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // TaskCoreWireUnknownEnum is called with a closed enum's name and the raw value each time one with x-unknown "count"
@@ -149,7 +151,7 @@ type TaskSummary struct {
 	Project string `json:"project,omitempty"`
 	// The effective direction id after the same explicit, supervisor, origin and parent-chain resolution as the To-dos
 	// board; absent when the task resolves to no direction.
-	EffectiveDirectionID string `json:"effective_direction_id,omitempty"`
+	EffectiveDirectionID wireids.ConversationID `json:"effective_direction_id,omitempty"`
 	// The label of effective_direction_id from the owner's direction settings; absent when no label is known.
 	EffectiveDirectionName string `json:"effective_direction_name,omitempty"`
 	// Whether the task currently has an open ask awaiting the owner.

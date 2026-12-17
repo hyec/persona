@@ -135,7 +135,7 @@ func (m Move) Pending(pending bool) Move { m.pending = pending; return m }
 // never kept by rule, nor is one in "Needs you" (a teammate's "done, nothing for you" is the model's to downgrade it on).
 func (m Move) Graded(tier string, rules bool) Move { m.grade, m.rules = tier, rules; return m }
 
-// Policy is m for an item a policy of the owner's puts in "Needs you" when it is not there: sorted at once.
+// Policy is m for an item a policy of the owner's puts in "Needs you", or holds there: sorted at once.
 func (m Move) Policy(needsYou bool) Move { m.policy = needsYou; return m }
 
 // mention is the position of the Lark @ of the owner m carries ("" none).
@@ -212,7 +212,7 @@ func (s Step) Waits() bool { return s.do == stepWait }
 
 // Why is the reason, for logs and tests: first (never sorted), unpaced (a zero cooldown), direct, mention, named (the
 // owner's name or an alias), reply (to or under the owner's own message), policy (the owner's policy puts it in "Needs
-// you"), group (kept by rule), cooldown, or due.
+// you", or holds it there), group (kept by rule), cooldown, or due.
 func (s Step) Why() string { return s.why }
 
 // Triage is the step for item id whose newest activity m the model has not sorted. owner is the owner's name and

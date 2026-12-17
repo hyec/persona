@@ -56,21 +56,21 @@ func (b *inboxBook) policyOf(it *InboxItem) *InboxPolicy {
 		func(o MuteOption) (string, string) { return o.Tag, o.Value })
 }
 
-func (b *inboxBook) policyTwin(it *InboxItem) string {
+func (b *inboxBook) policyTwin(it *InboxItem) string { return policyTwinOf(it, b.policyOf(it)) }
+
+// policyTwinOf is its twin under p, its policy (nil for none): a promise its connector made of the owner's keeps it theirs.
+func policyTwinOf(it *InboxItem, p *InboxPolicy) string {
 	if it.Connector != nil && it.Connector.OwnerPromise != nil {
 		return TwinNever
 	}
-	if p := b.policyOf(it); p != nil {
+	if p != nil {
 		return p.Twin
 	}
 	return ""
 }
 
 func (b *inboxBook) policyAutoAgent(it *InboxItem) string {
-	if b.policyTwin(it) == TwinNever {
-		return ""
-	}
-	if p := b.policyOf(it); p != nil {
+	if p := b.policyOf(it); p != nil && policyTwinOf(it, p) != TwinNever {
 		return p.AutoAgent
 	}
 	return ""
@@ -80,8 +80,8 @@ func (b *inboxBook) policyAutoAgent(it *InboxItem) string {
 // which policy did (the model's summary and title stay); a tier that is not Needs you is not urgent. It says whether
 // it changed the item; under b.mu.
 func (b *inboxBook) applyPolicyTier(it *InboxItem) bool {
-	p := b.policyTierChange(it)
-	if p == nil {
+	p := tierPolicy(it, b.policyOf(it))
+	if p == nil || it.Tier == p.Tier {
 		return false
 	}
 	it.Tier, it.Reason = p.Tier, b.policyReason(p.Name)
@@ -91,13 +91,9 @@ func (b *inboxBook) applyPolicyTier(it *InboxItem) bool {
 	return true
 }
 
-// policyTierChange is the policy that would change its tier, nil when none would; under b.mu.
-func (b *inboxBook) policyTierChange(it *InboxItem) *InboxPolicy {
-	if it.Source == "larkcli" && it.Kind == "bot_handoff" {
-		return nil // a main-chat handoff is not a request, even in an otherwise actionable chat
-	}
-	p := b.policyOf(it)
-	if p == nil || p.Tier == "" || it.Tier == p.Tier {
+// tierPolicy is p, its policy (nil for none), if p sets its tier: never a main-chat handoff's, which is no request.
+func tierPolicy(it *InboxItem, p *InboxPolicy) *InboxPolicy {
+	if p == nil || p.Tier == "" || it.Source == "larkcli" && it.Kind == "bot_handoff" {
 		return nil
 	}
 	return p
@@ -114,7 +110,10 @@ func (b *inboxBook) policyReason(name string) string {
 func (b *inboxBook) applyPolicies() []*inboxWrite {
 	var changed []*inboxWrite
 	for _, it := range b.items {
-		if !it.open() || it.Tier == "" || it.handled() || b.policyTierChange(it) == nil {
+		if !it.open() || it.Tier == "" || it.handled() {
+			continue
+		}
+		if p := tierPolicy(it, b.policyOf(it)); p == nil || it.Tier == p.Tier {
 			continue
 		}
 		w := beginWrite(it) // only the items it changes are snapshot

@@ -48,6 +48,7 @@ struct ShellHostsTests {
             #expect(reader.projection(in: SecondaryPlacementRegion.agentDirectory.id) != nil)
             #expect((reader.projection(in: MessageFooterPlacement.region.id) != nil) == (scope != .mac))
             #expect((reader.projection(in: ComposerActionPlacement.region.id) != nil) == (scope != .mac))
+            #expect((reader.projection(in: AgyAccountsPlacement.region.id) != nil) == (scope != .mac))
             #expect((reader.projection(in: PhoneTabPlacement.region.id) != nil) == (scope == .iPhone))
         }
     }
@@ -63,6 +64,7 @@ struct ShellHostsTests {
             #expect(placements.showsOverviewInTitle)
             #expect(!placements.showsOverviewInMore)
             #expect(placements.showsOverviewInMenu)
+            #expect(placements.showsAgyManageAccounts)
             #expect(!placements.showsDirectionBadge)
             #expect(placements.phoneMessagesPlacement == nil)
             #expect(!placements.allowsMacTerminalMoreMenu)
@@ -80,6 +82,20 @@ struct ShellHostsTests {
             #expect(placements.secondaryVisibility(AgentDirectoryPlacement.search, in: nil) == (scope == .mac ? .pinned : .hidden))
             #expect(placements.secondaryVisibility(AgentDirectoryPlacement.filters, in: nil) == .pinned)
         }
+    }
+
+    @Test func agyManageAccountsShortcutFollowsTheDeviceProjectionAndKeepsLegacyExposure() {
+        let hidden = projection(AgyAccountsPlacement.region, scope: .iPhone,
+                                entries: [(AgyAccountsPlacement.manageAccounts.id, .hidden)])
+        let pinned = projection(AgyAccountsPlacement.region, scope: .iPhone,
+                                entries: [(AgyAccountsPlacement.manageAccounts.id, .pinned)])
+
+        #expect(AgyAccountsPlacement.manageAccounts.shows(in: nil))
+        #expect(!AgyAccountsPlacement.manageAccounts.shows(in: hidden))
+        #expect(AgyAccountsPlacement.manageAccounts.shows(in: pinned))
+        #expect(AppleShellPlacements(scope: .iPhone).showsAgyManageAccounts)
+        #expect(!AppleShellPlacements(scope: .iPhone, agyAccounts: hidden).showsAgyManageAccounts)
+        #expect(AppleShellPlacements(scope: .iPhone, agyAccounts: pinned).showsAgyManageAccounts)
     }
 
     @Test func macTerminalMoreMenuOnlyOpensWhenTerminalIsInMore() {

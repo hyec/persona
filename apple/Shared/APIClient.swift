@@ -1509,6 +1509,31 @@ nonisolated struct APIClient: Sendable {
                                    timeout: 110, as: SessionResponse.self).session)
     }
 
+    struct ClaudeTakeoverInfo: Decodable, Sendable {
+        var running: Bool
+        var canResume: Bool
+        var reason: String?
+        var token: String?
+        enum CodingKeys: String, CodingKey {
+            case running, reason, token
+            case canResume = "can_resume"
+        }
+    }
+
+    private func claudeTakeoverPath(machine: String, session: String) -> String {
+        "/api/v1/machines/\(TodosLogic.pathComponent(machine))/claude/\(TodosLogic.pathComponent(session))/takeover"
+    }
+
+    func claudeTakeoverInfo(machine: String, session: String) async throws -> ClaudeTakeoverInfo {
+        try await get(claudeTakeoverPath(machine: machine, session: session))
+    }
+
+    func claudeTakeover(machine: String, session: String, token: String, confirmStop: Bool) async throws -> Session {
+        struct Body: Encodable { var token: String; var confirmStop: Bool; enum CodingKeys: String, CodingKey { case token; case confirmStop = "confirm_stop" } }
+        return stamp(try await post(claudeTakeoverPath(machine: machine, session: session), body: Body(token: token, confirmStop: confirmStop),
+                                   timeout: 110, as: SessionResponse.self).session)
+    }
+
     private func sp(_ k: SessionKey) -> String { "/api/v1/sessions/\(k.machineID)/\(k.sessionID)" }
 
     /// Answers the shell question a session's start stopped on. The hub keeps the same session and starts it in that tab.

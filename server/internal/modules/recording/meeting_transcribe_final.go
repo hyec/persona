@@ -99,7 +99,7 @@ func (s *Recordings) finalPasses(ctx context.Context) {
 // finalRound is one look at every hub-mode recording still needing the manager (while the assistant is connected
 // and not on standby: the knowledge base is its, kbLoop).
 func (s *Recordings) finalRound(ctx context.Context) {
-	if !s.kbConnected() || s.hello(ctx).Assistant.Standby {
+	if !s.h.KBConnected() || s.hello(ctx).Assistant.Standby {
 		return
 	}
 	e, err := s.kbGet(ctx)

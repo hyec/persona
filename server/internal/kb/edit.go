@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -153,6 +154,29 @@ func (s *Store) putEntity(kind, id string, v any, t *Tagging, manual bool, repla
 			keys = append(keys, "summary_origin", "project_mode", "source_urls")
 			if string(current["project_mode"]) == `"reference-only"` {
 				keys = append(keys, "goal", "my_role", "note", "keywords", "status", "kind")
+			}
+		}
+		// The rewrite pacing's state (pacing.go) is commitProject's too: it alone stamps rewritten_at and clears dirty
+		// and refresh_asked, and it writes its own way. A writer here keeps the time on disk and never lowers a mark, so
+		// a copy read before a rewrite neither restarts its cooldown nor drops a refresh asked since. It raises a mark
+		// it set itself (markDirty, askRewrite), or one its copy holds when that copy was read after the last rewrite
+		// (same rewritten_at). A copy read before it carries marks that rewrite took in: they stay cleared, so a stale
+		// write brings back neither a refresh nor a rewrite. A write that retires the project (ignored, merged) sets
+		// them as it says: the rounds pass it over.
+		keys = append(keys, "rewritten_at")
+		if p, ok := v.(*Project); ok && p.Status != "ignored" && p.Live() {
+			var was time.Time
+			if raw, ok := current["rewritten_at"]; ok {
+				_ = json.Unmarshal(raw, &was)
+			}
+			fresh := was.Equal(p.RewrittenAt)
+			for _, mark := range []struct {
+				key    string
+				raised bool
+			}{{"dirty", p.raised.dirty}, {"refresh_asked", p.raised.refresh}} {
+				if string(current[mark.key]) == "true" || !mark.raised && (!fresh || string(incoming[mark.key]) != "true") {
+					keys = append(keys, mark.key)
+				}
 			}
 		}
 		for _, key := range keys {

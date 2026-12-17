@@ -67,6 +67,10 @@ type Topic struct {
 	SummaryOrigin string    `json:"summary_origin,omitempty"`
 	Created       time.Time `json:"created"`
 	Updated       time.Time `json:"updated"`
+	// Waiting and WaitingSince: how many candidates wait for the merge, and since when the oldest of them has (the
+	// merge's batch rule, pacing.go). Zero on a topic written before them: its candidates are merged as before.
+	Waiting      int       `json:"waiting,omitempty"`
+	WaitingSince time.Time `json:"waiting_since,omitempty"`
 	Tagging
 }
 
@@ -137,6 +141,14 @@ func (s *Store) writeTopic(t *Topic, f topicFile, now time.Time) error {
 	t.Points = len(f.Points)
 	t.Projects, t.Chats = topicLinks(f.Points)
 	t.Dirty = len(f.Pending) > 0
+	// The oldest candidate's time stays while any wait: a merge that takes the oldest batch leaves newer ones, so the
+	// rest is merged at the oldest's wait at the latest, never later.
+	switch t.Waiting = len(f.Pending); {
+	case t.Waiting == 0:
+		t.WaitingSince = time.Time{}
+	case t.WaitingSince.IsZero():
+		t.WaitingSince = now
+	}
 	t.SummaryOrigin = OriginAgent
 	t.Updated = now
 	if t.Created.IsZero() {

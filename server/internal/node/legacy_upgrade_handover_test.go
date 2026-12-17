@@ -104,7 +104,7 @@ func TestLegacyUpgradeReclaimsUnrecordedCompanionAndStartsFresh(t *testing.T) {
 				oldRunner.handedOff.Store(true)
 				_ = oldRunner.client.Close()
 				<-oldRunner.done
-				oldRunner.streams.halt()
+				oldRunner.streams.Halt()
 				oldHost.setAgyBridge(false)
 				liveCompanions.Delete(oldConv) // the predecessor process is gone, and what it supervised with it
 			}
@@ -282,7 +282,7 @@ func TestLegacyHotUpdateUpgradeAdoptsClaudeAndReplacesUnrecordedCompanion(t *tes
 		oldCompRunner.handedOff.Store(true)
 		_ = oldCompRunner.client.Close()
 		<-oldCompRunner.done
-		oldCompRunner.streams.halt()
+		oldCompRunner.streams.Halt()
 		oldHost.setAgyBridge(false)
 
 		// Successor v2 adopts Claude via importLegacyRunnerRecords and reclaims the unrecorded companion.
@@ -376,7 +376,7 @@ func TestLegacyHotUpdateUpgradeAdoptsClaudeAndReplacesUnrecordedCompanion(t *tes
 		oldCompRunner.handedOff.Store(true)
 		_ = oldCompRunner.client.Close()
 		<-oldCompRunner.done
-		oldCompRunner.streams.halt()
+		oldCompRunner.streams.Halt()
 		oldHost.setAgyBridge(false)
 
 		bf := residentFixture(t, data, "v2")

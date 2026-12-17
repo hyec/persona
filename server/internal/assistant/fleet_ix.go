@@ -1936,22 +1936,9 @@ func (s *Service) pendingCards() ([]proto.Interaction, map[string]bool) {
 }
 
 // visiblePendingCards is the ambient projection, never the authoritative transport inventory.
-func (s *Service) visiblePendingCards() ([]proto.Interaction, map[string]bool) {
+func (s *Service) visiblePendingCards(opts ...inventoryOption) ([]proto.Interaction, map[string]bool) {
 	out, told := s.pendingCards()
-	cutoffs := s.supersededCutoffs()
-	out = slices.DeleteFunc(out, func(ix proto.Interaction) bool {
-		if cutoff, gone := cutoffs[[2]string{s.canonical(ix.MachineID), ix.SessionID}]; gone &&
-			fleetstate.StaleWait(cutoff, ix.CreatedAt) {
-			delete(told, ix.ID)
-			return true
-		}
-		if !s.directoryHiddenSession(ix.MachineID, ix.SessionID) {
-			return false
-		}
-		delete(told, ix.ID)
-		return true
-	})
-	return out, told
+	return fleetstate.VisiblePendingCards(out, told, s.supersededCutoffs(opts...), s.canonical, s.directoryHiddenSession)
 }
 
 func (s *Service) visiblePendingInteractions() []proto.Interaction {

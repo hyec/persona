@@ -62,6 +62,37 @@ func (n *Node) sessionList(ctx context.Context, refreshAgents bool) []proto.Sess
 	return n.sessionListIn(ctx, refreshAgents, newCodexListPass())
 }
 
+func (n *Node) sessionListWithCompleteness(ctx context.Context, refreshAgents bool) ([]proto.Session, bool) {
+	pass := newCodexListPass()
+	list := n.sessionListIn(ctx, refreshAgents, pass)
+	return list, n.sessionListIncomplete(pass, true)
+}
+
+func (n *Node) sessionListIncomplete(pass *codexListPass, recordLog bool) bool {
+	unavailableHomes := 0
+	var snap runtimeListSnapshot
+	if pass != nil {
+		unavailableHomes = len(pass.unavailableHomes)
+		snap = pass.runtimeSnap
+	}
+	unlistedName, unlistedRuntime := n.runtimes.incompleteSince(snap)
+	if unlistedRuntime && unlistedName == "" {
+		unlistedName = "unknown"
+	}
+	incomplete := unavailableHomes > 0 || unlistedRuntime
+	if recordLog {
+		if prev := n.listIncomplete.Swap(incomplete); prev != incomplete {
+			if incomplete {
+				n.logf("session list incomplete (unavailable_codex_homes=%d unlisted_runtime=%q): keeping hub state marks and sending whole lists until complete",
+					unavailableHomes, unlistedName)
+			} else {
+				n.logf("session list complete again: resuming incremental session patches and hub state-mark pruning")
+			}
+		}
+	}
+	return incomplete
+}
+
 // sessionListIn is sessionList looking up through pass (nil: each time).
 func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *codexListPass) []proto.Session {
 	if refreshAgents {
@@ -564,7 +595,11 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	}
 	// Runtimes (runtimes.go): listed as they say, appended straight into the list and dropped there when already seen.
 	from := len(out)
-	out = n.runtimes.appendSessions(out)
+	if pass != nil {
+		out, pass.runtimeSnap = n.runtimes.appendSessionsWithState(out)
+	} else {
+		out = n.runtimes.appendSessions(out)
+	}
 	out = out[:from+len(n.boundQuietAgyAssistantsIn(out[from:], now, pass))] // filtered in place (agyassistants_bound.go)
 	if pass != nil {
 		pass.runtimes = n.runtimes.codexThreads() // conversations that are Codex threads here: listed once (runtimecodex.go)
@@ -794,9 +829,10 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		return nil
 	}
 	out = out[:j]
-	n.nameAgyAliases(out, agyConversations) // the ids an agy conversation went by, on the row listing it (agyaliases.go)
-	n.markAgyStopped(out, agyRuntimeIDs)    // and one the user closed, stopped by them (agystopped.go)
-	n.markAgyExitedIn(out, pass)            // and one whose agy CLI exited outside Persona, offline (agyexited.go)
+	n.nameAgyAliases(out, agyConversations)     // the ids an agy conversation went by, on the row listing it (agyaliases.go)
+	n.markAgyStopped(out, agyRuntimeIDs)        // and one the user closed, stopped by them (agystopped.go)
+	n.markAgyExitedIn(out, pass)                // and one whose agy CLI exited outside Persona, offline (agyexited.go)
+	n.listAgySwarms(out, agyConversations, now) // a Swarm's working workers, its coordinator's background work (agyswarm.go)
 	// The desktop app's sessions once each: a transcript one went on from folds into its current row (#14394).
 	if folds := n.offlineFolds(); len(folds.earlier) > 0 {
 		if out = foldDesktopEarlier(out, folds, n.alwaysListed()); len(out) == 0 {
@@ -955,6 +991,9 @@ func (n *Node) decorateState(s *proto.Session, managesModel bool) (sessionState,
 		n.restoreSessionCwd(s, st)
 		if st.IsSubagent && !s.Assistant {
 			n.applySubagentState(s, st.ParentSessionID, st.ParentMachineID, st.SubagentOrigin)
+		}
+		if st.DispatchReadonly && (s.Agent == "" || s.Agent == "claude") {
+			s.PermissionMode = proto.ModePlan
 		}
 	} else if managesModel && n.state != nil {
 		if raw, exists := n.state.get(s.SessionID); exists && raw.ExternalResume && raw.Launcher == "" {
@@ -1141,7 +1180,7 @@ func (n *Node) pollAgents(ctx context.Context) {
 			list = n.sessionListIn(ctx, false, pass)
 			listed = time.Now()
 		}
-		if revs := n.publishGen(list, gen); len(revs) > 0 {
+		if revs := n.publishGen(list, gen, n.sessionListIncomplete(pass, true)); len(revs) > 0 {
 			n.kickPorts() // a tool call ran: it may have started (or stopped) a server (ports.go)
 		}
 		n.feedOwnerLines(list, pass) // the lines the Agents' transcripts gained, for the manager alone (ownerlines.go)
@@ -1153,17 +1192,17 @@ func (n *Node) pollAgents(ctx context.Context) {
 // revs that moved. Runtimes (runtimes.go) publish through it too when their list changes. Nothing goes while the hub
 // has yet to say whether botmux's sessions are listed (botmuxPending), nor a list the manager holds already, byte for
 // byte (sessions_sent.go).
-func (n *Node) publish(list []proto.Session) map[string]int64 {
-	return n.publishChecked(list, false, 0)
+func (n *Node) publish(list []proto.Session, incomplete bool) map[string]int64 {
+	return n.publishChecked(list, incomplete, false, 0)
 }
 
 // publishGen is publish that drops a pollAgents snapshot if outsideListGen advanced while the list was being built or
 // before it reached the wire, preventing a stale Approve=false snapshot from overwriting a freshly flushed list.
-func (n *Node) publishGen(list []proto.Session, gen uint64) map[string]int64 {
-	return n.publishChecked(list, true, gen)
+func (n *Node) publishGen(list []proto.Session, gen uint64, incomplete bool) map[string]int64 {
+	return n.publishChecked(list, incomplete, true, gen)
 }
 
-func (n *Node) publishChecked(list []proto.Session, checkGen bool, gen uint64) map[string]int64 {
+func (n *Node) publishChecked(list []proto.Session, incomplete, checkGen bool, gen uint64) map[string]int64 {
 	if n.botmuxPending() || !n.canPublishSessionList() {
 		n.noteSessionGateDrop("publish")
 		return nil
@@ -1176,7 +1215,7 @@ func (n *Node) publishChecked(list []proto.Session, checkGen bool, gen uint64) m
 	n.mu.Lock()
 	size := len(n.lastList)
 	n.mu.Unlock()
-	key := nodekit.ListKey(list, size)
+	key := nodekit.ListKeyWithCompleteness(list, size, incomplete)
 	n.mu.Lock()
 	if checkGen && n.outsideListGen.Load() != gen {
 		n.mu.Unlock()
@@ -1190,7 +1229,7 @@ func (n *Node) publishChecked(list []proto.Session, checkGen bool, gen uint64) m
 		return revs
 	}
 	if changed {
-		n.sendSessionsChecked(list, checkGen, gen)
+		n.sendSessions(list, incomplete, checkGen, gen)
 	} else if len(revs) > 0 {
 		n.sendRevs(revs)
 	}

@@ -246,7 +246,7 @@ func TestConversationSwitchFreshSegmentRefusesPendingInteraction(t *testing.T) {
 	const target = `"conversation_ids":["busy-chat"],"launcher":"sub","model":"old-model","effort":"medium"`
 	report := freshSegmentSwitchToolCall(t, r.s, `{`+target+`,"fresh_segment":true}`)
 	item := report.Items[0]
-	if report.BatchID != "" || item.Outcome != convswitch.Refused || item.Code != assistantwire.CodeConversationBusy || item.OperationID != "" {
+	if report.BatchID != "" || item.Outcome != convswitch.Refused || item.Code != convswitch.ReasonNeedsYou || item.OperationID != "" {
 		t.Fatalf("pending interaction allowed a fresh segment: %+v", report)
 	}
 	if logical, err := r.d.LogicalConversation(t.Context(), "server", "busy-chat"); err != nil || logical != nil {

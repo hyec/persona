@@ -42,7 +42,7 @@ registerHooks({
         '../core/BackgroundActivity', '../core/ChatForwardWire', '../core/ChatSendFeedback',
         '../core/DictationLanguage', '../core/Markdown', '../core/PhoneInterfaceStyle',
         './Wire', './ClientBootstrap', './AgentAttention', './SessionArchive', './SessionRelations', './AssistantView', './DemoRepository', './NavigationContext',
-        './ChatDraftStore', './HubRepository', './MutationStore', './Compatibility',
+        './ChatDraftStore', './HubRepository', './MutationStore', './TaskRouteCompat', './Compatibility',
         './InteractionDecision', '../core/RequestSource', '../core/ClientLocale', '../core/WorkPresentation', '../core/Domain', '../core/HubModules',
         '../core/ScopePolicy', '../core/StorageOwnership', '../core/MessageContent',
         '../core/SessionSnapshot', '../core/HubAccess', '../core/HubCompat', '../core/TranscriptCache', '../core/XiaoYiActions', '../core/MessageImageGallery', '../core/ConversationPlan', '../core/AgentEvents', '../core/NextSuggestions', '../core/RewindEdit', '../core/CardReplyPlace', '../core/SideRequest', '../core/WithdrawnMessages', '../core/CountsView', '../core/NotificationSettings', '../core/TokenUsage', '../core/QuestionReads', '../core/AssistantSearch', '../core/SidebarNavigation', '../core/IntegrationsV2', '../core/LabsSettings', '../core/MultiComputerLaunch', '../core/ClaudeTakeover', '../core/MeshPairing', '../core/HubRoutePreferences', '../core/AssistantWatches', '../core/SupervisionFleet', '../core/OfflineArchiveSearch', '../core/OfflineOutboxQueue', '../core/TurnChanges', '../core/BotmuxSettings', '../core/ConversationOrder', '../core/ConversationPins', '../core/FollowUpDelivery', '../core/PendingWriteSummary'

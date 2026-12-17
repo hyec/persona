@@ -69,7 +69,7 @@ async function search(query: string) {
 }
 
 describe("⌘K with the manager's chat search", () => {
-  it("asks for the full Inbox on search, keeping the command palette on attention", async () => {
+  it("asks for the full Inbox only on search, skipping the list in command mode", async () => {
     fake.features = [];
     const folded = { id: "example:folded", title: "Folded release", preview: "", status: "noise", now: "folded" };
     const fetcher = vi.fn(async (path: string) => Response.json(path.startsWith("/api/v1/inbox?")
@@ -78,9 +78,9 @@ describe("⌘K with the manager's chat search", () => {
     vi.stubGlobal("fetch", fetcher);
     const lists = () => fetcher.mock.calls.map(([path]) => path).filter((path) => path.startsWith("/api/v1/inbox?"));
     await search(">Folded release");
-    expect(lists()).toEqual(["/api/v1/inbox?sources=all&folded=omit&since=0"]);
+    expect(lists()).toEqual([]);
     const body = await search("Folded release");
-    expect(lists().slice(1)).toEqual(["/api/v1/inbox?sources=all&since=0"]);
+    expect(lists()).toEqual(["/api/v1/inbox?sources=all&since=0"]);
     expect(body.textContent).toContain(folded.title);
   });
 

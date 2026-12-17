@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/pushrefuse"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -364,11 +365,11 @@ func (s *Service) channelWaiting(id string) channel.Waiting {
 	return w
 }
 
-// errCannotSend: the channel has nowhere to send to yet (WeChat before the owner's first message); errNoChannel: the
-// channel is gone (a plugin uninstalled).
+// errCannotSend and errNoChannel are the pushrefuse sentinels under the assistant package's old names: the same
+// objects, so errors.Is keeps working across both names.
 var (
-	errCannotSend = errors.New("cannot send yet")
-	errNoChannel  = errors.New("no channel")
+	errCannotSend = pushrefuse.ErrCannotSend
+	errNoChannel  = pushrefuse.ErrNoChannel
 )
 
 // chansNow is the channels' clock.

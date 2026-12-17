@@ -209,10 +209,10 @@ func (s *Service) machinePlacementReviewer(ctx context.Context, workload ...stri
 		}
 		lim := s.limitsForAt(ctx, now, id, "", "", cfg)
 		if len(workload) > 0 {
-			lim.workload = workload[0]
+			lim.Workload = workload[0]
 		}
-		if !lim.minMemoryExplicit && lim.minMemory < recommendMinMemoryBytes {
-			lim.minMemory = recommendMinMemoryBytes
+		if !lim.MinMemoryExplicit {
+			lim.RaiseMinMemory(recommendMinMemoryBytes)
 		}
 		pl := newPlacement("auto", "report")
 		s.machineViolationWith(pl, id, lim, h.InFlightClaims)

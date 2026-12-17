@@ -1,0 +1,145 @@
+package extmgr
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/outboundhookwire"
+)
+
+// outboundContribution is the manifest contribution key and RPC namespace for
+// the domain-neutral outbound hook (schema/extension/outbound.schema.json).
+const outboundContribution = "outbound"
+
+// outboundCaller is the subset of a running extension process the adapter
+// needs. *host.Proc satisfies it; tests inject a scripted caller.
+type outboundCaller interface {
+	Call(ctx context.Context, method string, params, out any) error
+}
+
+// outboundProvider adapts one running extension that declares an active
+// contributes.outbound item to the Core-neutral outboundhookwire.Provider.
+//
+// It is a thin translation layer only: the extension speaks the generated
+// extension wire (snake_case DTOs), while the dispatcher speaks
+// outboundhookwire. The adapter validates the program's result against the
+// schema and returns an error for a call failure or an out-of-contract result;
+// the bounded outboundhook dispatcher turns that into fail-open. It never logs
+// request or result text.
+type outboundProvider struct {
+	id     string
+	caller outboundCaller
+}
+
+func (p *outboundProvider) ID() string { return p.id }
+
+func (p *outboundProvider) Prepare(ctx context.Context, req outboundhookwire.PrepareRequest) (outboundhookwire.PrepareResult, error) {
+	params := toWireOutboundPrepare(req)
+	var raw json.RawMessage
+	if err := p.caller.Call(ctx, "outbound.prepare", params, &raw); err != nil {
+		return outboundhookwire.PrepareResult{}, err
+	}
+	// The schema owns the bounds (text length, annotation/guard counts and
+	// severities); reject anything that violates them so an over-large or
+	// malformed candidate never reaches adoption.
+	if err := wire.ValidateJSON("OutboundPrepareResult", raw); err != nil {
+		return outboundhookwire.PrepareResult{}, err
+	}
+	var res wire.OutboundPrepareResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return outboundhookwire.PrepareResult{}, err
+	}
+	return fromWireOutboundPrepare(res), nil
+}
+
+func (p *outboundProvider) Observe(ctx context.Context, ev outboundhookwire.ObserveEvent) error {
+	params := wire.OutboundObserveParams{
+		Surface:     string(ev.Surface),
+		Kind:        string(ev.Kind),
+		Channel:     string(ev.Channel),
+		AccountHash: ev.AccountHash,
+		DocRef:      ev.DocRef,
+		Timestamp:   ev.Timestamp,
+	}
+	var raw json.RawMessage
+	return p.caller.Call(ctx, "outbound.observe", params, &raw)
+}
+
+// outboundProviders returns one provider for each registered extension whose
+// effective manifest declares an active outbound contribution and whose process
+// is running. PR-3 registers these with the outboundhook.Dispatcher. The
+// extension id is the provider identity; a program routes its own surfaces
+// internally, so multiple surfaces on one extension stay one provider.
+func (ps *extensions) outboundProviders() []outboundhookwire.Provider {
+	if ps == nil || ps.reg == nil {
+		return nil
+	}
+	providers := make([]outboundhookwire.Provider, 0)
+	for _, ext := range ps.reg.List() {
+		if ext == nil || ext.Manifest == nil {
+			continue
+		}
+		if len(ext.Manifest.Contributes[outboundContribution]) == 0 {
+			continue
+		}
+		hp := ps.get(ext.Record.ID)
+		if hp == nil || hp.proc == nil {
+			continue
+		}
+		providers = append(providers, &outboundProvider{id: ext.Record.ID, caller: hp.proc})
+	}
+	return providers
+}
+
+func toWireOutboundPrepare(req outboundhookwire.PrepareRequest) wire.OutboundPrepareParams {
+	p := wire.OutboundPrepareParams{
+		Surface:        string(req.Surface),
+		Purpose:        string(req.Purpose),
+		Channel:        string(req.Channel),
+		Origin:         string(req.Origin),
+		Audience:       string(req.Audience),
+		PrivacyScope:   string(req.PrivacyScope),
+		Text:           req.Text,
+		Ask:            req.Ask,
+		Lang:           req.Lang,
+		RecipientCount: req.RecipientCount,
+		IsGroup:        req.IsGroup,
+		Slots:          make([]wire.OutboundSlot, 0, len(req.Slots)),
+		AnnotationsIn:  make([]wire.OutboundAnnotation, 0, len(req.AnnotationsIn)),
+	}
+	for _, slot := range req.Slots {
+		p.Slots = append(p.Slots, wire.OutboundSlot{
+			ID:    string(slot.ID),
+			Kind:  string(slot.Kind),
+			Label: slot.Label,
+		})
+	}
+	for _, a := range req.AnnotationsIn {
+		p.AnnotationsIn = append(p.AnnotationsIn, wire.OutboundAnnotation{
+			Code:     a.Code,
+			Severity: string(a.Severity),
+			Message:  a.Message,
+		})
+	}
+	return p
+}
+
+func fromWireOutboundPrepare(res wire.OutboundPrepareResult) outboundhookwire.PrepareResult {
+	out := outboundhookwire.PrepareResult{
+		Text:       res.Text,
+		GuardCodes: append([]string(nil), res.GuardCodes...),
+		Model:      res.Model,
+	}
+	if len(res.Annotations) > 0 {
+		out.Annotations = make([]outboundhookwire.Annotation, 0, len(res.Annotations))
+		for _, a := range res.Annotations {
+			out.Annotations = append(out.Annotations, outboundhookwire.Annotation{
+				Code:     a.Code,
+				Severity: outboundhookwire.Severity(a.Severity),
+				Message:  a.Message,
+			})
+		}
+	}
+	return out
+}

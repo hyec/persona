@@ -29,8 +29,15 @@ func seconds(n int) time.Duration { return time.Duration(n) * time.Second }
 
 // Observe uses the manager observation time, never a future probe timestamp.
 // A heartbeat can only reset the stall timer for sources without a cursor requirement.
-func Observe(j w.Job, s w.JobSnapshot) w.Job {
+func Observe(j w.Job, s w.JobSnapshot) w.Job { return observe(j, s, false) }
+
+// ObserveStartup keeps the manager's first-scan grace for probe outages while
+// still recording when an unavailable interval began.
+func ObserveStartup(j w.Job, s w.JobSnapshot) w.Job { return observe(j, s, true) }
+
+func observe(j w.Job, s w.JobSnapshot, inGrace bool) w.Job {
 	now := j.UpdatedAt
+	previousObserved := j.ObservedState
 	j.LastPolledAt = &now
 	j.NextPollAt = now.Add(seconds(j.PollIntervalSec))
 	if s.State == w.StateUnknown && s.ReasonCode == "idle" {
@@ -76,12 +83,52 @@ func Observe(j w.Job, s w.JobSnapshot) w.Job {
 	observation := model.ParseObservation(string(s.State), j.AlertState, s.ResumeAt != nil, progress.Advanced())
 	window := model.ParseWindow(int64(now.Sub(*j.CursorChangedAt).Seconds()), until, j.StepTimeoutSec, j.MaxRestSec)
 	alert := model.Decide(observation, window).Wire()
+	expected := s.Expected || s.ReasonCode == "intentional_stop"
+	switch {
+	case expected:
+		j.StoppedAt = nil
+	case s.State == w.StateRunning || s.State == w.StateResting || s.State == w.StateCompleted:
+		j.StoppedAt = nil
+	case s.State == w.StateUnavailable:
+		// Arm the timer only for a line that was actually running. A resting
+		// line's old timestamps are not evidence of a broken running chain.
+		if previousObserved == w.StateRunning {
+			// A fresh transition from running starts a new outage interval;
+			// never carry a stale stopped_at left by an older manager.
+			since := now
+			j.StoppedAt = &since
+		}
+	case s.Since != nil && !s.Since.After(now):
+		j.StoppedAt = s.Since
+	case j.StoppedAt == nil:
+		since := now
+		j.StoppedAt = &since
+	}
+	if expected {
+		// An explicit owner/administrator stop is a legal terminal state, not
+		// an incident.
+		alert = "healthy"
+		s.ReasonCode = "intentional_stop"
+	} else if s.State == w.StateUnavailable && (!inGrace || j.AlertState == "stalled") && unavailableStalled(j, now) {
+		// A runtime that disappeared after the line was running is not the
+		// same as a disabled provider. Latch the incident until a real sample
+		// returns; the persisted stop interval survives a manager restart.
+		alert = "stalled"
+	}
 	if s.State == w.StateResting && alert == "healthy" && s.ResumeAt.After(now) {
 		j.NextPollAt = now.Add(min(max(5*time.Minute, seconds(j.PollIntervalSec)), s.ResumeAt.Sub(now)))
 	}
 	reason := model.ParseText(s.ReasonCode).Wire()
-	if alert == "stalled" || alert == "resting_overdue" {
-		reason = alert
+	if j.AlertState == "stalled" && alert == "stalled" {
+		// Keep the same notification episode across a running→unavailable
+		// transition instead of resetting its escalation clock.
+		reason = j.ReasonCode
+	} else if alert == "stalled" || alert == "resting_overdue" {
+		if s.State != w.StateUnavailable {
+			reason = alert
+		} else if reason == "" {
+			reason = "unavailable"
+		}
 	}
 	episode := model.ParseEpisode(j.AlertState, alert, j.ReasonCode, reason)
 	if episode.Changed() {
@@ -93,12 +140,25 @@ func Observe(j w.Job, s w.JobSnapshot) w.Job {
 		j.AckedAt, j.AckUntil, j.AckNote = nil, nil, ""
 		if episode.Opens() {
 			j.IncidentSeq++
+			// Escalation and notification cadence use the real episode start.
+			// StoppedAt is separate display/timer evidence and is never
+			// backdated into IncidentOpenedAt.
 			j.IncidentOpenedAt = &now
 			j.IncidentKey = model.ParseIncident(string(j.ID), alert, reason, j.IncidentSeq).Wire()
 		}
 	}
 	j.AlertState, j.ReasonCode = alert, reason
 	return j
+}
+
+func unavailableStalled(j w.Job, now time.Time) bool {
+	if j.AlertState == "stalled" {
+		return true
+	}
+	if j.StoppedAt == nil {
+		return false
+	}
+	return now.Sub(*j.StoppedAt) >= time.Duration(j.StepTimeoutSec)*time.Second
 }
 
 func Plan(j w.Job, main, parent string, private bool) Record {

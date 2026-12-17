@@ -828,42 +828,57 @@ nonisolated struct Launcher: Codable, Identifiable, Hashable, Sendable {
     var isolationMode: String? = nil
     /// Running Agy sessions this launcher has (quota consumption, health records, cross-account gating); nil from older nodes.
     var activeSessions: Int? = nil
+    /// Optional driver capability descriptor for this launcher's family (`proto.Launcher.Driver`).
+    /// Nil from older hubs; clients fall back to built-in brand and capability tables.
+    var driver: DriverDescriptorWire? = nil
     var id: String { name }
-    /// What the pickers show: its display name, the built-in CLI's name on older hubs, or its startup name.
+    /// Resolved driver facts with descriptor priority and built-in/static fallback.
+    var resolvedDriver: ResolvedDriver {
+        resolveDriver(descriptor: driver, agent: runtimeAgent, defaultToClaudeWhenEmpty: false)
+    }
+    /// Stack-light family resolution for hot predicates.
+    var resolvedFamily: DriverFamily {
+        resolveDriverFamily(descriptor: driver, agent: runtimeAgent, defaultToClaudeWhenEmpty: false)
+    }
+    /// What the pickers show: its display name, the driver descriptor's or built-in CLI's name, or its startup name.
     var title: String {
         let trimmed = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = trimmed?.isEmpty == false ? trimmed : nil
         return Self.traeCLITitle(name: name, source: source, agent: runtimeAgent, baseURL: baseURL, displayName: label)
-            ?? Self.builtinTitle(name: name, displayName: label)
+            ?? Self.builtinTitle(name: name, displayName: label, driver: driver)
     }
     /// Canonical product titles shown for built-in launchers when no explicit custom `display_name` is set.
     static let builtinTitles: [String: String] = [
-        "claude": "Claude Code",
-        "codex": "Codex",
+        "claude": DriverDescriptorBuiltins.claude.effectiveDisplayName ?? "Claude Code",
+        "codex": DriverDescriptorBuiltins.codex.effectiveDisplayName ?? "Codex",
         "claude-desktop": "Claude Desktop",
         "codex-app": "Codex App",
-        "traex": Session.traeCLIName,
-        "traecli": Session.traeCLIName,
-        "trae-cli": Session.traeCLIName,
+        "traex": DriverDescriptorBuiltins.traex.effectiveDisplayName ?? Session.traeCLIName,
+        "traecli": DriverDescriptorBuiltins.traex.effectiveDisplayName ?? Session.traeCLIName,
+        "trae-cli": DriverDescriptorBuiltins.traex.effectiveDisplayName ?? Session.traeCLIName,
         "agy": "Antigravity CLI",
         "omp": "Oh My Pi",
         "cursor": "Cursor",
         "gemini": "Gemini CLI",
     ]
-    static func builtinTitle(name: String, displayName: String? = nil) -> String {
+    static func builtinTitle(name: String, displayName: String? = nil, driver: DriverDescriptorWire? = nil) -> String {
         let trimmed = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = trimmed?.isEmpty == false ? trimmed : nil
         if let label, label.caseInsensitiveCompare(name) != .orderedSame {
             return label
         }
+        if let driver, let driverName = driver.effectiveDisplayName, driver.matchesIdentity(name) {
+            return driverName
+        }
         return builtinTitles[name.lowercased()] ?? label ?? name
     }
     /// Older hubs and runtime providers can supply a legacy label. Keep other labels chosen by the user.
     static func traeCLITitle(name: String, source: String?, agent: String?, baseURL: String?, displayName: String?) -> String? {
-        guard name == "traex" || name == "traecli" || name == "trae-cli",
+        guard DriverDescriptorBuiltins.traex.matchesIdentity(name),
               displayName.map(Session.isTraeCLIName) ?? true else { return nil }
         if agent == MachineEngine.paseo.rawValue { return Session.traeCLIName }
-        guard isMachineSource(source), agent == "traex" || agent == "traecli" || agent == "trae-cli" || baseURL == "(traex)"
+        guard isMachineSource(source),
+              DriverDescriptorBuiltins.traex.matchesIdentity(agent) || baseURL == "(traex)"
         else { return nil }
         return Session.traeCLIName
     }
@@ -875,7 +890,17 @@ nonisolated struct Launcher: Codable, Identifiable, Hashable, Sendable {
     /// a Codex launcher (`agent` codex) whose chat with no folder goes among the App's chats in no project.
     static let codexAppSource = "codex_app"
     /// A Codex start sends its first message with it and waits for the thread Codex makes.
-    var isCodex: Bool { agent == "codex" }
+    var isCodex: Bool { resolvedFamily == .codex }
+    /// A TRAE CLI launcher, resolved via descriptor first and alias-folded fallback.
+    var isTraex: Bool { resolvedFamily == .traex }
+    /// Claude Code (or an older launcher that does not name an agent).
+    var isClaude: Bool {
+        if let family = driver?.family, family.isKnown || !family.rawValue.isEmpty {
+            return family == .claude
+        }
+        let kind = runtimeAgent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return kind.isEmpty || resolvedFamily == .claude
+    }
     /// A CLI launcher discovered on the computer, including the source-less responses of older hubs.
     private var isMachineLauncher: Bool { Self.isMachineSource(source) }
     private static func isMachineSource(_ source: String?) -> Bool {
@@ -890,10 +915,14 @@ nonisolated struct Launcher: Codable, Identifiable, Hashable, Sendable {
     /// The hub's configured kind wins when present; an empty or missing value falls back to the node's agent.
     var runtimeAgent: String? { agentType?.isEmpty == false ? agentType : agent }
     /// Starting it needs a first message: a Codex on a computer that cannot open it without one.
-    var needsFirstMessage: Bool { isCodex && promptOptional != true }
+    var needsFirstMessage: Bool {
+        if let promptOptional { return isCodex && !promptOptional }
+        if driver?.behaviors?.firstMessageDirectStart == true { return false }
+        return isCodex
+    }
 
     enum CodingKeys: String, CodingKey {
-        case name, model, agent, assistant, health, source
+        case name, model, agent, assistant, health, source, driver
         case displayName = "display_name", agentType = "agent_type", supervisionPolicy = "supervision_policy"
         case baseURL = "base_url"
         case promptOptional = "prompt_optional"
@@ -907,7 +936,7 @@ nonisolated struct Launcher: Codable, Identifiable, Hashable, Sendable {
 
 nonisolated extension Launcher {
     /// A health record this app cannot read is left out, never the launcher (the list is what New Agent starts from);
-    /// so is a `display_name`, `agent_type` or `permission_modes` it cannot read (#8261).
+    /// so is a `display_name`, `agent_type`, `permission_modes` or `driver` it cannot read (#8261).
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decode(String.self, forKey: .name)
@@ -926,6 +955,7 @@ nonisolated extension Launcher {
         profileID = try c.decodeIfPresent(String.self, forKey: .profileID)
         isolationMode = try c.decodeIfPresent(String.self, forKey: .isolationMode)
         activeSessions = try c.decodeIfPresent(Int.self, forKey: .activeSessions)
+        driver = (try? c.decodeIfPresent(DriverDescriptorWire.self, forKey: .driver)) ?? nil
     }
 }
 
@@ -956,13 +986,13 @@ extension Launcher {
     /// node refuses them with a reason too.
     var runsAssistant: Bool {
         if let assistant { return assistant }
+        if let uses = driver?.uses { return uses.hostedAssistant }
         guard baseURL != "(traex)" else { return false }
         // Older hubs can ignore purpose=assistant. A runtime's provider is not a shell command; keep the shell fallback
         // for hubs without capabilities. The hub's configured kind wins over the node's agent (`runtimeAgent`).
         let managed = source == "persona" || source == LegacyNames.product
         guard isMachineLauncher || managed else { return false }
-        let kind = runtimeAgent
-        return kind == nil || kind == "" || kind == "claude" || kind == "codex"
+        return isClaude || isCodex
     }
 }
 
@@ -1444,6 +1474,8 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
     var attach = false
     var modes: Bool?
     var takeover: CodexTakeoverCapability? = nil
+    /// Signed-in-device Claude takeover opt-in (`claude_takeover`, `proto.ClaudeTakeover`). Older peers omit it.
+    var claudeTakeover: ClaudeTakeoverCapability? = nil
     /// The node's word on closing, renaming, switching the model and rewinding (#6294; docs/protocol/protocol.md "Codex
     /// sources and capabilities"): a runtime's session has no terminal, yet does these where its runtime can. Nil from an
     /// older node, or a value this app cannot read: the app keeps its terminal rules (`Session.canClose`, `canRename`,
@@ -1477,6 +1509,7 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case read, send, interrupt, approve, terminal, attach, modes, takeover, close, rename, model, rewind
+        case claudeTakeover = "claude_takeover"
         case answerQuestions = "answer_questions"
         case rewindCode = "rewind_code"
         case editInPlace = "edit_in_place"
@@ -1499,6 +1532,7 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
         attach = try c.decodeIfPresent(Bool.self, forKey: .attach) ?? false
         modes = try c.decodeIfPresent(Bool.self, forKey: .modes)
         takeover = try c.decodeIfPresent(CodexTakeoverCapability.self, forKey: .takeover)
+        claudeTakeover = (try? c.decodeIfPresent(ClaudeTakeoverCapability.self, forKey: .claudeTakeover)) ?? nil
         close = try? c.decodeIfPresent(Bool.self, forKey: .close)
         rename = try? c.decodeIfPresent(Bool.self, forKey: .rename)
         model = try? c.decodeIfPresent(Bool.self, forKey: .model)
@@ -1512,13 +1546,86 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
         stopCause = try c.decodeIfPresent(String.self, forKey: .stopCause)
         #endif
     }
+
+    /// Projects per-session takeover state through the driver descriptor's unified `DriverTakeoverKind` (`w7-f5`).
+    /// A legacy Codex `takeover` block never opts in to Claude takeover, and unrecognized kinds degrade to `nil`.
+    func resolvedTakeover(for driver: ResolvedDriver) -> TakeoverCapability? {
+        resolvedTakeover(wire: driver.takeover)
+    }
+
+    /// Projection for a session family, using the built-in descriptor's takeover declaration without constructing
+    /// a full `ResolvedDriver` in view hot paths.
+    func resolvedTakeover(family: DriverFamily) -> TakeoverCapability? {
+        resolvedTakeover(wire: DriverDescriptorBuiltins.takeoverWire(for: family))
+    }
+
+    private func resolvedTakeover(wire wireTakeover: DriverTakeoverWire?) -> TakeoverCapability? {
+        guard let wireTakeover, wireTakeover.supported, let kind = wireTakeover.kind else {
+            return nil
+        }
+        switch kind {
+        case .codex:
+            guard let cap = takeover else { return nil }
+            return TakeoverCapability(
+                kind: .codex,
+                running: cap.running,
+                canResume: cap.canResume,
+                reason: cap.reason,
+                appOwned: cap.appOwned ?? false
+            )
+        case .claude:
+            guard let cap = claudeTakeover else { return nil }
+            return TakeoverCapability(
+                kind: .claude,
+                running: cap.running,
+                canResume: cap.canResume,
+                reason: cap.reason
+            )
+        case .driver:
+            if let cap = takeover {
+                return TakeoverCapability(
+                    kind: .driver,
+                    running: cap.running,
+                    canResume: cap.canResume,
+                    reason: cap.reason,
+                    appOwned: cap.appOwned ?? false
+                )
+            }
+            if let cap = claudeTakeover {
+                return TakeoverCapability(
+                    kind: .driver,
+                    running: cap.running,
+                    canResume: cap.canResume,
+                    reason: cap.reason
+                )
+            }
+            return nil
+        case .unknown:
+            return nil
+        }
+    }
 }
 
 nonisolated struct CodexTakeoverCapability: Codable, Hashable, Sendable {
     var running: Bool
     var canResume: Bool
-    var reason: String?
-    enum CodingKeys: String, CodingKey { case running, reason; case canResume = "can_resume" }
+    var reason: String? = nil
+    var appOwned: Bool? = nil
+    enum CodingKeys: String, CodingKey {
+        case running, reason
+        case canResume = "can_resume"
+        case appOwned = "app_owned"
+    }
+}
+
+nonisolated struct ClaudeTakeoverCapability: Codable, Hashable, Sendable {
+    var running: Bool
+    var canResume: Bool
+    var reason: String? = nil
+    enum CodingKeys: String, CodingKey {
+        case running, reason
+        case canResume = "can_resume"
+    }
 }
 
 /// Resume in Terminal (#5521, docs/integrations/engines.md "Agents run in a terminal"): what the chat's ⋯ offers for an Agent
@@ -2188,19 +2295,46 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
         return MachineEngine.displayName(known ? kind : MachineEngine.herdr.rawValue)
     }
 
-    var isCodex: Bool { agent == "codex" || sourceKind == "codex_app_server" || sourceKind == "codex_history" }
+    /// Driver facts resolved via descriptor priority and built-in/legacy fallback.
+    var resolvedDriver: ResolvedDriver {
+        resolveDriver(agent: agent, sourceKind: sourceKind, defaultToClaudeWhenEmpty: true)
+    }
+
+    /// Stack-light family resolution for hot predicates.
+    var resolvedFamily: DriverFamily {
+        resolveDriverFamily(agent: agent, sourceKind: sourceKind, defaultToClaudeWhenEmpty: true)
+    }
+
+    /// Unified per-session takeover capability projected through `resolvedDriver` (`w7-f5`).
+    var takeoverCapability: TakeoverCapability? {
+        guard !canSend else { return nil }
+        return capabilities?.resolvedTakeover(family: resolvedFamily)
+    }
+
+    /// Whether this session offers an executable in-place takeover flow from the app.
+    var offersTakeover: Bool {
+        guard let cap = takeoverCapability, cap.isExecutable else { return false }
+        return cap.canResume
+    }
+
+    /// Whether this session offers "Continue in a new session" alongside takeover (Codex).
+    var offersTakeoverContinuation: Bool {
+        guard let cap = takeoverCapability, cap.isExecutable else { return false }
+        return cap.supportsContinuation
+    }
+
+    var isCodex: Bool { resolvedFamily == .codex }
+    /// Canonical terminal TRAE CLI (`agent == "traex"`), keeping terminal-mark compatibility for share/export.
     var isTraex: Bool { agent == "traex" }
-    static let traeCLIName = "TRAE CLI"
+    var isAgy: Bool { resolvedFamily == .agy }
+    static let traeCLIName = DriverDescriptorBuiltins.traex.effectiveDisplayName ?? "TRAE CLI"
     /// Display labels sent for this agent during rolling upgrades.
     static func isTraeCLIName(_ label: String) -> Bool {
-        switch label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "traex", "traecli", "trae-cli", "trae cli": true
-        default: false
-        }
+        DriverDescriptorBuiltins.traex.matchesIdentity(label)
     }
     /// Claude Code (or an older hub that does not name the agent): what the Claude-only controls (modes, /clear,
     /// /model) are for. Any other agent — named or not yet known to this app — does not get them.
-    var isClaude: Bool { !isCodex && (agent == nil || agent == "" || agent == "claude") }
+    var isClaude: Bool { resolvedFamily == .claude }
     /// Its queue can be sent now (Send Now, #6088, #27885), as on the web (`QueuePanel.tsx` `takesNow`): the node's
     /// `capabilities.queue_send_now` where it says, within what can be sent here at all. An older node that omits it
     /// keeps the web's fallback: a Persona conversation, or a Claude Code, Antigravity CLI or Codex that is not a
@@ -2208,7 +2342,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     var steersQueue: Bool {
         guard canSend else { return false }
         if let declared = capabilities?.queueSendNow { return declared }
-        return assistant || (sourceKind != "runtime" && (isClaude || isCodex || agent == "agy"))
+        return assistant || (sourceKind != "runtime" && (isClaude || isCodex || isAgy))
     }
     /// Its own queued messages can be edited — taken back to the composer, deleted, or reordered — as on the web
     /// (`QueuePanel.tsx` `editable`): the node's `capabilities.queue_edit` wins. An older node that omits it keeps the
@@ -2218,7 +2352,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
         guard canSend else { return false }
         if let declared = capabilities?.queueEdit { return declared }
         let runtimeSource = !assistant && sourceKind == "runtime"
-        return !runtimeSource && agent != "agy"
+        return !runtimeSource && !isAgy
     }
     /// Its queued messages move up and down (#6088): a Claude Code in a terminal pane, whose queue the node re-types in
     /// the new order, or a Persona conversation; a node's explicit `queue_edit` decides for every other agent, so a
@@ -2270,13 +2404,14 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     /// a Paseo provider's label such as "Grok"). Never the engine of several providers that runs it: a row that names
     /// only Paseo (no label of its own, or the node's "Paseo") names its provider by its launcher instead (#8144).
     var agentLabel: String {
-        if isCodex { return "Codex" }
-        if isTraex || agent == "traecli" || agent == "trae-cli" { return Self.traeCLIName }
-        if isClaude { return "Claude" }
+        let family = resolvedFamily
+        if family == .codex { return DriverDescriptorBuiltins.displayName(for: family) ?? "Codex" }
+        if family == .traex { return DriverDescriptorBuiltins.displayName(for: family) ?? Self.traeCLIName }
+        if family == .claude { return "Claude" }
         let namesOnlyEngine = Self.namesOnlyEngine(agent: agent, label: agentLabelHint)
         if let launcher, !launcher.isEmpty {
             if Self.providerEngines.contains(agent?.lowercased() ?? ""),
-               ["traex", "traecli", "trae-cli"].contains(launcher.lowercased()),
+               DriverDescriptorBuiltins.traex.matchesIdentity(launcher),
                namesOnlyEngine || (agentLabelHint.map(Self.isTraeCLIName) ?? false) {
                 return Self.traeCLIName
             }
@@ -2305,7 +2440,13 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     }
     /// How to pick the conversation up again on the computer (offered only with a terminal, canTerminal: a runtime's
     /// sessions are picked up in the runtime's own UI).
-    var resumeCommand: String { isCodex ? "codex resume" : isTraex ? "traex resume" : "claude --resume" }
+    var resumeCommand: String {
+        switch resolvedFamily {
+        case .codex: "codex resume"
+        case .traex: "traex resume"
+        case .claude, .agy, .unknown: "claude --resume"
+        }
+    }
     /// `cd '<folder>' && claude --resume <id>`: the folder single-quoted, so a space, `;` or `$(…)` in it stays a path.
     /// Without a folder just the command: a bare `cd` would go home and resume in the wrong place.
     static func resumeLine(cwd: String?, command: String, id: String) -> String {

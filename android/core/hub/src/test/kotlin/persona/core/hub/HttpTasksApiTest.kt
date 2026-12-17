@@ -74,13 +74,13 @@ class HttpTasksApiTest {
             val api = api(server)
             server.enqueue(MockResponse().setBody("""{"handoffs":[{"id":"saved","summary":"Prior handoff"}]}"""))
             assertEquals("saved", api.todoHandoffs("todo/one").single().id)
-            assertEquals("/api/v1/todos/todo%2Fone/handoffs", server.takeRequest().path)
+            assertEquals("/api/v1/tasks/todo%2Fone/handoffs", server.takeRequest().path)
             val rerun = persona.core.contracts.api.TodoHandoffRequest("same-operation", tier = "review", rerun = true)
             server.enqueue(MockResponse().setBody("""{"handoff":{"id":"preview","summary":"Check the notes"}}"""))
             assertEquals("Check the notes", api.requestTodoHandoff("todo/one", rerun.copy(preview = true)).summary)
             val preview = server.takeRequest()
             assertEquals("POST", preview.method)
-            assertEquals("/api/v1/todos/todo%2Fone/handoff", preview.path)
+            assertEquals("/api/v1/tasks/todo%2Fone/handoffs", preview.path)
             assertEquals("""{"operation_id":"same-operation","tier":"review","rerun":true,"preview":true}""", preview.body.readUtf8())
             server.enqueue(MockResponse().setResponseCode(409).setBody(
                 """{"error":"Refused","handoff":{"id":"saved","delivery_status":"rejected","delivery_error":"Computer offline"}}""",
@@ -514,7 +514,7 @@ class HttpTasksApiTest {
             api(server).removeTask("todo_1")
             val req = server.takeRequest()
             assertEquals("DELETE", (req.method).zhAny())
-            assertEquals("/api/v1/todos/todo_1", (req.path).zhAny())
+            assertEquals("/api/v1/tasks/todo_1", (req.path).zhAny())
         }
     }
 
@@ -592,19 +592,19 @@ class HttpTasksApiTest {
             api(server).linkTodoAgent("todo_new", "m1", "s1")
             val linkReq = server.takeRequest()
             assertEquals("PUT", (linkReq.method).zhAny())
-            assertEquals("/api/v1/todos/todo_new/agents/m1/s1", (linkReq.path).zhAny())
+            assertEquals("/api/v1/tasks/todo_new/agents/m1/s1", (linkReq.path).zhAny())
 
             server.enqueue(MockResponse().setBody("""{"ok":true}"""))
             api(server).unlinkTodoAgent("todo_new", "m1", "s1")
             val unlinkReq = server.takeRequest()
             assertEquals("DELETE", (unlinkReq.method).zhAny())
-            assertEquals("/api/v1/todos/todo_new/agents/m1/s1", (unlinkReq.path).zhAny())
+            assertEquals("/api/v1/tasks/todo_new/agents/m1/s1", (unlinkReq.path).zhAny())
 
             server.enqueue(MockResponse().setBody("""{"ok":true}"""))
             api(server).deleteTodo("todo_new")
             val deleteReq = server.takeRequest()
             assertEquals("DELETE", (deleteReq.method).zhAny())
-            assertEquals("/api/v1/todos/todo_new", (deleteReq.path).zhAny())
+            assertEquals("/api/v1/tasks/todo_new", (deleteReq.path).zhAny())
         }
     }
 
@@ -618,7 +618,7 @@ class HttpTasksApiTest {
             val list = api(server).todoDecisions("todo_ask_1")
             val read = server.takeRequest()
             assertEquals("GET", read.method)
-            assertEquals("/api/v1/todos/todo_ask_1/decisions?all=1", read.path)
+            assertEquals("/api/v1/tasks/todo_ask_1/decisions?all=1", read.path)
             assertEquals(listOf("dec_1", "dec_2"), list.map { it.id })
             assertEquals(listOf(false, true), list.map { it.isCurrent })
             assertEquals("dec_1", list[1].supersedesId)
@@ -627,7 +627,7 @@ class HttpTasksApiTest {
             val added = api(server).addTodoDecision("todo_ask_1", "  Merge now? ", " Merge ", "  ")
             val first = server.takeRequest()
             assertEquals("POST", first.method)
-            assertEquals("/api/v1/todos/todo_ask_1/decisions", first.path)
+            assertEquals("/api/v1/tasks/todo_ask_1/decisions", first.path)
             assertEquals("""{"question":"Merge now?","choice":"Merge"}""", first.body.readUtf8())
             assertEquals("dec_3", added.id)
 
@@ -1164,6 +1164,28 @@ class HttpTasksApiTest {
                         "op-1",
                     )
                 },
+                // Batch 3 sub-resources / delete: a handler business miss must stay on /tasks and never replay.
+                Case("DELETE", "/api/v1/tasks/t_1", "todo_not_found", "todo not found") {
+                    tasksApi.deleteTodo("t_1")
+                },
+                Case("DELETE", "/api/v1/tasks/t_1", "not_found", "todo not found") {
+                    tasksApi.deleteTodo("t_1")
+                },
+                Case("POST", "/api/v1/tasks/t_1/decisions", "todo_not_found", "todo not found") {
+                    tasksApi.addTodoDecision("t_1", "Merge?", "Merge", "")
+                },
+                Case("PUT", "/api/v1/tasks/t_1/agents/m1/s1", "todo_not_found", "todo not found") {
+                    tasksApi.linkTodoAgent("t_1", "m1", "s1")
+                },
+                Case("DELETE", "/api/v1/tasks/t_1/agents/m1/s1", "todo_not_found", "todo not found") {
+                    tasksApi.unlinkTodoAgent("t_1", "m1", "s1")
+                },
+                Case("POST", "/api/v1/tasks/t_1/handoffs", "todo_not_found", "todo not found") {
+                    tasksApi.requestTodoHandoff(
+                        "t_1",
+                        persona.core.contracts.api.TodoHandoffRequest("op-handoff"),
+                    )
+                },
             )
 
             for (c in cases) {
@@ -1377,6 +1399,130 @@ class HttpTasksApiTest {
                     server.requestCount,
                 )
             }
+        }
+    }
+
+    /**
+     * Batch 3 (#34278): the zero-gap sub-resource twins fall back exactly once to the legacy prefix on a provable
+     * pre-handler router miss. The handoff POST deliberately maps the plural `/tasks/{id}/handoffs` collection to the
+     * singular legacy `/todos/{id}/handoff`, and decisions keep `?all=1` on both attempts.
+     */
+    @Test fun batch3SubresourcesFallBackOnceToTheCorrectLegacyPaths() = runBlocking {
+        MockWebServer().use { server ->
+            val tasksApi = api(server)
+
+            // GET handoffs: /tasks plural -> /todos plural.
+            server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"Not Found","code":"not_found"}"""))
+            server.enqueue(MockResponse().setBody("""{"handoffs":[{"id":"h1","summary":"Saved"}]}"""))
+            assertEquals("h1", tasksApi.todoHandoffs("t_1").single().id)
+            assertEquals("/api/v1/tasks/t_1/handoffs", server.takeRequest().path)
+            assertEquals("/api/v1/todos/t_1/handoffs", server.takeRequest().path)
+
+            // POST handoff: plural /tasks collection -> singular legacy /todos/{id}/handoff.
+            server.enqueue(MockResponse().setResponseCode(405).setBody("Method Not Allowed"))
+            server.enqueue(MockResponse().setBody("""{"handoff":{"id":"h2","summary":"Preview"}}"""))
+            val handoff = tasksApi.requestTodoHandoff(
+                "t_1",
+                persona.core.contracts.api.TodoHandoffRequest("op-1"),
+            )
+            assertEquals("h2", handoff.id)
+            val handoffPrimary = server.takeRequest()
+            assertEquals("POST", handoffPrimary.method)
+            assertEquals("/api/v1/tasks/t_1/handoffs", handoffPrimary.path)
+            val handoffLegacy = server.takeRequest()
+            assertEquals("POST", handoffLegacy.method)
+            assertEquals("/api/v1/todos/t_1/handoff", handoffLegacy.path)
+
+            // GET decisions keeps all=1 on both prefixes.
+            server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
+            server.enqueue(MockResponse().setBody("""{"decisions":[{"id":"d1","todo_id":"t_1","question":"Q?","choice":"C","source":"manual"}]}"""))
+            assertEquals("d1", tasksApi.todoDecisions("t_1").single().id)
+            assertEquals("/api/v1/tasks/t_1/decisions?all=1", server.takeRequest().path)
+            assertEquals("/api/v1/todos/t_1/decisions?all=1", server.takeRequest().path)
+
+            // POST decisions.
+            server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"Not Found","code":"not_found"}"""))
+            server.enqueue(MockResponse().setBody("""{"decision":{"id":"d2","todo_id":"t_1","question":"Q?","choice":"C"}}"""))
+            assertEquals("d2", tasksApi.addTodoDecision("t_1", "Q?", "C", "").id)
+            assertEquals("/api/v1/tasks/t_1/decisions", server.takeRequest().path)
+            assertEquals("/api/v1/todos/t_1/decisions", server.takeRequest().path)
+
+            // DELETE task.
+            server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
+            server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+            tasksApi.deleteTodo("t_1")
+            val deletePrimary = server.takeRequest()
+            assertEquals("DELETE", deletePrimary.method)
+            assertEquals("/api/v1/tasks/t_1", deletePrimary.path)
+            val deleteLegacy = server.takeRequest()
+            assertEquals("DELETE", deleteLegacy.method)
+            assertEquals("/api/v1/todos/t_1", deleteLegacy.path)
+
+            // Agent bind: router miss -> legacy twin.
+            server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
+            server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+            tasksApi.linkTodoAgent("t_1", "m1", "s1")
+            assertEquals("/api/v1/tasks/t_1/agents/m1/s1", server.takeRequest().path)
+            assertEquals("/api/v1/todos/t_1/agents/m1/s1", server.takeRequest().path)
+
+            // Agent unbind: pre-handler 405 -> legacy twin.
+            server.enqueue(MockResponse().setResponseCode(405).setBody("Method Not Allowed"))
+            server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+            tasksApi.unlinkTodoAgent("t_1", "m1", "s1")
+            val unbindPrimary = server.takeRequest()
+            assertEquals("DELETE", unbindPrimary.method)
+            assertEquals("/api/v1/tasks/t_1/agents/m1/s1", unbindPrimary.path)
+            val unbindLegacy = server.takeRequest()
+            assertEquals("DELETE", unbindLegacy.method)
+            assertEquals("/api/v1/todos/t_1/agents/m1/s1", unbindLegacy.path)
+        }
+    }
+
+    /** Batch 3 sub-resource reads/writes carry the recorded owner selector on the primary and every twin retry. */
+    @Test fun batch3SubresourceWritesCarryTheRecordedOwnerOnBothPrefixes() = runBlocking {
+        val choice = persona.core.contracts.api.AssistantManagerChoice
+        try {
+            choice.noteItem(listOf("todos", "t_owner"), "mgr-owner")
+            MockWebServer().use { server ->
+                val tasksApi = api(server)
+
+                server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+                tasksApi.deleteTodo("t_owner")
+                val deleteReq = server.takeRequest()
+                assertEquals("/api/v1/tasks/t_owner", deleteReq.path)
+                assertEquals("mgr-owner", deleteReq.getHeader("X-Persona-Manager"))
+
+                // A twin retry must carry the same selector.
+                server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
+                server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+                tasksApi.linkTodoAgent("t_owner", "m1", "s1")
+                assertEquals("mgr-owner", server.takeRequest().getHeader("X-Persona-Manager"))
+                val legacyAgent = server.takeRequest()
+                assertEquals("/api/v1/todos/t_owner/agents/m1/s1", legacyAgent.path)
+                assertEquals("mgr-owner", legacyAgent.getHeader("X-Persona-Manager"))
+
+                server.enqueue(MockResponse().setBody("""{"decision":{"id":"d9","todo_id":"t_owner","question":"Q?","choice":"C"}}"""))
+                tasksApi.addTodoDecision("t_owner", "Q?", "C", "")
+                assertEquals("mgr-owner", server.takeRequest().getHeader("X-Persona-Manager"))
+
+                server.enqueue(MockResponse().setBody("""{"handoff":{"id":"h9"}}"""))
+                tasksApi.requestTodoHandoff(
+                    "t_owner",
+                    persona.core.contracts.api.TodoHandoffRequest("op-9"),
+                )
+                assertEquals("mgr-owner", server.takeRequest().getHeader("X-Persona-Manager"))
+
+                server.enqueue(MockResponse().setBody("""{"decisions":[]}"""))
+                tasksApi.todoDecisions("t_owner")
+                assertEquals("mgr-owner", server.takeRequest().getHeader("X-Persona-Manager"))
+
+                server.enqueue(MockResponse().setBody("""{"handoffs":[]}"""))
+                tasksApi.todoHandoffs("t_owner")
+                assertEquals("mgr-owner", server.takeRequest().getHeader("X-Persona-Manager"))
+            }
+        } finally {
+            choice.reset()
+            choice.forgetItems()
         }
     }
 }

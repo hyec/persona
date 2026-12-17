@@ -24,10 +24,7 @@ func TestDispatchReuseStopsPlanAndDirectStart(t *testing.T) {
 	for _, call := range calls {
 		t.Run(call.name, func(t *testing.T) {
 			s, f, _ := briefService(t, "")
-			todo, err := s.createTodo(t.Context(), "Investigate coverage", "", "conv1", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			todo := mustCreateTodo(t, t.Context(), s, "Investigate coverage", "")
 			session := "01a20000-0000-7000-8000-000000000001"
 			if err := s.linkTodoAgent(t.Context(), todo.ID, "box", session, "coverage", "/code/app", "claude"); err != nil {
 				t.Fatal(err)
@@ -48,10 +45,7 @@ func TestDispatchReuseStopsPlanAndDirectStart(t *testing.T) {
 
 func TestDispatchReuseRechecksSavedPlanAtStart(t *testing.T) {
 	s, f, _ := briefService(t, "")
-	todo, err := s.createTodo(t.Context(), "Existing investigation", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	todo := mustCreateTodo(t, t.Context(), s, "Existing investigation", "")
 	orig := BriefRequest{Text: "Continue related work", Conversation: "conv1", MessageID: "owner-turn"}
 	f.setItems(proto.Item{ID: orig.MessageID, Role: "user", Kind: proto.KindText, Text: orig.Text})
 	got, refused := tool(t, s, "task_plan", briefTask(map[string]any{"owner_step": "outward"}))
@@ -78,10 +72,7 @@ func TestDispatchReuseRechecksSavedPlanAtStart(t *testing.T) {
 
 func TestDispatchReuseAllowsSeparateWorkAndKeepsReason(t *testing.T) {
 	s, f, _ := briefService(t, "")
-	todo, err := s.createTodo(t.Context(), "Existing investigation", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	todo := mustCreateTodo(t, t.Context(), s, "Existing investigation", "")
 	f.setItems(proto.Item{ID: "separate", TS: time.Now(), Role: "user", Kind: proto.KindText, Text: "Independently verify " + todo.ID})
 	reason := "Independent validation in a separate checkout"
 	got, refused := tool(t, s, "agent_start", map[string]any{"machine": "box", "cwd": "/code/app", "prompt": "Verify the integration",
@@ -104,10 +95,7 @@ func TestDispatchReuseAllowsSeparateWorkAndKeepsReason(t *testing.T) {
 // explicit override wording may pass a read-only investigation into a writable follow-up.
 func TestDispatchReuseDistinctFromDoesNotBypassReadonlyGate(t *testing.T) {
 	s, _, _ := briefService(t, "")
-	old, err := s.createTodo(t.Context(), "Read-only investigation", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	old := mustCreateTodo(t, t.Context(), s, "Read-only investigation", "")
 	s.reports.mu.Lock()
 	s.reports.loaded = true
 	s.reports.stages = map[string]todoStage{old.ID: {Readonly: true}}
@@ -126,7 +114,7 @@ func TestDispatchReuseDistinctFromDoesNotBypassReadonlyGate(t *testing.T) {
 	}
 
 	// Execution/Start: the declaration is covered, but the stronger readonly gate still refuses.
-	err = s.checkMatchedDispatchReuseAt(t.Context(), "conv1", 0, task, cur, false, "", false, true)
+	err := s.checkMatchedDispatchReuseAt(t.Context(), "conv1", 0, task, cur, false, "", false, true)
 	var overlap dispatchOverlap
 	if !errors.As(err, &overlap) || overlap.todoID != old.ID {
 		t.Fatalf("bare distinct_from bypassed the readonly gate at start: %v", err)
@@ -148,10 +136,7 @@ func TestDispatchReuseDistinctFromDoesNotBypassReadonlyGate(t *testing.T) {
 
 func TestDispatchReuseLeavesWeakMatchesAdvisory(t *testing.T) {
 	s, f, _ := briefService(t, "Check the same project for a different regression")
-	old, err := s.createTodo(t.Context(), "Fix the login crash", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	old := mustCreateTodo(t, t.Context(), s, "Fix the login crash", "")
 	if err := s.linkTodoAgent(t.Context(), old.ID, "box", "01a20000-0000-7000-8000-000000000009", "login", "/code/app", "claude"); err != nil {
 		t.Fatal(err)
 	}

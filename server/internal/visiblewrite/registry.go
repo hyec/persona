@@ -92,6 +92,7 @@ func buildBuiltinPolicies() map[string]ToolPolicy {
 		"larkcli_chats", "larkcli_messages", "larkcli_search",
 		"mail_accounts", "mail_read", "mail_search",
 		"meeting_artifacts", "meeting_earlier", "meeting_lines", "meeting_read_doc",
+		"meeting_bookings", "meeting_upcoming",
 		"lark_image",
 		"orca_bot_list", "orca_bot_read",
 		// personal-todos, phone, places, resource, schedule, space, subscriptions
@@ -134,6 +135,8 @@ func buildBuiltinPolicies() map[string]ToolPolicy {
 		"kb_history_plan", "kb_history_resume", "kb_history_stop",
 		"leader_task_plan", "leader_task_review",
 		"mail_save_attachment", "orca_bot_send", "phone_write_queue_cancel",
+		// meetings: the meeting bot booked into or taken out of the owner's meetings; no prose of the model's is shown
+		"meeting_book", "meeting_cancel",
 		"repository_add",
 		// resource, schedule, skills, subscriptions, supervisor
 		"resource_acquire", "resource_cancel", "resource_lane",

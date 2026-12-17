@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -252,14 +253,20 @@ func TestDirectSpecialDigestUnconfirmedStaysQueued(t *testing.T) {
 		}
 		g, ok := pendingPRConflict(s, task.ID)
 		failSupervisionIf(t, !ok, "no pending PR conflict signal")
-		if s.deliverDigest(ctx, s.settings(ctx), "conv1", []superviseSignal{g}, "", time.Now(), time.Time{}) {
+		now := time.Now()
+		if s.deliverDigest(ctx, s.settings(ctx), "conv1", []superviseSignal{g}, "", now, time.Time{}) {
 			t.Fatal("untried special digest should stay pending for revalidation, not queue")
 		}
 		if q := s.queuedFor("conv1"); q != 0 {
 			t.Fatalf("untried special digest was queued: %d", q)
 		}
-		if _, pending := pendingPRConflict(s, task.ID); !pending {
-			t.Fatal("untried special digest was not restored to pending")
+		// Held, not due again at once, until the busy recipient is listed out of its turn.
+		for _, status := range []string{proto.StatusWorking, proto.StatusIdle} {
+			s.drainRelays("server", []proto.Session{{SessionID: "conv1", MachineID: "server", Assistant: true, Status: status}})
+			g, pending := pendingPRConflict(s, task.ID)
+			if wait, _ := digestWait(now, time.Time{}, []superviseSignal{g}, superviseTimings{}); !pending || (wait < supervisequeue.HoldMin) != (status == proto.StatusIdle) {
+				t.Fatalf("recipient %s: pending=%v, due in %s", status, pending, wait)
+			}
 		}
 		var history map[string]superviseFingerprint
 		if _, err := store.Setting(ctx, superviseDedupKey, &history); err != nil {

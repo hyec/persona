@@ -622,6 +622,29 @@ def system_surface_failures(change):
         raise CheckError(f"Core UI Governance: cannot verify native system declarations ({error})") from error
 
 
+def shell_rename_map(change, moves, exempt):
+    """Unified old->new move table for path-normalized comparison.
+
+    The trusted slots migrations are authoritative. Git rename detection fills in ordinary core
+    shell files that were pure ``git mv`` moves but are not registered hosts. A git pair is only
+    accepted when both endpoints are governed Web shell sources outside the page-exemption boundary:
+    pairing must never launder a move into (or out of) an exempt page, and the page policy already
+    refuses a shell source moved into a trusted page root.
+    """
+    unified = dict(moves)
+    for new, old in change.repo.renames(change.ancestor, change.head).items():
+        if old in unified or new in unified.values():
+            continue
+        if not (old.startswith("web/src/") and new.startswith("web/src/")):
+            continue
+        if not (old.endswith(web_host_guard.EXTENSIONS) and new.endswith(web_host_guard.EXTENSIONS)):
+            continue
+        if old in exempt or new in exempt:
+            continue
+        unified[old] = new
+    return unified
+
+
 def ui_governance_failures(change):
     web = {path for path in change.touched if path.startswith("web/src/")}
     clients = {path for path in change.touched if discovery.production(path) and not discovery.system_manifest(path)}
@@ -680,6 +703,15 @@ def ui_governance_failures(change):
         # Check both graphs against the same pair of snapshots. A PR cannot
         # erase a boundary or defer enforcement of a new one to the next PR.
         core = clients - moves.keys() - exempt
+        rename_map = shell_rename_map(change, moves, exempt)
+        canon = None
+        if rename_map:
+            # Tree metadata only: the union of the two sides' Web modules lets relative specifiers
+            # resolve to the real destination even when a pass labels content with its alias.
+            known = set()
+            for rev in (change.base, change.head):
+                known.update(change.repo.tree_entries(rev, "web/src/").keys())
+            canon = web_host_guard.PathCanon(rename_map, known)
         for i, catalog in enumerate(catalogs):
             # Compare the same two blobs under each catalog's own spelling of the host.
             moved = {new if i else old: (before[old], live[new]) for old, new in moves.items()}
@@ -698,7 +730,7 @@ def ui_governance_failures(change):
             exact = catalog.web and web_host_guard.relevant(before, changed, catalog.web)
             if scripts or exact:
                 failures.extend(web_host_guard.check(change, catalog.web or {}, scripts, owners, catalog,
-                                                     exact=exact, extended=bool(i), moves=moves))
+                                                     exact=exact, extended=bool(i), moves=moves, canon=canon))
         for path in sorted(core):
             if path.endswith((".html", ".xml", ".json")):
                 source = moved[path][0] if path in moved else before.get(path, b"")

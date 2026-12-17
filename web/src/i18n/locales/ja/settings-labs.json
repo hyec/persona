@@ -337,5 +337,13 @@
   "meeting_auto_join_activation": "Feishu ボットの設定ですぐに反映されます。各ルールはそこでオンにするまでオフのままです。",
   "meeting_auto_join_rollback": "ここをオフにするとルールは再び非表示になります。オンにしたルールは引き続き有効です。止めるには先にそこでオフにしてください。",
   "meeting_auto_join_loading": "Persona サーバーのレイアウトの読み込みを待っています。",
-  "meeting_auto_join_unsupported": "自動参加ルールに対応した Persona サーバーが必要です。"
+  "meeting_auto_join_unsupported": "自動参加ルールに対応した Persona サーバーが必要です。",
+  "online_meetings_area": "会議",
+  "online_meetings_title": "会議ページにオンライン会議を表示",
+  "online_meetings_hint": "初期設定ではオフです。オンにすると会議ページに今後のオンライン会議が表示され、アシスタントを今すぐ参加させたり、1 回だけまたはシリーズ全体を事前に予約したりできます。",
+  "online_meetings_scope": "この画面サイズにだけ適用されます。スマートフォンサイズのウィンドウでは別に設定します。",
+  "online_meetings_activation": "オンにすると会議ページにすぐ反映されます。カードは Persona サーバーがオンライン会議に参加できるときだけ表示されます。",
+  "online_meetings_rollback": "オフにするとカードは再び非表示になります。予約はそのまま残り、アシスタントは予約した会議に引き続き参加します。",
+  "online_meetings_loading": "Persona サーバーからレイアウト設定を読み込んでいます。",
+  "online_meetings_unsupported": "オンライン会議カードに対応する Persona サーバーが必要です。"
 }

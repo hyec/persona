@@ -67,6 +67,37 @@ func lockSearchRebuild(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
+// fenceSearchRebuildTx takes a shared row lock on the current rebuild record and verifies it still names the generation
+// the caller is writing for. The shared lock is compatible with other stage writers but conflicts with the row update
+// BeginSearchRebuild/ResetSearch perform and the FOR UPDATE lock SwapSearchStage takes, so a generation change cannot
+// interleave with the fenced write: either the write commits before the rebuild is replaced (and the rebuild clears
+// its staged rows), or it observes the new generation/absent record and is refused. Stage writes call this inside the
+// same transaction as their page/tail mutation.
+func fenceSearchRebuildTx(ctx context.Context, tx pgx.Tx, generation string) error {
+	var got string
+	err := tx.QueryRow(ctx, `SELECT generation FROM assistant_search_rebuild WHERE id = true FOR SHARE`).Scan(&got)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrSearchRebuildStale
+	}
+	if err != nil {
+		return err
+	}
+	if got != generation {
+		return ErrSearchRebuildStale
+	}
+	return nil
+}
+
+// lockSearchRebuildRowTx takes the rebuild record's exclusive row lock before a rebuild transition clears the stage.
+// Stage writers hold a FOR SHARE lock on the same row for their whole write, so this blocks until every in-flight
+// fenced writer commits; only then does the caller delete stage rows, which guarantees those rows are removed instead
+// of surviving a clear that ran before the writer's insert. A missing row is fine for the first rebuild (the advisory
+// lock already serializes transitions, and no writer can fence against a record that does not exist).
+func lockSearchRebuildRowTx(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT 1 FROM assistant_search_rebuild WHERE id = true FOR UPDATE`)
+	return err
+}
+
 // SearchHitRow is a message that holds every word searched for; Hits is how many of its conversation's do.
 type SearchHitRow struct {
 	MachineID string
@@ -201,50 +232,71 @@ func queueSearchItem(b *pgx.Batch, table, machine, session string, r SearchItemR
 // PutSearchPage stores a page of a conversation's messages in the live generation and moves its cursor to afterSeq
 // together with the rolling prefix hash of every indexed row of the conversation.
 func (d *DB) PutSearchPage(ctx context.Context, machine, session, history string, afterSeq int, prefixHash string, items []SearchItemRow) error {
-	return d.putSearchPage(ctx, "assistant_search_items", "assistant_search_cursors", machine, session, history, afterSeq, prefixHash, items)
+	return d.putSearchPage(ctx, "assistant_search_items", "assistant_search_cursors", "", machine, session, history, afterSeq, prefixHash, items)
 }
 
-// PutSearchStagePage is PutSearchPage into the staged rebuild generation.
-func (d *DB) PutSearchStagePage(ctx context.Context, machine, session, history string, afterSeq int, prefixHash string, items []SearchItemRow) error {
-	return d.putSearchPage(ctx, "assistant_search_stage_items", "assistant_search_stage_cursors", machine, session, history, afterSeq, prefixHash, items)
+// PutSearchStagePage is PutSearchPage into the staged rebuild generation. generation is the rebuild the page belongs
+// to: the write is fenced against the rebuild record in its transaction and fails with ErrSearchRebuildStale once a
+// newer rebuild/reset or a swap replaced it, so a stale worker cannot land a page or advance the stage cursor.
+func (d *DB) PutSearchStagePage(ctx context.Context, generation, machine, session, history string, afterSeq int, prefixHash string, items []SearchItemRow) error {
+	return d.putSearchPage(ctx, "assistant_search_stage_items", "assistant_search_stage_cursors", generation, machine, session, history, afterSeq, prefixHash, items)
 }
 
-func (d *DB) putSearchPage(ctx context.Context, itemsTable, cursorTable, machine, session, history string, afterSeq int, prefixHash string, items []SearchItemRow) error {
+func (d *DB) putSearchPage(ctx context.Context, itemsTable, cursorTable, generation, machine, session, history string, afterSeq int, prefixHash string, items []SearchItemRow) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if err := conversationAvailableTx(ctx, tx, machine, session); err != nil {
+		return d.putSearchPageTx(ctx, tx, itemsTable, cursorTable, generation, machine, session, history, afterSeq, prefixHash, items)
+	})
+}
+
+// putSearchPageTx runs the page write on an existing transaction. It is split out so a two-connection interleaving
+// test can hold the fenced transaction open while another connection starts a rebuild.
+func (d *DB) putSearchPageTx(ctx context.Context, tx pgx.Tx, itemsTable, cursorTable, generation, machine, session, history string, afterSeq int, prefixHash string, items []SearchItemRow) error {
+	// Rebuild fence before the deletion ledger lock so every transaction that takes both acquires them in the
+	// same order as SwapSearchStage (rebuild row, then deletion row), which avoids a lock-order deadlock.
+	if generation != "" {
+		if err := fenceSearchRebuildTx(ctx, tx, generation); err != nil {
 			return err
 		}
-		b := &pgx.Batch{}
-		for _, r := range items {
-			queueSearchItem(b, itemsTable, machine, session, r, searchItemRowChecksum(r))
-		}
-		b.Queue(`INSERT INTO `+cursorTable+` (machine_id, session_id, history, after_seq, indexed_at, prefix_hash)
-			VALUES ($1, $2, $3, $4, now(), $5)
-			ON CONFLICT (machine_id, session_id)
-			DO UPDATE SET history = EXCLUDED.history, after_seq = EXCLUDED.after_seq, indexed_at = EXCLUDED.indexed_at,
-				prefix_hash = EXCLUDED.prefix_hash`,
-			machine, session, history, afterSeq, prefixHash)
-		return tx.SendBatch(ctx, b).Close()
-	})
+	}
+	if err := conversationAvailableTx(ctx, tx, machine, session); err != nil {
+		return err
+	}
+	b := &pgx.Batch{}
+	for _, r := range items {
+		queueSearchItem(b, itemsTable, machine, session, r, searchItemRowChecksum(r))
+	}
+	b.Queue(`INSERT INTO `+cursorTable+` (machine_id, session_id, history, after_seq, indexed_at, prefix_hash)
+		VALUES ($1, $2, $3, $4, now(), $5)
+		ON CONFLICT (machine_id, session_id)
+		DO UPDATE SET history = EXCLUDED.history, after_seq = EXCLUDED.after_seq, indexed_at = EXCLUDED.indexed_at,
+			prefix_hash = EXCLUDED.prefix_hash`,
+		machine, session, history, afterSeq, prefixHash)
+	return tx.SendBatch(ctx, b).Close()
 }
 
 // PruneSearchTail atomically removes every row of a conversation at or after divergeSeq from the live generation and
 // moves its cursor to divergeSeq-1 under the new history token, keeping the verified common prefix before it.
 func (d *DB) PruneSearchTail(ctx context.Context, machine, session, history string, divergeSeq int, prefixHash string) error {
-	return d.pruneSearchTail(ctx, "assistant_search_items", "assistant_search_cursors", machine, session, history, divergeSeq, prefixHash)
+	return d.pruneSearchTail(ctx, "assistant_search_items", "assistant_search_cursors", "", machine, session, history, divergeSeq, prefixHash)
 }
 
-// PruneSearchStageTail is PruneSearchTail on the staged rebuild generation.
-func (d *DB) PruneSearchStageTail(ctx context.Context, machine, session, history string, divergeSeq int, prefixHash string) error {
-	return d.pruneSearchTail(ctx, "assistant_search_stage_items", "assistant_search_stage_cursors", machine, session, history, divergeSeq, prefixHash)
+// PruneSearchStageTail is PruneSearchTail on the staged rebuild generation, fenced to generation like
+// PutSearchStagePage: a stale worker's trim is refused once the rebuild changed or swapped.
+func (d *DB) PruneSearchStageTail(ctx context.Context, generation, machine, session, history string, divergeSeq int, prefixHash string) error {
+	return d.pruneSearchTail(ctx, "assistant_search_stage_items", "assistant_search_stage_cursors", generation, machine, session, history, divergeSeq, prefixHash)
 }
 
-func (d *DB) pruneSearchTail(ctx context.Context, itemsTable, cursorTable, machine, session, history string, divergeSeq int, prefixHash string) error {
+func (d *DB) pruneSearchTail(ctx context.Context, itemsTable, cursorTable, generation, machine, session, history string, divergeSeq int, prefixHash string) error {
 	if divergeSeq < 0 {
 		divergeSeq = 0
 	}
 	after := max(divergeSeq-1, 0)
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if generation != "" {
+			if err := fenceSearchRebuildTx(ctx, tx, generation); err != nil {
+				return err
+			}
+		}
 		if err := conversationAvailableTx(ctx, tx, machine, session); err != nil {
 			return err
 		}
@@ -346,6 +398,9 @@ func (d *DB) BeginSearchRebuild(ctx context.Context, generation string, targetRe
 		if err := lockSearchRebuild(ctx, tx); err != nil {
 			return err
 		}
+		if err := lockSearchRebuildRowTx(ctx, tx); err != nil {
+			return err
+		}
 		b := &pgx.Batch{}
 		b.Queue(`DELETE FROM assistant_search_stage_items`)
 		b.Queue(`DELETE FROM assistant_search_stage_cursors`)
@@ -393,14 +448,20 @@ func (d *DB) SwapSearchStage(ctx context.Context, generation string, targetReset
 
 		// Keep uncovered live rows in place. Reinserting a historical role
 		// into either table would check it as a new write (#34490).
+		// Read every conversation's deletion status in one locked query instead of one round trip per conversation.
+		keys := make([]SearchConversationKey, 0, len(covered))
+		for k := range covered {
+			keys = append(keys, k)
+		}
+		deleted, err := conversationDeletionStatusTx(ctx, tx, keys)
+		if err != nil {
+			return err
+		}
 		var remove, publish searchSwapKeys
 		for k, ready := range covered {
-			err := conversationAvailableTx(ctx, tx, k.MachineID, k.SessionID)
 			switch {
-			case errors.Is(err, ErrConversationDeleted):
+			case deleted[k]:
 				remove.add(k)
-			case err != nil:
-				return err
 			case ready:
 				// An empty caught-up chat must clear its old rows too.
 				remove.add(k)
@@ -494,6 +555,10 @@ const searchResetKey = "assistant_search.reset"
 func (d *DB) ResetSearch(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if err := lockSearchRebuild(ctx, tx); err != nil {
+			return err
+		}
+		// Hold the rebuild row exclusively before clearing the stage so a fenced writer cannot insert after the clear.
+		if err := lockSearchRebuildRowTx(ctx, tx); err != nil {
 			return err
 		}
 		var n int64

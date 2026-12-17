@@ -101,7 +101,7 @@ func (n *Node) claudeAuthPreflight(ctx context.Context, name string) (string, *p
 		if n.runtimes.launcherRuntime(name) != nil {
 			return "", unknown(proto.ClaudeAuthNotClaude), nil
 		}
-		if d := n.launcherProbeCached(ctx, name); d.Agent != "" && d.Agent != "claude" {
+		if d, _ := n.launcherProbeCached(ctx, name); d.Agent != "" && d.Agent != "claude" {
 			return "", unknown(proto.ClaudeAuthNotClaude), nil // Codex, a compatible CLI: they have no `claude auth`
 		}
 	}

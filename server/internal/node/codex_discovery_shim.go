@@ -76,14 +76,6 @@ func codexAppServerArgs(after []string) (listen, subcmd string) {
 
 func isCodexBinary(arg string) bool { return codexdiscovery.IsBinary(arg) }
 
-func isCodexJSRuntime(arg string) bool { return codexdiscovery.IsJSRuntime(arg) }
-
-func isCodexScript(arg string) bool { return codexdiscovery.IsScript(arg) }
-
-func jsRuntimeScriptIndex(args []string) int { return codexdiscovery.JSRuntimeScriptIndex(args) }
-
-func jsRuntimeFlagTakesValue(flag string) bool { return codexdiscovery.JSRuntimeFlagTakesValue(flag) }
-
 func codexGlobalFlagTakesValue(flag string) bool { return codexdiscovery.GlobalFlagTakesValue(flag) }
 
 func codexDesktopAppBundle(exe string) bool { return codexdiscovery.DesktopAppBundle(exe) }

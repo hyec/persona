@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"bytes"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modelretry"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -26,9 +28,29 @@ func (m *Meta) ClaudeTurnStarted(wake bool) {
 	}
 	resumes := m.TurnErrorResumes && wake
 	m.clearTurnError()
-	m.TurnErrorResumes, m.turnWorked, m.turnSucceeded, m.turnErrorCounted = resumes, false, false, false
+	m.TurnErrorResumes, m.turnWorked, m.turnProgress, m.turnSucceeded, m.turnErrorCounted = resumes, false, false, false, false
 	m.turnParts = nil
 	m.resumesSaid = m.resumesSaid || !wake
+}
+
+// continuesUpstreamStreak reports whether a user line is the manager's automatic continuation rather than a new human
+// instruction. Older managers sent the same bare Continue text without a source block, so the fixed wording remains
+// evidence too; a genuinely new instruction resets the streak.
+func continuesUpstreamStreak(it proto.Item) bool {
+	if source := prompts.ItemSource(it); source != nil && source.Kind == proto.SourceAutoContinue {
+		return true
+	}
+	text := strings.TrimSpace(it.Text)
+	return text == "继续" || strings.EqualFold(text, "continue")
+}
+
+// ClaudeTurnStartedFromLine is ClaudeTurnStarted for a large prompt line skipped before full JSON decoding. Such a
+// line cannot be a bare continuation, so only an explicit auto-continue provenance block preserves the streak.
+func (m *Meta) ClaudeTurnStartedFromLine(wake bool, line []byte) {
+	m.ClaudeTurnStarted(wake)
+	if !wake && !bytes.Contains(line, []byte(proto.SourceAutoContinue)) {
+		m.resetUpstreamStreak()
+	}
 }
 
 // TurnErrorResumesSaid: a line read said whether Claude Code goes on by itself after its limit (its notices, a
@@ -68,9 +90,10 @@ func (m *Meta) claudeReply(e *entry, blocks []block, shown bool) {
 				}
 				if allText {
 					joined := strings.TrimSpace(strings.Join(parts, "\n"))
+					m.ObserveFailedModelTurn()
 					// Older Claude Code wrote cut-off "API Error: …" lines without isApiErrorMessage or <synthetic>:
-					// treat no-work upstream 5xx cut-offs as part of the streak rather than substantive model work.
-					if !m.turnWorked && modelretry.UpstreamServerError(joined) {
+					// treat no-work upstream 5xx/stream cut-offs as part of the streak rather than substantive model work.
+					if !m.turnProgress && modelretry.UpstreamServerError(joined) {
 						m.addUpstreamFailure(e.UUID, joined)
 					} else {
 						m.resetUpstreamStreak()
@@ -80,7 +103,11 @@ func (m *Meta) claudeReply(e *entry, blocks []block, shown bool) {
 			}
 			m.clearTurnError()
 			m.turnWorked, m.resumesSaid = true, true
-			m.resetUpstreamStreak()
+			if blocksShowProgress(blocks) {
+				m.turnProgress = true
+				m.ObserveModelWork()
+				m.resetUpstreamStreak()
+			}
 		}
 		return
 	}
@@ -99,6 +126,7 @@ func (m *Meta) claudeReply(e *entry, blocks []block, shown bool) {
 	if text == "" {
 		return
 	}
+	m.ObserveFailedModelTurn()
 	kind, reset := claudeErrorKind(code, e)
 	if kind == "" {
 		kind, reset = GatewayErrorKind(text, e.Timestamp)
@@ -112,13 +140,35 @@ func (m *Meta) claudeReply(e *entry, blocks []block, shown bool) {
 	}
 	m.TurnError, m.TurnErrorKind, m.TurnErrorResetsAt = text, kind, reset
 	m.TurnErrorAfterWork, m.turnErrorLine = m.turnWorked, e.UUID
+	if m.turnWorked && !m.turnProgress && modelretry.UpstreamServerError(text) {
+		// Thinking-only deltas are not usable progress on an upstream stream/5xx failure. The hub's no-progress streak
+		// must survive that turn, while a usage limit after thinking keeps its existing after-work bookkeeping.
+		m.TurnErrorAfterWork = false
+	}
 	m.noteUpstreamTurnError(text, kind, e.UUID)
+}
+
+// blocksShowProgress reports whether an assistant line contains visible text or a tool call. Thinking blocks alone
+// do not count: a stream can emit several thinking deltas and then be cancelled without producing a usable step.
+func blocksShowProgress(blocks []block) bool {
+	for _, b := range blocks {
+		switch b.Type {
+		case "tool_use", "server_tool_use":
+			return true
+		case "text":
+			text := strings.TrimSpace(b.Text)
+			if text != "" && !assistantwire.CutOff(text) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // noteUpstreamTurnError updates UpstreamErrorStreak and marks TurnErrorUpstreamUnavailable when a turn failed on an
 // exhausted upstream account pool or across >= 2 consecutive no-work upstream 5xx turns (#13372).
 func (m *Meta) noteUpstreamTurnError(text, kind, lineID string) {
-	if !m.turnWorked && kind != proto.TurnErrorUsageLimit && kind != proto.TurnErrorUnrecoverable &&
+	if !m.turnProgress && kind != proto.TurnErrorUsageLimit && kind != proto.TurnErrorUnrecoverable &&
 		m.TurnErrorCode == "" && proto.UnrecoverableTurnErrorCode(text) == "" && modelretry.UpstreamServerError(text) {
 		m.addUpstreamFailure(lineID, text)
 	} else {

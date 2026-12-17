@@ -4397,6 +4397,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // cached content stays up when a read fails: the pill says so, the pinned load-error notice covers unanchored/empty failures
   const refreshFailed = tr.items.length > 0 && !showItemsLoadError ? tr.error || refreshError : undefined;
   const showNotLivePill = !showItemsLoadError && Boolean(tr.notLive || refreshFailed);
+  // The cache-updating pill sits below whichever top-edge pills are shown (NotLivePill, ReturnPill or ReadingPositionPill).
+  const readingPlacePill = Boolean(returnPlace && !search.open && !picked);
+  const cacheUpdatingPill = readingPlacePill || Boolean(picked && !search.open) ? 1 : 0;
+  const cacheUpdatingTop = (showNotLivePill ? 1 : 0) + cacheUpdatingPill === 2 ? "top-28"
+    : (showNotLivePill || cacheUpdatingPill) ? (readingPlacePill ? "top-16" : "top-14") : "top-3";
   const lastItem = assistant ? live.items.at(-1) : undefined;
   const lastRole = lastItem?.role;
   const lastKind = lastItem?.kind;
@@ -5313,7 +5318,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         )}
         {live.cacheRefreshing && !viewingHistory && !embedded && (
           <div role="status" data-testid="chat-cache-updating"
-            className="pointer-events-none absolute top-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-line bg-surface px-3 py-1 text-label leading-none whitespace-nowrap text-ink-2 shadow-raised">
+            className={cx("pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 rounded-full border border-line bg-surface px-3 py-1 text-label leading-none whitespace-nowrap text-ink-2 shadow-raised", cacheUpdatingTop)}>
             {t("chat-chatview.updating")}
           </div>
         )}

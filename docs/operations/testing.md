@@ -263,7 +263,7 @@ and `ios-build` (`scripts/ci/apple.sh ios-build`, 60-minute limit: the unsigned 
 app and extensions, and the no-CallKit, stack-frame and AppleDomain checks on it, #11828). The `ios` lane itself no longer
 runs the device build; the local `all` lane runs everything. `gh workflow run apple-test.yml -f lane=ios-core-only` or
 `-f lane=ios-build` runs one of them on its own. The offline unit-test build passes CI-only settings (no debug info, no
-index store, `-driver-batch-size-limit 150`) that `apple/project.yml`, local and release builds do not use.
+index store, `-driver-batch-size-limit 100`) that `apple/project.yml`, local and release builds do not use.
 The compatibility job uses the runner's installed iOS 18.6 image, or requests that exact version from Xcode.
 Each dispatch resolves packages, builds the ad-hoc test host, and runs the offline suites with the regular iOS fixture exclusions.
 The About version comparisons use their English visual configuration and disposable screenshot directories. The compact suite

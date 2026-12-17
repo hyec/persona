@@ -14,7 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -245,7 +244,7 @@ func TestConversationSwitchReportPhaseSettledAndJSONValidity(t *testing.T) {
 		if !*report.Settled || report.BatchID != "" || len(report.Items) != 1 {
 			t.Fatalf("all-refused report: %+v", report)
 		}
-		if report.Items[0].Outcome != convswitch.Refused || report.Items[0].Phase != "rejected" || report.Items[0].Code != assistantwire.CodeConversationBusy {
+		if report.Items[0].Outcome != convswitch.Refused || report.Items[0].Phase != "rejected" || report.Items[0].Code != convswitch.ReasonBlocked {
 			t.Fatalf("refused item: %+v", report.Items[0])
 		}
 	})

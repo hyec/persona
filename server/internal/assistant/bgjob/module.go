@@ -207,7 +207,11 @@ func (m Module) poll(ctx context.Context, st Store, j w.Job, samples []w.JobSnap
 		} else {
 			j.ConsecutiveProbeErr = 0
 		}
-		j = modeladapt.Observe(j, s)
+		if grace {
+			j = modeladapt.ObserveStartup(j, s)
+		} else {
+			j = modeladapt.Observe(j, s)
+		}
 		if backoff != nil {
 			scheduleRetry(&j, backoff.RetryAfter())
 		}

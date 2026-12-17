@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { packageHash } from '../../runtime-sdk/lib/package.js'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
 import { PACKAGE_NAME } from '../install.mjs'
+import { turnCompletionEvidence } from '../lib/turn-lifecycle.js'
 import { createAgyRuntime } from '../lib/runtime.js'
 import { AgyAcpClient } from '../lib/acp.js'
 
@@ -1599,6 +1600,144 @@ test('a later queued input prevents replay of a rejected prompt', async (t) => {
   await promptCount(2)
   assert.deepEqual(calls().filter(call => call.method === 'session/prompt').map(call => call.params.prompt[0].text), ['First.', 'Second.'])
   update({ end: true })
+})
+
+async function afterUnexportedFailure(t, text = 'First attempt.') {
+  const fx = await fixture(t, { refreshMs: 0, exportPollMs: 20, summaryBehindGraceMs: 0 })
+  const { node, runtime, directory, promptCount, chunk, update } = fx
+  const items = () => node.peer.call('session.items', { session_id: SESSION })
+  const { history } = await items()
+  const marker = () => readFileSync(join(directory, 'config/brain', RAW, '.persona-turn-completion'), 'utf8').trim().split(':')[0]
+  await node.peer.call('session.send', { session_id: SESSION, text, client_msg_id: 'failed' })
+  await promptCount(1)
+  await chunk('⚠ FAILED_PRECONDITION (code 400): Unsupported request.')
+  update({ end: true })
+  await until('failed prompt settled', () => runtime.idle())
+  assert.ok((await items()).items.some(item => item.text === 'API Error: FAILED_PRECONDITION (code 400): Unsupported request.'))
+  return { ...fx, items, marker, history }
+}
+
+for (const retry of [false, true]) {
+  test(`a missing failed input does not shift ${retry ? 'an identical retry' : 'successive exported turns'}`, async t => {
+    const { node, runtime, directory, promptCount, chunk, update, items, marker, history } =
+      await afterUnexportedFailure(t, retry ? 'Continue' : 'First attempt.')
+    const steps = []
+    for (const [i, text] of ['Continue', 'Next.', 'Finish.'].entries()) {
+      const reply = `Answer ${i + 1}.`
+      const client_msg_id = `message-${i + 1}`
+      await node.peer.call('session.send', { session_id: SESSION, text, client_msg_id })
+      await promptCount(i + 2)
+      await chunk(reply)
+      const created_at = new Date().toISOString()
+      steps.push({ ...userStep(i * 2, text), created_at }, { ...replyStep(i * 2 + 1, reply), created_at })
+      transcripts(directory, steps, steps)
+      nativeState(directory, 'IDLE', steps.length)
+      update({ end: true })
+      await until('prompt returned', () => runtime.idle())
+      const page = await items()
+      assert.equal(page.to_seq, steps.length)
+      assert.deepEqual(page.items.filter(item => item.kind === 'text').map(item => item.text), steps.map(step => step.content))
+      assert.equal(page.items.findLast(item => item.role === 'user')?.client_msg_id, client_msg_id)
+      assert.equal(marker(), turnCompletionEvidence(history, steps.at(-1)).full)
+      await until('the idle summary covers the real reply', () => sessionStatus(node) === 'done' &&
+        runtime._debugStats().settledTurnCount === 0)
+      assert.equal(runtime._debugStats().unexportedTurnCount, 0)
+    }
+  })
+}
+
+test('a late export without the failed input repairs completion while the summary lags', async t => {
+  const { node, runtime, directory, promptCount, chunk, update, items, marker, history } = await afterUnexportedFailure(t)
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Try again.', client_msg_id: 'retry' })
+  await promptCount(2)
+  await chunk('Recovered.')
+  update({ end: true })
+  await until('reply settled before export', () => runtime.idle())
+  const pending = await items()
+  assert.equal(pending.items.at(-1).text, 'Recovered.')
+  assert.equal(runtime._debugStats().unexportedTurnCount, 1, 'keep the reply until it is exported')
+  const created_at = pending.items.find(item => item.text === 'Try again.').ts
+  const steps = [{ ...userStep(0, 'Try again.'), created_at }, { ...replyStep(1, 'Recovered.'), created_at }]
+  const expected = turnCompletionEvidence(history, steps[1]).full
+  assert.notEqual(marker(), expected)
+  nativeState(directory, 'IDLE', 1)
+  transcripts(directory, steps, steps)
+  const page = await items()
+  assert.equal(page.to_seq, 2)
+  assert.equal(page.items[0].client_msg_id, 'retry')
+  assert.equal(page.items.at(-1).kind, 'turn_duration')
+  await until('real completion replaces the projected receipt', () => marker() === expected && sessionStatus(node) === 'done')
+  assert.equal(runtime._debugStats().unexportedTurnCount, 0)
+})
+
+test('a missing steer does not shift the next turn after an exported prefix', async t => {
+  const { node, runtime, directory, promptCount, chunk, update } = await fixture(t, { exportPollMs: 20, refreshMs: 0 })
+  const items = () => node.peer.call('session.items', { session_id: SESSION })
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Initial question.' })
+  await promptCount(1)
+  await chunk('Initial reply.')
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Missing steer.', steer: true, client_msg_id: 'steer' })
+  await promptCount(2)
+  const steps = [userStep(0, 'Initial question.'), replyStep(1, 'Initial reply.')]
+    .map(step => ({ ...step, created_at: new Date().toISOString() }))
+  transcripts(directory, steps, steps)
+  nativeState(directory, 'IDLE', 2)
+  update({ end: true })
+  await until('first turn returned', () => runtime.idle())
+  assert.ok((await items()).items.some(item => item.text === 'Missing steer.'))
+
+  await node.peer.call('session.send', { session_id: SESSION, text: 'New question.', client_msg_id: 'new' })
+  await promptCount(3)
+  await chunk('New reply.')
+  const created_at = new Date().toISOString()
+  steps.push({ ...userStep(2, 'New question.'), created_at }, { ...replyStep(3, 'New reply.'), created_at })
+  transcripts(directory, steps, steps)
+  nativeState(directory, 'IDLE', 4)
+  update({ end: true })
+  await until('new turn settled', () => runtime.idle() && sessionStatus(node) === 'done')
+  const page = await items()
+  assert.equal(page.to_seq, 4)
+  assert.equal(page.items.find(item => item.text === 'New question.').client_msg_id, 'new')
+  assert.equal(runtime._debugStats().unexportedTurnCount, 0)
+})
+
+test('a live steer and its message ID follow the corrected prompt ordinal', async t => {
+  const { node, runtime, directory, promptCount, chunk, update, items, marker, history } = await afterUnexportedFailure(t)
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Check.', client_msg_id: 'check' })
+  await promptCount(2)
+  await chunk('Checked.')
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Explain.', steer: true, client_msg_id: 'explain' })
+  await promptCount(3)
+  await chunk('Details.', 'Checked.Details.')
+  const created_at = new Date().toISOString()
+  const steps = [userStep(0, 'Check.'), replyStep(1, 'Checked.'), userStep(2, 'Explain.')]
+    .map(step => ({ ...step, created_at }))
+  transcripts(directory, steps, steps)
+  await until('the steer separates the two live replies', () => node.last('session.delta')?.text === 'Details.')
+  steps.push({ ...replyStep(3, 'Details.'), created_at })
+  transcripts(directory, steps, steps)
+  nativeState(directory, 'IDLE', steps.length)
+  update({ end: true })
+  await until('steered turn settled', () => runtime.idle() && sessionStatus(node) === 'done')
+  const page = await items()
+  assert.equal(page.to_seq, steps.length)
+  assert.deepEqual(page.items.filter(item => item.role === 'user').map(item => item.client_msg_id), ['check', 'explain'])
+  assert.equal(page.items.find(item => item.text === 'Explain.').queued, true)
+  assert.equal(marker(), turnCompletionEvidence(history, steps.at(-1)).full)
+})
+
+test('an exported reply without a stream prevents replay after a skipped input', async t => {
+  const { node, runtime, directory, promptCount, update, items, calls } = await afterUnexportedFailure(t)
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Check again.' })
+  await promptCount(2)
+  const created_at = new Date().toISOString()
+  const steps = [{ ...userStep(0, 'Check again.'), created_at }, { ...replyStep(1, 'Already done.'), created_at }]
+  transcripts(directory, steps, steps)
+  nativeState(directory, 'IDLE', steps.length)
+  update({ end: true })
+  await until('exported reply settled', () => runtime.idle() && sessionStatus(node) === 'done')
+  assert.equal(calls().filter(call => call.method === 'session/prompt').length, 2)
+  assert.equal((await items()).to_seq, steps.length)
 })
 
 for (const secondReply of ['Second answer.', 'First answer.']) {

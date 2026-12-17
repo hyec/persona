@@ -53,10 +53,12 @@ nonisolated enum TaskRouteCapabilities {
 
 /// Choosing between the canonical `/api/v1/tasks…` / module route and the legacy `/api/v1/todos…` route (#34278).
 ///
-/// A **write** chooses its prefix before sending, from the Hub's advertised capability. It is never replayed under the
-/// other path after a failure (docs/protocol/rolling-upgrade-compatibility.md, "Negotiation rules"): a handler can
-/// answer 404/405 for an unknown task or a refused action, and repeating a side-effecting request could apply it
-/// twice.
+/// A **write** chooses its prefix before sending, from the target Manager's advertised capability. It is never
+/// replayed under the other path after a handler failure (docs/protocol/rolling-upgrade-compatibility.md, "Negotiation
+/// rules"): a handler can answer 404/405 for an unknown task or a refused action, and repeating a side-effecting
+/// request could apply it twice. A Wave 0 twin write (`twinWrite`) may try the identical legacy call once only when
+/// the first answer is provably from before any handler ran: the router's missing-route 404/405 signature or the
+/// Task Kernel's pre-handler `409 tasks_contracts_unavailable` gate.
 ///
 /// A **read** may try the canonical route when advertised and fall back to the legacy route only when the Hub answers
 /// that the route or Task Kernel contract is missing; it has no side effect.
@@ -81,6 +83,82 @@ nonisolated enum TaskRouteFallback {
     nonisolated static func write<Value>(canonical: Bool, _ task: () async throws -> Value,
                                          legacy: () async throws -> Value) async throws -> Value {
         try await (canonical ? task() : legacy())
+    }
+
+    /// The Hub router's standard texts for a missing route or method (localized through `Accept-Language`). A handler
+    /// business 404/405 carries a domain code or sentence and must not match.
+    private static let routerNotFoundTexts: Set<String> = [
+        "404 page not found",
+        "Not Found",
+        "The requested resource was not found.",
+        "找不到请求的内容。", // i18n-ignore: hub router standard 404 body
+        "要求された内容が見つかりません。", // i18n-ignore: hub router standard 404 body
+    ]
+
+    private static let routerMethodNotAllowedTexts: Set<String> = [
+        "Method Not Allowed",
+        "This operation is not supported.",
+        "当前操作不受支持。", // i18n-ignore: hub router standard 405 body
+        "この操作はサポートされていません。", // i18n-ignore: hub router standard 405 body
+    ]
+
+    /// Whether `error` is provably the pre-handler missing-route/method answer, not a handler business refusal.
+    /// Modern hubs wrap ServeMux's fallback in `apierr` JSON (`not_found` / `method_not_allowed` with the standard
+    /// status text); older ones may return the plain ServeMux text. On an N-1 hub `POST /tasks/accept-verifications`
+    /// can also hit the method-specific `/tasks/{id}` wildcard and be rejected by ServeMux before any handler runs.
+    nonisolated static func isPreHandlerRouteMissing(_ error: Error) -> Bool {
+        guard let api = error as? APIError else { return false }
+        let code = (api.fields["code"] ?? "").lowercased()
+        let text = routerStatusText(api)
+        switch api.status {
+        case 404:
+            if code == "route_not_found" { return true }
+            guard code.isEmpty || code == "not_found" else { return false }
+            return text.map(routerNotFoundTexts.contains) ?? false
+        case 405:
+            guard code.isEmpty || code == "method_not_allowed" else { return false }
+            return text.map(routerMethodNotAllowedTexts.contains) ?? false
+        default:
+            return false
+        }
+    }
+
+    /// The body's own error text, never a caller-localized display override when the raw fields or body are present:
+    /// a handler's bare `not_found` with a domain sentence must stay distinguishable from the router's standard text.
+    private static func routerStatusText(_ api: APIError) -> String? {
+        if let field = api.fields["error"] {
+            let text = field.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { return text }
+        }
+        if let raw = api.rawBody.flatMap({ String(data: $0, encoding: .utf8) }) {
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty {
+                // The JSON body's `error` field is already in `fields`; a JSON body without one is not the router text.
+                return text.hasPrefix("{") ? nil : text
+            }
+        }
+        let message = api.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return message.isEmpty ? nil : message
+    }
+
+    /// A side-effecting request on a Wave 0 `/tasks` twin. Capability chooses `/tasks` first; only a provable
+    /// pre-handler refusal may try the identical request once under `/todos`: the router's missing-route 404/405
+    /// signature, or the Task Kernel's pre-handler `409 tasks_contracts_unavailable` gate. A handler 404/405/501 is a
+    /// real refusal and is never replayed (docs/protocol/rolling-upgrade-compatibility.md, "Negotiation rules").
+    nonisolated static func twinWrite<Value>(canonical: Bool, _ task: () async throws -> Value,
+                                             legacy: () async throws -> Value) async throws -> Value {
+        guard canonical else { return try await legacy() }
+        do {
+            return try await task()
+        } catch let error where allowsTwinLegacyRetry(error) {
+            return try await legacy()
+        }
+    }
+
+    private static func allowsTwinLegacyRetry(_ error: Error) -> Bool {
+        if isPreHandlerRouteMissing(error) { return true }
+        guard let api = error as? APIError else { return false }
+        return api.status == 409 && api.code == contractsUnavailable
     }
 
     /// A read-only request: use the canonical route when advertised, with a fallback when it is missing.

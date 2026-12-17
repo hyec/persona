@@ -453,7 +453,7 @@ func (b *inboxBook) applyHandoffTaskFollowLocked(it *InboxItem, todoID, taskTitl
 		it.Agent = &InboxAgent{State: AgentSkipped}
 	}
 	it.Agent.TodoID, it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = todoID, "", false
-	delete(b.listMemo.kept, it.ID)
+	b.listMemo.forget(it.ID)
 	if !it.open() || markDone {
 		return
 	}

@@ -674,7 +674,7 @@ func TestRelayedMessagesAndTheSupervisorRunOnTheirModel(t *testing.T) {
 		}
 		return f.lastSend(t)
 	}
-	if p := relay("lead"); p["launcher"] != nil {
+	if p := relay("lead"); p["launcher"] != nil || p["follows_setting"] != true {
 		t.Fatalf("a leader without a pick is sent as it was: %v", p)
 	}
 	// Out of gw's managed profile a pick takes a switch with a handoff (#33900); on native claude it is a pick.
@@ -686,14 +686,14 @@ func TestRelayedMessagesAndTheSupervisorRunOnTheirModel(t *testing.T) {
 	if r := putPick(t, s, "lead", `{"launcher":"claude","model":"opus"}`); r.Code != 200 {
 		t.Fatalf("PUT lead: %d %s", r.Code, r.Body.String())
 	}
-	if p := relay("lead"); p["launcher"] != "claude" || p["model"] != "opus" {
+	if p := relay("lead"); p["launcher"] != "claude" || p["model"] != "opus" || p["follows_setting"] != true { // as typed, or each turn restarts it
 		t.Fatalf("a relayed message runs on the leader's pick: %v", p)
 	}
 	// without a pick the supervisor runs under its own purpose, typed to or relayed
 	if p, err := send(t, s, "bg", map[string]any{}); err != nil || p["launcher"] != "cx" {
 		t.Fatalf("a message typed to the supervisor: %v %v", p, err)
 	}
-	if p := relay("bg"); p["launcher"] != "cx" {
+	if p := relay("bg"); p["launcher"] != "cx" || p["follows_setting"] != true {
 		t.Fatalf("a relayed message to the supervisor: %v", p)
 	}
 	// with a pick, both run on it after a manager restart too; the main conversation still follows its own default
@@ -710,7 +710,7 @@ func TestRelayedMessagesAndTheSupervisorRunOnTheirModel(t *testing.T) {
 	if p, err := send(t, s, "bg", map[string]any{}); err != nil || p["launcher"] != "claude" || p["model"] != "haiku" {
 		t.Fatalf("typed to the supervisor on its pick after the restart: %v %v", p, err)
 	}
-	if p := relay("bg"); p["launcher"] != "claude" || p["model"] != "haiku" {
+	if p := relay("bg"); p["launcher"] != "claude" || p["model"] != "haiku" || p["follows_setting"] != true {
 		t.Fatalf("relayed to the supervisor on its pick after the restart: %v", p)
 	}
 }

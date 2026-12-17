@@ -1829,11 +1829,15 @@ nonisolated extension APIClient {
             let items: [AcceptVerificationItem]
         }
         let body = Body(conversation: conversation, items: items)
-        // The Wave 0 `/tasks` twin has no released-Hub capability yet; keep the legacy route until the Hub advertises
-        // the wave's write routes (#34278).
-        return try await manager(managerID ?? shownManager).post(
-            "/api/v1/todos/accept-verifications", body: body,
-            timeout: Self.todoCloseConfirmWait, as: AcceptVerificationsReply.self)
+        let client = manager(managerID ?? shownManager)
+        func send(_ path: String) async throws -> AcceptVerificationsReply {
+            try await client.post(path, body: body, timeout: Self.todoCloseConfirmWait, as: AcceptVerificationsReply.self)
+        }
+        return try await TaskRouteFallback.twinWrite(canonical: client.taskWriteRoutes) {
+            try await send("/api/v1/tasks/accept-verifications")
+        } legacy: {
+            try await send("/api/v1/todos/accept-verifications")
+        }
     }
 
     /// Don't handle on a decision row (`decision_review`, docs/protocol/protocol.md): the round `reviewAt` stays hidden from

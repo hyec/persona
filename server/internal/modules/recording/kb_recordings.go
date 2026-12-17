@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modules/recording/writers"
 	"github.com/nwverse/persona/server/internal/recordingwire"
@@ -63,7 +64,7 @@ func (s *Recordings) recordingRoutes(access recordingAccess) {
 	s.handle("PUT /api/v1/recordings/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var u recordingwire.RecordingUpload
 		// The transcript is at most 4 MB of text; JSON escaping and the segments' numbers on top.
-		if err := s.decodeLargeBody(w, r, &u, 16<<20); err != nil {
+		if err := reqbody.DecodeLarge(w, r, &u, 16<<20); err != nil {
 			if access(w, r) != nil { // a knowledge base that is off or read-only answers first, as before
 				apierr.Write(w, http.StatusBadRequest, err)
 			}
@@ -208,7 +209,7 @@ func (s *Recordings) recordingRoutes(access recordingAccess) {
 		}
 		kept, deleted := e.writers.RecordingStates()
 		// Those saved into a track are listed too (with space), so the phone sends them no more than the others.
-		if more, gone := s.spaceRecordingStates(r.Context()); len(more)+len(gone) > 0 {
+		if more, gone := s.h.SpaceRecordingStates(r.Context()); len(more)+len(gone) > 0 {
 			kept, deleted = append(kept, more...), append(deleted, gone...)
 			slices.SortStableFunc(kept, func(a, b recordingwire.RecordingState) int { return b.StartedAt.Compare(a.StartedAt) })
 			slices.Sort(deleted)

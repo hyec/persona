@@ -2387,15 +2387,25 @@ export class AssistantFeedModel {
     return row;
   }
 
-  /** Authenticated fetch for sanitized visual-evidence todo images (`#24067`). */
+  /** Authenticated fetch for sanitized visual-evidence decision images (`#24067`). */
   async fetchDecisionVisualImageBytes(todoId: string, imageUrl: string): Promise<ArrayBuffer | undefined> {
     const run = this.generation;
     const cleanId = (todoId || '').trim();
     const path = (imageUrl || '').trim();
-    const expectedPrefix = cleanId ? '/api/v1/todos/' + segment(cleanId) + '/images/decision-' : '';
-    if (!expectedPrefix || !path.startsWith(expectedPrefix)) return undefined;
-    const suffix = path.slice(expectedPrefix.length);
-    if (!/^[-0-9T:.Z]+$/.test(suffix)) return undefined;
+    // The server now emits /api/v1/tasks/{id}/images/decision- URLs (task_read_detail.go) while
+    // older payloads still use /api/v1/todos/{id}/images/decision-; accept both (#34278).
+    const expectedPrefixes: string[] = cleanId
+      ? [
+          '/api/v1/todos/' + segment(cleanId) + '/images/decision-',
+          '/api/v1/tasks/' + segment(cleanId) + '/images/decision-'
+        ]
+      : [];
+    let matchedPrefix = '';
+    let suffix = '';
+    for (const prefix of expectedPrefixes) {
+      if (path.startsWith(prefix)) { matchedPrefix = prefix; suffix = path.slice(prefix.length); break; }
+    }
+    if (!matchedPrefix || !/^[-0-9T:.Z]+$/.test(suffix)) return undefined;
     if (!this.current(run) || !this.repository) return undefined;
     const repository = this.repository;
     const routeSnapshot = this.routeSnapshot();

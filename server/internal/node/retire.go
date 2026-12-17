@@ -780,7 +780,7 @@ func (n *Node) resumeWith(id string, opts sendOpts) resumed {
 		r.taskID, r.workspaceID, r.workspaceLabel = opts.TaskID, opts.WorkspaceID, opts.WorkspaceLabel
 	}
 	r.launcher, r.execution = n.resumeLauncher(st, id, opts)
-	r.execution.Source = st.ModelSource
+	r.execution.Source, r.execution.EnforceReadonly = st.ModelSource, st.DispatchReadonly
 	if filepath.IsAbs(st.ConfigDir) && !n.isAssistantSession(id) {
 		r.execution.ConfigDir = st.ConfigDir
 	}
@@ -825,6 +825,7 @@ func (n *Node) fillResume(id string, asked resumed) resumed {
 	}
 	// Plain claude the start did not ask for is resumeLauncher's guess; the sign-in gate says so if it refuses.
 	out.execution.launcherGuessed = asked.launcher == "" && r.execution.launcherGuessed
+	out.execution.EnforceReadonly = asked.execution.EnforceReadonly || r.execution.EnforceReadonly
 	out.cwd = cmp.Or(asked.cwd, r.cwd)
 	out.mode = cmp.Or(asked.mode, r.mode)
 	out.effort = cmp.Or(asked.effort, r.effort)

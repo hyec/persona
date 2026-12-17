@@ -10,6 +10,7 @@ import (
 
 	todoview "github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Summary projects a task from its own ledger facts and execution view.
@@ -21,8 +22,9 @@ func Summary(manager assistantwire.TaskManagerID, facts *todoview.Facts, view as
 		UpdatedAt: facts.UpdatedAt.UTC(), Phase: phaseOf(facts, view),
 		CreatedAt: utcTime(facts.CreatedAt), DoneAt: utcPtr(facts.DoneAt), CancelledAt: utcPtr(facts.CancelledAt),
 		DueAt: utcPtr(facts.DueAt), Project: facts.Project,
-		EffectiveDirectionID: facts.EffectiveDirectionID, EffectiveDirectionName: facts.EffectiveDirectionName,
-		AskPending: facts.Ask != nil,
+		EffectiveDirectionID:   wireids.ConversationID(facts.EffectiveDirectionID),
+		EffectiveDirectionName: facts.EffectiveDirectionName,
+		AskPending:             facts.Ask != nil,
 	}
 	switch task.Phase {
 	case assistantwire.CoreTaskPhaseWaiting:

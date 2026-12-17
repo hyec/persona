@@ -1343,7 +1343,7 @@ func (h *Hub) deliverPushFrom(from string, n assistantwire.Notification) (out *p
 		o := h.notifyDoneUnder(from, "done", n.DeviceID, n.Subtitle, n.SessionID, n.Title, n.Body,
 			pushWants{Kind: "done", Took: time.Duration(n.TookMS) * time.Millisecond, Long: time.Duration(n.LongMS) * time.Millisecond},
 			"", "", pushPolicy{kind: assistantwire.NotifyDone, level: levelFor(n.Kind, n.Level), relatedKey: n.RelatedKey, notificationID: n.ID, todoID: relatedTodoID(n.RelatedKey, false),
-				done: true, track: n.Track, gateClass: n.GateClass})
+				done: true, track: n.Track, gateClass: n.GateClass, scheduledBriefing: from == assistantwire.AssistantID && n.ScheduledBriefing && h.push.pushGradingOn()})
 		out = &o
 	case assistantwire.NotifyReply:
 		if held := h.notifyReplyFor(from, n.ID, n.DeviceID, n.Subtitle, n.SessionID, n.Title, n.Body, n.RelatedKey); held != "" {

@@ -199,7 +199,7 @@ export function buildSidebarPages({
 }
 
 /** The sidebar's pages ("Overview" … "Settings", the extensions' pages) and the connection, shared by the sidebar and its rail. */
-export function useNavPages() {
+export function useNavPages(readInboxBadge = true) {
   const phase = connPhase(useStore((s) => s.conn), useStore((s) => s.link));
   // the counts on the pages are the current assistant's (docs/assistant/managers.md "Clients"); the other assistants' are in
   // the switcher at the sidebar's head. Numbers, not the computers: a push of a computer's load or memory leaves them
@@ -214,7 +214,7 @@ export function useNavPages() {
   const legacyNeeds = useOwnerNeeds(layout !== null && !todoBoard);
   const todosBadge = todoBoard?.counts.needs_you ?? legacyNeeds.size;
   const counts = useScopedCounts();
-  const inbox = useInboxBadge();
+  const inbox = useInboxBadge(readInboxBadge);
   const slotManager = useChosenManager() ?? undefined;
   const shown = useShownManager();
   const extensionPages = useExtensionSlot("nav_page", slotManager);

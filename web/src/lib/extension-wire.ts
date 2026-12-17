@@ -465,6 +465,7 @@ export interface Contributes {
   cloud_hosts?: CloudHostItem[];
   code_intelligence?: CodeIntelligenceItem[];
   terminal_sessions?: TerminalSessionItem[];
+  outbound?: OutboundItem[];
   messaging?: MessagingItem[];
   /** Extra keys are opaque JSON; declared properties keep their own types. */
   [key: string]: unknown;
@@ -1048,6 +1049,23 @@ export interface TerminalSessionItem {
   description?: string;
   /** Optional concurrent session cap (default and hard limit 4 per extension). */
   max_sessions?: number;
+}
+
+/**
+ * A domain-neutral outbound hook (outbound.prepare, outbound.observe; outbound.schema.json). The hub asks the program
+ * to prepare candidate outbound text for the surfaces this item declares and to observe delivery. The hook never
+ * sends or blocks: the hub keeps the visible-write airlock and fails open when the extension is absent, times out or
+ * returns invalid output. No permission scope is added; the owner installs and enables the extension as usual.
+ */
+export interface OutboundItem {
+  id: string;
+  /** Optional display name for the contribution; the extension id when absent. */
+  name?: string;
+  /**
+   * The outbound surfaces this hook handles: message and/or document. The authoritative wire enum is OutboundSurface
+   * in outbound.schema.json.
+   */
+  surfaces: string[];
 }
 
 /**

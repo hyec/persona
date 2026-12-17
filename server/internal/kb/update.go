@@ -543,6 +543,9 @@ func (e *Engine) applyUserFields(kind, id string, uu UserUpdate) (string, error)
 	if err := validateEntityInit(kind, id, uu); err != nil {
 		return "", err
 	}
+	if uu.Refresh && kind != KindProject {
+		return "", errors.New("refresh applies to projects")
+	}
 	uu = stripAllow(kind, uu)
 	u := stripUnsupported(kind, uu.Update) // what the kind does not use is neither applied nor locked (Unsupported says it)
 	if err := checkProfile(u.Profile); err != nil {
@@ -633,7 +636,7 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 			if from == nil || to == nil {
 				return "", ErrNotFound
 			}
-			if err := e.mergeProjects(to.Slug, from.Slug, "手动合并", true); err != nil {
+			if err := e.mergeProjects(to.Slug, from.Slug, "手动合并", true, writer == UserWriter && !uu.NotOwner); err != nil {
 				return "", err
 			}
 			return to.Slug, nil
@@ -723,8 +726,12 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 				return "", err
 			}
 			if u.Summary == "" {
-				p.Dirty = true
+				p.markDirty()
 			}
+		}
+		if uu.Refresh {
+			// Asked for by the owner or the assistant: the next round rewrites the summary, past the cooldown (pacing.go).
+			p.askRewrite()
 		}
 		p.Aliases = removeStrings(p.Aliases, u.RemoveAliases)
 		if keyed {

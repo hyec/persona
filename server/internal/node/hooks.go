@@ -45,12 +45,21 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns func(string) bool, attach func(string, string, any) any) (any, error) {
 	var in hookInput
 	if json.Unmarshal(req.Input, &in) != nil {
+		if req.DispatchReadonly {
+			return preToolDecision("deny", i18n.T(i18n.From(ctx), "node-dispatch-readonly.unavailable", i18n.Args{"subject": "PreToolUse"})), nil
+		}
 		return nil, nil
 	}
 	sid := string(in.SessionID)
 	toolInput := json.RawMessage(in.ToolInput)
 	ctx = hooks.WithCall(ctx, req)
 	defer n.hookFlights.enter(sid)() // its process waits on this call: not idle (model_restore.go)
+	if decision, blocked := n.dispatchReadonlyDecision(ctx, req, in); blocked {
+		return decision, nil
+	}
+	if req.ReadonlyOnly {
+		return nil, nil
+	}
 	if sess := n.paneHerdrSession(req.Pane); n.herdrSessionBlocked(sess) && !n.isAssistantSession(sid) && !n.keptSessions()[sid] {
 		n.noteHerdrSessionID(sid, sess)
 		return nil, nil // a blocked named herdr session (herdrsessions.go): nothing reported, no card; Claude Code asks itself
@@ -71,9 +80,6 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 	stopSig := n.hooks.Record(req, in, time.Now())
 	if !req.ReportOnly && !req.Resume {
 		n.liveTurnHook(in) // a prompt or a Stop ends the live text of the turn before (livereply.go)
-	}
-	if decision, blocked := n.dispatchReadonlyDecision(ctx, in); blocked {
-		return decision, nil
 	}
 	if !req.ReportOnly {
 		switch in.HookEventName {
@@ -409,7 +415,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 		foldInner, foldArgs, foldOK := compat.FoldInnerCall(in.ToolName, toolInput)
 		ix.Kind, ix.Summary = proto.IxPermission, toolSummary(in.ToolName, toolInput)
 		ix.LoopPathsVerified = !foldMeta && ix.Cwd == in.Cwd && readonlyguard.LoopPaths(in.ToolName, toolInput, in.Cwd)
-		ix.WorkspaceWriteVerified = !foldMeta && ix.Cwd == in.Cwd && readonlyguard.WorkspaceWrite(in.PermissionMode, in.ToolName, toolInput, in.Cwd)
+		ix.WorkspaceWriteVerified = !foldMeta && !n.isDispatchReadonly(sid) && ix.Cwd == in.Cwd && readonlyguard.WorkspaceWrite(in.PermissionMode, in.ToolName, toolInput, in.Cwd)
 		if foldOK {
 			ix.ToolName = compat.FoldCanonicalName(in.ToolName, toolInput)
 			ix.ToolInput = foldArgs
@@ -543,15 +549,8 @@ func paneKindOK(n *Node, pane string) bool {
 	return true
 }
 
-func (n *Node) dispatchReadonlyDecision(ctx context.Context, in hookInput) (any, bool) {
-	sid := string(in.SessionID)
-	if in.HookEventName != "PreToolUse" || in.SessionID == "" {
-		return nil, false
-	}
-	st, ok := n.state.get(sid)
-	if !ok || !st.DispatchReadonly {
-		return nil, false
-	}
+func (n *Node) dispatchReadonlyDecision(ctx context.Context, req sockRequest, in hookInput) (any, bool) {
+	sid, stCwd := string(in.SessionID), ""
 	var cfg proto.AssistantLark
 	loaded, known := false, false
 	classify := func(cmd string, args []string, cwd string) (bool, bool) {
@@ -559,31 +558,32 @@ func (n *Node) dispatchReadonlyDecision(ctx context.Context, in hookInput) (any,
 			cfg, known = n.assistantLarkKnown(ctx)
 			loaded = true
 		}
-		valid := known && !n.assistantLarkInvalid()
-		literal := func(int) bool { return true }
+		valid, literal := known && !n.assistantLarkInvalid(), func(int) bool { return true }
 		if i := gateOf(cfg.Gates, cmd); i >= 0 {
-			gate := cfg.Gates[i]
 			if gateUsageRequested(args) {
 				_, launch := n.assistantOriginCwd(sid)
-				return true, readonlyguard.GateUsageAllowed(valid, larkgateport.LocalQuery(gate.Command, args, nil, literal), launch, st.Cwd, func(dir string) bool { return n.hasGateUsageWrapper(dir, gate) })
+				return true, readonlyguard.GateUsageAllowed(valid, larkgateport.LocalQuery(cfg.Gates[i].Command, args, nil, literal), launch, stCwd, func(dir string) bool { return n.hasGateUsageWrapper(dir, cfg.Gates[i]) })
 			}
 			return true, valid && proveGateReadOnlyArgs(cfg, i, args, cwd, literal)
 		}
 		if cmd != "lark-cli" {
 			return false, false
 		}
-		if !valid {
-			return true, false
-		}
-		remote := n.isRemoteRuntimeSession(sid)
-		risk := n.larkCLIRiskIn(ctx, cfg, true)
-		return true, proveLarkCLIReadOnlyArgs(cfg, args, risk, remote, false) == ""
+		return true, valid && proveLarkCLIReadOnlyArgs(cfg, args, n.larkCLIRiskIn(ctx, cfg, true), n.isRemoteRuntimeSession(sid), false) == ""
 	}
-	v := readonlyguard.Evaluate(in.ToolName, json.RawMessage(in.ToolInput), cmp.Or(in.Cwd, st.Cwd), classify, n.dir, identity.DataDir(n.home))
-	if v.Allowed {
-		return nil, false
+	lookup := func() (string, bool, bool) {
+		st, ok := n.state.get(sid)
+		stCwd = st.Cwd
+		return st.Cwd, st.DispatchReadonly, ok
 	}
-	return preToolDecision("deny", i18n.T(i18n.From(ctx), "node-dispatch-readonly."+v.Code, i18n.Args{"subject": v.Subject})), true
+	mcpServer := in.MCPServerName
+	if in.MCPServer != nil && in.MCPServer.Name != "" {
+		mcpServer = in.MCPServer.Name
+	}
+	if v, enforced := readonlyguard.EvaluateDispatchReadonly(in.HookEventName, sid, in.ToolName, mcpServer, json.RawMessage(in.ToolInput), in.Cwd, req.ReportOnly, req.DispatchReadonly, lookup, func() error { return n.awaitStateLoaded(ctx) }, classify, n.dir, identity.DataDir(n.home)); enforced && !v.Allowed {
+		return preToolDecision("deny", i18n.T(i18n.From(ctx), "node-dispatch-readonly."+v.Code, i18n.Args{"subject": v.Subject})), true
+	}
+	return nil, false
 }
 
 // takesReport says whether an event from a global report-only hook is for the hub and the counters. A session Persona

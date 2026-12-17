@@ -8,6 +8,30 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
+// DispatchMessageID is a caller-supplied idempotency key for a dispatched start.
+type DispatchMessageID string
+
+// DispatchStartArgs is the dispatch_start tool's input. PlacementConstraints narrows automatic
+// machine selection; an explicit Machine already names its target.
+type DispatchStartArgs struct {
+	Machine              string                `json:"machine"`
+	Cwd                  string                `json:"cwd"`
+	Prompt               string                `json:"prompt"`
+	Launcher             string                `json:"launcher"`
+	Runtime              string                `json:"runtime"`
+	Channel              string                `json:"channel"`
+	Model                string                `json:"model"`
+	Effort               string                `json:"effort"`
+	Speed                string                `json:"speed"`
+	Capability           string                `json:"capability"`
+	Tier                 string                `json:"tier"`
+	PlacementConstraints *PlacementConstraints `json:"placement_constraints"`
+	MessageID            DispatchMessageID     `json:"message_id"`
+	Worktree             struct {
+		Branch string `json:"branch"`
+	} `json:"worktree"`
+}
+
 // LaunchDraftInput is the wire-level draft input passed from any dispatch entry point into launchadapt.
 type LaunchDraftInput struct {
 	Machine              string `json:"machine,omitempty"`

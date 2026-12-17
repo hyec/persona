@@ -1,4 +1,4 @@
-Browse by importance, relevance and recency. Topics by size, recordings newest first. Local times. Use kb_get or include_provenance for project sources and freshness. Retention recording_text_days/minutes_days (forever by default).{{template "shared/mcp_language" .}}
+Ranked by importance, relevance, recency. Retention recording_text_days/minutes_days (forever by default).{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -17,8 +17,12 @@ Browse by importance, relevance and recency. Topics by size, recordings newest f
       "default": false
     },
     "include_untitled": {
-      "type": "boolean",
-      "description": "Include untitled items. Default false."
+      "type": "boolean"
+    },
+    "group": {
+      "type": "string",
+      "enum": ["domain"],
+      "description": "Topics only: group by domain, else top-level ancestor; headers show name and count."
     },
     "body_state": {
       "type": "array",
@@ -26,11 +30,11 @@ Browse by importance, relevance and recency. Topics by size, recordings newest f
         "type": "string",
         "pattern": "^(complete|pending_sync|truncated|denied_permission|restricted_l4|unsupported_type|no_minutes|not_found|too_large)?$"
       },
-      "description": "Docs, meetings or events. Empty string matches unspecified."
+      "description": "Docs/meetings/events."
     },
     "limit": {
       "type": "integer",
-      "description": "default 30"
+      "description": "Default 30."
     }
   }
 }

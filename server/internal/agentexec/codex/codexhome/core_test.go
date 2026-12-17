@@ -193,25 +193,56 @@ func TestClassifySnapshotFailureOrder(t *testing.T) {
 
 func TestResolveHerdrOwnerPrecedence(t *testing.T) {
 	// Pane map wins and is verified.
-	d := ResolveHerdrOwner(NewHerdrOwnerFacts("/pane-home", "", false, false, nil, false, false, "/def"))
+	d := ResolveHerdrOwner(NewHerdrOwnerFacts("/pane-home", "", false, false, nil, true, false, false, "/def"))
 	if d.Home() != "/pane-home" || !d.Verified() {
 		t.Fatalf("pane map decision = %+v", d)
 	}
 	// Bound usable thread.
-	d = ResolveHerdrOwner(NewHerdrOwnerFacts("", "/bound", true, true, nil, false, false, "/def"))
+	d = ResolveHerdrOwner(NewHerdrOwnerFacts("", "/bound", true, true, nil, true, false, false, "/def"))
 	if d.Home() != "/bound" || !d.Verified() {
 		t.Fatalf("bound decision = %+v", d)
 	}
 	// Unique reported match is unverified until revalidated.
 	matches := []OwnerThread{NewOwnerThread("/a", "t1", "/a/t1.jsonl")}
-	d = ResolveHerdrOwner(NewHerdrOwnerFacts("", "", false, false, matches, false, false, "/def"))
+	d = ResolveHerdrOwner(NewHerdrOwnerFacts("", "", false, false, matches, false, false, false, "/def"))
 	if d.Home() != "/a" || d.Verified() {
 		t.Fatalf("reported match decision = %+v (want unverified)", d)
 	}
 	// No evidence falls back to the default home, unverified.
-	d = ResolveHerdrOwner(NewHerdrOwnerFacts("", "", false, false, nil, false, false, "/def"))
+	d = ResolveHerdrOwner(NewHerdrOwnerFacts("", "", false, false, nil, true, false, false, "/def"))
 	if d.Home() != "/def" || d.Verified() {
 		t.Fatalf("default decision = %+v", d)
+	}
+}
+
+// TestResolveHerdrOwnerReportedIDSkipsTitleGuard restores the pre-Wave-4
+// precedence: the named-title ambiguity guard fires only when no reported id was
+// supplied. A non-empty reported id that the registry has not indexed yet must
+// still fall back to the default home so mainThreadRollout can resolve the
+// precise rollout and bind the live Herdr/Core pane.
+func TestResolveHerdrOwnerReportedIDSkipsTitleGuard(t *testing.T) {
+	const defaultHome = "/default-home"
+
+	// Multiple homes, a named title and a non-empty reported id the registry
+	// missed: do not claim ambiguity; fall back to the default home, unverified
+	// so the node revalidates the rollout before binding.
+	d := ResolveHerdrOwner(NewHerdrOwnerFacts(
+		"", "", false, false, nil, false, true, true, defaultHome))
+	if d.Home() != defaultHome {
+		t.Fatalf("reported id with registry miss home = %q, want default %q", d.Home(), defaultHome)
+	}
+	if d.Verified() {
+		t.Fatalf("default-home fallback must stay unverified, got %+v", d)
+	}
+
+	// The same multi-home named title with no reported id stays ambiguous.
+	d = ResolveHerdrOwner(NewHerdrOwnerFacts(
+		"", "", false, false, nil, true, true, true, defaultHome))
+	if d.Home() != "" {
+		t.Fatalf("empty reported id under a named multi-home title home = %q, want empty", d.Home())
+	}
+	if d.Verified() {
+		t.Fatalf("ambiguous title decision must be unverified, got %+v", d)
 	}
 }
 

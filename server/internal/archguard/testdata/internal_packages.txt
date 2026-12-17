@@ -120,6 +120,7 @@ internal/assistant/deploymentwake legacy
 internal/assistant/devicelist legacy
 internal/assistant/devupdate legacy
 internal/assistant/dictationsocket legacy
+internal/assistant/directionwake refactor-split direction state check and can_wait wait policy extracted from the assistant root package decision_wait.go
 internal/assistant/dispatchcap legacy
 internal/assistant/dispatchguard legacy
 internal/assistant/dispatchlimit legacy
@@ -164,6 +165,7 @@ internal/assistant/inboxlark legacy
 internal/assistant/inboxoffer legacy
 internal/assistant/inboxreconcile legacy
 internal/assistant/inboxread refactor-split Inbox read-only snapshot deep-copy kernel and follow/brief projections extracted from the assistant root package (#34262)
+internal/assistant/inboxsend refactor-split Inbox send version, repeat, doubt and failure-retention coordination rules extracted from the assistant root package (#34262)
 internal/assistant/inboxtranslate legacy
 internal/assistant/inboxview legacy
 internal/assistant/inboxvisibility legacy
@@ -188,6 +190,7 @@ internal/assistant/larkxdm legacy
 internal/assistant/launch legacy
 internal/assistant/launcherkey legacy
 internal/assistant/launcherlist legacy
+internal/assistant/leaderdown refactor-split split from internal/assistant for the direction-leader-down notifier and limit-fallback return backoff
 internal/assistant/lifecycle legacy
 internal/assistant/limitwait legacy
 internal/assistant/linkroles legacy
@@ -313,6 +316,7 @@ internal/assistant/spaceretain legacy
 internal/assistant/spacereview legacy
 internal/assistant/spacestore legacy
 internal/assistant/spacework refactor-split assistant root: shared Space placement, path and deletion aggregation moved out of the assistant root
+internal/assistant/stallpolicy refactor-split extracted from internal/assistant deadline provenance and quiet-window rules (#33590)
 internal/assistant/startdefaults legacy
 internal/assistant/startfailure legacy
 internal/assistant/startops legacy
@@ -473,6 +477,7 @@ internal/node/agygeminidir legacy
 internal/node/agyplan legacy
 internal/node/agysubagent legacy
 internal/node/agyswarm core-capability Live Swarm Board node side from PR 34453
+internal/node/assistantrecovery refactor-split extracted node-free recovery error classification, next-model selection, fallback-hold timing, usage repair and JSON-line scanning from node root assistant_recovery.go, assistant_model_recovery.go, assistant_fallback_hold.go, assistant_fallback_window.go and assistant_usage.go
 internal/node/bgmatch legacy
 internal/node/checkpointrewind legacy
 internal/node/claudediscovery legacy
@@ -528,6 +533,8 @@ internal/nodeupdate legacy
 internal/orcart legacy
 internal/osproc legacy
 internal/outboundcompose legacy
+internal/outboundhook core-capability neutral bounded fail-open dispatcher for the outbound hook seam approved in #34534
+internal/outboundhookwire core-capability pure outbound hook DTOs, enums and Provider contract split from the dispatcher in #34534 PR-1.5
 internal/outboxcli legacy
 internal/pageruntime legacy
 internal/passwordpake legacy
@@ -543,6 +550,7 @@ internal/proto legacy
 internal/proxyproto legacy
 internal/publicpage legacy
 internal/pushcrypto legacy
+internal/pushrefuse refactor-split push and channel refusal classification extracted from the assistant root recording host
 internal/quota legacy
 internal/quotacli legacy
 internal/readonlycmd legacy
@@ -601,6 +609,7 @@ internal/toolschema legacy
 internal/transcribejob legacy
 internal/transcript legacy
 internal/tunnel legacy
+internal/turnerr refactor-split turn-error transient/code classification extracted from assistant/models turn_error.go
 internal/update legacy
 internal/updatelayers legacy
 internal/upgrade legacy

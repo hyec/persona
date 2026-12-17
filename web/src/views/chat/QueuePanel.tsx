@@ -41,6 +41,12 @@ export interface QueueEditResult {
   images?: QueuedImage[][];
 }
 
+interface LocalEntry extends QueueEntry {
+  posting?: boolean;
+  /** A queue receipt can precede the session snapshot. It does not give the row an edit index. */
+  queued?: boolean;
+}
+
 export interface QueuePanelProps {
   session: Session;
   draftKey: string;
@@ -48,7 +54,7 @@ export interface QueuePanelProps {
   /** The persona's name in a Persona chat (#4342). */
   persona?: string;
   pending?: QueueCandidate[];
-  optimistic?: (QueueEntry & { posting?: boolean })[];
+  optimistic?: LocalEntry[];
   memory?: RefObject<QueueSnapshot | undefined>;
   onAccepted?: (ids: string[]) => void;
   onQueueRemoving?: (id: string, active: boolean) => void;
@@ -102,8 +108,8 @@ const HOLD_MS = 4000;
 const REFOCUS_MS = 5000;
 const DELIVER_RELAYS = Symbol("deliver relays");
 
-interface Row extends QueueEntry {
-  /** Its place in the hub's queue, or -1 while the local send is unconfirmed. */
+interface Row extends LocalEntry {
+  /** Its place in the hub's queue, or -1 until the local send is projected. */
   i: number;
   /** The user's own (not from another conversation). */
   own: boolean;
@@ -181,11 +187,12 @@ function QueuePanelBody({
   const agent = persona ?? agentLabel(session);
   const runtimeSource = session.source_kind === "runtime";
   const runtime = persona === undefined && runtimeSource;
+  const sendsOne = runtimeSource || session.agent === "codex";
   const editable = canEdit && (session.capabilities?.queue_edit ?? (!runtime && session.agent !== "agy"));
   // a Claude or agy takes queued messages at its next step, and can be given them now (#6088, #14871); so can a
   // pane-driven Codex with a live app-server route (#21867); so does a Persona chat's (#4342). An explicit
   // queue_send_now:false (external Codex owner, Codex Desktop) overrides this fallback.
-  const takesNow = canEdit && (session.capabilities?.queue_send_now ?? (!runtime && (session.agent === "claude" || session.agent === "agy" || session.agent === "codex" || (persona !== undefined && own > 0))));
+  const takesNow = canEdit && (session.capabilities?.queue_send_now ?? (!runtime && (session.agent === "claude" || session.agent === "agy" || session.agent === "codex" || persona !== undefined)));
   const listId = useId();
   const explainId = useId();
   const inspectorId = useId();
@@ -197,6 +204,8 @@ function QueuePanelBody({
   const waitToggleRef = useRef<HTMLButtonElement>(null);
 
   const [busy, setBusy] = useState<string | typeof DELIVER_RELAYS | null>(null);
+  // Send now can finish before the first snapshot. The local id follows the row through projection.
+  const [sentNow, setSentNow] = useState<Set<string>>(() => new Set());
   const [withdraw, setWithdraw] = useState<{ id: string; del: boolean } | null>(null);
   const mounted = useRef(true);
   const nextToken = useRef(0);
@@ -236,12 +245,22 @@ function QueuePanelBody({
   const order = drag ? (movedTo(own, drag.from, drag.to) ?? identity) : (holdOrder ?? identity);
   // Only the owner's own rows reorder and fold; the relayed ones live behind their own collapsed line (#6394).
   const ownRows = rows.filter((r) => r.own);
-  const nextInput = ownRows.findIndex((r) => !r.unconfirmed);
   const relayedRows = useMemo(() => rows.slice(own).map((row) => ({ row, source: relayedFrom(row.raw) })), [rows, own]);
   const quietCount = relayedRows.filter(({ source }) => source?.noWake).length;
   const mixedRelays = quietCount > 0 && quietCount < relayedRows.length;
   const visibleOptimistic = withdraw?.del ? optimistic.filter((p) => p.id !== withdraw.id) : optimistic;
   const shown = [...order.map((i) => ownRows[i]), ...visibleOptimistic.map((p): Row => ({ ...p, i: -1, own: true }))];
+  // Codex supports steering even during POST (#21867). Headless Claude can acknowledge the write
+  // before command_lifecycle reports its queue. Send now checks for waiting messages itself (#4342).
+  const canSend = (row: Row) => !row.unconfirmed && !sentNow.has(row.id) && (
+    row.i >= 0 || row.queued || session.agent === "codex" ||
+    (row.posting === false && persona !== undefined && !runtimeSource && session.agent === "claude")
+  );
+  const nextInput = shown.find(canSend);
+  const waiting = visibleOptimistic.filter((p) => !p.queued && !sentNow.has(p.id));
+  const queuedCount = shown.filter((r) => (r.i >= 0 || r.queued) && !sentNow.has(r.id)).length;
+  const summaryCount = queuedCount + relayedRows.length;
+  const pendingLabel = waiting.some((p) => p.posting) ? t("chat-segmentview.sending") : t("chat-segmentview.processing");
   const folds = shown.length > FOLD_OVER;
   const visible = folds && !expanded ? shown.slice(0, FOLDED_ROWS) : shown;
   const current = useRef(ownRows);
@@ -480,7 +499,8 @@ function QueuePanelBody({
     const targetSid = session.session_id;
     const targetSendNow = onSendNow;
     const targetAgent = agent;
-    const mine = { order: runtimeSource ? identity.filter((i) => i !== nextInput) : [], queue: queueKey };
+    const affected = (r: Row) => sendsOne ? r === nextInput : canSend(r);
+    const mine = { order: identity.filter((i) => !affected(ownRows[i])), queue: queueKey };
     void run(row.id, async (ctx) => {
       try {
         if (targetSendNow) await targetSendNow();
@@ -490,16 +510,21 @@ function QueuePanelBody({
         return false;
       }
       if (ctx.isMountedRun()) {
-        setHeld(mine);
-        holdFor(mine);
+        // The endpoint takes the head (runtime or Codex) or all waiting inputs, regardless of the tapped row.
+        const sent = shown.filter((r) => sentNow.has(r.id) || affected(r));
+        setSentNow(new Set(sent.map((r) => r.id)));
+        if (own > 0) {
+          setHeld(mine);
+          holdFor(mine);
+        }
       }
       ctx.notifyIfSameSession(t("chat-queuepanel.sent_now", { agent: targetAgent }), "ok");
       return ctx.isMountedRun();
     }).then((ok) => ok && toBox(false));
   };
   // what the dialog used to say, now the button's tooltip and description
-  const sendNowTip = t(runtimeSource ? "chat-queuepanel.send_now_tip_runtime" : "chat-queuepanel.send_now_tip", { agent });
-  const explain = t(runtimeSource ? "chat-queuepanel.send_now_body_runtime" :
+  const sendNowTip = t(sendsOne ? "chat-queuepanel.send_now_tip_runtime" : "chat-queuepanel.send_now_tip", { agent });
+  const explain = t(sendsOne ? "chat-queuepanel.send_now_body_runtime" :
     persona !== undefined ? "chat-queuepanel.send_now_body_persona" : "chat-queuepanel.send_now_body", { agent });
 
   const keyMove = (e: React.KeyboardEvent, row: Row) => {
@@ -556,7 +581,7 @@ function QueuePanelBody({
   // A runtime that keeps its queue while nothing runs and sends it on Send now (T3 Code holds it after Stop, #31310):
   // nothing takes the queue until the user does, so the header says it is paused rather than only queued. Not while
   // background tasks run: the queue waits for them (an Antigravity request they hold open, #32474).
-  const paused = runtimeSource && session.capabilities?.queue_send_now === true && queued.length > 0 && !hasWait &&
+  const paused = runtimeSource && session.capabilities?.queue_send_now === true && nextInput !== undefined && !hasWait &&
     !session.background?.length && session.state !== "working" && session.state !== "needs_you" && session.state !== "offline";
   useEffect(() => {
     if (!hasWait) setWaitOpen(false);
@@ -578,21 +603,17 @@ function QueuePanelBody({
       mid={session.machine_id}
       sid={session.session_id}
       cwd={session.cwd}
-      editable={editable}
-      movable={editable && own > 1 && row.i >= 0}
-      // A default /t Codex keeps the row optimistic until the session push
-      // projects session.queued; the POST has already answered {queued:true}
-      // and the app-server holds the entry (#21867 real-UI round 4). Let that
-      // Codex optimistic row offer Send now too; the node resolves the first
-      // queue entry itself when the click carries no projected text. Other
-      // agents keep the confirmed-row-only behaviour.
-      takesNow={takesNow && !row.unconfirmed && (row.i >= 0 || session.agent === "codex")}
-      primary={nextInput >= 0 ? row.i === nextInput : pos === 0}
+      waiting={!row.queued && !sentNow.has(row.id)}
+      editable={editable && !sentNow.has(row.id)}
+      movable={editable && own > 1 && row.i >= 0 && !sentNow.has(row.id)}
+      takesNow={takesNow && canSend(row)}
+      primary={row === nextInput}
       sendNowTip={sendNowTip}
       explain={explain}
       explainId={explainId}
       busy={busy === row.id || withdraw?.id === row.id}
-      locked={locked || (row.i >= 0 && optimistic.length > 0)}
+      locked={locked}
+      editLocked={locked || (row.i >= 0 && optimistic.length > 0)}
       dragging={drag?.id === row.id}
       resolveThumbURL={resolveThumbURL}
       resolveDownloadURL={resolveDownloadURL}
@@ -727,11 +748,14 @@ function QueuePanelBody({
             <Icon name={paused ? "pause" : "clock"} size={12} stroke={2} className="text-ink-3" />
           </span>
           <span className="shrink-0 font-medium whitespace-nowrap">
-            {paused
-              ? t("chat-queuepanel.status_paused")
-              : hasWait || session.queued_unconfirmed?.length
-                ? t("chat-queuepanel.status_short")
-                : t("chat-queuepanel.status")}
+            {queuedCount === 0
+              ? pendingLabel
+              : paused
+                ? t("chat-queuepanel.status_paused")
+                : hasWait || session.queued_unconfirmed?.length || waiting.length
+                  ? t("chat-queuepanel.status_short")
+                  : t("chat-queuepanel.status")}
+            {waiting.length > 0 && queuedCount > 0 && !hasWait && <> · {pendingLabel}</>}
           </span>
           {paused && (
             <>
@@ -754,6 +778,9 @@ function QueuePanelBody({
             </>
           )}
         </div>
+      )}
+      {canEdit && !takesNow && queuedCount > 0 && (
+        <p className="px-3 pt-1 text-submeta text-ink-2">{t("chat-queuepanel.send_now_unavailable")}</p>
       )}
       {shown.length === 0 && hasWait && !(compact && shownTotal === 0) && (
         <AmbientBackgroundWaitBar
@@ -833,13 +860,16 @@ function QueuePanelBody({
               <Icon name={paused ? "pause" : "inbox"} size={13} />
               <span className="min-w-0 flex-1 truncate">
                 {paused && <span data-queue-paused>{t("chat-queuepanel.status_paused")} · </span>}
-                {t("chat-queuepanel.summary", { count: shownTotal })}
+                {summaryCount > 0
+                  ? t("chat-queuepanel.summary", { count: summaryCount })
+                  : pendingLabel}
+                {waiting.length > 0 && summaryCount > 0 && <> · {pendingLabel}</>}
               </span>
-              {optimistic.length > 0 ? (
+              {waiting.length > 0 ? (
                 <QueueSendStatus
                   mid={session.machine_id}
                   sid={session.session_id}
-                  id={optimistic[0].id}
+                  id={waiting[0].id}
                   getSendFeedback={getSendFeedback}
                   offline={offline}
                 />
@@ -1032,6 +1062,7 @@ function QueueSendStatusView({ feedback, offline }: { feedback: SendFeedback | u
 /** One of the owner's queued messages, including a send that is still on its way. */
 function QueueRow({
   row,
+  waiting,
   n,
   mid,
   sid,
@@ -1045,6 +1076,7 @@ function QueueRow({
   explainId,
   busy,
   locked,
+  editLocked,
   dragging,
   resolveThumbURL,
   resolveDownloadURL,
@@ -1059,6 +1091,7 @@ function QueueRow({
   onDelete,
 }: {
   row: Row;
+  waiting: boolean;
   n: number;
   mid: string;
   sid: string;
@@ -1073,6 +1106,7 @@ function QueueRow({
   explainId: string;
   busy: boolean;
   locked: boolean;
+  editLocked: boolean;
   dragging: boolean;
   resolveThumbURL?: (path: string, size: number) => string;
   resolveDownloadURL?: (path: string, options: { inline?: boolean }) => string;
@@ -1107,13 +1141,14 @@ function QueueRow({
     else el.removeAttribute("title");
   };
   const buttons = (editable ? 2 : 0) + (takesNow ? 1 : 0);
+  const spacer = <span aria-hidden className="size-5 shrink-0" />;
   const alwaysShowSendNow = primary && takesNow;
   const editButtons = editable && (
     <>
-      <button type="button" data-queue-edit disabled={locked} onClick={onEdit} aria-label={t("chat-queuepanel.edit_label", { n })} title={t("chat-queuepanel.edit")} className={ROUND}>
+      <button type="button" data-queue-edit disabled={editLocked} onClick={onEdit} aria-label={t("chat-queuepanel.edit_label", { n })} title={t("chat-queuepanel.edit")} className={ROUND}>
         <Icon name="pencil" size={11} stroke={2.25} />
       </button>
-      <button type="button" data-queue-delete disabled={locked} onClick={onDelete} aria-label={t("chat-queuepanel.delete_label", { n })} title={t("chat-queuepanel.delete")} className={ROUND}>
+      <button type="button" data-queue-delete disabled={editLocked} onClick={onDelete} aria-label={t("chat-queuepanel.delete_label", { n })} title={t("chat-queuepanel.delete")} className={ROUND}>
         <Icon name="trash" size={11} stroke={2.25} />
       </button>
     </>
@@ -1130,14 +1165,14 @@ function QueueRow({
       )}
     >
       {row.i < 0 ? (
-        <QueueSendStatus mid={mid} sid={sid} id={row.id} getSendFeedback={getSendFeedback} offline={offline} />
+        waiting ? <QueueSendStatus mid={mid} sid={sid} id={row.id} getSendFeedback={getSendFeedback} offline={offline} /> : spacer
       ) : movable ? (
         <button
           ref={handleRef}
           type="button"
           aria-label={t("chat-queuepanel.drag", { n })}
           aria-keyshortcuts="ArrowUp ArrowDown Home End"
-          aria-disabled={locked || undefined}
+          aria-disabled={editLocked || undefined}
           data-queue-handle
           onKeyDown={onKey}
           onPointerDown={onPointerDown}
@@ -1148,9 +1183,7 @@ function QueueRow({
         >
           <Icon name="grip" size={12} />
         </button>
-      ) : (
-        <span aria-hidden className="size-5 shrink-0" />
-      )}
+      ) : spacer}
       {review && (
         <span className="shrink-0 rounded-chip bg-ink/[0.05] px-1.5 text-submeta font-medium text-ink-2" title={t("chat-queuepanel.unconfirmed_tip")}>
           {review}

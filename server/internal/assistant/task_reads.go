@@ -1,14 +1,10 @@
 package assistant
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -42,7 +38,10 @@ func (s *Service) readTaskListProjection(ctx context.Context, cfg Settings) ([]l
 	if err != nil {
 		return nil, todoProjection{}, err
 	}
-	s.populateTodoEffectiveDirections(rows, s.todoDirectionLabels(ctx, cfg))
+	directions := s.todoDirectionLabels(ctx, cfg)
+	observeTodoListInput(ctx, directions, func(ctx context.Context) map[string]string { return s.todoDirectionLabels(ctx, cfg) })
+	s.observeTodoDirectionAliases(ctx, rows)
+	s.populateTodoEffectiveDirections(rows, directions)
 	p := s.projectTodoReads(ctx, rows, s.todoViewNow(), nil, cfg, false, false)
 	if p.err != nil {
 		return nil, todoProjection{}, p.err
@@ -101,11 +100,11 @@ func (s *Service) writeTaskList(w http.ResponseWriter, r *http.Request, page ass
 		if s.todoViewsSeen(gen, p, nil) {
 			s.todoViewDiffers()
 		}
-		revision = s.taskListRevision(cfg, p, writes)
+		revision = s.taskListRevision(ctx, cfg, p, writes)
 		if revision == "" {
 			rejectTodoListCache(ctx)
 		} else {
-			observeTodoListInput(ctx, revision, func(context.Context) string { return s.currentTaskRevision(cfg) })
+			observeTodoListInput(ctx, revision, func(ctx context.Context) string { return s.currentTaskRevision(ctx, cfg) })
 		}
 	}
 	tasks := make([]assistantwire.TaskSummary, 0, len(rows))
@@ -124,23 +123,18 @@ func (s *Service) writeTaskList(w http.ResponseWriter, r *http.Request, page ass
 	routes.List(w, r, assistantwire.TaskList{Tasks: tasks, Counts: counts, NextCursor: next}, revision)
 }
 
-func (s *Service) taskRevision(cfg Settings, writes uint64, views [][32]byte, stale bool) string {
-	slices.SortFunc(views, func(a, b [32]byte) int { return bytes.Compare(a[:], b[:]) })
+func (s *Service) taskRevision(cfg Settings, writes uint64, views [][32]byte, stale bool, labels map[string]string) string {
 	meta, _ := json.Marshal(struct {
 		Instance string
 		Writes   uint64
 		Settings todoRevisionPrefs
 		Stale    bool
-	}{s.trevision.id(), writes, todoRevisionPrefsOf(cfg), stale})
-	digest := sha256.New()
-	digest.Write(meta)
-	for _, row := range views {
-		digest.Write(row[:])
-	}
-	return `W/"tr-task-v1-` + hex.EncodeToString(digest.Sum(nil)[:16]) + `"`
+		Labels   map[string]string
+	}{s.trevision.id(), writes, todoRevisionPrefsOf(cfg), stale, labels})
+	return taskview.RevisionDigest(meta, views)
 }
 
-func (s *Service) currentTaskRevision(cfg Settings) string {
+func (s *Service) currentTaskRevision(ctx context.Context, cfg Settings) string {
 	b := &s.tview
 	b.mu.Lock()
 	writes := s.trevision.writes.Load()
@@ -157,10 +151,10 @@ func (s *Service) currentTaskRevision(cfg Settings) string {
 		}
 	}
 	b.mu.Unlock()
-	return s.taskRevision(cfg, writes, views, stale)
+	return s.taskRevision(cfg, writes, views, stale, s.todoDirectionLabels(ctx, cfg))
 }
 
-func (s *Service) taskListRevision(cfg Settings, p todoProjection, writes uint64) string {
+func (s *Service) taskListRevision(ctx context.Context, cfg Settings, p todoProjection, writes uint64) string {
 	if writes != s.trevision.writes.Load() {
 		return ""
 	}
@@ -170,8 +164,9 @@ func (s *Service) taskListRevision(cfg Settings, p todoProjection, writes uint64
 			views = append(views, taskview.Fingerprint(task.summary))
 		}
 	}
-	tag := s.taskRevision(cfg, writes, views, false)
-	if tag == s.currentTaskRevision(cfg) && writes == s.trevision.writes.Load() {
+	labels := s.todoDirectionLabels(ctx, cfg)
+	tag := s.taskRevision(cfg, writes, views, false, labels)
+	if tag == s.currentTaskRevision(ctx, cfg) && writes == s.trevision.writes.Load() {
 		return tag
 	}
 	return ""
@@ -183,5 +178,5 @@ func (s *Service) readTaskRevision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg, _ := s.settingsLastGood(r.Context())
-	routes.Revision(w, r, s.currentTaskRevision(cfg))
+	routes.Revision(w, r, s.currentTaskRevision(r.Context(), cfg))
 }

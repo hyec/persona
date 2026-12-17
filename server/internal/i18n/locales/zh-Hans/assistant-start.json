@@ -9,6 +9,7 @@
   "launcher_not_main_chat_instead": "「{launcher}」能在 {machine} 上开 Agent，但跑不了助手对话，这条消息没有发出。在启动器菜单里换成「{instead}」再发。",
   "launcher_other_kind": "「{launcher}」跑的是 {launcher_agent}，但这个对话跑在 {conversation_agent} 上，中途换不了，这条消息没有发出。换一个 {conversation_agent} 的启动器，或者用「{launcher}」开一个新对话。",
   "launcher_no_substitute": "「{launcher}」在 {machine} 上不可用，也没有已配置且可用的同类退路，这条消息没有发出。请在模型配置 › 主对话里换一个。",
+  "launcher_substitute_leaves_profile": "「{launcher}」在 {machine} 上不可用，它的退路 {to} 无法直接接着此对话继续，这条消息没有发出。请在此对话的模型面板中换一个连接，或在那里确认切换到 {to}。",
   "launcher_swapped": "「{launcher}」在 {machine} 上跑不了助手对话，改用 {to}",
   "launcher_swapped_model": "「{launcher}」在 {machine} 上跑不了助手对话，改用 {to}（它的默认模型；它的列表里没有 {model}）",
   "launcher_limit_backup": "「{launcher}」已达到用量上限，这个新对话改用备用的 {to}",

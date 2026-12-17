@@ -60,6 +60,7 @@ func (b *inboxBook) holds(w *inboxWrite) bool {
 func (b *inboxBook) restore(w *inboxWrite) {
 	if w.prev == nil {
 		delete(b.items, w.it.ID)
+		b.listMemo.forget(w.it.ID)
 		return
 	}
 	var p InboxItem

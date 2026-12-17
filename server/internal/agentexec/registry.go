@@ -14,6 +14,23 @@ type Table[T any] struct {
 	entries map[AdapterKey]T
 }
 
+// cloner is implemented by value types that own mutable reference fields
+// (slices/maps/pointers). A Table deep-copies such a value at Register and
+// Lookup boundaries so a caller cannot alias the stored backing data and
+// mutate the registry or a package global through a returned result.
+type cloner[T any] interface {
+	Clone() T
+}
+
+// copyOnBoundary returns a deep copy of v when its type implements Clone, and
+// v unchanged otherwise (interface capabilities and immutable values).
+func copyOnBoundary[T any](v T) T {
+	if c, ok := any(v).(cloner[T]); ok {
+		return c.Clone()
+	}
+	return v
+}
+
 func (k AdapterKey) valid() bool {
 	return strings.TrimSpace(string(k.Family)) != "" && strings.TrimSpace(string(k.Protocol)) != ""
 }
@@ -28,13 +45,16 @@ func (t *Table[T]) Register(key AdapterKey, capability T) error {
 	if t.entries == nil {
 		t.entries = make(map[AdapterKey]T)
 	}
-	t.entries[key] = capability
+	t.entries[key] = copyOnBoundary(capability)
 	return nil
 }
 
 func (t *Table[T]) Lookup(key AdapterKey) (T, bool) {
 	capability, ok := t.entries[key]
-	return capability, ok
+	if !ok {
+		return capability, false
+	}
+	return copyOnBoundary(capability), true
 }
 
 // Keys returns a fresh list in family order, then protocol order.
@@ -59,4 +79,9 @@ type Registry struct {
 	ModelInvokers  Table[ModelInvoker]
 	Checkpointers  Table[Checkpointer]
 	Restorers      Table[Restorer]
+	// Descriptors indexes the read-only DriverDescriptor facts by AdapterKey.
+	// Like the other tables it is registered during assembly and read
+	// concurrently afterwards; dynamic registration/locking arrives with the
+	// remote-driver bridge slice.
+	Descriptors Table[DriverDescriptor]
 }

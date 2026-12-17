@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistant/inboxsend"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -1041,43 +1042,28 @@ func (s *Service) finishSuggestionReply(ctx context.Context, it *InboxItem, a *I
 		}
 	}
 	a.active, a.At, a.Retryable, a.Code, a.RetryAfter = false, now, false, "", 0
-	switch {
-	case err == nil:
-		a.Status = suggestionSent
-	case errors.Is(err, errSuggestionStale):
-		a.Status, a.Code = suggestionFailed, "suggestion_stale"
-	case errors.Is(err, errReplyTargetChanged):
-		a.Status, a.Code = suggestionFailed, codeInboxReplyTargetChanged
-	case errors.Is(err, errMailReplyTargetChanged):
-		a.Status, a.Code = suggestionFailed, "mail_reply_target_changed"
-	case errors.Is(err, errReplyPolicyBlocked):
-		a.Status, a.Code = suggestionFailed, assistantwire.CodeInboxReplyPolicyBlocked
-	case errors.Is(err, errCannotReply):
-		a.Status = suggestionFailed
-		a.Code = assistantwire.CodeInboxCannotReply
-	case errors.Is(err, errInboxInvalidSender):
-		a.Status, a.Code, a.Retryable = suggestionFailed, "invalid_sender_selection", true
-	case errors.Is(err, errInboxSenderChanged):
-		a.Status, a.Code, a.Retryable = suggestionFailed, "outbound_sender_changed", true
-	case errors.Is(err, outboundvoice.ErrApprovedTextMismatch):
-		a.Status, a.Code = suggestionFailed, codeInboxApprovedPayloadMismatch
-	case replyInDoubt(err):
-		a.Status, a.Code, err = suggestionUnknown, assistantwire.CodeAssistantInDoubt, unknownSuggestionReply()
-	default:
+	outcome := inboxsend.FinishOutcome(err, inboxsend.NewOutcomeSentinels(
+		errSuggestionStale, errReplyTargetChanged, errMailReplyTargetChanged, errReplyPolicyBlocked,
+		errCannotReply, errInboxInvalidSender, errInboxSenderChanged, outboundvoice.ErrApprovedTextMismatch),
+		func(code string) (inboxsend.Failure, bool) { f, ok := inboxSendFailures[code]; return f, ok })
+	a.Status, a.Code, a.Retryable = outcome.Status(), outcome.Code(), outcome.Retryable()
+	// Retry-After is only decoded for a coded RPC failure, exactly as the table branch did.
+	if outcome.Status() == inboxsend.AttemptFailed {
 		var re *rpc.Error
 		if errors.As(err, &re) {
-			if f, ok := inboxSendFailures[re.Code]; ok {
-				a.Status, a.Code, a.Retryable = suggestionFailed, re.Code, f.retryable
+			if _, coded := inboxSendFailures[re.Code]; coded {
 				var data struct {
 					RetryAfter int `json:"retry_after"`
 				}
 				if json.Unmarshal(re.Data, &data) == nil && data.RetryAfter > 0 {
 					a.RetryAfter = data.RetryAfter
 				}
-				break
 			}
 		}
-		a.Status, a.Code, err = suggestionUnknown, assistantwire.CodeAssistantInDoubt, unknownSuggestionReply()
+	}
+	if outcome.Status() == inboxsend.AttemptUnknown {
+		// An in-doubt/unclassified send is reported as the typed assistant_in_doubt error.
+		err = unknownSuggestionReply()
 	}
 	// These records describe the same physical send, not fresh attempts. A known canonical outcome may settle
 	// their display receipts, while the normal current-version fence below still protects newer local work.

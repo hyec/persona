@@ -31,9 +31,9 @@ func TestCCPluginCompactionAuthenticatesLifecycleAndClearsLive(t *testing.T) {
 	writeOutsideClaude(t, home, sidA, "claude-desktop", "busy", nil, nil)
 	pushes, pw := compactionPushes(n)
 	t.Cleanup(func() { _ = pw.Close() })
-	oldEvery := liveEvery
-	liveEvery = 20 * time.Millisecond
-	t.Cleanup(func() { liveEvery = oldEvery })
+	oldEvery := liveEveryNanos.Load()
+	liveEveryNanos.Store(int64(20 * time.Millisecond))
+	t.Cleanup(func() { liveEveryNanos.Store(oldEvery) })
 	stop := startLive(t, n)
 	defer stop()
 

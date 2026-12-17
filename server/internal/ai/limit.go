@@ -118,6 +118,10 @@ type PausedError struct{ Pause }
 
 func (e *PausedError) Error() string { return e.Text() }
 
+// ModelPaused marks the hold for aiwire.IsPaused's structural classifier, so neutral modules can recognize a paused
+// request without importing internal/ai.
+func (*PausedError) ModelPaused() {}
+
 // IsPaused tells a put-off request from a failed one.
 func IsPaused(err error) bool {
 	var p *PausedError

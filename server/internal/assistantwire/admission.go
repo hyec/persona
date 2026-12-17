@@ -83,7 +83,10 @@ type AdmissionSettings struct {
 	// Generic machine lines. MaxClaudeProcs bounds sessions working a turn at once on one computer (the fleet's working
 	// count); only a computer without a fleet snapshot falls back to its OS claude process count.
 	MinMemoryBytes *int64 `json:"min_memory_bytes,omitempty"`
-	MaxClaudeProcs *int   `json:"max_claude_procs,omitempty"`
+	// SessionMemoryBytes is the estimated memory reserved for one admitted coding session. Nil keeps the legacy
+	// workload budgets and disables startup reservations for the hard memory line. A machine override wins globally.
+	SessionMemoryBytes *int64 `json:"session_memory_bytes,omitempty"`
+	MaxClaudeProcs     *int   `json:"max_claude_procs,omitempty"`
 	// HubMachine* override the generic lines for the hub's own computer.
 	HubMinMemoryBytes *int64 `json:"hub_min_memory_bytes,omitempty"`
 	HubMaxClaudeProcs *int   `json:"hub_max_claude_procs,omitempty"`
@@ -119,11 +122,12 @@ type AdmissionSettings struct {
 
 // MachineAdmission is one machine's line overrides.
 type MachineAdmission struct {
-	MinMemoryBytes   *int64   `json:"min_memory_bytes,omitempty"`
-	MaxClaudeProcs   *int     `json:"max_claude_procs,omitempty"`
-	LoadPerCore      *float64 `json:"load_per_core,omitempty"`
-	MaxSwapPercent   *float64 `json:"max_swap_percent,omitempty"`
-	MinFreeDiskBytes *int64   `json:"min_free_disk_bytes,omitempty"`
+	MinMemoryBytes     *int64   `json:"min_memory_bytes,omitempty"`
+	SessionMemoryBytes *int64   `json:"session_memory_bytes,omitempty"`
+	MaxClaudeProcs     *int     `json:"max_claude_procs,omitempty"`
+	LoadPerCore        *float64 `json:"load_per_core,omitempty"`
+	MaxSwapPercent     *float64 `json:"max_swap_percent,omitempty"`
+	MinFreeDiskBytes   *int64   `json:"min_free_disk_bytes,omitempty"`
 	// DedicatedCapabilities marks this computer as dedicated to the listed capability tags (empty by default).
 	// Dedicated computers are skipped by automatic placement, scheduler assignments, reroutes, health detours,
 	// recommendations, and channel auto-selection unless a task requests a matching capability or explicitly
@@ -149,11 +153,12 @@ type AdmissionDefaults struct {
 
 // AdmissionEffective is one computer's resolved lines at an instant.
 type AdmissionEffective struct {
-	MinMemoryBytes   int64   `json:"min_memory_bytes"`
-	MaxClaudeProcs   int     `json:"max_claude_procs"`
-	LoadPerCore      float64 `json:"load_per_core"`
-	MaxSwapPercent   float64 `json:"max_swap_percent"`
-	MinFreeDiskBytes int64   `json:"min_free_disk_bytes"`
+	MinMemoryBytes     int64   `json:"min_memory_bytes"`
+	SessionMemoryBytes *int64  `json:"session_memory_bytes,omitempty"`
+	MaxClaudeProcs     int     `json:"max_claude_procs"`
+	LoadPerCore        float64 `json:"load_per_core"`
+	MaxSwapPercent     float64 `json:"max_swap_percent"`
+	MinFreeDiskBytes   int64   `json:"min_free_disk_bytes"`
 }
 
 // AdmissionMachineID names one computer in the settings API.

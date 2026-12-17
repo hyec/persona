@@ -752,7 +752,7 @@ func (t *Tail) Settle(meta *Meta) bool {
 	meta.turnEndedAt, meta.turnEndSeq, meta.turnEndLine = replay.turnEndedAt, replay.turnEndSeq, replay.turnEndLine
 	meta.localTurn, meta.beforeLocal = replay.localTurn, replay.beforeLocal
 	meta.LastTurnWake, meta.ModelFallback = replay.LastTurnWake, replay.ModelFallback
-	meta.turnWorked, meta.turnSucceeded = replay.turnWorked, replay.turnSucceeded
+	meta.turnWorked, meta.turnProgress, meta.turnSucceeded = replay.turnWorked, replay.turnProgress, replay.turnSucceeded
 	meta.turnErrorCounted, meta.upstreamStreakReset = replay.turnErrorCounted, replay.upstreamStreakReset
 	meta.UpstreamErrorStreak, meta.upstreamErrorLines = replay.UpstreamErrorStreak, replay.upstreamErrorLines
 	meta.TurnError, meta.TurnErrorKind, meta.TurnErrorCode = replay.TurnError, replay.TurnErrorKind, replay.TurnErrorCode

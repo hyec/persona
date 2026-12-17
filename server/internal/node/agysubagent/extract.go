@@ -17,7 +17,9 @@ import (
 )
 
 const (
-	staleRunningAfter = 20 * time.Minute
+	// StaleRunningAfter: a subagent listed as running with no sign of life for this long has ended. Swarm workers are
+	// held to it too (agyswarm.Working).
+	StaleRunningAfter = 20 * time.Minute
 	endedRetainFor    = 24 * time.Hour
 	lastTextMaxRunes  = 160
 )
@@ -554,7 +556,7 @@ func Extract(parent string, steps []Step, readExternal func(stepSeq int) string,
 		if refTime.IsZero() {
 			refTime = sub.StartedAt
 		}
-		if sub.Running && !now.IsZero() && !refTime.IsZero() && now.Sub(refTime) > staleRunningAfter {
+		if sub.Running && !now.IsZero() && !refTime.IsZero() && now.Sub(refTime) > StaleRunningAfter {
 			sub.Running = false
 		}
 		if !sub.Running && !now.IsZero() && !refTime.IsZero() && now.Sub(refTime) > endedRetainFor {
@@ -579,7 +581,7 @@ func Apply(parentSessionID string, parentStopped bool, src []proto.Subagent, now
 		if refTime.IsZero() {
 			refTime = s.StartedAt
 		}
-		if parentStopped || (s.Running && !now.IsZero() && !refTime.IsZero() && now.Sub(refTime) > staleRunningAfter) {
+		if parentStopped || (s.Running && !now.IsZero() && !refTime.IsZero() && now.Sub(refTime) > StaleRunningAfter) {
 			s.Running = false
 		}
 		if !s.Running && !now.IsZero() && !refTime.IsZero() && now.Sub(refTime) > endedRetainFor {

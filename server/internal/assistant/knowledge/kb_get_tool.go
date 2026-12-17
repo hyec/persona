@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -48,6 +49,9 @@ func RenderKBGetTool(
 	}
 	d, err := e.Get(kind, resolved, recentChars)
 	if err != nil {
+		if errors.Is(err, kb.ErrNotFound) {
+			hint = appendEntitySuggestions(e, kind, id, hint, outward, allowEntity)
+		}
 		if hint != "" {
 			return "", fmt.Errorf("%s/%s: %w (%s)", kind, id, err, hint)
 		}
@@ -194,6 +198,32 @@ func effectiveKBGetMaxBytes(maxBytes int) int {
 		return DefaultKBGetMaxBytes
 	}
 	return min(max(maxBytes, MinKBGetMaxBytes), MaxKBGetMaxBytes)
+}
+
+func appendEntitySuggestions(e *kb.Engine, kind, query, hint string, outward bool, allowEntity func(string) bool) string {
+	candidates := e.EntityCandidates(query, kind, 3)
+	parts := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		if outward && candidate.Kind() != kind {
+			continue
+		}
+		if candidate.Kind() == kind && allowEntity != nil && !allowEntity(candidate.ID()) {
+			continue
+		}
+		ref := candidate.Kind() + "/" + candidate.ID()
+		if strings.Contains(hint, ref) || candidate.Kind() == kind && strings.Contains(hint, candidate.ID()) {
+			continue
+		}
+		parts = append(parts, ref)
+	}
+	if len(parts) == 0 {
+		return hint
+	}
+	suggestion := "did you mean: " + strings.Join(parts, ", ")
+	if hint == "" {
+		return suggestion
+	}
+	return hint + "; " + suggestion
 }
 
 type kbGetRender struct {

@@ -294,7 +294,7 @@ func (s *Service) externalInboxGate(ctx context.Context, store externalInboxStor
 		it = b.items[id]
 		if it == nil {
 			b.stored(&row)
-			b.items[id] = &row
+			b.publishItem(id, &row)
 			it = &row
 		}
 	}

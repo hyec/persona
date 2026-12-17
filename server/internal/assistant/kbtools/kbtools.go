@@ -12,9 +12,11 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // The tools on the knowledge base, which is the assistant's own (kb_*, internal/assistant/knowledge): kb_search,
@@ -51,7 +53,7 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		if a.Kind != "" && !knowledge.RPCKind(a.Kind) {
 			return "", fmt.Errorf("kind %q: one of projects, chats, people, docs, meetings, events, recordings, topics", a.Kind)
 		}
-		out, total, ids, truncated := e.SearchCoverageText(a.Query, a.Kind, messages, limit, skipPath, c.profileSkip(ctx)...)
+		out, total, ids, truncated, aliasExpanded := e.SearchCoverage(a.Query, a.Kind, messages, limit, skipPath, c.profileSkip(ctx)...)
 		if out == "" {
 			l := c.host.Lang(ctx)
 			if strings.TrimSpace(a.Query) == "" {
@@ -60,7 +62,11 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 				out = i18n.T(l, "assistant-kb_tools.search_empty", i18n.Args{"query": a.Query})
 			}
 		}
-		header, err := json.Marshal(map[string]any{"total_candidates": total, "matched_bodyless": ids, "truncated_by_limit": truncated, "index_ready": kb.SearchIndexed && e.Store.SearchIndexReady(), "sync_warnings": c.warnings(ctx)})
+		headerFields := map[string]any{"total_candidates": total, "matched_bodyless": ids, "truncated_by_limit": truncated, "index_ready": kb.SearchIndexed && e.Store.SearchIndexReady(), "sync_warnings": c.warnings(ctx)}
+		if aliasExpanded {
+			headerFields["alias_expanded"] = true
+		}
+		header, err := json.Marshal(headerFields)
 		if err != nil {
 			return "", fmt.Errorf("encode search coverage: %w", err)
 		}
@@ -72,9 +78,10 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 			IncludeProvenance bool     `json:"include_provenance,omitempty"`
 			BodyState         []string `json:"body_state,omitempty"`
 			IncludeUntitled   bool     `json:"include_untitled,omitempty"`
+			Group             string   `json:"group,omitempty"`
 			Limit             int
 		}
-		if err := json.Unmarshal(args, &a); err != nil || !kbwire.ValidBodyFilter(a.BodyState) {
+		if err := json.Unmarshal(args, &a); err != nil || !kbwire.ValidBodyFilter(a.BodyState) || (a.Group != "" && a.Group != "domain") {
 			return "", fmt.Errorf("invalid kb_list parameters")
 		}
 		if a.Limit <= 0 {
@@ -114,13 +121,32 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		}
 		var b strings.Builder
 		lang := c.host.Lang(ctx)
-		for _, x := range items {
-			var rank string
-			if (a.Kind != kb.KindTopic && a.Kind != kb.KindPerson) || x.Importance != "" || x.Relevance != 0 {
-				rank = c.host.ListRank(x.Importance, x.Relevance)
+		writeRows := func(rows []kb.Entry) {
+			for _, x := range rows {
+				var rank string
+				if (a.Kind != kb.KindTopic && a.Kind != kb.KindPerson) || x.Importance != "" || x.Relevance != 0 {
+					rank = c.host.ListRank(x.Importance, x.Relevance)
+				}
+				writeListRow(&b, lang, x, rank, recordingInfo[x.ID], a.IncludeProvenance)
 			}
-			writeListRow(&b, lang, x, rank, recordingInfo[x.ID], a.IncludeProvenance)
 		}
+		if a.Group == "domain" && a.Kind == kb.KindTopic {
+			for _, group := range e.GroupTopicsByDomain(items) {
+				title := group.AncestorTitle()
+				switch {
+				case group.IsUncategorized():
+					title = i18n.T(lang, "assistant-kb_tools.domain_uncategorized")
+				case group.HasDomain():
+					title = group.DomainDisplayName(string(lang))
+				}
+				rows := group.Entries()
+				title = textfmt.ClipBytes(listField(title), 270)
+				fmt.Fprintf(&b, "## %s (%d)\n", title, len(rows))
+				writeRows(rows)
+			}
+			return b.String(), nil
+		}
+		writeRows(items)
 		return b.String(), nil
 	case "kb_get":
 		var a struct {
@@ -165,6 +191,10 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		if err := c.host.CheckWrite(ctx, args); err != nil {
 			return "", err
 		}
+		// A conversation that writes to other people may be steered by what they wrote, and one the root marked is not
+		// the owner's at all (requestrole.NotOwner): neither can ask for a rewrite now, and their merges wait for the rewrite
+		// cooldown (kb.UserUpdate.NotOwner).
+		a.NotOwner = c.host.OutwardReader(ctx) || requestrole.NotOwner(ctx)
 		retireRequested := len(a.RetireMemory) > 0
 		retireReport := ""
 		if retireRequested {

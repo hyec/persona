@@ -132,7 +132,7 @@ struct AgyProfilesSheet: View {
             Toggle(isOn: Binding(
                 get: { profile.enabled == true },
                 set: { enabled in
-                    Task { await profiles.patch(.init(id: id, enabled: enabled), app: app) }
+                    Task { await profiles.patch(AgyProfilesPatchBody(id: id, enabled: enabled), app: app) }
                 }
             )) {
                 Text("Enable \(profile.title)")

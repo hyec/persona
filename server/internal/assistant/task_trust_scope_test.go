@@ -141,10 +141,7 @@ func TestPlanStartsAtOnceInARememberedFolderTree(t *testing.T) {
 func TestTaskTrustSettingsTool(t *testing.T) {
 	ctx := context.Background()
 	s, _ := trustFixture(t)
-	tool := func(args string) (string, bool) {
-		r := s.Tool(ctx, ToolCall{Name: "persona_settings", Arguments: json.RawMessage(args), MachineID: "server", SessionID: "c1"})
-		return r.Content[0].Text, r.IsError
-	}
+	tool := settingsToolAs(ctx, s, "c1")
 	change := func(action, value string) (string, bool) {
 		return tool(`{"action":"` + action + `","key":"tasks.trust","value":` + value + `}`)
 	}
@@ -214,10 +211,7 @@ func TestTaskTrustSettingsToolWindows(t *testing.T) {
 	ctx := context.Background()
 	s, f := trustFixture(t)
 	f.devices = append(f.devices, Device{ID: "win", Name: "Bell", Home: `C:\Users\alice`, HomeReal: `D:\Profiles\alice`, Online: true, Reachable: true})
-	tool := func(args string) (string, bool) {
-		r := s.Tool(ctx, ToolCall{Name: "persona_settings", Arguments: json.RawMessage(args), MachineID: "server", SessionID: "c1"})
-		return r.Content[0].Text, r.IsError
-	}
+	tool := settingsToolAs(ctx, s, "c1")
 	change := func(action, value string) (string, bool) {
 		return tool(`{"action":"` + action + `","key":"tasks.trust","value":` + value + `}`)
 	}

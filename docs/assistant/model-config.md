@@ -329,6 +329,12 @@ only the prompt and the answer travel.
   in the background (`docs/assistant/todos.md`, "To-do titles"), within 15 s on an API connection and 50 s on a
   launcher, inside that naming's one minute: agy runs that answered took 12 to 48 s in the issue's logs, so 15 s cut
   off runs that would have answered. `POST /api/v1/todos/retitle`, which its caller waits for, keeps 15 s.
+- **Background dispatch similarity checks on a launcher wait longer** (#34497): the overlap check (`inbox.judge`,
+  operation `dispatch_reuse`) resolves once and keeps 18 s on direct API connections and on synchronous foreground
+  callers (`task_plan`, `agent_start`, and plan Start) so interactive requests stay within client timeouts; background
+  open-plan overlap refreshes wait up to 50 s on a CLI launcher (inside their 2-minute refresh window). CLI launcher
+  calls request `DisableThinking` so non-suffixed models lower to optional `low` effort, direct API calls keep their
+  configured thinking behavior, and any unavailable check logs the underlying error reason.
 - **Purposes that call tools**: no API purpose uses the provider's native tool calling. Inbox event grouping
   (`inbox_group.go`) asks for its tools in its JSON answer and the manager runs them, so it works unchanged, each step
   within its 45 seconds; a step that runs out of time falls back to the rule grouping, as any failed model call does.

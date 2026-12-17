@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -138,24 +139,27 @@ var errUnknownSessionList = errors.New("machine session list unavailable")
 // nodeSessions copies a machine's whole list, reusing buf's array when supplied. The result is
 // known when the read succeeded, including when it confirmed the machine is absent.
 func (s *Service) nodeSessions(machine string, buf []proto.Session, useLastGood bool) ([]proto.Session, bool) {
+	list, known, _ := nodeSessionsSnapshot(s, machine, buf, useLastGood)
+	return list, known
+}
+
+func nodeSessionsSnapshot(s *Service, machine string, buf []proto.Session, useLastGood bool) ([]proto.Session, bool, bool) {
 	if s.devs == nil {
-		return buf[:0], true
+		return buf[:0], true, true
 	}
 	if d, ok := s.devs.(*logicalDevices); ok {
-		list, found, err := d.readSessions(buf[:0], machine, useLastGood)
+		list, found, complete, err := d.readSessionsSnapshot(buf[:0], machine, useLastGood)
 		if err != nil {
-			return buf[:0], false
+			return buf[:0], false, false
 		}
-		return list, found || !d.Devices.Has(machine)
+		return list, found || !d.Devices.Has(machine), complete
 	}
-	var list []proto.Session
-	var found bool
-	if buf == nil {
-		list, found = s.devs.Sessions(machine)
-	} else {
-		list, found = s.devs.AppendSessions(buf[:0], machine)
+	var dst []proto.Session
+	if buf != nil {
+		dst = buf[:0]
 	}
-	return list, found || !s.devs.Has(machine)
+	list, found, complete := fleetinventory.SnapshotDeviceSessions(s.devs, dst, machine)
+	return list, found || !s.devs.Has(machine), complete
 }
 
 // nodeSessionsWhere are those of a machine's sessions keep accepts, copied out without the rest (Devices.SessionsWhere:

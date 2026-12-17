@@ -46,12 +46,10 @@ func TestAdoptLeavesOutAProcessThatExitedAsItWasInstalled(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			n := assistantNode(t)
-
 			p := fakeAssistantProc("conv-1", 4001, "", c.dead, c.reaped)
 			p.cx = &codexConn{p: p, key: "codex-key"}
-			r := &assistantTurnRecovery{}
 			n.mu.Lock()
-			got := n.installAdoptedLocked("conv-1", p, r)
+			got := n.installAdoptedLocked("conv-1", p)
 			n.mu.Unlock()
 			if got != c.installed {
 				t.Fatalf("installed %v, want %v", got, c.installed)
@@ -59,7 +57,7 @@ func TestAdoptLeavesOutAProcessThatExitedAsItWasInstalled(t *testing.T) {
 			if p.owner.Load() != n {
 				t.Fatal("the owner is not the adopting Node: an exit after this would look in the old one's tables")
 			}
-			inTables := n.processes.Session("conv-1") == p || n.processes.Provisional("codex-key") == p || n.recoveries["conv-1"] == r
+			inTables := n.processes.Session("conv-1") == p || n.processes.Provisional("codex-key") == p
 			if inTables != c.installed {
 				t.Fatalf("in the new Node's tables: %v, want %v", inTables, c.installed)
 			}
@@ -75,7 +73,6 @@ func TestAdoptRacingAnExitNeverOrphansTheProcess(t *testing.T) {
 	for i := range 200 {
 		k := newAssistantKeeper()
 		a.keeper, b.keeper = k, k
-
 		p := fakeAssistantProc(id, 4100+i, "", false, false)
 		p.cx = &codexConn{p: p, key: key}
 		p.owner.Bind(a)
@@ -114,7 +111,6 @@ func TestLocalAssistantRootsLeaveOutDeadAndReusedPIDs(t *testing.T) {
 	codex.cx = &codexConn{p: codex, key: "codex-dead"}
 	n.processes.Register("", "codex-dead", codex)
 	n.spare = fakeAssistantProc("spare", 106, "s106", false, false)
-
 	roots := n.localAssistantRoots()
 	want := map[int]string{101: "live", 105: "unmarked", 106: "spare"}
 	if len(roots) != len(want) {
@@ -144,7 +140,6 @@ func TestLocalAssistantRootsLeaveOutDeadAndReusedPIDs(t *testing.T) {
 // its Codex key; a stop takes the key with the process.
 func TestSweepAssistantsDropsExitedProcessesAndTheirKeys(t *testing.T) {
 	n := assistantNode(t)
-
 	dead := fakeAssistantProc("conv-dead", 4201, "", true, true)
 	dead.busy = true
 	dead.cx = &codexConn{p: dead, key: "codex-dead"}
@@ -245,7 +240,6 @@ func TestRuntimeMCPCallFromAnotherWorkerIsRefused(t *testing.T) {
 		t.Fatalf("second conversation: %s %v", raw, err)
 	}
 	const sessionB = "session-b1"
-
 	sockDir, err := os.MkdirTemp("/tmp", "mcpw") // unix socket paths are short on macOS
 	if err != nil {
 		t.Fatal(err)
@@ -285,7 +279,6 @@ func TestRuntimeMCPCallFromAnotherWorkerIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the worker report", func() bool { return len(n.runtimes.assistantWorkers()) == 1 })
-
 	answers := bufio.NewReader(stdout)
 	call := func(session string) map[string]any {
 		t.Helper()

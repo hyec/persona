@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"slices"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/node/agyswarm"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -61,9 +65,61 @@ func (n *Node) agySwarmInfoFor(rootDir, conversation string) ([]agySwarmWorker, 
 	return agyswarm.ReadInfo(func(conv string) (*os.Root, error) { return agyBrain(rootDir, conv) }, conversation)
 }
 
-func (n *Node) agySwarmWorkers(conversation string) []agySwarmWorker {
-	return agyswarm.ReadWorkers(func(conv string) (*os.Root, error) { return agyBrain(n.agyRootFor(conv), conv) }, conversation)
+// listAgySwarms adds the working workers of each Swarm to its coordinator's row as background work (#34430), so the
+// session stays at work between the coordinator's own turns and its end is told once. panes: the conversation of each
+// agy pane's row. It runs after the rows whose agy exited or was stopped are marked: those keep none.
+func (n *Node) listAgySwarms(list []proto.Session, panes map[string]string, now time.Time) {
+	for i := range list {
+		s := &list[i]
+		if s.Agent != agyAgent || agyStopped(s.Status) {
+			continue
+		}
+		tasks := n.agySwarmTasks(s.SessionID, panes[s.SessionID], now)
+		if room := maxRuntimeBackground - len(s.Background); len(tasks) > room {
+			tasks = tasks[:max(room, 0)]
+		}
+		if len(tasks) > 0 {
+			s.Background = slices.Concat(s.Background, tasks)        // a new slice: the runtime's row shares the old one
+			s.BackgroundWaiting, s.BackgroundStalledSince = false, 0 // judged on its commands alone
+		}
+	}
 }
+
+// agySwarmTasks are the working workers of session id's Swarm. pane: the conversation its terminal runs, "" for a
+// runtime's row. A worker counts as long as a native subagent does without a sign of life.
+func (n *Node) agySwarmTasks(id, pane string, now time.Time) []proto.BackgroundTask {
+	if pane != "" {
+		return n.agySwarms.Tasks(n.agyRootKnownFor(pane), pane, now, agysubagent.StaleRunningAfter)
+	}
+	h := n.runtimes.ownerOf(id)
+	conversation, _, ok := n.agyRuntimeConversation(h, id)
+	if !ok {
+		return nil
+	}
+	root := h.agyDataDir()
+	if !agyHasConversation(root, conversation) {
+		root = n.agyRootKnownFor(conversation)
+	}
+	tasks := n.agySwarms.Tasks(root, conversation, now, agysubagent.StaleRunningAfter)
+	if len(tasks) == 0 {
+		return nil
+	}
+	// The workers run in the agy that has their coordinator open: the companion's own, or one in a terminal. With
+	// neither they ended with it. A companion that does not say, or a lock that cannot be read, leaves it to the files.
+	h.mu.Lock()
+	active, known := h.agyACPActive[id]
+	h.mu.Unlock()
+	if known && !active {
+		switch agyPresenceLockProbe(filepath.Join(root, "presence", conversation+".lock")) {
+		case agyLockFree, agyLockMissing:
+			return nil
+		}
+	}
+	return tasks
+}
+
+// agySwarmWorks: a worker of runtime session id's Swarm works. The runtime's own row does not say.
+func (n *Node) agySwarmWorks(id string) bool { return len(n.agySwarmTasks(id, "", time.Now())) > 0 }
 
 func (n *Node) agySwarmBoardFor(h *runtimeConn, sessionID, conversation, prefix, rootDir string, q proto.SwarmQuery) proto.SwarmBoard {
 	if prefix == "" && rootDir != "" {

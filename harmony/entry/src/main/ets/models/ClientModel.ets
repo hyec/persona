@@ -189,6 +189,7 @@ import type { HeldBlockerMeta, UndeliveredBackgroundTask } from '../core/HeldMes
 import { tr, Strings } from '../design/Strings';
 import { withSourceContext, messageDisplay } from './Compatibility';
 import { MutationRecord, MutationStore } from './MutationStore';
+import { canonicalMutationPath } from './TaskRouteCompat';
 import { TranscriptModel } from './TranscriptModel';
 import type { TranscriptLoadState } from './TranscriptModel';
 import type { ItemsErrorKind } from '../core/ItemsLoadRecovery';
@@ -259,11 +260,13 @@ import {
   parseAssistantLeadersResponse,
   parseConversationSwitchReport
 } from '../core/MultiComputerLaunch';
-import type { ClaudeTakeoverCapability, ClaudeTakeoverPlan } from '../core/ClaudeTakeover';
+import type { ClaudeTakeoverCapability, ClaudeTakeoverPlan, SessionTakeoverCapability } from '../core/ClaudeTakeover';
 import {
   canForkFallbackForClaudeTakeover,
   extractClaudeTakeoverCapability,
+  extractSessionTakeoverCapability,
   isClaudeTakeoverOffered,
+  isSessionTakeoverOffered,
   parseClaudeTakeoverPlan
 } from '../core/ClaudeTakeover';
 import type { CountsManagerRosterEntry, KeptHubCountsViews } from '../core/CountsView';
@@ -2366,7 +2369,15 @@ export class ClientModel {
   isAppInForeground(): boolean { return !this.retired && this.foreground; }
   isForegroundChat(): boolean { return !this.retired && this.foreground && this.chatVisible && this.isChat(); }
   reportError(error: Error | HttpFailure): void { this.failure(error as Error); }
-  operationBlocked(path: string): boolean { return this.unresolvedWrites.some((record: MutationRecord) => record.path === path); }
+  operationBlocked(path: string): boolean {
+    // Compare through canonicalMutationPath so a journal record persisted under /todos before the
+    // prefix upgrade still blocks the equivalent /tasks write afterwards (#34278). The active
+    // profile manager is the journal scope manager, so a redundant ?manager=<self> is folded with
+    // a legacy no-query record while an explicit other-manager query stays distinct.
+    const scopeManager = (this.profile?.manager || '').trim();
+    const canonical = canonicalMutationPath(path, '', scopeManager);
+    return this.unresolvedWrites.some((record: MutationRecord) => canonicalMutationPath(record.path, record.method, scopeManager) === canonical);
+  }
   private failure(error: Error): void {
     // Reads cancelled by a rejected socket must not replace the reason already shown for this connection.
     if (!this.connected && this.reconnectPaused && this.error &&
@@ -6931,15 +6942,22 @@ export class ClientModel {
   private capabilities(row: ResourceRow = this.sessionRow()): EffectiveSessionCapabilities {
     return this.composerSession(row).capabilities;
   }
+  sessionTakeoverCapability(): SessionTakeoverCapability | null {
+    return extractSessionTakeoverCapability(this.sessionRow().data());
+  }
+
   takeoverOffered(): boolean {
     const row = this.sessionRow(), data = row.data();
-    return this.connected && this.selected.kind === 'session' && !!row.machine && !this.capabilities().canSend &&
-      (Wire.text(data, 'agent') === 'codex' || Wire.text(data, 'source_kind').startsWith('codex')) &&
-      Object.keys(Wire.object(Wire.object(data,'capabilities'),'takeover')).length > 0;
+    if (!isSessionTakeoverOffered(this.connected, this.selected.kind, row.machine, this.capabilities().canSend, data)) {
+      return false;
+    }
+    const cap = extractSessionTakeoverCapability(data);
+    return !!cap && cap.kind !== 'claude';
   }
 
   takeoverCanResume(): boolean {
-    return this.takeoverOffered() && Wire.bool(Wire.object(Wire.object(this.sessionRow().data(),'capabilities'),'takeover'),'can_resume');
+    const cap = this.sessionTakeoverCapability();
+    return this.takeoverOffered() && !!cap && cap.can_resume;
   }
 
   claudeTakeoverCapability(): ClaudeTakeoverCapability | null {

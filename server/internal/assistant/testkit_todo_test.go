@@ -4283,7 +4283,16 @@ func ryokanDecision() map[string]any {
 
 func ptrBool(b bool) *bool { return &b }
 
-func useAdmissionSettings(s *Service, cfg AdmissionSettings) {
-	s.admission.cached = &cfg
-	s.admission.at = time.Now()
+func useAdmissionSettings[T AdmissionSettings | string](t *testing.T, s *Service, setting T) {
+	t.Helper()
+	var cfg AdmissionSettings
+	switch v := any(setting).(type) {
+	case AdmissionSettings:
+		cfg = v
+	case string:
+		if err := json.Unmarshal([]byte(v), &cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.admission.cached, s.admission.at = &cfg, time.Now()
 }

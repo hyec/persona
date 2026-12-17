@@ -24,7 +24,7 @@ registerHooks({
     if (context.parentURL?.endsWith('/ClientModel.ets')) {
       if ([
         './Wire', './ClientBootstrap', './AssistantView', './DemoRepository', './NavigationContext', './ChatDraftStore',
-        './HubRepository', './MutationStore', './Compatibility', './InteractionDecision',
+        './HubRepository', './MutationStore', './TaskRouteCompat', './Compatibility', './InteractionDecision',
         '../core/RequestSource', '../core/ClientLocale', '../core/Domain', '../core/AgentEvents', '../core/ConversationPlan',
         '../core/ScopePolicy', '../core/StorageOwnership', '../core/MessageContent',
         '../core/MessageImageGallery', '../core/TranscriptCache', '../core/BackgroundActivity',
@@ -51,6 +51,7 @@ registerHooks({
     if (context.parentURL?.includes('/entry/src/main/ets/') && specifier.startsWith('.')) {
       if (specifier === '../design/Strings') return { url: 'w26d-stub:strings', shortCircuit: true };
       if (specifier === '../platform/Haptics') return { url: 'w26d-stub:haptics', shortCircuit: true };
+      if (specifier === './TaskRouteCompat') return { url: new URL('./TaskRouteCompat.ets', context.parentURL).href, shortCircuit: true };
       if (specifier === './MutationStore') return { url: 'w26d-stub:mutation-store', shortCircuit: true };
       if (['../platform/LocalStore', '../platform/CredentialVault', '../platform/Pairing',
         '../platform/NativeNotifications', '../platform/NativeLiveView', '../platform/DictationPreference',

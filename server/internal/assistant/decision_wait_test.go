@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/directionwake"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -234,7 +235,7 @@ func TestHeldDecisionIsPushedWhenNoBriefingListsIt(t *testing.T) {
 	if n := deadlinePushes(f, todo.ID); n != 0 {
 		t.Fatalf("pushed while a briefing was still to come")
 	}
-	at := time.Now().Add(decisionWaitFor)
+	at := time.Now().Add(directionwake.WaitFor)
 	if !briefingCompiled() {
 		s.sweepWaitingDecisions(at)
 		if !askOf(s, todo.ID).ForBriefing || deadlinePushes(f, todo.ID) != 0 || len(cardsWith(posts(), rolloutReason)) != 0 {
@@ -280,7 +281,7 @@ func TestHeldDecisionsCardIsRetriedFromThePush(t *testing.T) {
 	s.accept.mu.Lock()
 	s.accept.asks[todo.ID].Deadline = time.Time{}
 	s.accept.mu.Unlock()
-	at := time.Now().Add(decisionWaitFor)
+	at := time.Now().Add(directionwake.WaitFor)
 	s.sweepWaitingDecisions(at)
 	away := true
 	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
@@ -300,7 +301,8 @@ func TestHeldDecisionsCardIsRetriedFromThePush(t *testing.T) {
 	}
 }
 
-// A lead's decision that can wait stays quiet until its deferred push, then escalates to main once.
+// A lead's can_wait decision that is the direction's only work tells main at once (#33596); the
+// deferred push after 24h then happens once and does not tell main a second time.
 func TestLeaderConversationHeldDecisionEscalatesWhenPushed(t *testing.T) {
 	for _, space := range []bool{false, true} {
 		t.Run(map[bool]string{false: "original", true: "USM03"}[space], func(t *testing.T) {
@@ -313,25 +315,15 @@ func TestLeaderConversationHeldDecisionEscalatesWhenPushed(t *testing.T) {
 			waitsForReview(t, s, f, todo.ID, "两种走法。")
 			args := waitingDecision()
 			args["todo_id"] = todo.ID
-			res, err := runJSON(t, s, "lead1", "task_review", args)
-			if a := askOf(s, todo.ID); err != nil || a == nil || !a.ForBriefing || a.RaisedBy != "lead1" {
-				t.Fatalf("leader's needs_user: %s %v, ask %+v", res, err, a)
+			if _, err := runJSON(t, s, "lead1", "task_review", args); err != nil {
+				t.Fatal(err)
 			}
-			escalated := func() bool {
-				id := superviseSignal{Todo: todo.ID, Kind: sigEscalated}.id()
-				s.supervise.mu.Lock()
-				defer s.supervise.mu.Unlock()
-				_, waits := s.supervise.pending[id]
-				return waits || s.supervise.sent[id] != ""
-			}
-			if escalated() || len(f.noticesTo("conv1")) != 0 {
-				t.Fatalf("a held decision added a supervision stream: %q", f.noticesTo("conv1"))
-			}
-			s.sweepWaitingDecisions(time.Now().Add(decisionWaitFor))
+			waitFor(t, "immediate held escalation", func() bool { return len(f.noticesTo("conv1")) == 1 })
+			s.sweepWaitingDecisions(time.Now().Add(directionwake.WaitFor))
 			if n := deadlinePushes(f, todo.ID); n != 1 {
 				t.Fatalf("%d pushes, want 1", n)
 			}
-			waitFor(t, "the deferred escalation", func() bool { return escalated() && len(f.noticesTo("conv1")) == 1 })
+			waitFor(t, "no duplicate escalation", func() bool { return len(f.noticesTo("conv1")) == 1 })
 		})
 	}
 }
@@ -345,11 +337,11 @@ func TestHeldDecisionIsPushedBeforeItsDefaultIsTaken(t *testing.T) {
 	reviewTask(t, s, todo.ID, waitingDecision())
 	sent := len(sentToAgent(f))
 	deadline := askOf(s, todo.ID).Deadline
-	s.sweepDecisionDeadlines(deadline.Add(-decisionWaitNotice - time.Minute))
+	s.sweepDecisionDeadlines(deadline.Add(-directionwake.WaitNotice - time.Minute))
 	if n := deadlinePushes(f, todo.ID); n != 0 {
 		t.Fatalf("pushed %d times with more than 11 hours to its deadline", n)
 	}
-	s.sweepDecisionDeadlines(deadline.Add(-decisionWaitNotice))
+	s.sweepDecisionDeadlines(deadline.Add(-directionwake.WaitNotice))
 	if n := deadlinePushes(f, todo.ID); n != 1 || len(sentToAgent(f)) != sent {
 		t.Fatalf("%d pushes 11 hours before its deadline, want 1; sent %q", n, sentToAgent(f)[sent:])
 	}
@@ -421,28 +413,6 @@ func TestHeldDecisionAnsweredInNeedsYouIsNotPushed(t *testing.T) {
 	}
 }
 
-func TestWaitOver(t *testing.T) {
-	now := time.Now()
-	for _, c := range []struct {
-		name    string
-		ask     acceptAsk
-		briefed bool
-		over    bool
-	}{
-		{"just raised", acceptAsk{AskedAt: now.Add(-time.Hour), Deadline: now.Add(23 * time.Hour)}, true, false},
-		{"the briefing is off", acceptAsk{AskedAt: now.Add(-time.Hour)}, false, false},
-		{"the briefing is off, a day old and near its deadline", acceptAsk{AskedAt: now.Add(-decisionWaitFor), Deadline: now.Add(time.Hour)}, false, false},
-		{"a day old", acceptAsk{AskedAt: now.Add(-decisionWaitFor)}, true, true},
-		{"12 hours to its deadline", acceptAsk{AskedAt: now.Add(-2 * time.Hour), Deadline: now.Add(12 * time.Hour)}, true, false},
-		{"11 hours to its deadline", acceptAsk{AskedAt: now.Add(-2 * time.Hour), Deadline: now.Add(decisionWaitNotice)}, true, true},
-		{"its deadline already handled", acceptAsk{AskedAt: now.Add(-2 * time.Hour), Deadline: now.Add(time.Minute), DueAt: now}, true, false},
-	} {
-		if got := waitOver(&c.ask, c.briefed, now) != ""; got != c.over {
-			t.Errorf("%s: over %v, want %v", c.name, got, c.over)
-		}
-	}
-}
-
 // A run that was only sent has not reached the owner: the hold stays, through a turn that failed, and the decision
 // is pushed after all. The run's finished push (with the `brief` item listing every row) ends it, and so does the
 // briefing's Lark card for the rows it shows.
@@ -469,7 +439,7 @@ func TestOnlyABriefingThatReachedTheOwnerEndsTheWait(t *testing.T) {
 		if got, _, _ := s.retainedBriefingRunner().ClaimPush("conv-briefing", string(i18n.ZhHans), false); got != "" || !askOf(s, todo.ID).ForBriefing {
 			t.Fatalf("a turn that is not the run's ended the wait (%q)", got)
 		}
-		s.sweepWaitingDecisions(askOf(s, todo.ID).Deadline.Add(-decisionWaitNotice))
+		s.sweepWaitingDecisions(askOf(s, todo.ID).Deadline.Add(-directionwake.WaitNotice))
 		if n := deadlinePushes(f, todo.ID); n != 1 {
 			t.Fatalf("%d pushes after a briefing that failed, want 1", n)
 		}
@@ -527,7 +497,7 @@ func TestBackgroundSupervisorsHeldDecisionEscalatesWhenItIsPushed(t *testing.T) 
 	if n := f.noticesTo("conv1"); len(n) != 1 {
 		t.Fatalf("a held decision added a main message: %q", n)
 	}
-	s.sweepWaitingDecisions(time.Now().Add(decisionWaitFor))
+	s.sweepWaitingDecisions(time.Now().Add(directionwake.WaitFor))
 	if n := deadlinePushes(f, todo.ID); n != 1 {
 		t.Fatalf("%d pushes, want 1", n)
 	}
@@ -552,7 +522,7 @@ func TestMainConversationsHeldDecisionIsNotEscalated(t *testing.T) {
 	if a := askOf(s, todo.ID); a == nil || !a.ForBriefing || a.RaisedBy != "" {
 		t.Fatalf("ask %+v", a)
 	}
-	s.sweepWaitingDecisions(time.Now().Add(decisionWaitFor))
+	s.sweepWaitingDecisions(time.Now().Add(directionwake.WaitFor))
 	if n := deadlinePushes(f, todo.ID); n != 1 {
 		t.Fatalf("%d pushes, want 1", n)
 	}
@@ -578,4 +548,153 @@ func TestUSM03Immediate(t *testing.T) {
 	if len(f.noticesTo("lead1")) != 0 {
 		t.Fatal("unexpected side delivery")
 	}
+}
+
+// #33596: A fires only when the reviewed task was the direction's only work; B tells main once after 2h with no briefing.
+func TestHeldMainNoticeWiring(t *testing.T) {
+	newAsk := func(t *testing.T, briefed bool, setup func(*Service, *fakeHub)) (*Service, *fakeHub, Todo) {
+		s, f, todo := newLeaderService(t)
+		briefingOn(s, briefed)
+		waitsForReview(t, s, f, todo.ID, "两种走法。")
+		if setup != nil {
+			setup(s, f)
+		}
+		return s, f, todo
+	}
+	setAsked := func(s *Service, id string, at time.Time) {
+		s.accept.mu.Lock()
+		defer s.accept.mu.Unlock()
+		if a := s.accept.asks[id]; a != nil {
+			a.AskedAt = at
+		}
+	}
+	review := func(t *testing.T, s *Service, f *fakeHub, todo Todo) string {
+		args := waitingDecision()
+		args["todo_id"] = todo.ID
+		res, err := runJSON(t, s, "lead1", "task_review", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	sibling := func(s *Service, f *fakeHub, status, state string) {
+		f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Status: proto.StatusDone},
+			proto.Session{SessionID: "sib001", MachineID: "box", Status: status})
+		s.todos.mu.Lock()
+		s.todos.todos["todo_sib"] = &Todo{ID: "todo_sib", Title: "sib", Origin: "lead1", Agents: []TodoAgent{{MachineID: "box", SessionID: "sib001"}},
+			Supervision: &Supervision{Supervisor: "lead1", State: state}}
+		s.todos.mu.Unlock()
+	}
+	t.Run("A blockers: another working task or follow-up blocks; stopped sibling does not", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			block bool
+			setup func(*Service, *fakeHub)
+		}{
+			{"another working task", true, func(s *Service, f *fakeHub) { sibling(s, f, proto.StatusWorking, "") }},
+			{"follow-up this direction", true, func(s *Service, f *fakeHub) {
+				setTasks(s, schedule.Task{ID: "fu1", Title: "fu", Prompt: "p", Repeat: schedule.RepeatOnce,
+					At: time.Now().Add(time.Hour), Enabled: true, SessionID: "lead1"})
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				s, f, todo := newAsk(t, true, tc.setup)
+				res := review(t, s, f, todo)
+				waitFor(t, "held ask", func() bool { return askOf(s, todo.ID) != nil && !askOf(s, todo.ID).AskedAt.IsZero() })
+				flushSuperviseDigest(t, context.Background(), s)
+				got, told := len(f.noticesTo("conv1")), !askOf(s, todo.ID).MainToldAt.IsZero()
+				if tc.block {
+					if got != 0 || told || strings.Contains(res, "only active work") {
+						t.Fatalf("A fired with blocker: notices=%d res=%s", got, res)
+					}
+					return
+				}
+				if got != 1 || !told || !strings.Contains(res, "only active work") {
+					t.Fatalf("A did not fire: notices=%d res=%s", got, res)
+				}
+				if !strings.Contains(f.noticesTo("conv1")[0], "blocking the direction") {
+					t.Fatalf("A wording: %s", f.noticesTo("conv1")[0])
+				}
+			})
+		}
+	})
+	t.Run("stopped sibling is not active after the session list shows it idle", func(t *testing.T) {
+		s, f, todo := newAsk(t, true, func(s *Service, f *fakeHub) { sibling(s, f, proto.StatusIdle, reviewPending) })
+		res := review(t, s, f, todo)
+		waitFor(t, "held ask", func() bool { return askOf(s, todo.ID) != nil && !askOf(s, todo.ID).AskedAt.IsZero() })
+		flushSuperviseDigest(t, context.Background(), s)
+		if len(f.noticesTo("conv1")) != 1 || askOf(s, todo.ID).MainToldAt.IsZero() || !strings.Contains(res, "only active work") {
+			t.Fatalf("A did not fire: notices=%d res=%s", len(f.noticesTo("conv1")), res)
+		}
+	})
+	t.Run("B 2h01m tells once, no repeat, reload keeps told", func(t *testing.T) {
+		s, f, todo := newAsk(t, false, func(s *Service, f *fakeHub) { sibling(s, f, proto.StatusWorking, "") })
+		review(t, s, f, todo)
+		waitFor(t, "held ask", func() bool { return askOf(s, todo.ID) != nil && !askOf(s, todo.ID).AskedAt.IsZero() })
+		setAsked(s, todo.ID, time.Now().Add(-directionwake.FallbackAfter-time.Minute))
+		s.sweepWaitingDecisions(time.Now())
+		flushSuperviseDigest(t, context.Background(), s)
+		if got := len(f.noticesTo("conv1")); got != 1 {
+			t.Fatalf("B notices=%d want 1", got)
+		}
+		n := f.noticesTo("conv1")[0]
+		if !strings.Contains(n, "2h no-briefing fallback") || strings.Contains(n, "blocking the direction") {
+			t.Fatalf("B wording = %s", n)
+		}
+		s.accept.mu.Lock()
+		s.accept.loaded, s.accept.asks, s.accept.outside = false, nil, nil
+		s.accept.mu.Unlock()
+		setAsked(s, todo.ID, time.Now().Add(-directionwake.FallbackAfter-2*time.Minute))
+		s.sweepWaitingDecisions(time.Now().Add(time.Hour))
+		flushSuperviseDigest(t, context.Background(), s)
+		if got := len(f.noticesTo("conv1")); got != 1 {
+			t.Fatalf("after reload B told %d times", got)
+		}
+	})
+	t.Run("answered held decision is never told by B", func(t *testing.T) {
+		s, f, todo := newAsk(t, false, func(s *Service, f *fakeHub) { sibling(s, f, proto.StatusWorking, "") })
+		review(t, s, f, todo)
+		waitFor(t, "held ask", func() bool { return askOf(s, todo.ID) != nil && !askOf(s, todo.ID).AskedAt.IsZero() })
+		if rec := answerAsk(s, todo.ID, map[string]string{}); rec.Code != 200 {
+			t.Fatalf("answer: %d %s", rec.Code, rec.Body.String())
+		}
+		setAsked(s, todo.ID, time.Now().Add(-directionwake.FallbackAfter-2*time.Minute))
+		s.sweepWaitingDecisions(time.Now().Add(time.Hour))
+		flushSuperviseDigest(t, context.Background(), s)
+		if got := len(f.noticesTo("conv1")); got != 0 {
+			t.Fatalf("answered decision told %d times", got)
+		}
+	})
+	t.Run("private space digest redacts the held notice", func(t *testing.T) {
+		s2, f2 := newQuietServiceOn(t, nil)
+		spaceSupervised(s2, "space-alpha", "lead1")
+		s2.trackReg.mu.Lock()
+		for i := range s2.trackReg.list {
+			if s2.trackReg.list[i].Slug == "space-alpha" {
+				s2.trackReg.list[i].Config.SpacePrivacy = true
+			}
+		}
+		s2.trackReg.mu.Unlock()
+		s2.directions.seats.Invalidate()
+		f2.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
+			proto.Session{SessionID: "lead1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+		f2.judge = `{"verdict":"done","reason":"调研有结论了"}`
+		raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
+			"title": "修登录崩溃", "prompt": "iPad 横屏登录崩溃", "machine": "box", "cwd": "/code/app", "readonly": true,
+			"why": "仓库在 box 上", "done_when": []string{"PR 合并到 main"}, "expect_minutes": 30,
+		}}})
+		planAndStart(t, s2, "lead1", raw)
+		waitFor(t, "the link", func() bool { return len(onlyTodo(s2).Agents) == 1 && s2.taskStarting.Load() == 0 })
+		tokenSendDone(t, s2, "box")
+		waitAgentTabNaming(t, s2)
+		todo := onlyTodo(s2)
+		review(t, s2, f2, todo)
+		flushSuperviseDigest(t, context.Background(), s2)
+		joined := strings.Join(f2.noticesTo("conv1"), "\n")
+		for _, secret := range []string{"两种走法", "先灰度", "space-alpha"} {
+			if strings.Contains(joined, secret) {
+				t.Fatalf("private held notice leaks %q: %s", secret, joined)
+			}
+		}
+	})
 }

@@ -556,7 +556,7 @@ func (h larkxDMHost) MemoryContents(ctx context.Context, names []string) (map[st
 func (h larkxDMHost) StartGuest(ctx context.Context, machine, id, key, prompt string, tools []string, purpose string, fullSession bool) (string, error) {
 	s := h.s
 	if fullSession {
-		sess, err := s.Start(ctx, StartParams{Text: prompt, MachineID: machine, NewSessionID: id, Origin: OriginChannel, OriginRef: "larkx"})
+		sess, err := s.Start(ctx, StartParams{Text: prompt, MachineID: machine, NewSessionID: id, Origin: OriginChannel, OriginRef: "larkx", Visitor: true})
 		return sess.SessionID, err
 	}
 	if len(tools) == 0 {

@@ -199456,6 +199456,28 @@
         }
       }
     },
+    "Resume this Claude session directly in Persona.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume this Claude session directly in Persona."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Claude セッションを Persona で直接再開します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接在 Persona 中继续此 Claude 会话。"
+          }
+        }
+      }
+    },
     "Resumed": {
       "extractionState": "manual",
       "localizations": {
@@ -231892,6 +231914,28 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Take over this Claude session?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take over this Claude session?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Claude セッションを引き継ぎますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接管此 Claude 会话？"
+          }
+        }
+      }
     },
     "Take over this Codex session?": {
       "extractionState": "manual",

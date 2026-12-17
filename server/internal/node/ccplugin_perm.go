@@ -320,7 +320,8 @@ func (n *Node) claudeArgvHasPersonaHooks(pid int) bool {
 		return matchPath(p, claudeHooksDir) || matchPath(p, assistantHooksDir)
 	}
 	matchSettings := func(p string) bool {
-		return matchPath(p, claudeSettingsPath) || matchPath(p, assistantSettingsPath)
+		return matchPath(p, claudeSettingsPath) || matchPath(p, assistantSettingsPath) ||
+			(sameDir(filepath.Dir(p), filepath.Join(baseDir, "launcher-settings")) && strings.HasPrefix(filepath.Base(p), "readonly-"))
 	}
 	for i, a := range args {
 		switch {

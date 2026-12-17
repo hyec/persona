@@ -1141,6 +1141,30 @@ var Points = map[string]Point{
 		}
 		return id, nil
 	}},
+	"outbound": {Name: "outbound", Namespace: "outbound", Version: 1, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var item wire.OutboundItem
+		if err := strict(raw, &item); err != nil {
+			return "", err
+		}
+		id := item.ID
+		if !idPattern.MatchString(id) {
+			return id, fmt.Errorf("outbound id %q: 1-32 chars of a-z0-9_- starting with a letter or digit", id)
+		}
+		if len(item.Surfaces) == 0 {
+			return id, fmt.Errorf("outbound %s: surfaces is required", id)
+		}
+		seen := make(map[string]bool, len(item.Surfaces))
+		for _, surface := range item.Surfaces {
+			if surface != wire.OutboundSurfaceMessage && surface != wire.OutboundSurfaceDocument {
+				return id, fmt.Errorf("outbound %s: surface %q must be %q or %q", id, surface, wire.OutboundSurfaceMessage, wire.OutboundSurfaceDocument)
+			}
+			if seen[surface] {
+				return id, fmt.Errorf("outbound %s: duplicate surface %q", id, surface)
+			}
+			seen[surface] = true
+		}
+		return id, nil
+	}},
 }
 
 // PointVersions are Points' versions, as initialize tells a program.

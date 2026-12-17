@@ -565,7 +565,7 @@ func TestServiceDraftSparseGroupNoDMLeakAndCasualGroupSuppression(t *testing.T) 
 			ID: personID, Source: "chatconn", SourceID: "user_3001", Name: "Taylor",
 			Note: "graph 内核分析，负责引擎侧排查",
 		})
-		_ = kbStore.PutSummary(kb.KindPerson, personID, "# Taylor\n\n## 和我的私聊\n私聊里的绝密内容不应泄露到群聊")
+		_ = kbStore.PutSummary(kb.KindPerson, personID, "# Taylor\n\n## 和 Alex 的私聊\n私聊里的绝密内容不应泄露到群聊")
 
 		group := &kb.Chat{ID: groupID, Source: "chatconn", SourceID: "chat_3001", Kind: "group", Name: "search-index 压测", People: []string{personID}, LastAt: now}
 		_ = kbStore.PutChat(group)

@@ -1051,7 +1051,7 @@ func (s *Service) linkTaskFor(ctx context.Context, it *InboxItem, tasks []prompt
 	if linkStale() {
 		return false
 	}
-	delete(b.listMemo.kept, it.ID)
+	b.listMemo.forget(it.ID)
 	if preserved {
 		held := w != nil && b.holds(w)
 		it.Agent.TodoID, it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = id, "", false

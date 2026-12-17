@@ -35,3 +35,9 @@ internal/deeplink
 internal/screen
 internal/textfmt
 internal/transcribejob
+internal/assistant/safetyrefusal
+internal/assistant/startfailure
+internal/assistant/turnrecovery
+internal/pushrefuse
+internal/turnerr
+internal/assistant/reqbody

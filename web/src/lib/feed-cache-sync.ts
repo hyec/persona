@@ -1,7 +1,7 @@
 // Lazy multi-session IndexedDB feed cache orchestration. This module is loaded on demand (lib/feed-cache.ts and
 // lib/useTranscript.ts use dynamic imports), keeping it out of the first screen's bytes.
 import type { FeedCache } from "./feed-cache";
-import { containsCredential, feedCacheScope, memoryPages, validFeed, validItem, withoutImageBodies, writeMemoryPage } from "./feed-cache";
+import { containsCredential, feedCacheScope, rememberMemoryPage, validFeed, validItem, withoutImageBodies, writeMemoryPage } from "./feed-cache";
 import { conversationDeleted } from "./conversation-deleted";
 import { hasPrivateRefusal } from "./refusal-public";
 import type { Item, ItemsPage } from "./types";
@@ -61,14 +61,6 @@ function loadIDB(): Promise<IDBModule | undefined> {
 
 function currentIDBScope(scope: string): string {
   return scope;
-}
-
-function rememberMemoryPage(scope: string | null, page: FeedCache): void {
-  if (!scope || scope !== feedCacheScope() || conversationDeleted(page.machineID, page.sessionID)) return;
-  const key = JSON.stringify([scope, page.machineID, page.sessionID]);
-  memoryPages.delete(key);
-  memoryPages.set(key, page);
-  if (memoryPages.size > 20) memoryPages.delete(memoryPages.keys().next().value!);
 }
 
 function validPage(value: FeedCache, max: number): boolean {
@@ -138,22 +130,69 @@ export async function hydrateCachedFeedPage(scope: string | null, mid: string, s
   }
 }
 
+/** Why a cached after_seq delta cannot be trusted and must be replaced by an authoritative newest page. */
+export type CachedDeltaReason = "history" | "clear" | "range" | "shrink" | "cursor";
+export type CachedDeltaVerdict =
+  | { status: "merged"; page: ItemsPage }
+  | { status: "authoritative"; reason: CachedDeltaReason };
+
+function finiteSeq(value: number | undefined): value is number {
+  return value === undefined || (typeof value === "number" && Number.isFinite(value));
+}
+
+/**
+ * Reconcile a cold cached tail with the first `after_seq` delta.
+ *
+ * The cached cursor is only preserved when the returned range proves it is still the same tail. A same-generation
+ * shrink (the file was truncated/rewound without rotating its history token), a non-contiguous or self-contradictory
+ * range, or an impossible committed cursor is rejected so the caller fetches the authoritative newest page instead of
+ * blindly advancing `to_seq` to the old cached high water mark. `null` means the page is a durable fallback and keeps
+ * its existing partial semantics.
+ */
 function reconcileCachedResponse(
   cached: { history: string; covered: number }, page: ItemsPage, clearFloor: number | undefined, latest: Item[], latestMore: boolean,
-): 0 | ItemsPage | null {
+): CachedDeltaVerdict | null {
   if (page.fallback) return null;
+  if ((page.history && page.history !== cached.history)) return { status: "authoritative", reason: "history" };
+  if (page.clear_floor_seq !== undefined && page.clear_floor_seq !== clearFloor) {
+    return { status: "authoritative", reason: "clear" };
+  }
+  if (!finiteSeq(page.to_seq) || !finiteSeq(page.from_seq) || !finiteSeq(page.committed_to_seq) || !finiteSeq(page.clear_floor_seq)) {
+    return { status: "authoritative", reason: "range" };
+  }
   const got = page.items ?? [];
-  if ((page.history && page.history !== cached.history) || (page.clear_floor_seq !== undefined && page.clear_floor_seq !== clearFloor)
-    || (got.length > 0 && got[0].seq > cached.covered + 1)) return 0;
+  let firstSeq = Number.POSITIVE_INFINITY;
+  let lastSeq = Number.NEGATIVE_INFINITY;
+  for (const item of got) {
+    if (item.seq < firstSeq) firstSeq = item.seq;
+    if (item.seq > lastSeq) lastSeq = item.seq;
+  }
+  // A returned item cannot start past the next expected line: that is a hole the cached tail cannot bridge.
+  if (got.length > 0 && firstSeq > cached.covered + 1) return { status: "authoritative", reason: "range" };
+  // The declared window end must cover every returned item (folds may make to_seq higher, never lower).
+  if (page.to_seq !== undefined && got.length > 0 && page.to_seq < lastSeq) {
+    return { status: "authoritative", reason: "range" };
+  }
+  // A committed cursor can never point past the window's top.
+  const pageTop = page.to_seq ?? (got.length ? lastSeq : undefined);
+  if (page.committed_to_seq !== undefined && pageTop !== undefined && page.committed_to_seq > pageTop) {
+    return { status: "authoritative", reason: "cursor" };
+  }
+  // Same-generation tail shrink: the authoritative end is below the cursor we already held. Preserving cached.covered
+  // here would pin a stale high water mark and hide the truncation, so ask for the full authoritative page.
+  if (page.to_seq !== undefined && page.to_seq < cached.covered) {
+    return { status: "authoritative", reason: "shrink" };
+  }
   page.items = got.length ? mergeItems(withoutFolded(latest, got), got) : latest;
   page.history = page.history || cached.history;
   page.has_more = latestMore;
+  // The shrink case above already rejected a lower authoritative end; this max now only grows the cursor.
   page.to_seq = Math.max(cached.covered, page.to_seq ?? 0);
-  return page;
+  return { status: "merged", page };
 }
 
 /** Run one feed-cache operation requested by the tiny first-screen hooks. */
-export async function runFeedCacheSync(op: number, ...args: unknown[]): Promise<FeedCache | null | boolean | void | ItemsPage | 0> {
+export async function runFeedCacheSync(op: number, ...args: unknown[]): Promise<FeedCache | null | boolean | void | ItemsPage | CachedDeltaVerdict> {
   if (op === 0) await clearFeedCacheSync();
   else if (op === 1) await discardFeedCacheSync(args[0] as string, args[1] as string | null, args[2] as string | undefined, args[3] as string | undefined);
   else if (op === 2) await deleteCachedPage(args[0] as string, args[1] as string, args[2] as string);

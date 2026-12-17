@@ -1487,6 +1487,130 @@ class CoreUIGovernanceTests(CommandCase):
         self.assertIn("row mark", error)
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_plain_git_mv_of_unregistered_shell_file_pairs_without_a_slots_move(self):
+        panel = "web/src/views/PlainShellPanel.tsx"
+        meta = "web/src/views/plain-shell-meta.ts"
+        moved = "web/src/views/shell/overlays/PlainShellPanel.tsx"
+        source = (
+            'import { PLAIN_LABEL } from "./plain-shell-meta";\n'
+            "export function PlainShellPanel() {\n"
+            "  return (\n"
+            "    <section className=\"plain-shell\">\n"
+            '      <button type="button" onClick={runPlainAction}>{PLAIN_LABEL}</button>\n'
+            "    </section>\n"
+            "  );\n"
+            "}\n"
+        )
+
+        def seed():
+            self.write(panel, source)
+            self.write(meta, 'export const PLAIN_LABEL = "Plain";\n')
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        (self.repo / "web/src/views/shell/overlays").mkdir(parents=True, exist_ok=True)
+        self.git("mv", panel, moved)
+        self.commit("Pure rename the plain shell panel")
+        self.write(moved, source.replace('"./plain-shell-meta"', '"../../plain-shell-meta"'))
+        self.commit("Rewrite the relative import after the move")
+        code, _, error = self.ui()
+        self.assertEqual(code, 0, error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_a_button_smuggled_into_a_plain_move_is_still_rejected(self):
+        panel = "web/src/views/PlainShellPanel.tsx"
+        meta = "web/src/views/plain-shell-meta.ts"
+        moved = "web/src/views/shell/overlays/PlainShellPanel.tsx"
+        source = (
+            'import { PLAIN_LABEL } from "./plain-shell-meta";\n'
+            "export function PlainShellPanel() {\n"
+            "  return (\n"
+            "    <section className=\"plain-shell\">\n"
+            '      <button type="button" onClick={runPlainAction}>{PLAIN_LABEL}</button>\n'
+            "    </section>\n"
+            "  );\n"
+            "}\n"
+        )
+
+        def seed():
+            self.write(panel, source)
+            self.write(meta, 'export const PLAIN_LABEL = "Plain";\n')
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        (self.repo / "web/src/views/shell/overlays").mkdir(parents=True, exist_ok=True)
+        self.git("mv", panel, moved)
+        smuggled = source.replace(
+            "</section>",
+            '<button type="button" onClick={secretSmuggledAction}>Smuggled</button>\n    </section>')
+        self.write(moved, smuggled.replace('"./plain-shell-meta"', '"../../plain-shell-meta"'))
+        self.commit("Move the panel and quietly add a control")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn("new permanent", error)
+        self.assertIn(moved, error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_deleting_an_action_visibility_filter_during_a_move_is_still_rejected(self):
+        app = "web/src/App.tsx"
+        peek = "web/src/views/SidebarPeek.tsx"
+        moved_peek = "web/src/views/shell/overlays/SidebarPeek.tsx"
+        app_before = (
+            'import React from "react";\n'
+            "const SidebarPeek = React.lazy(() => import(\"./views/SidebarPeek\"));\n"
+            "function Shell() { return <SidebarPeek />; }\n"
+            "export default function App() { return <Shell />; }\n"
+        )
+
+        def seed():
+            self.write(app, app_before)
+            self.write(peek, "export function SidebarPeek() { return <aside>Peek</aside>; }\n")
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        (self.repo / "web/src/views/shell/overlays").mkdir(parents=True, exist_ok=True)
+        self.git("mv", peek, moved_peek)
+        self.write(app, app_before.replace("./views/SidebarPeek",
+                                           "./views/shell/overlays/SidebarPeek"))
+        self.commit("Move the lazy overlay and rewrite its import")
+        code, _, error = self.ui()
+        self.assertEqual(code, 0, error)
+
+        self.edit(app, 'const SidebarPeek = React.lazy(() => import("./views/shell/overlays/SidebarPeek"));\n', "")
+        self.commit("Delete the lazy loader visibility filter")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn("lost action visibility filter", error)
+        self.assertIn("SidebarPeek:root loader", error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_renaming_shell_source_into_a_trusted_page_root_is_still_smuggling(self):
+        panel = "web/src/views/PlainWidget.tsx"
+        destination = "web/src/views/smugglezone/PlainWidget.tsx"
+        root = "web/src/views/smugglezone/"
+        source = (
+            "export function PlainWidget() {\n"
+            '  return <section><button onClick={runPlainAction}>Open</button></section>;\n'
+            "}\n"
+        )
+        policy = json.dumps({"pages": [], "page_roots": [
+            {"client": "web", "root": root, "rationale": "Audited marketing pages"}]})
+
+        def seed():
+            self.write(panel, source)
+            self.write(pages.PATH, policy)
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        (self.repo / root).mkdir(parents=True, exist_ok=True)
+        self.git("mv", panel, destination)
+        self.commit("Move a managed shell source into the exempt page root")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn("moved into trusted page_root", error)
+        self.assertIn(panel + " -> " + destination, error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_live_conversation_rows_accept_style_edits_but_reject_visibility_bypasses(self):
         swift = native.VIEWS + "Assistant/"
         call = "{renderConversationRowDecorations("

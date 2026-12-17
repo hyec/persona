@@ -412,7 +412,7 @@ func (s *Service) a2aAssistantWakeModel(ctx context.Context, machine, sid string
 		return s.models().RelayOnPick(ctx, machine, sid, params, pick)
 	}
 	if s.isBackground(ctx, sid) {
-		s.backgroundModel(ctx, params)
+		s.models().RelayBackgroundModel(ctx, machine, sid, params)
 	} else if s.conversationModelPurpose(ctx, machine, sid) == models.PurposeMain {
 		s.models().RelayMainModel(ctx, machine, sid, params)
 	}

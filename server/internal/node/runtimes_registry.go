@@ -93,6 +93,9 @@ type runtimeRegistry struct {
 	// overwrite) so a closing/revoked worker cannot impersonate Owner Assistant or bypass guestCaller while its
 	// OS process is still alive. Keyed by worker PID; guarded by b.mu.
 	closedWorkers map[int]closedAssistantWorker
+	// initialListGen increments on every runtime's first runtime.sessions delivery; guarded by b.mu.
+	initialListGen  uint64
+	lastFirstListed string
 }
 
 const (
@@ -107,6 +110,13 @@ const (
 	// maxOriginEpochs bounds idle per-session revocation epoch entries retained in memory.
 	maxOriginEpochs = 4096
 )
+
+type runtimeListSnapshot struct {
+	unlistedName   string
+	hasUnlisted    bool
+	initialListGen uint64
+	recorded       bool
+}
 
 type pendingOriginStart struct {
 	host              *runtimeConn
@@ -2468,6 +2478,10 @@ func (b *runtimeRegistry) takeSessionList(h *runtimeConn, list []proto.Session, 
 	defer b.mu.Unlock()
 	h.mu.Lock()
 	h.sessions = list
+	if !h.sessionsListed {
+		b.initialListGen++
+		b.lastFirstListed = cmp.Or(h.hello.Name, h.hello.Runtime)
+	}
 	h.sessionsListed = true
 	if len(h.closed) > 0 {
 		keepClosed := make(map[string]bool, len(h.closed))
@@ -2578,12 +2592,34 @@ func (b *runtimeRegistry) unlistedAssistantRuntime() (string, bool) {
 	return b.unlistedRuntime(func(hello *runtimeHello) bool { return hello.Caps.Assistant })
 }
 
+// incompleteSince reports whether a list whose runtime rows were copied under snap may be missing
+// a connected runtime's first list: either a ready runtime was unlisted during the copy, one is
+// ready and unlisted now, or a runtime completed its initial runtime.sessions delivery after the copy.
+func (b *runtimeRegistry) incompleteSince(snap runtimeListSnapshot) (string, bool) {
+	if snap.hasUnlisted {
+		return snap.unlistedName, true
+	}
+	if b == nil {
+		return "", false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if snap.recorded && b.initialListGen != snap.initialListGen {
+		return b.lastFirstListed, true
+	}
+	return b.unlistedRuntimeLocked(func(*runtimeHello) bool { return true })
+}
+
 func (b *runtimeRegistry) unlistedRuntime(matches func(*runtimeHello) bool) (string, bool) {
 	if b == nil {
 		return "", false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.unlistedRuntimeLocked(matches)
+}
+
+func (b *runtimeRegistry) unlistedRuntimeLocked(matches func(*runtimeHello) bool) (string, bool) {
 	var first *runtimeConn
 	var label string
 	for _, h := range b.conns {
@@ -2632,11 +2668,12 @@ func (b *runtimeRegistry) agyCompanionRows() map[string]agyCompanionRow {
 				if rows == nil {
 					rows = make(map[string]agyCompanionRow, len(h.sessions))
 				}
+				native := h.agyNative[s.SessionID]
 				active, known := h.agyACPActive[s.SessionID]
 				rows[s.SessionID] = agyCompanionRow{
-					native:         h.agyNative[s.SessionID],
-					acpActive:      active,
-					acpKnown:       known,
+					native:         native,
+					acpActive:      native && active, // a row of Persona's own is judged by its status (agyCompanionRowDriving)
+					acpKnown:       native && known,
 					paneBackground: h.agyPaneBackground[s.SessionID],
 				}
 			}
@@ -2689,13 +2726,23 @@ func (b *runtimeRegistry) connectionOrderLocked() []*runtimeConn {
 // Then the rows the runtimes that left are still listed with (runtimeaway.go). b.mu is held while each connection's
 // rows are read under its h.mu, the order setSessions takes them in; nothing here calls out of the registry.
 func (b *runtimeRegistry) appendSessions(dst []proto.Session) []proto.Session {
+	rows, _ := b.appendSessionsWithState(dst)
+	return rows
+}
+
+func (b *runtimeRegistry) appendSessionsWithState(dst []proto.Session) ([]proto.Session, runtimeListSnapshot) {
 	if b == nil {
-		return dst
+		return dst, runtimeListSnapshot{}
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	snap := runtimeListSnapshot{initialListGen: b.initialListGen, recorded: true}
 	for _, h := range b.connectionOrderLocked() {
 		h.mu.Lock()
+		if h.ready && !h.sessionsListed && !snap.hasUnlisted {
+			snap.hasUnlisted = true
+			snap.unlistedName = cmp.Or(h.hello.Name, h.hello.Runtime)
+		}
 		for i := range h.sessions {
 			if b.owner[h.sessions[i].SessionID] == h {
 				row := h.sessions[i]
@@ -2731,7 +2778,7 @@ func (b *runtimeRegistry) appendSessions(dst []proto.Session) []proto.Session {
 		}
 		h.mu.Unlock()
 	}
-	return b.appendAway(dst)
+	return b.appendAway(dst), snap
 }
 
 func (b *runtimeRegistry) wasStarted(id string) bool {

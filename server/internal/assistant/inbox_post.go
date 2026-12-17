@@ -210,7 +210,7 @@ func (s *Service) postToInbox(ctx context.Context, machine, session string, a in
 			if b.items[it.ID] != nil {
 				return
 			}
-			b.items[it.ID] = it
+			b.publishItem(it.ID, it)
 		} else if b.items[it.ID] == live && reflect.DeepEqual(*live, before) {
 			*live = *it // publish the exact committed snapshot when no concurrent edit needs rebasing
 		} else if b.items[it.ID] == live {

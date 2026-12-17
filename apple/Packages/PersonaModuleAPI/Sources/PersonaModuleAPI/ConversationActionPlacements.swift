@@ -116,3 +116,21 @@ public enum PhoneTabPlacement {
     public static let messages = UIPlacementID("core/navigation.phone-messages")
     public static let region = UIPlacementRegion(id: UIPlacementRegionID("core/navigation.mobile-tab-bar"), entries: [messages])
 }
+
+/// The optional Antigravity account-management shortcut in the iOS account picker. Selecting an
+/// account is the essential model path; opening the management sheet is optional and starts hidden.
+public enum AgyAccountsPlacement: String, CaseIterable, Sendable {
+    case manageAccounts = "core/model.agy-manage-accounts"
+
+    public var id: UIPlacementID { UIPlacementID(rawValue) }
+
+    public static let region = UIPlacementRegion(
+        id: UIPlacementRegionID("core/model.agy-accounts"), entries: Set(allCases.map(\.id))
+    )
+
+    /// Whether the shortcut is shown. A projection without the entry predates the region and keeps
+    /// the shipped shortcut, matching the Web projection's legacy exposure.
+    public func shows(in projection: UIPlacementProjection?) -> Bool {
+        projection?.visibility(of: id) != .hidden
+    }
+}

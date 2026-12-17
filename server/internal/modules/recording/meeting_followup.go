@@ -159,7 +159,7 @@ func (s *Recordings) followupSend(ctx context.Context, store followupStore, id s
 	}
 	machine := s.settings(ctx).MachineID
 	if machine == "" {
-		return recordingwire.ConvView{}, false, s.missingAssistantMachine(ctx)
+		return recordingwire.ConvView{}, false, s.h.MissingAssistantMachine(ctx)
 	}
 	want := meetingSessionID(id, partFollowup)
 	pending := &recordingwire.MeetingFollowup{MachineID: wireids.MachineID(machine), SessionID: wireids.SessionID(want), Pending: true, OpID: opID}
@@ -167,7 +167,7 @@ func (s *Recordings) followupSend(ctx context.Context, store followupStore, id s
 		return recordingwire.ConvView{}, false, errors.New("the meeting could not be written")
 	}
 	text := s.followupSeed(ctx, store, rec, m, msg.Text)
-	sess, err := s.startSignedIn(ctx, StartParams{Text: text, Images: msg.Images, Origin: OriginMeetingFollowup, OriginRef: id, MachineID: machine,
+	sess, err := s.h.StartSignedIn(ctx, StartParams{Text: text, Images: msg.Images, Origin: OriginMeetingFollowup, OriginRef: id, MachineID: machine,
 		NewSessionID: want, ClientMsgID: msgID})
 	if err != nil {
 		return recordingwire.ConvView{}, false, err
@@ -190,7 +190,7 @@ func (s *Recordings) followupSet(w *writers.Writers, id string, f *recordingwire
 // followupFound is the follow-up a pending creation f made, when there is one: the conversation under its id on its
 // computer, else one whose origin says it is this recording's follow-up (a node that started it under its own id).
 func (s *Recordings) followupFound(ctx context.Context, id string, f *recordingwire.MeetingFollowup) (recordingwire.MeetingFollowup, bool) {
-	if _, ok := s.session(ctx, f.MachineID.String(), f.SessionID.String()); ok {
+	if _, ok := s.h.Session(ctx, f.MachineID.String(), f.SessionID.String()); ok {
 		return recordingwire.MeetingFollowup{MachineID: f.MachineID, SessionID: f.SessionID}, true
 	}
 	for _, o := range s.originsOf(ctx, OriginMeetingFollowup) {

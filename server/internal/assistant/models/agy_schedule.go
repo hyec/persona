@@ -144,6 +144,9 @@ func (c *Component) RankAgyAccounts(ctx context.Context, machine, model string, 
 		if _, bad := c.CandidateLauncherHealth(ctx, machine, name, target.QuotaScope); bad {
 			continue
 		}
+		if _, cooling := c.AgyRunCooling(machine, name, model, now); cooling {
+			continue
+		}
 		if model != "" {
 			if _, cooling := c.ModelCapacityCooldown(ctx, machine, name, target.QuotaScope, model, now); cooling {
 				continue

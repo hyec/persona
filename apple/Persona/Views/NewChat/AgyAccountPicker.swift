@@ -1,3 +1,4 @@
+import PersonaModuleAPI
 import PersonaWire
 import SwiftUI
 
@@ -66,19 +67,20 @@ nonisolated struct AgyAccounts: Sendable {
     let availableCount: Int
 
     init(launchers: [Launcher], profiles: [AgyProfileView]) {
-        var byName: [String: Launcher] = [:]
-        var details: [String: AgyProfileView] = [:]
-        var order: [String] = []
-        for profile in profiles {
-            guard let name = profile.launcher, AgyAccountChoice.matches(name) else { continue }
-            if details.updateValue(profile, forKey: name) == nil { order.append(name) }
+        // Accounts keep the profile order, then launchers that have no profile; a repeated name
+        // keeps its first position and its last launcher or profile.
+        let profileRows = profiles.compactMap { profile -> (name: String, profile: AgyProfileView)? in
+            guard let name = profile.launcher, AgyAccountChoice.matches(name) else { return nil }
+            return (name, profile)
         }
-        for launcher in launchers where AgyAccountChoice.matches(launcher.name) {
-            if byName.updateValue(launcher, forKey: launcher.name) == nil, details[launcher.name] == nil {
-                order.append(launcher.name)
+        let details = Dictionary(profileRows.map { ($0.name, $0.profile) }) { _, latest in latest }
+        let matchedLaunchers = launchers.filter { AgyAccountChoice.matches($0.name) }
+        let byName = Dictionary(matchedLaunchers.map { ($0.name, $0) }) { _, latest in latest }
+        let names = (profileRows.map { $0.name } + matchedLaunchers.map(\.name).filter { details[$0] == nil })
+            .reduce(into: [String]()) { unique, name in
+                if !unique.contains(name) { unique.append(name) }
             }
-        }
-        let accounts = order.map { name in
+        let accounts = names.map { name in
             let profile = details[name]
             let owner = profile?.duplicateOf.flatMap { $0.isEmpty ? nil : $0 } ?? name
             return Account(id: name, launcher: byName[name], profile: profile, identity: owner)
@@ -168,6 +170,10 @@ struct AgyAccountPicker: View {
     var pick: (AgyAccountChoice) -> Void
     @State private var managing = false
 
+    private var showsManageAccounts: Bool {
+        app.link(profiles.machine.group)?.agyAccountsShellPlacements.showsAgyManageAccounts ?? true
+    }
+
     var body: some View {
         let accounts = profiles.accounts
         let online = profiles.online(app)
@@ -194,8 +200,10 @@ struct AgyAccountPicker: View {
                     .accessibilityIdentifier("agy.account.\(account.id)")
                 }
             }
-            Button("Manage Antigravity accounts") { managing = true }
-                .lineLimit(1)
+            if showsManageAccounts {
+                Button("Manage Antigravity accounts") { managing = true }
+                    .lineLimit(1)
+            }
         }
         .navigationTitle("Choose an account")
         .themedPage()

@@ -15,7 +15,7 @@ import { useUsageAlertAt } from "../lib/sidebar-usage";
 import { refreshUsageWindows } from "../lib/usage-refresh";
 import { AGY_QUOTA_COOLDOWN_MS, checkAGYQuota, readUsageWindows } from "../lib/manual-quota";
 import { accountPace } from "../lib/usage-pace";
-import { groupByProvider, planNote, popoverResetLabel as resetLabel, providerTitle, remainingText, TIMELINE_CAP_MS, TIMELINE_TICKS_HOURS, timelinePosition, type PopoverAccount, type ProviderGroup } from "../lib/usage-popover";
+import { accountUseLine, groupByProvider, planNote, popoverResetLabel as resetLabel, providerTitle, remainingText, TIMELINE_CAP_MS, TIMELINE_TICKS_HOURS, timelinePosition, type PopoverAccount, type ProviderGroup } from "../lib/usage-popover";
 import {
   buildUsageTable,
   createUsageAliasStore,
@@ -1304,6 +1304,7 @@ function ProviderCard({
             overlapWith={overlaps.get(a.id)}
             scale={scale}
             align={cardAlign}
+            usedAccounts={g.accounts.filter((x) => x.use).length}
           />
         </div>
       ))}
@@ -1695,6 +1696,7 @@ function AccountSection({
   overlapWith,
   scale = "remaining",
   align,
+  usedAccounts = 0,
 }: {
   a: PopoverAccount;
   onEditAlias: (a: PopoverAccount) => void;
@@ -1705,6 +1707,8 @@ function AccountSection({
   overlapWith?: string;
   scale?: UsagePercentScale;
   align: CardWindowAlign;
+  /** How many of the card's accounts the hub reported a use for (accountUseLine). */
+  usedAccounts?: number;
 }) {
   const [staleOverlapOpen, setStaleOverlapOpen] = useState(false);
   const name = a.alias ?? a.name;
@@ -1718,6 +1722,13 @@ function AccountSection({
   const showAge = !mergedHeader && Boolean(acctAge) && (Boolean(a.stale) || acctAge !== headerAge);
   const sections = groupAccountWindows(a);
   const collapseStaleOverlap = Boolean(a.stale && overlapWith);
+  const use = accountUseLine(a.use, usedAccounts, now);
+  const useLine = use && (
+    <div data-usage-account-use={use.state} className="flex min-w-0 items-center gap-1.5 text-submeta leading-snug text-ink-2">
+      <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", use.state === "active" ? "bg-green" : use.state === "cooling" ? "bg-orange" : "bg-ink-3")} />
+      <span className="min-w-0 truncate" title={use.text}>{use.text}</span>
+    </div>
+  );
 
   const renderBody = () => (
     <>
@@ -1843,6 +1854,7 @@ function AccountSection({
                 )}
               </span>
             </div>
+            {useLine}
             {problem && <div className="text-submeta leading-snug text-orange">{problem}</div>}
             {a.headline?.trim() && <div data-usage-headline className="text-submeta leading-snug text-ink-2">{a.headline.trim()}</div>}
             {a.notice?.trim() && <div data-usage-notice className="text-submeta leading-snug text-ink-3">{a.notice.trim()}</div>}
@@ -1853,7 +1865,7 @@ function AccountSection({
     );
   }
 
-  const hasSubMeta = from.length > 0 || showAge || Boolean(a.account_label || overlapWith || problem || a.headline?.trim() || a.notice?.trim());
+  const hasSubMeta = from.length > 0 || showAge || Boolean(useLine || a.account_label || overlapWith || problem || a.headline?.trim() || a.notice?.trim());
   return (
     <section
       aria-label={name}
@@ -1918,6 +1930,7 @@ function AccountSection({
               <span className="min-w-0 truncate">{tr("usage.overlap_hint", { name: overlapWith })}</span>
             </div>
           )}
+          {useLine}
           {problem && <div className="text-submeta leading-snug text-orange">{problem}</div>}
           {a.headline?.trim() && <div data-usage-headline className="text-submeta leading-snug text-ink-2">{a.headline.trim()}</div>}
           {a.notice?.trim() && <div data-usage-notice className="text-submeta leading-snug text-ink-3">{a.notice.trim()}</div>}

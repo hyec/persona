@@ -153,7 +153,7 @@ func (s *Recordings) attendeeCheckRead(ctx context.Context, ref recordingwire.Se
 		s.meetingTurnStopped(machine, ref.SessionID, sess, false) // stopped since its batch: whatever its end looked like
 		running, err := s.meetingTurnRunning(ctx, machine, ref.SessionID)
 		f.running = f.running || running || err != nil
-		f.settling = s.turnSettling(machine, ref.SessionID, now)
+		f.settling = s.h.TurnSettling(machine, ref.SessionID, now)
 	}
 	return t, attendeeVerdict(sess, f)
 }

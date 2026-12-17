@@ -265,13 +265,13 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
     public var project: String?
     /// The effective direction id after the same explicit, supervisor, origin and parent-chain resolution as the
     /// To-dos board; absent when the task resolves to no direction.
-    public var effectiveDirectionId: String?
+    public var effectiveDirectionId: ConversationID?
     /// The label of effective_direction_id from the owner's direction settings; absent when no label is known.
     public var effectiveDirectionName: String?
     /// Whether the task currently has an open ask awaiting the owner.
     public var askPending: Bool?
 
-    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), phase: CoreTaskPhase = .unknown(""), updatedAt: String = "", wait: CoreTaskWait? = nil, idle: CoreTaskIdle? = nil, rolePipeline: RolePipelineSummary? = nil, createdAt: String? = nil, doneAt: String? = nil, cancelledAt: String? = nil, dueAt: String? = nil, project: String? = nil, effectiveDirectionId: String? = nil, effectiveDirectionName: String? = nil, askPending: Bool? = nil) {
+    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), phase: CoreTaskPhase = .unknown(""), updatedAt: String = "", wait: CoreTaskWait? = nil, idle: CoreTaskIdle? = nil, rolePipeline: RolePipelineSummary? = nil, createdAt: String? = nil, doneAt: String? = nil, cancelledAt: String? = nil, dueAt: String? = nil, project: String? = nil, effectiveDirectionId: ConversationID? = nil, effectiveDirectionName: String? = nil, askPending: Bool? = nil) {
         self.id = id
         self.manager = manager
         self.title = title
@@ -324,7 +324,7 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         self.cancelledAt = try c.decodeIfPresent(String.self, forKey: .cancelledAt)
         self.dueAt = try c.decodeIfPresent(String.self, forKey: .dueAt)
         self.project = try c.decodeIfPresent(String.self, forKey: .project)
-        self.effectiveDirectionId = try c.decodeIfPresent(String.self, forKey: .effectiveDirectionId)
+        self.effectiveDirectionId = try c.decodeIfPresent(ConversationID.self, forKey: .effectiveDirectionId)
         self.effectiveDirectionName = try c.decodeIfPresent(String.self, forKey: .effectiveDirectionName)
         self.askPending = try c.decodeIfPresent(Bool.self, forKey: .askPending)
     }

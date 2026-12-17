@@ -70,7 +70,10 @@ var ErrNoNode = errors.New("no persona node")
 const MCPScopeDesktop = "desktop"
 
 // Request is one line a client sends on the node socket; the node answers with one line.
-const ReadonlyReportTokenEnv = "PERSONA_READONLY_REPORT_TOKEN"
+const (
+	ReadonlyReportTokenEnv = "PERSONA_READONLY_REPORT_TOKEN"
+	DispatchReadonlyEnv    = "PERSONA_DISPATCH_READONLY"
+)
 
 type Request struct {
 	ClientSchemaHash     string                          `json:"client_schema_hash,omitempty"`
@@ -119,6 +122,12 @@ type Request struct {
 	// WriteBoundary: a PreToolUse hook of a conversation started with the main conversation's write boundary
 	// (PERSONA_MAIN_WRITE_BOUNDARY): a node that cannot check one of its writes refuses it. Older nodes ignore it.
 	WriteBoundary bool `json:"write_boundary,omitempty"`
+	// DispatchReadonly: a PreToolUse hook of a Claude session started with read-only dispatch enforcement
+	// (PERSONA_DISPATCH_READONLY=1 or --dispatch-readonly): routes PowerShell to the node and fails closed if away.
+	DispatchReadonly bool `json:"dispatch_readonly,omitempty"`
+	// ReadonlyOnly: invoked from the dedicated read-only PreToolUse hook entry (--dispatch-readonly) so
+	// the node runs only the read-only guard and skips ordinary hook side effects already handled by claude-hooks.
+	ReadonlyOnly bool `json:"readonly_only,omitempty"`
 	// CreatedAt identifies the resumable hook occurrence across node reconnects.
 	// Older nodes ignore it and retain their legacy reconstruction behavior.
 	CreatedAt *time.Time `json:"created_at,omitempty"`

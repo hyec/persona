@@ -322,7 +322,7 @@ func (s *Service) SyncInboxTaskLink(ctx context.Context, item assistantwire.Exte
 	var notify []assistantwire.InboxChangedItem
 	b.mu.Lock()
 	if it := b.items[string(item)]; it != nil {
-		delete(b.listMemo.kept, it.ID)
+		b.listMemo.forget(it.ID)
 		changed := false
 		if clearTask != "" {
 			if it.Agent != nil && it.Agent.TodoID == string(clearTask) {

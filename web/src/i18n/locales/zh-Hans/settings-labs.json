@@ -337,5 +337,13 @@
   "meeting_auto_join_activation": "在飞书机器人设置中立即生效。每条规则都要在那里打开后才会生效。",
   "meeting_auto_join_rollback": "关闭这里即可再次隐藏规则。已打开的规则会继续生效；要停止它们，请先在那里关掉。",
   "meeting_auto_join_loading": "正在等待 Persona 服务器的布局加载。",
-  "meeting_auto_join_unsupported": "需要支持自动参会规则的 Persona 服务器。"
+  "meeting_auto_join_unsupported": "需要支持自动参会规则的 Persona 服务器。",
+  "online_meetings_area": "会议",
+  "online_meetings_title": "在会议页显示线上会议",
+  "online_meetings_hint": "默认关闭。开启后，会议页会列出你即将开始的线上会议，助理可以立即入会，也可以提前预约某一场或整个系列。",
+  "online_meetings_scope": "只对当前屏幕尺寸生效；手机尺寸的窗口需要单独开启。",
+  "online_meetings_activation": "开启后立即在会议页生效。只有 Persona 服务器能加入线上会议时，才会显示这张卡片。",
+  "online_meetings_rollback": "关闭即可再次隐藏卡片。已有预约会保留，助理仍会按预约入会。",
+  "online_meetings_loading": "正在等待 Persona 服务器加载界面布局。",
+  "online_meetings_unsupported": "需要支持线上会议卡片的 Persona 服务器。"
 }

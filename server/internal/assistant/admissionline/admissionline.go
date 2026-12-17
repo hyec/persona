@@ -264,17 +264,28 @@ var ProblemKeys = map[proto.MachineProblemKind]string{
 	proto.ProblemOpenFiles: "assistant-tasks.admission_out_of_files",
 }
 
+// Message builds a typed localized admission message. i18n.Err always returns one for these keys.
+func Message(key string, args ...i18n.Args) *i18n.Message {
+	return i18n.Err(key, args...).(*i18n.Message)
+}
+
 // DirectionLineClear reports whether an in-flight count is below a positive direction cap. A non-positive cap
 // returns false because the queue's unlimited case is handled by its caller before this check.
 func DirectionLineClear(inFlight, limit int) bool {
 	return limit > 0 && inFlight < limit
 }
 
+// SharedLimit reports whether another computer cannot relieve a launcher-group or direction-cap refusal.
+func SharedLimit(violation *i18n.Message) bool {
+	return violation != nil && (violation.Key == "assistant-tasks.admission_launcher_group_full" ||
+		violation.Key == "assistant-tasks.admission_direction_full")
+}
+
 // ResourceRefusal reports whether key is a machine resource line whose reading can change while
 // the task waits, so the queue may re-evaluate it before the normal retry time.
 func ResourceRefusal(key string) bool {
 	switch key {
-	case "assistant-tasks.admission_memory", "assistant-tasks.admission_slots",
+	case "assistant-tasks.admission_memory", "assistant-tasks.admission_memory_reserve", "assistant-tasks.admission_slots",
 		"assistant-tasks.admission_swap", "assistant-tasks.admission_swap_memory",
 		"assistant-tasks.admission_load", FreeDiskKey, FreeDiskUnknownKey:
 		return true

@@ -64,12 +64,10 @@ type attendTimer struct {
 	stop func() bool
 }
 
-// hostNow is the Host's clock (Host.FeedClock), else the real one.
+// hostNow is the injected clock's now (the core's FeedClock knob), else the real one.
 func (s *Recordings) hostNow() time.Time {
-	if s.h != nil {
-		if now, _ := s.h.FeedClock(); now != nil {
-			return now()
-		}
+	if now, _ := s.knobs.FeedClock(); now != nil {
+		return now()
 	}
 	return time.Now()
 }
@@ -134,8 +132,8 @@ func (s *Recordings) attendLookAt(id string, at time.Time) {
 		f.timers = map[string]attendTimer{}
 	}
 	after := f.after
-	if after == nil && s.h != nil {
-		_, after = s.h.FeedClock()
+	if after == nil {
+		_, after = s.knobs.FeedClock()
 	}
 	if after == nil {
 		after = func(d time.Duration, fn func()) func() bool { return time.AfterFunc(d, fn).Stop }
@@ -189,7 +187,7 @@ func (s *Recordings) attendLook(ctx context.Context, id string) time.Time {
 	}
 	e, err := s.kbGet(ctx)
 	switch {
-	case s.h.KBOff(err):
+	case errors.Is(err, kbwire.ErrKBOff):
 		return time.Time{}
 	case err != nil:
 		return now.Add(feedRetry)

@@ -36,7 +36,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
@@ -170,7 +172,7 @@ func (s *Service) tool(ctx context.Context, call ToolCall) (ret proto.ToolResult
 	case "persona_settings":
 		return s.toolPersonaSettings(ctx, call, args) // settings_tool.go
 	case exttools.DiscoverTool:
-		if !s.extensionDiscoveryCaller(ctx, call.MachineID, call.SessionID) || s.callerRestrictions(ctx, s.canonical(call.MachineID), call.SessionID) != (callerRestrictions{}) {
+		if !s.ownerTurnCaller(ctx, call.MachineID, call.SessionID) {
 			return exttools.NotOfferedResult(call.Name)
 		}
 		reader, _ := s.ext.(exttools.TaskOfferReader)
@@ -250,13 +252,18 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	if slices.Contains(knowledgeuihost.Tools(s.moduleSwitch), name) {
 		return s.knowledge.HistoryTool(ctx, name, args)
 	}
+	if requestrole.MarksNotOwner(name) { // what a conversation not the owner's asks of these is not the owner's either
+		notOwner, known := s.notOwnerSession(ctx, machine, self)
+		if !known && name != "kb_update" { // unknown: what it opens or schedules could not be noted; kb_update is not the owner's
+			return "", i18n.Err("assistant-aside.source_unverified")
+		}
+		ctx = requestrole.WithNotOwner(ctx, notOwner || !known)
+	}
 	switch name {
 	case checkpointfork.ToolName:
 		return s.checkpointFork().Tool(ctx, machine, self, args)
 	case "decision_record", "decisions_query":
 		return s.toolEntries(ctx, machine, self, name, args)
-	case "rulebook_read":
-		return s.rulebooks().ToolRead(ctx, machine, self, args, time.Now()) // rulebooks/rulebook_tool.go
 	case spacereview.ToolName: // an isolated space's conversations only, opt-in (spacereview)
 		return spacereview.New(secondOpinionHost{s: s}).Call(ctx, machine, self, args)
 	case spaceStateTool: // a space track's conversations only (track_space_md.go)
@@ -729,6 +736,11 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			if a.Task != nil && strings.TrimSpace(a.ResumeTodoID) != "" {
 				return "", errors.New("task and todo_id are alternatives: task adopts the agent as a new task, todo_id resumes it onto its existing to-do")
 			}
+			releaseResumeAdmission, err := s.placeStart(ctx, &PlanTask{Machine: am.ID, Cwd: c.Cwd, Launcher: c.Launcher, noRecommendation: true}, placementReserve)
+			if err != nil {
+				return "", err
+			}
+			defer releaseResumeAdmission()
 			if strings.TrimSpace(a.ResumeTodoID) != "" {
 				todo, _, reopen, err := s.checkResumeTodo(ctx, self, am, c, a.ResumeTodoID)
 				if err != nil {
@@ -1632,8 +1644,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	if slices.Contains(toolfold.TaskKernelToolNames, name) {
 		return s.toolKernelTask(ctx, machine, self, name, args)
 	}
-	if s.kernel != nil { // the components' tools (kernel/seam): owner_messages, home_terminal_read (owner_agent_words.go)
-		if out, ok, err := s.kernel.RunTool(ctx, name, args); ok {
+	if s.kernel != nil { // the components' tools (kernel/seam): owner_messages, home_terminal_read, rulebook_read; tag the runTool caller tuple
+		if out, ok, err := s.kernel.RunTool(platform.WithToolCaller(ctx, machine, self), name, args); ok {
 			return out, err
 		}
 	}
@@ -2273,17 +2285,7 @@ func (s *Service) machineByName(ctx context.Context, id string) (Device, bool) {
 
 // machineNamed is machineByName in a machine list already read.
 func machineNamed(devices []Device, id string) (Device, bool) {
-	for _, m := range devices {
-		if m.ID == id {
-			return m, true
-		}
-	}
-	for _, m := range devices {
-		if strings.EqualFold(m.Name, id) || strings.EqualFold(m.SSHHost, id) {
-			return m, true
-		}
-	}
-	return Device{}, false
+	return assistantwire.FindMachine(devices, id)
 }
 
 func (s *Service) machineIDs(ctx context.Context) string {

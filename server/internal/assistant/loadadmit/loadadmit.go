@@ -118,6 +118,20 @@ func BudgetFor(workload string) Budget {
 	}
 }
 
+// SessionBudget resolves the memory estimated for one session. A positive override replaces the light and standard
+// defaults; heavy sessions keep their six-gibibyte floor even when the operator configures a smaller override. A nil
+// or non-positive override selects the workload's built-in budget and preserves legacy behavior.
+func SessionBudget(workload string, override *int64) int64 {
+	base := BudgetFor(workload).memoryBytes
+	if override == nil || *override <= 0 {
+		return base
+	}
+	if strings.EqualFold(strings.TrimSpace(workload), WorkloadHeavy) {
+		return max(*override, MemoryHeavyBytes)
+	}
+	return *override
+}
+
 // DefaultMemoryFloor returns the built-in available-memory floor for an OS and whether the
 // machine is the hub's own computer. Callers with a resolved user or window override pass that
 // value in Input.MemoryFloorBytes instead.
@@ -144,6 +158,7 @@ type Input struct {
 	available       int64
 	totalMemory     int64
 	memoryFloor     int64
+	sessionMemory   *int64
 	inFlightMemory  int64
 	reservedMemory  int64
 	swapUsed        int64
@@ -178,6 +193,9 @@ func (in Input) WithMemory(available, total int64) Input {
 // WithMemoryFloor sets the resolved floor; zero chooses the OS default and a negative value disables it.
 func (in Input) WithMemoryFloor(v int64) Input { in.memoryFloor = v; return in }
 
+// WithSessionMemory sets the configured per-session memory override; nil keeps the workload default.
+func (in Input) WithSessionMemory(v *int64) Input { in.sessionMemory = v; return in }
+
 // WithReservedMemory sets the already-computed startup reservation.
 func (in Input) WithReservedMemory(v int64) Input { in.inFlightMemory = v; return in }
 
@@ -195,10 +213,6 @@ func (in Input) WithDiskFree(v *int64) Input { in.diskFree = v; return in }
 
 // WithWorkload selects light, standard or heavy budgets.
 func (in Input) WithWorkload(v string) Input { in.workload = v; return in }
-
-// Facts and MachineFacts are descriptive aliases for Input.
-type Facts = Input
-type MachineFacts = Input
 
 // Result is the slot calculation's intermediate values. Unlimited is used for an unknown CPU or
 // disk reading; Total is the number of slots that may newly start.
@@ -230,18 +244,11 @@ func (r Result) Load1() float64 { return r.load1 }
 // Total is the number of new slots supported.
 func (r Result) Total() int { return r.total }
 
-// Slots is an alias for Total.
-func (r Result) Slots() int { return r.total }
-
 // LimitedBy names the binding resource ("memory", "cpu" or "disk").
 func (r Result) LimitedBy() string { return r.limitedBy }
 
 // Slots is a shorthand for Evaluate(in).Total().
 func Slots(in Input) int { return Evaluate(in).Total() }
-
-// FreeSlots and AvailableSlots are aliases for Slots.
-func FreeSlots(in Input) int      { return Slots(in) }
-func AvailableSlots(in Input) int { return Slots(in) }
 
 // Evaluate applies the memory, CPU and disk budgets, then the swap pressure factor. The hard
 // admission lines (stale samples, cores, ambiguous memory, swap refusal, free-disk floor, health
@@ -255,7 +262,7 @@ func Evaluate(in Input) Result {
 		floor = 0
 	}
 	reserved := max(in.inFlightMemory, in.reservedMemory, 0)
-	mem := MemorySlots(in.available, floor, reserved, budget.memoryBytes)
+	mem := MemorySlots(in.available, floor, reserved, SessionBudget(in.workload, in.sessionMemory))
 
 	load, hasLoad := smoothedLoad(in)
 	cpu := UnlimitedSlots
@@ -341,7 +348,7 @@ func SwapPressureFactor(osName string, available, totalMemory, swapUsed, swapTot
 	if totalMemory > 0 && available >= totalMemory/SwapFreeShare {
 		return 1
 	}
-	if maxSwap <= SwapPressureStartPercent || maxSwap > 100 {
+	if maxSwap <= 0 || maxSwap > 100 {
 		maxSwap = DefaultMaxSwapPercent
 	}
 	used := swapUsedPercent
@@ -352,6 +359,12 @@ func SwapPressureFactor(osName string, available, totalMemory, swapUsed, swapTot
 			used = float64(swapUsed) * 100 / float64(swapTotal)
 		}
 	}
+	if maxSwap <= SwapPressureStartPercent {
+		if used >= maxSwap {
+			return 0
+		}
+		return 1
+	}
 	if used <= SwapPressureStartPercent {
 		return 1
 	}
@@ -360,17 +373,6 @@ func SwapPressureFactor(osName string, available, totalMemory, swapUsed, swapTot
 	}
 	f := (maxSwap - used) / (maxSwap - SwapPressureStartPercent)
 	return math.Max(0, math.Min(1, f))
-}
-
-// SwapFactor is the percentage-only form of SwapPressureFactor for callers that already resolved
-// the platform's effective swap-used percentage.
-func SwapFactor(available, totalMemory int64, swapUsedPercent, maxSwapPercent float64) float64 {
-	return SwapPressureFactor("", available, totalMemory, 0, 1, swapUsedPercent, maxSwapPercent)
-}
-
-// SwapCoefficient is an alias for SwapFactor.
-func SwapCoefficient(available, totalMemory int64, swapUsedPercent, maxSwapPercent float64) float64 {
-	return SwapFactor(available, totalMemory, swapUsedPercent, maxSwapPercent)
 }
 
 // SmoothLoad returns the exponential moving average of the last three samples, seeded with the
@@ -395,9 +397,6 @@ func SmoothLoad(samples []float64) float64 {
 	}
 	return ema
 }
-
-// SmoothedLoad is an alias for SmoothLoad.
-func SmoothedLoad(samples []float64) float64 { return SmoothLoad(samples) }
 
 func smoothedLoad(in Input) (float64, bool) {
 	if len(in.loadSamples) > 0 {
@@ -465,7 +464,7 @@ type RepoPaths map[string]map[string]string
 // URL and the host/path form reported by git.status match one key. Credentials and a trailing .git
 // suffix are removed.
 func NormalizeRemote(remote string) string {
-	r := strings.TrimSpace(remote)
+	r := strings.ToLower(strings.TrimSpace(remote))
 	if r == "" {
 		return ""
 	}
@@ -481,31 +480,55 @@ func NormalizeRemote(remote string) string {
 		// scp-style SSH remote: host:owner/repo.
 		r = r[:i] + "/" + r[i+1:]
 	}
-	r = strings.TrimSuffix(r, "/")
+	r = strings.TrimRight(r, "/")
 	r = strings.TrimSuffix(r, ".git")
-	return strings.ToLower(r)
+	return strings.TrimRight(r, "/")
 }
 
-// RepoPath resolves remote for machine from the configured mapping. It tries the normalized
-// remote, the original trimmed remote and a suffix match on host/path (useful when the setting
-// uses a full URL and git.status reports host/path).
+// remoteHasHost reports whether the first path segment is a DNS name, IP address or localhost.
+func remoteHasHost(remote string) bool {
+	first := strings.SplitN(remote, "/", 2)[0]
+	return strings.ContainsAny(first, ".:") || first == "localhost"
+}
+
+// RepoPath resolves remote for machine from the configured mapping. Exact normalized keys always
+// win; a host-qualified key may then match a path-only remote, so a short owner/repo key cannot
+// match the same path on another host.
 func RepoPath(paths RepoPaths, remote, machine string) (string, bool) {
 	if len(paths) == 0 || strings.TrimSpace(machine) == "" {
 		return "", false
 	}
 	want := NormalizeRemote(remote)
+	if want == "" {
+		return "", false
+	}
 	keys := make([]string, 0, len(paths))
 	for k := range paths {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	lookup := func(key string) (string, bool) {
+		if p := strings.TrimSpace(paths[key][machine]); p != "" {
+			return p, true
+		}
+		return "", false
+	}
+	for _, key := range keys {
+		if NormalizeRemote(key) == want {
+			if p, ok := lookup(key); ok {
+				return p, true
+			}
+		}
+	}
+	if remoteHasHost(want) {
+		return "", false
+	}
 	for _, key := range keys {
 		nk := NormalizeRemote(key)
-		if want == "" || (nk != want && !strings.HasSuffix(nk, "/"+want) && !strings.HasSuffix(want, "/"+nk)) {
+		if nk == want || !remoteHasHost(nk) || !strings.HasSuffix(nk, "/"+want) {
 			continue
 		}
-		byMachine := paths[key]
-		if p := strings.TrimSpace(byMachine[machine]); p != "" {
+		if p, ok := lookup(key); ok {
 			return p, true
 		}
 	}
@@ -521,13 +544,6 @@ func RepoPathForMachines(paths RepoPaths, remote string, machines ...string) (st
 		}
 	}
 	return "", false
-}
-
-// ResolveRepoCwd maps a workspace directory to another machine using the repository remote. The
-// configured mapping wins; without one it returns false so the caller can try its normal home
-// re-homing and finally report directory_missing.
-func ResolveRepoCwd(paths RepoPaths, remote, machine string) (string, bool) {
-	return RepoPath(paths, remote, machine)
 }
 
 // Start is one admitted task's startup reservation. StartedAt is the hub clock at admission and
@@ -558,7 +574,7 @@ func ReservationBytes(starts []Start, now time.Time) int64 {
 		if st.memoryBytes > 0 {
 			total += st.memoryBytes
 		} else {
-			total += BudgetFor(st.workload).memoryBytes
+			total += SessionBudget(st.workload, nil)
 		}
 	}
 	return total
@@ -572,8 +588,19 @@ type Reservations struct {
 	starts map[string][]Start
 }
 
-// Note records one start. An empty machine is ignored.
+// Note records one start using its workload's default memory budget.
 func (r *Reservations) Note(machine, workload string, now time.Time) {
+	r.note(machine, NewStart(machine, workload, now))
+}
+
+// NoteBytes records one start with the exact session budget resolved at admission. A non-positive byte count falls
+// back to the standard workload budget. Keeping the note for the warm-up window prevents concurrent starts from all
+// spending memory that the latest resource sample has not observed yet.
+func (r *Reservations) NoteBytes(machine string, memoryBytes int64, now time.Time) {
+	r.note(machine, NewStart(machine, WorkloadStandard, now).WithMemoryBytes(memoryBytes))
+}
+
+func (r *Reservations) note(machine string, st Start) {
 	if strings.TrimSpace(machine) == "" {
 		return
 	}
@@ -582,7 +609,7 @@ func (r *Reservations) Note(machine, workload string, now time.Time) {
 	if r.starts == nil {
 		r.starts = map[string][]Start{}
 	}
-	r.starts[machine] = append(r.starts[machine], NewStart(machine, workload, now))
+	r.starts[machine] = append(r.starts[machine], st)
 }
 
 // Memory returns the machine's unexpired reservation bytes and prunes expired entries.
@@ -610,10 +637,6 @@ func (r *Reservations) Reset() {
 	r.starts = nil
 }
 
-// DefaultReservations is the process-wide ledger used by the assistant gate. Keeping it here
-// avoids adding a Service field or another root-package file.
-var DefaultReservations Reservations
-
 // LoadHistory keeps the last few distinct metric samples per machine. Sample timestamps are
 // supplied by the caller (the node's Unix seconds), so repeated reads of one snapshot do not
 // refill the history with duplicates.
@@ -636,7 +659,7 @@ func (h *LoadHistory) Observe(machine string, sampleT int64, load float64) []flo
 		h.lastT = map[string]int64{}
 		h.samples = map[string][]float64{}
 	}
-	if sampleT != h.lastT[machine] {
+	if sampleT > h.lastT[machine] {
 		h.lastT[machine] = sampleT
 		h.samples[machine] = append(h.samples[machine], load)
 		if len(h.samples[machine]) > LoadSampleCount {

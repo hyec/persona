@@ -25,8 +25,9 @@ const (
 	ownerOverlapOverrideReason = "Owner confirmed separate start"
 	planOverlapCacheTTL        = 2 * time.Minute
 	planOverlapRefreshDebounce = 150 * time.Millisecond
-	planOverlapRefreshTimeout  = 20 * time.Second
-	justLinkedAgentGrace       = 15 * time.Second
+	// Leaves room for multiple launcher-backed dispatch similarity checks (50 s each) in one background refresh.
+	planOverlapRefreshTimeout = 2 * time.Minute
+	justLinkedAgentGrace      = 15 * time.Second
 )
 
 type planOverlapCache struct {
@@ -757,7 +758,7 @@ func (s *Service) refreshOpenPlanSuspectedOverlaps(ctx context.Context, conversa
 		if p == nil || p.State != planOpen || len(p.Tasks) == 0 {
 			continue
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || s.currentTodoOverlapVersion() != version {
 			return
 		}
 		skip := make(map[int]bool, len(p.Tasks))
@@ -785,6 +786,12 @@ func (s *Service) refreshOpenPlanSuspectedOverlaps(ctx context.Context, conversa
 			}
 		}
 		for i, t := range p.Tasks {
+			if s.currentTodoOverlapVersion() != version {
+				return
+			}
+			if ctx.Err() != nil {
+				break
+			}
 			if skip[i] || strings.TrimSpace(t.Continues) != "" || strings.TrimSpace(t.ReuseTodo) != "" {
 				continue
 			}
@@ -792,7 +799,7 @@ func (s *Service) refreshOpenPlanSuspectedOverlaps(ctx context.Context, conversa
 			if t.Brief != nil {
 				req = t.Brief.Request
 			}
-			if err := s.checkDispatchReuseAt(ctx, p.Conversation, p.ID, i, t, req, false); err != nil {
+			if err := s.checkDispatchReuseAt(ctx, p.Conversation, p.ID, i, t, req, false, true); err != nil {
 				var ov dispatchOverlap
 				if errors.As(err, &ov) && ov.todoID != "" {
 					suspected = append(suspected, assistantwire.PlanTaskOverlap{
@@ -991,7 +998,7 @@ func (s *Service) resolvePlanStartOverlaps(ctx context.Context, p *TaskPlan, fro
 		if p.Tasks[i].Brief != nil {
 			req = p.Tasks[i].Brief.Request
 		}
-		if err := s.checkDispatchReuseAt(ctx, p.Conversation, p.ID, i, p.Tasks[i], req, true); err != nil {
+		if err := s.checkDispatchReuseAt(ctx, p.Conversation, p.ID, i, p.Tasks[i], req, true, false); err != nil {
 			var ov dispatchOverlap
 			if errors.As(err, &ov) {
 				conflicts = append(conflicts, planOverlapConflict{

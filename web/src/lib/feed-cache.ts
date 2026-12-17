@@ -95,7 +95,7 @@ export function discardFeedCache(scope: string | null, mid?: string, sid?: strin
   if (!scope || scope !== feedCacheScope()) return;
   let raw: string | null = null;
   try { raw = localStorage.getItem(storageKey(scope)); localStorage.removeItem(storageKey(scope)); } catch { /* Best effort. */ }
-  if (mid && sid) memoryPages.delete(memoryKey(scope, mid, sid));
+  if (mid && sid) forgetMemoryPage(memoryKey(scope, mid, sid));
   syncRun(1, scope, raw, mid, sid);
 }
 
@@ -379,11 +379,23 @@ function syncRun(op: 0 | 1 | 2 | 3, ...args: unknown[]): void {
 // Every other chat's newest page, for reopening it at once while the hub refreshes it. Memory only, unlike the main
 // conversation's above. The key starts with the scope, so another hub or login never matches an entry.
 export const MEMORY_PAGES = 20;
+/** Aggregate byte cap of the in-memory mirror, so heavy sessions cannot hold the whole per-session cap each. */
+export const MEMORY_PAGES_MAX_BYTES = 16 << 20;
 export const memoryPages = new Map<string, FeedCache>();
+const memorySizes = new Map<string, number>();
+let memoryBytes = 0;
 const memoryKey = (scope: string, mid: string, sid: string) => JSON.stringify([scope, mid, sid]);
+
+function forgetMemoryPage(key: string): void {
+  memoryBytes -= memorySizes.get(key) ?? 0;
+  memorySizes.delete(key);
+  memoryPages.delete(key);
+}
 
 export function clearMemoryPages(): void {
   memoryPages.clear();
+  memorySizes.clear();
+  memoryBytes = 0;
 }
 
 export function readMemoryPage(scope: string | null, mid: string, sid: string): FeedCache | null {
@@ -400,25 +412,50 @@ export function readMemoryPage(scope: string | null, mid: string, sid: string): 
 
 export function discardMemoryPage(scope: string | null, mid: string, sid: string): void {
   if (scope) {
-    memoryPages.delete(memoryKey(scope, mid, sid));
+    forgetMemoryPage(memoryKey(scope, mid, sid));
     syncRun(2, scope, mid, sid);
   }
 }
 
-function fitsMemoryBudget(page: FeedCache): boolean {
+/** Estimated UTF-16 bytes of a page, or -1 once it passes the per-session budget. */
+function memoryBytesOf(page: FeedCache): number {
   let remaining = FEED_CACHE_MAX_SESSION_BYTES;
-  function fits(value: unknown, depth: number): boolean {
+  function walk(value: unknown, depth: number): boolean {
     remaining -= 16 + (typeof value === "string" ? value.length * 2 : 0);
     if (remaining < 0 || depth > 32) return false;
     if (value && typeof value === "object") {
       for (const name in value) {
         remaining -= 2 * name.length;
-        if (!fits((value as Record<string, unknown>)[name], depth + 1)) return false;
+        if (!walk((value as Record<string, unknown>)[name], depth + 1)) return false;
       }
     }
     return true;
   }
-  return fits(page, 0);
+  return walk(page, 0) ? FEED_CACHE_MAX_SESSION_BYTES - remaining : -1;
+}
+
+/** LRU by page count and by aggregate bytes; the newest page always stays. */
+function evictMemoryPages(): void {
+  while (memoryPages.size > MEMORY_PAGES || (memoryPages.size > 1 && memoryBytes > MEMORY_PAGES_MAX_BYTES)) {
+    forgetMemoryPage(memoryPages.keys().next().value!);
+  }
+}
+
+function keepMemoryPage(scope: string, page: FeedCache, bytes: number): void {
+  const key = memoryKey(scope, page.machineID, page.sessionID);
+  forgetMemoryPage(key);
+  memoryPages.set(key, page);
+  memorySizes.set(key, bytes);
+  memoryBytes += bytes;
+  evictMemoryPages();
+}
+
+/** Stores a page hydrated or prepared by the lazy IndexedDB cache without cleaning it again. */
+export function rememberMemoryPage(scope: string | null, page: FeedCache): void {
+  if (!scope || scope !== feedCacheScope() || conversationDeleted(page.machineID, page.sessionID)) return;
+  if (!page.items.length) return forgetMemoryPage(memoryKey(scope, page.machineID, page.sessionID));
+  const bytes = memoryBytesOf(page);
+  if (bytes >= 0) keepMemoryPage(scope, page, bytes);
 }
 
 /** An empty page is not kept: it would stand in for the loading state with nothing to show. A replacement that
@@ -426,16 +463,13 @@ function fitsMemoryBudget(page: FeedCache): boolean {
 export function writeMemoryPage(scope: string | null, value: FeedCache): void {
   if (conversationDeleted(value.machineID, value.sessionID)) return;
   if (!scope || scope !== feedCacheScope()) return;
-  const key = memoryKey(scope, value.machineID, value.sessionID);
   if (!value.items.length) {
-    memoryPages.delete(key);
+    forgetMemoryPage(memoryKey(scope, value.machineID, value.sessionID));
     return;
   }
-  const page = selectFeedCachePage(value, FEED_CACHE_MAX_SESSION_ITEMS, fitsMemoryBudget, cleanCacheItems);
-  if (!page) return;
-  memoryPages.delete(key);
-  memoryPages.set(key, page);
-  if (memoryPages.size > MEMORY_PAGES) memoryPages.delete(memoryPages.keys().next().value!);
+  let bytes = -1;
+  const page = selectFeedCachePage(value, FEED_CACHE_MAX_SESSION_ITEMS, (candidate) => (bytes = memoryBytesOf(candidate)) >= 0, cleanCacheItems);
+  if (page) keepMemoryPage(scope, page, bytes);
 }
 
 /** A confirmed main stays on its routing node when the new-chat default changes. */
@@ -448,7 +482,7 @@ export function mainConversationMachine(assistant: AssistantInfo | null | undefi
 
 // Do not retain a deleted transcript, including writes from an unmounting chat.
 onConversationDeleted((mid, sid) => {
-  for (const [key, page] of memoryPages) if (page.machineID === mid && page.sessionID === sid) memoryPages.delete(key);
+  for (const [key, page] of memoryPages) if (page.machineID === mid && page.sessionID === sid) forgetMemoryPage(key);
   syncRun(3, mid, sid);
   const scope = feedCacheScope();
   if (!scope) return;

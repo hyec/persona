@@ -207,6 +207,11 @@
     },
     {
       "client": "android",
+      "root": "android/feature/assistant/src/main/kotlin/persona/feature/assistant/health/",
+      "rationale": "Android Health space sections (Today intake, items editor, trends, checkup and workout reports, Health memory), matching the web/src/modules/health/ and apple/Modules/Health/ roots. The directory holds only Health page bodies and their store: the Assistant shell and its registered slot hosts and bindings (AssistantScreen.kt, including the governed ConversationRow that the past-chats list reuses) stay outside it, chats open only through host callbacks (onOpenChat, onQuickPrompt), and no file under it carries a protected shell or conversation symbol."
+    },
+    {
+      "client": "android",
       "root": "android/feature/files/",
       "rationale": "Files feature screens and viewers, isolated as a Gradle feature module; the FilesNavigation scaffold is protected by its navigation name and is carved out.",
       "exclude": [

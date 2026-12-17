@@ -730,6 +730,14 @@ refreshing it in place.
 Moving a lazy entry also moves its path in `web/src/i18n/early-entries.json`. Vitest can resolve the new import even
 while the production build rejects the old catalog entry.
 
+## A dynamic import of a first-screen module keeps all of its exports there (#34631)
+
+#34361 bound the recorder's triage loader in `App.tsx` with `const m = await import("./lib/todo-triage")` and read three
+names off `m`. The module was already on the first screen, so the import loaded nothing new, but the build keeps every
+export of a dynamically imported module, and the parts of `lib/todo-triage.ts` that only lazy pages use came back onto
+the first screen (+1,798 raw bytes, about 380 B counted for ja). Hand such a loader the statically imported bindings
+instead (`async () => ({ triage, … })`).
+
 ## A change's first-screen cost depends on the main it is measured on (#6348)
 
 The paged Agents list's groups measured +1,402 B for ja on one `main`, then +1,510 B, +1,396 B and +1,501 B on the

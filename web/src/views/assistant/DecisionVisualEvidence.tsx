@@ -18,6 +18,13 @@ export function DecisionVisualEvidence({ ask, todo }: { ask: TodoAsk; todo: Pick
   const owner = credentialOwner();
   const prefix = `/api/v1/todos/${encodeURIComponent(todo.id)}/images/decision-`;
   const shots = ask.visual_evidence?.screenshots;
+  // Polling/WebSocket refreshes re-parse the task JSON, so `shots` is a fresh array reference on
+  // every update even when the image list is unchanged. Key the fetch effect on the fields that
+  // actually drive loading instead of the reference, otherwise the cleanup revokes the blob URLs
+  // and the images flash back to the text placeholder on every refresh.
+  const shotsKey = JSON.stringify(
+    (shots ?? []).slice(0, 4).map((shot) => [shot.unavailable ? 1 : 0, shot.image_url ?? ""]),
+  );
   useEffect(() => {
     const controller = new AbortController();
     const urls: string[] = [];
@@ -46,7 +53,9 @@ export function DecisionVisualEvidence({ ask, todo }: { ask: TodoAsk; todo: Pick
       controller.abort();
       urls.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [shots, prefix, manager, owner]);
+    // `shots` is intentionally not a dependency: only its stable image identity key may rerun this effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shotsKey, prefix, manager, owner]);
   const screenshots = (ask.visual_evidence?.screenshots ?? []).slice(0, 4);
   const images = screenshots.flatMap((shot, index) => {
     const url = files[shot.image_url ?? ""] || safeWebURL(shot.preview_url);

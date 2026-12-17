@@ -143,17 +143,23 @@ func parseCount(num, unit string) int {
 }
 
 // liveEvery is how often a watched, working Claude's status line is read (in whole ticks of the watch pump,
-// session_watch.go); liveReadTimeout bounds one read.
+// session_watch.go); liveReadTimeout bounds one read. liveEvery is atomic because a pump goroutine can read it
+// while a test overrides it after a prior test's pump is still starting.
 var (
-	liveEvery       = time.Second
+	liveEveryNanos  atomic.Int64
 	liveReadTimeout = 3 * time.Second
 )
+
+func init() { liveEveryNanos.Store(int64(time.Second)) }
+
+// liveEvery is the current status-line cadence.
+func liveEvery() time.Duration { return time.Duration(liveEveryNanos.Load()) }
 
 // liveLines is how much of the visible screen is read: the status line sits right above the input box at the bottom.
 const liveLines = 60
 
 // liveTicks is liveEvery in ticks of the watch pump (at least one).
-func liveTicks() int { return max(1, int(liveEvery/watchEvery)) }
+func liveTicks() int { return max(1, int(liveEvery()/watchEvery)) }
 
 // liveWatch is a watch's status line: whether a read is under way, and what went out last.
 type liveWatch struct {

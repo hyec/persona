@@ -550,7 +550,7 @@ func (p briefDeliveryPort) SendFallback(ctx context.Context, req modapi.BriefFal
 		Subtitle:  req.Device.Name,
 		SessionID: req.Run.SessionID,
 		Title:     req.Label,
-		Body:      plain,
+		Body:      plain, ScheduledBriefing: true, // the briefing itself: not silenced as a P2 finished turn
 	}, r.ObservePush(receipt, func(ctx context.Context, res NotifyResult, err error) {
 		entry.held, entry.heldReason = res.Held, res.Reason
 		if err != nil {

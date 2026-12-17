@@ -348,11 +348,12 @@ func (m *Machine) reconfigureClaudeDirs(ctx context.Context) {
 		return
 	}
 	var list struct {
-		Sessions []proto.Session `json:"sessions"`
+		Sessions   []proto.Session `json:"sessions"`
+		Incomplete bool            `json:"incomplete"`
 	}
 	snapshot := new(sessionSnapshot)
 	if err := m.callWithSnapshot(ctx, "sessions.list", map[string]any{}, &list, snapshot); err == nil {
-		m.acceptSessionsList(snapshot, list.Sessions, true)
+		m.acceptSessionsListWithCompleteness(snapshot, list.Sessions, !list.Incomplete, true)
 	}
 }
 

@@ -31,7 +31,7 @@ type switchEndpoint interface {
 func (n *Node) adoptSwitch(id string, v sessionState) { n.state.adoptSwitch(id, v) }
 
 type switchShare struct {
-	sessions *assistant.Sessions
+	sessions assistant.Sessions
 	mu       sync.Mutex
 	titles   map[string]string // custom titles awaiting a transcript (rename.go); titleMu before mu
 	starts   startRequests     // resident start-idempotency waiters; the disk receipt stays authoritative

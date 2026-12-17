@@ -77,6 +77,7 @@ registerHooks({
     }
     if (specifier === '../platform/HubTransport') return { url: 'dev-rich-stub:transport', shortCircuit: true };
     if (specifier === '../platform/LocalStore') return { url: 'dev-rich-stub:local-store', shortCircuit: true };
+    if (specifier === './TaskRouteCompat') return { url: new URL('./TaskRouteCompat.ets', context.parentURL).href, shortCircuit: true };
     if (specifier === './MutationStore') return { url: 'dev-rich-stub:mutation-store', shortCircuit: true };
     if (specifier === '@kit.ArkTS') return { url: 'dev-rich-stub:arkts', shortCircuit: true };
     if (context.parentURL?.endsWith('/ClientModel.ets')) {

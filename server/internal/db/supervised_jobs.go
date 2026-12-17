@@ -19,7 +19,7 @@ const jobColumns = `id, supervisor_id, todo_id, title, probe_kind,
     last_cursor, cursor_changed_at, resume_at, last_polled_at, next_poll_at,
     consecutive_probe_err, incident_key, incident_opened_at, last_notified_at, notify_count,
     acked_at, ack_until, ack_note, escalated_at, completed_notified_at,
-    created_at, updated_at`
+    created_at, updated_at, stopped_at`
 
 // SupervisorJobs scopes the inventory at the query, including closed jobs
 // so a supervisor can recover an ID after a restart.
@@ -86,14 +86,14 @@ func (d *DB) SaveSupervisedJob(ctx context.Context, j bgjobwire.Job) error {
 			j.LastCursor, j.CursorChangedAt, j.ResumeAt, j.LastPolledAt, j.NextPollAt,
 			j.ConsecutiveProbeErr, j.IncidentKey, j.IncidentOpenedAt, j.LastNotifiedAt, j.NotifyCount,
 			j.AckedAt, j.AckUntil, j.AckNote, j.EscalatedAt, j.CompletedNotifiedAt,
-			j.CreatedAt, j.UpdatedAt}
+			j.CreatedAt, j.UpdatedAt, j.StoppedAt}
 		if j.Revision == 0 {
 			_, err := tx.Exec(ctx, `INSERT INTO supervised_jobs (`+jobColumns+`) VALUES (
  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16, $17::bigint+1, $18, $19, $20,
     $21, $22, $23, $24, $25, $26, $27, $28, $29, $30,
     $31, $32, $33, $34, $35, $36, $37, $38, $39, $40,
-    $41, $42)`, args...)
+    $41, $42, $43)`, args...)
 			return err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE supervised_jobs SET
@@ -110,7 +110,7 @@ func (d *DB) SaveSupervisedJob(ctx context.Context, j bgjobwire.Job) error {
     incident_key=$32, incident_opened_at=$33, last_notified_at=$34,
     notify_count=$35, acked_at=$36, ack_until=$37,
     ack_note=$38, escalated_at=$39, completed_notified_at=$40,
-    created_at=$41, updated_at=$42
+    created_at=$41, updated_at=$42, stopped_at=$43
  WHERE id=$1 AND revision=$17`, args...)
 		if err == nil && tag.RowsAffected() != 1 {
 			return ErrJobChanged

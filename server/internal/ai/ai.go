@@ -30,12 +30,11 @@ import (
 // Defined in the contract package aiwire (docs/server/architecture.md "Contract packages"); the old names stay.
 type Config = aiwire.Config
 
-// errNotConfigured is shown in the app as is (e.g. under "AI Draft Reply"), so it says where to fix it there.
-var errNotConfigured = errors.New("还没有能直接调用的模型：在 设置 › 模型供应商 添加带 Key 的接入，再到 设置 › 模型配置 为这项选择它" +
-	`（或在助手的 manager.json 写 "ai"）`)
+// errNotConfigured is the aiwire sentinel under the client's old name: the same object.
+var errNotConfigured = aiwire.ErrNotConfigured
 
 // IsNotConfigured tells a request that had no model to go to (nothing set up for it) from one that failed.
-func IsNotConfigured(err error) bool { return errors.Is(err, errNotConfigured) }
+func IsNotConfigured(err error) bool { return aiwire.IsNotConfigured(err) }
 
 type Client struct {
 	cfg          Config

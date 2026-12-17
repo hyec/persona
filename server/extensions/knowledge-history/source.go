@@ -334,7 +334,7 @@ type historyWork struct {
 	seed        float64
 }
 
-func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySource, info history.ArchiveSource) error {
+func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySource, info history.ArchiveSource) (retErr error) {
 	d.source, d.info, d.halted, d.pausedSince, d.lastOK = src.Name, info, nil, time.Time{}, false
 	d.sourceCfg = src
 	d.pageOverride = src.PageLimit            // The first window can be planned before the first gate.
@@ -358,6 +358,12 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 	d.droppedMentions = map[string]map[int64]bool{}
 	d.unreadableDuringSearch = map[string]bool{}
 	defer func() {
+		// A resume note is useful only when the run was cut off between calls. Keep it for a gate refusal, an
+		// ended context or the source's own stop; a failure at a committed boundary, a long pause or another halt
+		// must not make that chat jump the queue on the next run.
+		if !historyKeepTurnNote(ctx, retErr) {
+			d.clearTurnNote()
+		}
 		d.pollDeferred = nil
 		d.localAnchorSeedDisabled = false
 		d.dualTrack = false
@@ -771,7 +777,30 @@ func (d *historyDriver) beginTurn(w *historyWork) {
 // endTurn clears the note beginTurn left and remembers w as the chat whose turn just ended (nextHistoryWork's avoid).
 func (d *historyDriver) endTurn(w *historyWork) {
 	d.lastTurn = w.id
+	d.clearTurnNote()
+}
+
+// clearTurnNote removes the best-effort resume reference without changing lastTurn. updateStatus skips the write
+// when it is already empty.
+func (d *historyDriver) clearTurnNote() {
+	if d.source == "" {
+		return
+	}
 	d.setStatus(d.source, func(st *sourceStatus) { st.Turn = "" })
+}
+
+// historyKeepTurnNote says whether an unfinished turn may stay marked for the next run. Only an interruption before
+// the next call qualifies: a gate/authorization refusal, the run context ending, or a source-requested stop. Other
+// halts end at a boundary and clear the note in runSource's defer.
+func historyKeepTurnNote(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	if ctx != nil && ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var h *Halt
+	return errors.As(err, &h) && (h.fromGate || h.why.Code == "source_stop")
 }
 
 // carriedPauseUntil returns the latest active source-level "paused" deadline persisted in status.json (e.g. a

@@ -62,7 +62,6 @@ func TestLeaderAnswersAnAsk(t *testing.T) {
 	if list, _ := database.ListTodoDecisions(context.Background(), e.todo.ID, false); len(list) != 0 {
 		t.Fatalf("an answer off the ladder became a decision: %+v", list)
 	}
-
 	question := askQuestion("ix2", "worker-1")
 	question.CanAttachReceipt = true
 	got = e.raise(question)
@@ -132,7 +131,6 @@ func TestLeaderEscalatesAnApproval(t *testing.T) {
 	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "recommend": "proceed", "todo_id": e.todo.ID, "reason": "again"}); err == nil {
 		t.Fatal("escalated again what the user was told of")
 	}
-
 	yes := true
 	mustDo(t, e.s.resolve("ix1", proto.Resolution{Allow: &yes}))
 	if r := answerOf(t, got); r.Allow == nil || !*r.Allow {
@@ -221,7 +219,6 @@ func TestAskHoldWaitsForABusySupervisor(t *testing.T) {
 	e.raise(askQuestion("ix1", "worker-1"))
 	e.noticeWith("lead1", "interaction_id=ix1")
 	start := time.Now()
-
 	e.supervisorState(proto.StatusIdle, proto.StatusWorking) // the leader is on a long turn
 	e.s.askTick(start.Add(2 * time.Minute))
 	e.s.askTick(start.Add(5 * time.Minute))
@@ -232,11 +229,9 @@ func TestAskHoldWaitsForABusySupervisor(t *testing.T) {
 	if _, ok := e.s.routedTo("ix1", "lead1", false); !ok {
 		t.Fatal("the card left its leader")
 	}
-
 	e.supervisorState(proto.StatusIdle, proto.StatusIdle) // the turn ended: the hold starts now
 	e.s.askTick(start.Add(6*time.Minute + 30*time.Second))
-	e.noticeWith("conv1", "interaction_id=ix1") // its time was up: the main conversation has it
-
+	e.noticeWith("conv1", "interaction_id=ix1")              // its time was up: the main conversation has it
 	e.supervisorState(proto.StatusWorking, proto.StatusIdle) // and it is on a long turn too
 	e.s.askTick(start.Add(8 * time.Minute))
 	e.settle()
@@ -246,7 +241,6 @@ func TestAskHoldWaitsForABusySupervisor(t *testing.T) {
 	if _, ok := e.s.routedTo("ix1", "conv1", true); !ok {
 		t.Fatal("the card left the main conversation")
 	}
-
 	e.s.askTick(start.Add(17 * time.Minute)) // busy for longer than askBusyMax: stuck, not working: back to the leader
 	e.noticeWith("lead1", "再交给你处理")
 	e.settle()
@@ -277,7 +271,6 @@ func TestSupervisorDecidesAnApprovalWithoutADeadline(t *testing.T) {
 			e.s.fleet.mu.Lock()
 			routedAt := e.s.fleet.interactions[ix.ID].route.routedAt
 			e.s.fleet.mu.Unlock()
-
 			e.s.askTick(routedAt.Add(6 * time.Minute)) // the leader's hold: up to the main conversation
 			e.noticeWith("conv1", "interaction_id=ix1")
 			e.s.askTick(routedAt.Add(12 * time.Minute)) // past the last rung: back to the leader, not the owner
@@ -295,7 +288,6 @@ func TestSupervisorDecidesAnApprovalWithoutADeadline(t *testing.T) {
 			if _, ok := e.s.routedTo(ix.ID, "lead1", false); !ok {
 				t.Fatal("the card is not parked with its leader")
 			}
-
 			if _, err := runJSON(t, e.s, "conv2", "interaction_answer", map[string]any{"machine": "mac", "session_id": "worker-1",
 				"interaction_id": "ix1", "allow": true}); err == nil || !strings.Contains(err.Error(), "only the user") {
 				t.Fatalf("a conversation the card was not handed to allowed it: %v", err)
@@ -387,7 +379,6 @@ func TestSupervisorDeniesOwnerOnlyApproval(t *testing.T) {
 				"interaction_id": "ix1", "allow": true}); err == nil || !strings.Contains(err.Error(), "only the user") || !strings.Contains(err.Error(), "ask_escalate") {
 				t.Fatalf("the supervisor allowed an owner-only %s: %v", kind, err)
 			}
-
 			reason := "Do not perform this action."
 			res, err := runJSON(t, e.s, "lead1", "interaction_answer", map[string]any{"machine": "mac", "session_id": "worker-1",
 				"interaction_id": "ix1", "allow": false, "reason": reason})
@@ -447,7 +438,6 @@ func TestOwnerOnlyAskReleasesWhenSupervisorNeedsYou(t *testing.T) {
 			t.Fatalf("the leader kept owner-only card %s while needing the owner", id)
 		}
 	}
-
 	e.supervisorState(proto.StatusBlocked, proto.StatusIdle)
 	e.s.askTick(time.Now().Add(time.Second))
 	e.s.askTick(time.Now().Add(2 * time.Second))
@@ -502,7 +492,6 @@ func TestRestoredAskFindsItsSupervisorAgain(t *testing.T) {
 	for range 2 {
 		<-waits
 	}
-
 	e.f.mu.Lock()
 	e.f.sends, e.f.told, e.f.pushes = nil, nil, nil // what the first manager told and pushed
 	e.f.mu.Unlock()
@@ -522,7 +511,6 @@ func TestRestoredAskFindsItsSupervisorAgain(t *testing.T) {
 	if got, ok := s2.routedTo("ix1", "lead1", false); !ok || got != e.todo.ID {
 		t.Fatalf("the card its node claimed before the handshake: route to its leader = %q, %v", got, ok)
 	}
-
 	s2.FleetUp(context.Background())
 	for _, id := range []string{"ix1", "ix2"} {
 		if got, ok := s2.routedTo(id, "lead1", false); !ok || got != e.todo.ID {
@@ -576,7 +564,6 @@ func TestRestoredApprovalStaysWithItsSupervisor(t *testing.T) {
 	e.waitPendingID(ix.ID)
 	gone()
 	<-wait
-
 	s2 := newRestartedService(t, Options{Hub: e.f, Store: func() Store { return database }, Logf: t.Logf, Devices: e.d})
 	shortSupervise(t, s2)
 	noDirectionsTimers(s2)
@@ -627,7 +614,6 @@ func TestRestoredQuestionStaysWithItsSupervisor(t *testing.T) {
 	e.waitPendingID(ix.ID)
 	gone()
 	<-wait
-
 	s2 := newRestartedService(t, Options{Hub: e.f, Store: func() Store { return database }, Logf: t.Logf, Devices: e.d})
 	shortSupervise(t, s2)
 	noDirectionsTimers(s2)
@@ -744,7 +730,6 @@ func TestAskWithoutLeadersRoutesSupervisedAsksToMain(t *testing.T) {
 			}
 			mustDo(t, e.s.resolve(q.ID, proto.Resolution{Answers: map[string]string{"用哪个分支？": "feat/x"}}))
 			answerOf(t, qDone)
-
 			e.settle()
 			if n := e.pushesOf(perm.ID); n != 0 {
 				t.Fatalf("answered supervised permission pushed %d times", n)
@@ -767,7 +752,6 @@ func TestAskWithoutLeadersRoutesSupervisedAsksToMain(t *testing.T) {
 			}
 			e.s.cardAsks.Store(confirmOut.ID, cardConfirmOutbound)
 			t.Cleanup(func() { e.s.cardAsks.Delete(confirmOut.ID) })
-
 			allow := true
 			ownerCards := []struct {
 				name string
@@ -1087,12 +1071,10 @@ func TestAskEscalatePreservesLongMultiParagraphReason(t *testing.T) {
 	ix.ToolInput = []byte(`{"command":"gh pr comment 12 --body done"}`)
 	_ = e.raise(ix)
 	_ = e.noticeWith("lead1", "interaction_id=ix_long")
-
 	para1 := "Context: " + strings.Repeat("a", 150)
 	para2 := "Decision needed: " + strings.Repeat("b", 150)
 	rawReason := "  " + para1 + "\r\n\r\n\r\n  " + para2 + "  \n"
 	wantReason := para1 + "\n\n" + para2
-
 	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"todo_id":   e.todo.ID,
 		"reason":    rawReason,
@@ -1125,7 +1107,6 @@ func newSideRouteEnv(t *testing.T, leaders bool, source string, sideSession *pro
 	}
 	e.sessions("server", convs...)
 	e.f.setSessions("server", convs...)
-
 	e.d.add("worker-box", "WorkerBox")
 	worker := proto.Session{
 		SessionID: "remote-worker-1", MachineID: "worker-box",
@@ -1133,7 +1114,6 @@ func newSideRouteEnv(t *testing.T, leaders bool, source string, sideSession *pro
 	}
 	e.sessions("worker-box", worker)
 	e.f.setSessions("worker-box", worker)
-
 	todo, err := e.s.createTodo(ctx, "Side conversation task", "Dispatched from side1 to worker-box", "side1", "")
 	mustDo(t, err)
 	mustDo(t, e.s.superviseTodo(ctx, todo.ID, "side1", []string{"tests pass"}, 30))
@@ -1173,7 +1153,6 @@ func TestAskRoutesNonScreenCardsToLiveSideConversation(t *testing.T) {
 	liveSide := func() *proto.Session {
 		return &proto.Session{SessionID: "side1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle}
 	}
-
 	t.Run("offline_space_supervisor", func(t *testing.T) {
 		e, _ := newSideRouteEnv(t, false, "plan", nil)
 		spaceSupervised(e.s, "trip", "side1")
@@ -1289,11 +1268,9 @@ func TestAskRoutesNonScreenCardsToLiveSideConversation(t *testing.T) {
 			t.Fatal("askLadder routed six-class delete permission when assistant.leaders is empty")
 		}
 	})
-
 	t.Run("with_leaders_assigned_permission_question_and_plan", func(t *testing.T) {
 		e, todo := newSideRouteEnv(t, true, "plan", liveSide())
 		ctx := context.Background()
-
 		for _, ix := range []proto.Interaction{
 			remoteAskPermission("ix_side_l_perm", "remote-worker-1"),
 			remoteAskQuestion("ix_side_l_q", "remote-worker-1"),
@@ -1337,7 +1314,6 @@ func TestAskSideConversationFallbacksAndEdgeCases(t *testing.T) {
 	now := time.Now().UTC()
 	deletedSide := proto.Session{SessionID: "side1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle}
 	deletedSide.SetDeleted(true)
-
 	markArchived := func(e *routeEnv, id string) {
 		e.s.archived.mu.Lock()
 		e.s.archived.loaded = true

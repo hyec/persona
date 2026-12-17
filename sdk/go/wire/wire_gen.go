@@ -405,6 +405,7 @@ type Contributes struct {
 	CloudHosts             []CloudHostItem            `json:"cloud_hosts,omitempty"`
 	CodeIntelligence       []CodeIntelligenceItem     `json:"code_intelligence,omitempty"`
 	TerminalSessions       []TerminalSessionItem      `json:"terminal_sessions,omitempty"`
+	Outbound               []OutboundItem             `json:"outbound,omitempty"`
 	Messaging              []MessagingItem            `json:"messaging,omitempty"`
 	// Extra keys stay at this object's level on the wire; they cannot replace declared fields.
 	AdditionalProperties ExtraJSON `json:"-"`
@@ -416,7 +417,7 @@ func (v *Contributes) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	declared := map[string]json.RawMessage{}
-	for _, key := range []string{"connectors", "voice", "transcription", "meeting_audio", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "lark_token_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "web_surfaces", "cloud_hosts", "code_intelligence", "terminal_sessions", "messaging"} {
+	for _, key := range []string{"connectors", "voice", "transcription", "meeting_audio", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "lark_token_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "web_surfaces", "cloud_hosts", "code_intelligence", "terminal_sessions", "outbound", "messaging"} {
 		if value, ok := extra[key]; ok {
 			declared[key] = value
 			delete(extra, key)
@@ -448,7 +449,7 @@ func (v Contributes) MarshalJSON() ([]byte, error) {
 	}
 	for key, value := range v.AdditionalProperties {
 		switch key {
-		case "connectors", "voice", "transcription", "meeting_audio", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "lark_token_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "web_surfaces", "cloud_hosts", "code_intelligence", "terminal_sessions", "messaging":
+		case "connectors", "voice", "transcription", "meeting_audio", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "lark_token_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "web_surfaces", "cloud_hosts", "code_intelligence", "terminal_sessions", "outbound", "messaging":
 			continue
 		}
 		fields[key] = value
@@ -1042,6 +1043,20 @@ type TerminalSessionItem struct {
 	Description string `json:"description,omitempty"`
 	// Optional concurrent session cap (default and hard limit 4 per extension).
 	MaxSessions int `json:"max_sessions,omitempty"`
+}
+
+// OutboundItem: A domain-neutral outbound hook (outbound.prepare, outbound.observe; outbound.schema.json). The hub
+// asks the program to prepare candidate outbound text for the surfaces this item declares and to observe delivery.
+// The hook never sends or blocks: the hub keeps the visible-write airlock and fails open when the extension is
+// absent, times out or returns invalid output. No permission scope is added; the owner installs and enables the
+// extension as usual.
+type OutboundItem struct {
+	ID string `json:"id"`
+	// Optional display name for the contribution; the extension id when absent.
+	Name string `json:"name,omitempty"`
+	// The outbound surfaces this hook handles: message and/or document. The authoritative wire enum is OutboundSurface
+	// in outbound.schema.json.
+	Surfaces []string `json:"surfaces"`
 }
 
 // MemorySourceItem: the extension's memory, read by the manager one entry at a time (memory.entries;
@@ -10135,6 +10150,12 @@ type ModelCompleteParams struct {
 	Messages []ModelMessage `json:"messages"`
 	// Room for the answer; 0 is 4096. Connections speaking the Responses API are sent none.
 	MaxTokens int `json:"max_tokens,omitempty"`
+	// Optional sampling temperature, aligned with the hub's ai.Request.Temperature: higher values make the answer more
+	// random, 0 is the most deterministic. Omit it to keep the model/provider default; an explicit 0 is preserved and
+	// means fully deterministic. The hub forwards it only when the chosen protocol and model accept it and it is in that
+	// protocol's range; protocols that require temperature 1 with extended thinking, or that enable non-off reasoning,
+	// omit it per their existing compatibility rules.
+	Temperature *float64 `json:"temperature,omitempty"`
 	// A JSON Schema the answer must match: the hub asks for JSON matching it, checks the reply (type, enum, const,
 	// properties, required, additionalProperties, items, prefixItems, lengths, bounds, allOf / anyOf / oneOf, local
 	// $ref) and asks once more when it does not match; the result's json has the decoded value. At most 64 KiB.
@@ -14801,6 +14822,116 @@ type TerminalClosedEvent struct {
 	Reason    string            `json:"reason,omitempty"`
 }
 
+// OutboundSurface: the kind of outbound content a prepare call describes: conversational/addressed text (message) or
+// a document body/edit (document).
+const (
+	OutboundSurfaceMessage  = "message"
+	OutboundSurfaceDocument = "document"
+)
+
+// OutboundSurfaces are the values of OutboundSurface, in order.
+var OutboundSurfaces = []string{"message", "document"}
+
+// OutboundSlotKind: the neutral structural category of one placeholder slot.
+const (
+	OutboundSlotKindEntityRef = "entity_ref"
+	OutboundSlotKindMention   = "mention"
+	OutboundSlotKindLink      = "link"
+)
+
+// OutboundSlotKinds are the values of OutboundSlotKind, in order.
+var OutboundSlotKinds = []string{"entity_ref", "mention", "link"}
+
+// OutboundSeverity: how advisory an annotation is. Neither value blocks sending; the hub decides what to surface.
+const (
+	OutboundSeveritySoft = "soft"
+	OutboundSeverityInfo = "info"
+)
+
+// OutboundSeverities are the values of OutboundSeverity, in order.
+var OutboundSeverities = []string{"soft", "info"}
+
+// OutboundSlot: metadata about one placeholder slot in text. It carries only the slot identity, structural kind and a
+// short display label, never the raw referenced value, mention target, URL or other sensitive payload.
+type OutboundSlot struct {
+	// The stable slot identifier as the hub knows it.
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	// A short, non-sensitive display label for the slot.
+	Label string `json:"label,omitempty"`
+}
+
+// OutboundAnnotation: A provider-produced note about the content. Candidate feedback only; the hub decides whether
+// and how to surface it.
+type OutboundAnnotation struct {
+	// A stable, machine-readable annotation code in the provider's own namespace.
+	Code     string `json:"code"`
+	Severity string `json:"severity"`
+	// A short human-readable note. It must not repeat secrets the hub did not send.
+	Message string `json:"message"`
+}
+
+// OutboundPrepareParams: the neutral input to outbound.prepare. text and ask are model-facing content; slots describe
+// structure only and never hold raw sensitive values. The set of categorical vocabularies (purpose, channel, origin,
+// audience, privacy_scope) is open: unknown values are informational and a provider may ignore them rather than
+// reject the call.
+type OutboundPrepareParams struct {
+	Surface string `json:"surface"`
+	// The neutral intent, e.g. inform, ask, review or signoff; open vocabulary.
+	Purpose string `json:"purpose,omitempty"`
+	// The transport category (im, email, doc, code_review, channel_reply, web_publish, generic); not a vendor.
+	Channel string `json:"channel,omitempty"`
+	// The Core entry point that produced the content (main, leader, inbox_agent, desktop, api, bot_group, node_cli).
+	Origin string `json:"origin,omitempty"`
+	// The intended reader register, e.g. engineer or executive.
+	Audience string `json:"audience,omitempty"`
+	// How far the content may travel (owner_private, internal_workspace, external_shared, public).
+	PrivacyScope string `json:"privacy_scope,omitempty"`
+	// The current outbound text the provider may propose a candidate for.
+	Text string `json:"text,omitempty"`
+	// An optional ask or instruction about the rewrite.
+	Ask string `json:"ask,omitempty"`
+	// BCP-47-ish language hint for the text, e.g. en or zh-Hans.
+	Lang string `json:"lang,omitempty"`
+	// Number of recipients the content is addressed to, when known.
+	RecipientCount int `json:"recipient_count,omitempty"`
+	// Whether the audience is a group or chat rather than one person.
+	IsGroup bool `json:"is_group,omitempty"`
+	// Non-sensitive structural metadata about placeholders in text.
+	Slots []OutboundSlot `json:"slots,omitempty"`
+	// Annotations already known to the hub, so the provider can avoid repeating them.
+	AnnotationsIn []OutboundAnnotation `json:"annotations_in,omitempty"`
+}
+
+// OutboundPrepareResult: A provider's candidate output. An empty text means no rewrite is proposed and the hub keeps
+// the original. All fields are optional; the hub validates any candidate text through its visible-write airlock
+// before adoption.
+type OutboundPrepareResult struct {
+	// An optional candidate rewrite.
+	Text        string               `json:"text,omitempty"`
+	Annotations []OutboundAnnotation `json:"annotations,omitempty"`
+	// Stable guard/rule codes the provider raised; candidate signals only.
+	GuardCodes []string `json:"guard_codes,omitempty"`
+	// The model that produced the result when the provider used one.
+	Model string `json:"model,omitempty"`
+}
+
+// OutboundObserveParams: A best-effort delivery observation. It carries only non-sensitive, non-reversible metadata;
+// the provider must not use it to send anything.
+type OutboundObserveParams struct {
+	Surface string `json:"surface"`
+	// sent: a message was delivered; doc_write: a document was written.
+	Kind string `json:"kind"`
+	// The neutral transport category.
+	Channel string `json:"channel,omitempty"`
+	// A non-reversible hash of the sending account, never the account itself.
+	AccountHash string `json:"account_hash,omitempty"`
+	// An opaque document reference when kind is doc_write.
+	DocRef string `json:"doc_ref,omitempty"`
+	// RFC 3339 UTC time at which the delivery happened.
+	Timestamp time.Time `json:"timestamp,omitzero"`
+}
+
 // requiredJSONComponent preserves required fields only inside stream payloads.
 type requiredJSONComponent Component
 
@@ -15543,6 +15674,7 @@ var newDef = map[string]func() any{
 	"CloudHostItem":                       func() any { return new(CloudHostItem) },
 	"CloudCustomAction":                   func() any { return new(CloudCustomAction) },
 	"TerminalSessionItem":                 func() any { return new(TerminalSessionItem) },
+	"OutboundItem":                        func() any { return new(OutboundItem) },
 	"MemorySourceItem":                    func() any { return new(MemorySourceItem) },
 	"RepositoryLinkLabel":                 func() any { return new(RepositoryLinkLabel) },
 	"RoutineFactsItem":                    func() any { return new(RoutineFactsItem) },
@@ -16334,6 +16466,11 @@ var newDef = map[string]func() any{
 	"TerminalCloseParams":                 func() any { return new(TerminalCloseParams) },
 	"TerminalFrameEvent":                  func() any { return new(TerminalFrameEvent) },
 	"TerminalClosedEvent":                 func() any { return new(TerminalClosedEvent) },
+	"OutboundSlot":                        func() any { return new(OutboundSlot) },
+	"OutboundAnnotation":                  func() any { return new(OutboundAnnotation) },
+	"OutboundPrepareParams":               func() any { return new(OutboundPrepareParams) },
+	"OutboundPrepareResult":               func() any { return new(OutboundPrepareResult) },
+	"OutboundObserveParams":               func() any { return new(OutboundObserveParams) },
 }
 
 // Call is one call or event of an extension point's protocol (the schemas' x-methods and x-events): who
@@ -16518,6 +16655,8 @@ var Calls = map[string]Call{
 	"terminal.close":                   {Name: "terminal.close", From: "hub", Params: "TerminalCloseParams", Result: "Empty"},
 	"terminal.frame":                   {Name: "terminal.frame", From: "program", Params: "TerminalFrameEvent", Result: "", Event: true},
 	"terminal.closed":                  {Name: "terminal.closed", From: "program", Params: "TerminalClosedEvent", Result: "", Event: true},
+	"outbound.prepare":                 {Name: "outbound.prepare", From: "hub", Params: "OutboundPrepareParams", Result: "OutboundPrepareResult"},
+	"outbound.observe":                 {Name: "outbound.observe", From: "hub", Params: "OutboundObserveParams", Result: ""},
 }
 
 const (

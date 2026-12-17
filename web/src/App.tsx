@@ -13,8 +13,8 @@ import { lazyDialog, OverlayBoundary, useOpened } from "./views/LazyOverlay";
 import type { RootOverlay } from "./views/shell/root-overlays";
 import { SidePanel } from "./views/side-panel-chunks";
 import { navigationCrumb } from "./lib/error-hook";
-import { isMainFirstScreenPending, openFirstScreenGate, openFirstScreenGateForRoute, openRestCatalogGate } from "./lib/first-screen-gate";
-import { needFullInbox } from "./lib/inbox";
+import { openFirstScreenGate, openFirstScreenGateForRoute, openRestCatalogGate } from "./lib/first-screen-gate";
+import { needInboxPage } from "./lib/inbox";
 import { lazyPage, preloadPages } from "./lib/lazy-page";
 import type { ToastLiftProps } from "./ui/toast-lift";
 import { drawerA11y, focusBack, useDrawerDrag } from "./lib/drawer";
@@ -77,6 +77,7 @@ import { SidebarResize } from "./views/SidebarResize";
 import { SidebarRowHoverHost } from "./views/SidebarRowHover";
 import { closePanel, registerSidePanelPreloader, usePanel, useSidePanelHost } from "./lib/panel";
 import { registerTodoTriageLoader } from "./lib/todo-triage-loader";
+import { openMergePRs, supersededFailedStarts, triage } from "./lib/todo-triage";
 import { registerPhoneTabBarView, type PhoneTabBarPreviewProps } from "./ui/phone-preview";
 import { ExtensionNavPage } from "./views/extensions/ExtensionSlots";
 import { useExtensionPlace } from "./lib/extension-slots";
@@ -232,12 +233,10 @@ function openWorkspaceInTree(target: WorkspaceTarget) {
 
 // The recorder in features/tasks/todo-view-shadow.ts can load before App. Bind its triage loader to this same
 // first-screen module so lib/todo-triage.ts stays in the first screen's chunk (docs/lessons/web.md #10226) and the
-// shadow never imports App.
-export { openMergePRs, supersededFailedStarts, triage } from "./lib/todo-triage";
-registerTodoTriageLoader(async () => {
-  const m = await import("./lib/todo-triage");
-  return { triage: m.triage, supersededFailedStarts: m.supersededFailedStarts, openMergePRs: m.openMergePRs };
-});
+// shadow never imports App. The loader hands over the static bindings: a dynamic import of the module would keep every
+// one of its exports on the first screen.
+export { openMergePRs, supersededFailedStarts, triage };
+registerTodoTriageLoader(async () => ({ triage, supersededFailedStarts, openMergePRs }));
 
 // What the desktop app's tray can start (#21379): its own chunk, loaded only in an app that has the bridge's setLive.
 if (typeof window !== "undefined" && window.personaDesktop?.setLive) void import("./lib/desktop-live-offers").then((m) => m.startDesktopOffers());
@@ -787,7 +786,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
     if (offline) openFirstScreenGate();
     else {
       // Selecting Inbox needs its full list even while the page's code is loading.
-      if (route.name === "inbox" && isMainFirstScreenPending()) needFullInbox();
+      if (route.name === "inbox") needInboxPage();
       openFirstScreenGateForRoute(route);
     }
   }, [offline, route]);

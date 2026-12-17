@@ -804,7 +804,7 @@ func TestCodexRecoveryRechecksInventoryAtDetach(t *testing.T) {
 			hub.onContext = func(context.Context) { once.Do(func() { close(preflight) }) }
 			hub.mu.Unlock()
 			recovery := &assistantTurnRecovery{}
-			n.recoveries = map[string]*assistantTurnRecovery{p.id: recovery}
+			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{p.id: recovery})
 			unlock := n.assistantExec().Life().Take(p.id)
 			var releaseOnce sync.Once
 			release := func() { releaseOnce.Do(unlock) }

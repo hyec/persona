@@ -450,10 +450,7 @@ func TestBackgroundKeepsContextSetting(t *testing.T) {
 	t.Run("persona_settings", func(t *testing.T) {
 		s := newTestService(t, newFakeHub().withMachine())
 		const key = "assistant.background_supervisor_keeps_context"
-		tool := func(args string) (string, bool) {
-			r := s.Tool(ctx, ToolCall{Name: "persona_settings", Arguments: json.RawMessage(args), MachineID: "server", SessionID: "c1"})
-			return r.Content[0].Text, r.IsError
-		}
+		tool := settingsToolAs(ctx, s, "c1")
 		get := func() string { out, _ := tool(`{"action":"get","key":"` + key + `"}`); return out }
 		if got := get(); got != "false" {
 			t.Fatalf("default: %s", got)

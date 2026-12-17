@@ -9,6 +9,7 @@ import (
 	todoview "github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func TestCountUsesTheProjectedCorePhase(t *testing.T) {
@@ -239,8 +240,8 @@ func TestSummaryProjectsAdditiveFields(t *testing.T) {
 	if !got.DoneAt.Equal(done) || !got.CancelledAt.Equal(cancelled) || !got.DueAt.Equal(due) {
 		t.Errorf("times = done %v cancelled %v due %v", got.DoneAt, got.CancelledAt, got.DueAt)
 	}
-	if got.Project != "proj-backend" || got.EffectiveDirectionID != "dir_growth" || got.EffectiveDirectionName != "Growth" {
-		t.Errorf("labels = project %q dir %q name %q", got.Project, got.EffectiveDirectionID, got.EffectiveDirectionName)
+	if got.Project != "proj-backend" || got.EffectiveDirectionID != wireids.ConversationID("dir_growth") || got.EffectiveDirectionName != "Growth" {
+		t.Errorf("labels = project %q dir %q (%T) name %q", got.Project, got.EffectiveDirectionID, got.EffectiveDirectionID, got.EffectiveDirectionName)
 	}
 	if !got.AskPending {
 		t.Error("ask_pending = false, want true when facts carry an open ask")

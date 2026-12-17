@@ -13,8 +13,17 @@ import (
 // ListKey ignores fields that churn without meaning. Preallocate the previous key's length
 // when known. Lists change little between publishes.
 func ListKey(list []proto.Session, size int) string {
+	return ListKeyWithCompleteness(list, size, false)
+}
+
+// ListKeyWithCompleteness is ListKey prefixed when incomplete so transitioning from an incomplete
+// list to a complete list with identical rows still publishes.
+func ListKeyWithCompleteness(list []proto.Session, size int, incomplete bool) string {
 	var w keyWriter
 	w.b.Grow(size)
+	if incomplete {
+		w.b.WriteString("incomplete:")
+	}
 	for i := range list {
 		s := &list[i]
 		w.str(s.SessionID, '|')

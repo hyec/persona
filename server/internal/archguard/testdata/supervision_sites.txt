@@ -280,7 +280,6 @@ internal/assistant/northstar/north_star.go|northStarAvailability|Leaders|bc4ddde
 internal/assistant/northstar/north_star.go|proactiveSyncAt|Leaders|bc4ddde40bbbc751|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/northstar/north_star.go|proactiveSyncAt|Leaders|bc4ddde40bbbc751|2 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/notify_decision_gate_test.go|TestPhoneNotifyDecisionGateAndPushCap|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
-internal/assistant/orchestration_autopull.go|(*Service).autopullDirectionActive|Leaders|e40d5837c902a3b0|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/orchestration_autopull.go|(*Service).autopullDirectionBoundRepos|Leaders|e40d5837c902a3b0|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/orchestration_autopull.go|(*Service).autopullReplenishQuality|Leaders|e40d5837c902a3b0|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/orchestration_autopull.go|(*Service).classifyAutopullDirectionTodos|Leaders|9621e248903a9261|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry

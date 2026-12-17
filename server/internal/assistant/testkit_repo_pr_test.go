@@ -441,7 +441,7 @@ func sendPendingPRConflicts(t testing.TB, s *Service) {
 	clear(b.batch)
 	for id, g := range b.pending {
 		g.batchTo, g.batchUntil = "", time.Time{}
-		g.At = time.Now().Add(-2 * time.Hour)
+		g.At, g.hold = time.Now().Add(-2*time.Hour), superviseSignal{}.hold // past any put-back's hold too
 		b.pending[id] = g
 	}
 	b.last = time.Time{}

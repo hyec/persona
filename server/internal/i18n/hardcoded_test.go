@@ -51,8 +51,11 @@ var hardcodedDirs = []string{
 
 // hardcodedSkip are files in those packages that only write for a terminal or must keep the original, with why.
 var hardcodedSkip = map[string]string{
-	"internal/hub/transcripttext/text.go": "node's original text, matched to rewrite it",
-	"internal/extmgr/extension_build.go":  "personad extension build's terminal output",
+	"internal/hub/transcripttext/text.go":                    "node's original text, matched to rewrite it",
+	"internal/extmgr/extension_build.go":                     "personad extension build's terminal output",
+	"internal/assistant/parkwaitguard/guard.go":              "multilingual prose keywords matched in user and Agent text, not copy shown by Persona",
+	"internal/assistant/task/taskapp/owner_attest_option.go": "multilingual owner card labels matched as attestation answers, not copy shown by Persona",
+	"internal/assistant/titleguard/topic.go":                 "CJK punctuation trimmed from a title, not copy shown by Persona",
 }
 
 // hardcodedSkipDir: conformance kits are test harnesses that happen to live outside _test.go files.

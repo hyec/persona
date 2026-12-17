@@ -411,6 +411,7 @@ func (s *Service) todoViewsOf(ctx context.Context, ids map[string]bool, now time
 	if slices.ContainsFunc(list, func(row listedTodo) bool { return row.StartError != "" }) {
 		superseded = s.todoSupersededFor(list, now)
 	}
+	s.populateTodoEffectiveDirections(list, s.todoDirectionLabels(ctx, cfg)) // keep the shared task fingerprint equal to the Core list
 	p := s.projectTodoRows(ctx, list, now, superseded, cfg, true)
 	return p, p.err
 }

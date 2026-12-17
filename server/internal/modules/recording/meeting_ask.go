@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kbwire"
@@ -532,7 +533,7 @@ func (s *Recordings) answerMeetingAsk(ctx context.Context, w *writers.Writers, i
 	case err == nil:
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return failAsk(a, askModelTimeout)
-	case s.h.ModelUnavailable(err):
+	case aiwire.ModelUnavailable(err):
 		return failAsk(a, askModelUnavailable)
 	default:
 		s.logf("recording %s: question %s: %v", id, a.ID, err)
@@ -629,7 +630,7 @@ func (s *Recordings) answerInput(ctx context.Context, m recordingwire.MeetingMat
 		}
 		for _, act := range mm.Actions {
 			pe.Actions = append(pe.Actions, prompts.MeetingAction{Who: oneLine(act.Who), What: oneLine(act.What), By: oneLine(act.By),
-				DueDate: act.DueDate, Todo: s.actionTodo(ctx, act.TodoID)})
+				DueDate: act.DueDate, Todo: s.h.ActionTodo(ctx, act.TodoID)})
 		}
 		for _, o := range mm.Open {
 			pe.Open = append(pe.Open, oneLine(o.Text))

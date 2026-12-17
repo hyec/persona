@@ -22,6 +22,7 @@ type HerdrOwnerFacts struct {
 	boundUsable     bool   // it has a path or is already the raw thread id
 
 	reportedMatches []OwnerThread // threads matching reported with a non-empty path
+	reportedEmpty   bool          // the pane exposed no reported thread id (reported == "")
 
 	multiHome  bool // more than one configured Codex home
 	titleNamed bool // the pane title parses as a named thread title
@@ -35,12 +36,13 @@ func NewHerdrOwnerFacts(
 	boundThreadHome string,
 	boundThreadOK, boundUsable bool,
 	reportedMatches []OwnerThread,
+	reportedEmpty bool,
 	multiHome, titleNamed bool,
 	defaultHome string,
 ) HerdrOwnerFacts {
 	return HerdrOwnerFacts{
 		paneHome: paneHome, boundThreadHome: boundThreadHome, boundThreadOK: boundThreadOK,
-		boundUsable: boundUsable, reportedMatches: reportedMatches,
+		boundUsable: boundUsable, reportedMatches: reportedMatches, reportedEmpty: reportedEmpty,
 		multiHome: multiHome, titleNamed: titleNamed, defaultHome: defaultHome,
 	}
 }
@@ -66,7 +68,9 @@ func (d OwnerDecision) Verified() bool { return d.verified }
 // ResolveHerdrOwner applies the raw-pane home precedence: the pane map wins,
 // then a bound registry thread, then unique reported-thread evidence (which is
 // only a claim until the file is revalidated), then the ambiguity guard for a
-// named title across homes, and finally the default home.
+// named title across homes when no reported id was supplied, and finally the
+// default home. A non-empty reported id with no registry match still falls back
+// to the default home so the rollout can be resolved there.
 func ResolveHerdrOwner(f HerdrOwnerFacts) OwnerDecision {
 	if f.paneHome != "" {
 		return NewOwnerDecision(f.paneHome, true)
@@ -85,7 +89,7 @@ func ResolveHerdrOwner(f HerdrOwnerFacts) OwnerDecision {
 	if home != "" {
 		return NewOwnerDecision(home, false) // revalidate the indexed file before binding
 	}
-	if f.multiHome && f.titleNamed {
+	if f.reportedEmpty && f.multiHome && f.titleNamed {
 		return NewOwnerDecision("", false) // the same title may be present in more than one home
 	}
 	return NewOwnerDecision(f.defaultHome, false)

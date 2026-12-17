@@ -273,6 +273,7 @@ func TestNeedsUserExternalInfoDraftPRFeedbackKeepsDecision(t *testing.T) {
 
 	supervisor.Status = proto.StatusIdle
 	hub.setSessions("server", supervisor)
+	s.drainRelays("server", []proto.Session{supervisor}) // the node lists it idle: what waited for its turn may go
 	s.supervise.mu.Lock()
 	s.supervise.last = time.Time{}
 	s.supervise.mu.Unlock()

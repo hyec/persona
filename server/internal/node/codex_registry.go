@@ -888,6 +888,8 @@ type codexListPass struct {
 	archivedDB map[string][2]map[string]bool
 	// codexBlocked memoizes codexBlockedIn(id, pass) within one list pass.
 	codexBlocked map[string]bool
+	// runtimeSnap captures unlisted runtime state and initial-list generation atomically with appendSessions.
+	runtimeSnap runtimeListSnapshot
 }
 
 type assistantRouteMemo struct {

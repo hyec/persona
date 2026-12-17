@@ -902,7 +902,7 @@ func (s *Service) reviewInvestigationFindings(ctx context.Context, t Todo, in *f
 		return "", problem
 	}
 	for _, next := range boundNotes {
-		_, _ = s.appendFeed(ctx, cmp.Or(t.Origin, supervisorOf(t)), feedRouted, t.ID, map[string]string{"text": "主管结项时补入验收标准：" + next, "from": routedFromAssistant})
+		_, _ = s.appendFeed(ctx, cmp.Or(t.Origin, supervisorOf(t)), feedRouted, t.ID, map[string]string{"text": i18n.T(i18n.From(ctx), "assistant-tasks.investigation_closeout_acceptance_prefix") + next, "from": routedFromAssistant})
 	}
 	if in == nil {
 		if report == nil {

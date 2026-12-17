@@ -94,11 +94,14 @@ func (s *Service) toolTaskList(ctx context.Context, args json.RawMessage) (strin
 		}
 	}
 	result.Tasks, result.NextCursor = page.Slice(result.Tasks, false)
-	return taskToolJSON(result, nil)
+	return taskview.ReplyJSON(result, nil)
 }
 
 func (s *Service) toolTaskGet(ctx context.Context, args json.RawMessage) (string, error) {
-	var in taskToolTarget
+	var in struct {
+		taskToolTarget
+		View string `json:"view"`
+	}
 	if err := decodeTaskToolArgs(args, &in); err != nil {
 		return "", err
 	}
@@ -119,11 +122,11 @@ func (s *Service) toolTaskGet(ctx context.Context, args json.RawMessage) (string
 		}
 		detail.StartFailure, detail.RetryWith = s.taskStartFailureOf(ctx, t.Todo)
 	}
-	return taskToolJSON(struct {
+	return taskview.TaskGetReply(in.View, struct {
 		Task     taskDetailRow                  `json:"task"`
 		Criteria []BriefCriterion               `json:"criteria"`
 		Links    []assistantwire.TaskLinkRecord `json:"links,omitempty"`
-	}{detail, taskCriteria(t.Todo), links}, nil)
+	}{detail, taskCriteria(t.Todo), links})
 }
 
 func (s *Service) toolTaskCreate(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
@@ -219,12 +222,4 @@ func decodeTaskToolArgs(args json.RawMessage, input any) error {
 		return fmt.Errorf("arguments: %w", err)
 	}
 	return nil
-}
-
-func taskToolJSON(result any, err error) (string, error) {
-	if err != nil {
-		return "", err
-	}
-	raw, err := json.Marshal(result)
-	return string(raw), err
 }

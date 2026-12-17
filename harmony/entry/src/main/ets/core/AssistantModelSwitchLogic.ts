@@ -3,6 +3,13 @@
 // Strict ArkTS compatible and host-testable.
 
 import { legacyProduct } from './WireCompatibility.ts';
+import {
+  driverProviderAgent,
+  foldKnownDriverId,
+  resolveDriver,
+  resolveDriverDisplayTitle
+} from './DriverDescriptor.ts';
+import type { DriverDescriptorWire } from './DriverDescriptor.ts';
 
 export const ASSISTANT_MODEL_PICK_FEATURE: string = 'assistant_model_pick';
 export const ASSISTANT_SEGMENTS_FEATURE: string = 'assistant_segments';
@@ -46,6 +53,7 @@ export interface AssistantLauncherOption {
   assistant: boolean;
   supervisionPolicy: boolean;
   unavailableReason: string;
+  driver?: DriverDescriptorWire;
 }
 
 export interface AssistantLauncherCatalog {
@@ -95,50 +103,31 @@ export interface AssistantSwitchRequestInput {
   allowOfflineSource?: boolean;
 }
 
-const KNOWN_ENGINES: ReadonlySet<string> = new Set([
-  'claude', 'codex', 'agy', 'pi', 'opencode', 'omp', 'dsh',
-  'grok', 'gemini', 'qwen', 'kimi', 'droid', 'cursor', 'traex'
-]);
-
-const ENGINE_ALIASES: Record<string, string> = {
-  'claudecode': 'claude',
-  'codexcli': 'codex',
-  'codexapp': 'codex',
-  'antigravity': 'agy',
-  'antigravitycli': 'agy',
-  'googleantigravity': 'agy',
-  'geminicli': 'gemini',
-  'cursoragent': 'cursor',
-  'piweb': 'pi',
-  'trae': 'traex',
-  'traecli': 'traex',
-  'traeagent': 'traex',
-  'ohmypi': 'omp',
-  'deepseek': 'dsh',
-  'deepseekharness': 'dsh',
-  'grokbuild': 'grok',
-  'grokchat': 'grok',
-  'grokcli': 'grok',
-  'kimicli': 'kimi'
-};
-
-export function normalizeAgentID(raw: string): string {
-  const id = (raw || '').trim().toLowerCase();
-  const compacted = id.replace(/[\s._-]+/g, '');
-  const aliased = ENGINE_ALIASES[compacted];
-  if (aliased) return aliased;
-  return id || 'claude';
+export function normalizeAgentID(raw: string, descriptor?: DriverDescriptorWire): string {
+  if (descriptor) {
+    const resolved = resolveDriver({ agent: raw, driver: descriptor });
+    if (resolved.id) return resolved.id.toLowerCase();
+  }
+  const known = foldKnownDriverId(raw);
+  if (known) return known;
+  return (raw || '').trim().toLowerCase() || 'claude';
 }
 
-export function knownEngineOrEmpty(raw: string, emptyIsClaude: boolean = false): string {
+export function knownEngineOrEmpty(
+  raw: string,
+  emptyIsClaude: boolean = false,
+  descriptor?: DriverDescriptorWire
+): string {
+  if (descriptor) {
+    const resolved = resolveDriver({ agent: raw, driver: descriptor });
+    if (resolved.id) return resolved.id.toLowerCase();
+  }
   if (!raw || !raw.trim()) return emptyIsClaude ? 'claude' : '';
-  const id = normalizeAgentID(raw);
-  return KNOWN_ENGINES.has(id) ? id : '';
+  return foldKnownDriverId(raw);
 }
 
 function providerAgent(raw: string, provider: string): string {
-  if (raw.trim().toLowerCase() === 'paseo' && provider.trim()) return provider.trim();
-  return raw.trim();
+  return driverProviderAgent(raw, provider);
 }
 
 export function defaultRuleForConversation(
@@ -207,16 +196,21 @@ export function sessionActualLauncher(session: AssistantSessionSnapshot): string
   return '';
 }
 
-export function isOtherEngine(sessionAgent: string, targetAgent: string): boolean {
-  const s = knownEngineOrEmpty(sessionAgent, false);
-  const t = knownEngineOrEmpty(targetAgent, true);
+export function isOtherEngine(
+  sessionAgent: string,
+  targetAgent: string,
+  sessionDriver?: DriverDescriptorWire,
+  targetDriver?: DriverDescriptorWire
+): boolean {
+  const s = knownEngineOrEmpty(sessionAgent, false, sessionDriver);
+  const t = knownEngineOrEmpty(targetAgent, true, targetDriver);
   if (!s || !t) return false;
   return s !== t;
 }
 
 export function switchNeeded(session: AssistantSessionSnapshot, target: AssistantLauncherOption): boolean {
   if (session.launcher && session.launcher === target.name) return false;
-  if (normalizeAgentID(sessionEngine(session)) !== normalizeAgentID(launcherEngine(target))) return true;
+  if (normalizeAgentID(sessionEngine(session)) !== normalizeAgentID(launcherEngine(target), target.driver)) return true;
   if (session.launcher.startsWith('persona_ext_') || target.name.startsWith('persona_ext_')) return true;
   const src = target.source || '';
   const runtimeTarget = !['', 'persona', legacyProduct, 'zshrc', 'path', 'builtin'].includes(src);
@@ -239,24 +233,8 @@ export function launcherSupervisionPolicy(target: AssistantLauncherOption): bool
   return target.assistant && target.supervisionPolicy;
 }
 
-export function otherEngineName(runtimeAgent: string): string {
-  const trimmed = (runtimeAgent || '').trim();
-  const kind = knownEngineOrEmpty(trimmed, true);
-  if (kind === 'claude') return 'Claude Code';
-  if (kind === 'codex') return 'Codex';
-  if (kind === 'agy') return 'Antigravity CLI';
-  if (kind === 'gemini') return 'Gemini CLI';
-  if (kind === 'cursor') return 'Cursor';
-  if (kind === 'omp') return 'Oh My Pi';
-  if (kind === 'traex') return 'Trae CLI';
-  if (kind === 'opencode') return 'opencode';
-  if (kind === 'pi') return 'pi';
-  if (kind === 'dsh') return 'DSH';
-  if (kind === 'grok') return 'Grok';
-  if (kind === 'qwen') return 'Qwen';
-  if (kind === 'kimi') return 'Kimi';
-  if (kind === 'droid') return 'Droid';
-  return trimmed || 'Claude Code';
+export function otherEngineName(runtimeAgent: string, descriptor?: DriverDescriptorWire): string {
+  return resolveDriverDisplayTitle({ agent: runtimeAgent, driver: descriptor }, 'launcher');
 }
 
 export function mergeMainCatalog(

@@ -804,8 +804,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	if it.GroupSummaryPending {
 		it.TriagedAt, it.TriageRev, it.RuleOf = triagedAt, triageRev, it.Last
 	}
-	b.items[it.ID] = it
-	delete(b.listMemo.kept, it.ID) // saved after the batch's other appends (writeGroup): listed as it is meanwhile
+	b.publishItem(it.ID, it) // listed before the batch finishes saving
 	return it
 }
 

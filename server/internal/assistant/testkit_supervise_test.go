@@ -2296,6 +2296,10 @@ func wakeRound(s *Service, gs ...superviseSignal) {
 		// These fixtures bypass signal, so establish the durable outbox entry that sendDigest requires before delivery.
 		s.updateSupervisePending(func(pending map[string]superviseSignal) { pending[g.id()] = g })
 	}
+	for id, g := range b.pending {
+		g.hold = superviseSignal{}.hold // the round is due: past any put-back's hold too
+		b.pending[id] = g
+	}
 	b.last = time.Time{}
 	b.mu.Unlock()
 	s.sendDigest(context.Background())

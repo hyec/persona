@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec"
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -853,7 +854,7 @@ func gatewayModelArgsFor(args, env []string, disableSuffix bool, warn func(strin
 func launchArgv(agent string, args, respArgs []string, respEffort, respModel string, respEnv []string, codexCatalog string) []string {
 	if agent == agyAgent && slices.Equal(args, []string{"models"}) {
 		// Discovery needs the same provider settings as a start, with no model selected.
-		respArgs = withoutModelArgs(respArgs)
+		respArgs = agentexec.WithoutModelArgs(respArgs)
 		respModel = ""
 	}
 	hasModelArg := false
@@ -865,7 +866,7 @@ func launchArgv(agent string, args, respArgs []string, respEffort, respModel str
 		}
 		if arg == "-m" || arg == "--model" || strings.HasPrefix(arg, "--model=") {
 			hasModelArg = true
-			cleanRespArgs = withoutModelArgs(cleanRespArgs)
+			cleanRespArgs = agentexec.WithoutModelArgs(cleanRespArgs)
 		}
 		if arg == "--settings" || strings.HasPrefix(arg, "--settings=") {
 			hasSettingsArg = true

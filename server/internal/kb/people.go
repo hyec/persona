@@ -3,6 +3,8 @@ package kb
 import (
 	"fmt"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // updatePerson is a person's read-modify-write: under personMu it reads people/<id>/meta.json again, lets f change the
@@ -95,6 +97,11 @@ func (e *Engine) writePersonSummary(pid string) error {
 		return err
 	}
 	var b strings.Builder
+	lang := e.ownerLang()
+	owner := strings.TrimSpace(e.ownerName())
+	if owner == "" {
+		owner = i18n.T(lang, "hub-kb.person_owner_fallback")
+	}
 	fmt.Fprintf(&b, "# %s\n\n", p.Name)
 	if p.Pinned != "" {
 		fmt.Fprintf(&b, "## 已确认的事实\n%s\n\n", p.Pinned)
@@ -107,7 +114,10 @@ func (e *Engine) writePersonSummary(pid string) error {
 	}
 	b.WriteString(profilesMarkdown(profiles)) // the writers' profiles, each part under its own heading (profile.go)
 	if p.Importance != "" {
-		fmt.Fprintf(&b, "重要级 %s · 与我相关性 %d · %s\n\n", p.Importance, p.Relevance, strings.Join(p.Tags, " "))
+		b.WriteString(i18n.T(lang, "hub-kb.person_relevance", i18n.Args{
+			"importance": p.Importance, "owner": owner, "relevance": p.Relevance, "tags": strings.Join(p.Tags, " "),
+		}))
+		b.WriteString("\n\n")
 	}
 	if len(p.Projects) > 0 {
 		b.WriteString("## 项目\n")
@@ -136,7 +146,7 @@ func (e *Engine) writePersonSummary(pid string) error {
 	for _, cid := range p.Chats {
 		if c, ok := e.Store.Chat(cid); ok && (c.Kind == "dm" || c.Kind == "mail") {
 			if sum := strings.TrimSpace(e.Store.Summary(KindChat, cid)); sum != "" {
-				fmt.Fprintf(&b, "## 和我的私聊\n%s\n", strings.TrimPrefix(sum, "# "+c.Name+"\n\n"))
+				fmt.Fprintf(&b, "%s\n%s\n", i18n.T(lang, "hub-kb.person_private_chats", i18n.Args{"owner": owner}), strings.TrimPrefix(sum, "# "+c.Name+"\n\n"))
 			}
 		}
 	}

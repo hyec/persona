@@ -67,7 +67,7 @@ func CallerNamedMode(raw string) bool {
 // FailClosedReadonly is the policy the unified dispatch validation applies to a readonly intent on a runtime
 // whose readonly enforcement is only prompt-level or absent: refuse the start with the resolver's
 // readonly_unsupported alternatives instead of silently delivering a writable mode (G19). Strong-enforcing
-// runtimes (Claude plan/sandbox, Codex sandbox) never reach this decision.
+// runtimes (Claude default-mode PermissionRequest + PreToolUse readonlyguard, Codex sandbox) never reach this decision.
 func FailClosedReadonly(promptOnlyOrUnsupported bool) bool {
 	return promptOnlyOrUnsupported
 }

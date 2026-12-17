@@ -1007,6 +1007,7 @@ func (h *Manager) AgentTools(ctx context.Context, assistant bool) (agents, assis
 		assistantOnly = append(assistantOnly, h.iphoneTools()...)
 		assistantOnly = append(assistantOnly, h.subscriptionTools()...)
 		assistantOnly = append(assistantOnly, h.orcaBotTools()...)
+		assistantOnly = append(assistantOnly, h.meetingTools()...) // while a provider can join meetings (meetings_tools.go)
 		if hp, _ := h.larkImageSource(); hp != nil && connector.StatusOf(ctx, h.connectors.Get(connector.Lark)).State == connector.StateOK {
 			assistantOnly = append(assistantOnly, mcpTool(larkImageTool))
 		}
@@ -1096,6 +1097,8 @@ func (h *Manager) CallTool(ctx context.Context, machine, session, name string, a
 		return h.callSubscriptionTool(ctx, asker{machine, session}, name, args), true
 	case assistant && isOrcaBotTool(name):
 		return h.callOrcaBotTool(ctx, name, args), true
+	case assistant && isMeetingTool(name):
+		return h.callMeetingTool(ctx, name, args), true
 	}
 	return proto.ToolResult{}, false
 }
@@ -1148,6 +1151,8 @@ func (h *Manager) ToolAccess(name string) (known, readOnly bool) {
 			name == "subscription_sources" || name == "subscription_dry_run"
 	case isOrcaBotTool(name):
 		return true, name != orcaBotSendTool
+	case isMeetingTool(name): // booking and cancelling act; listing reads
+		return true, meetingToolReads(name)
 	}
 	return false, false
 }

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentexec/builtin"
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -77,8 +78,14 @@ const ModelNoAPIStatus = "status_no_api"
 
 // modelRunAgentSupported reports whether a launcher running agent can answer API-kind background purposes via
 // model.run with strict zero-tool, zero-MCP, zero-hook, and no-session-persistence isolation (#12027).
+// An empty agent leaves the source/provenance checks to decide; a known family is admitted only when its
+// DriverDescriptor declares the ModelRun behavior.
 func modelRunAgentSupported(agent string) bool {
-	return agent == "" || agent == "claude" || agent == "codex" || agent == "agy"
+	if agent == "" {
+		return true
+	}
+	d, ok := builtin.DescriptorForFamily(agent)
+	return ok && d.Behaviors.ModelRun
 }
 
 // modelRunSourceSupported reports whether a launcher with the given source, agent, and built-in companion provenance

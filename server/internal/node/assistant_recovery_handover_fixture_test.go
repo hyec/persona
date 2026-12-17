@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ func waitHandoverRecovery(t *testing.T, n *Node, retired ...*assistantTurnRecove
 	for {
 		n.mu.Lock()
 		var workers []chan struct{}
-		for _, r := range n.recoveries {
+		for _, r := range n.recoveryReg().Clone() {
 			if r.done != nil {
 				workers = append(workers, r.done)
 			}
@@ -83,11 +84,11 @@ func TestAssistantCarriedFailureWithoutFallbackEndsTurn(t *testing.T) {
 			if adopted := k.adopt(b); len(adopted) != 1 || adopted[0] != p {
 				t.Fatalf("the live conversation was not adopted: %+v", adopted)
 			}
-			r := b.recoveries[id]
+			r := b.recoveryReg().Lookup(id)
 			b.resumeAdoptedFailures(true)
 			waitHandoverRecovery(t, b, r)
 			b.mu.Lock()
-			recovery, current := b.recoveries[id], b.processes.Session(id)
+			recovery, current := b.recoveryReg().Lookup(id), b.processes.Session(id)
 			b.mu.Unlock()
 			p.mu.Lock()
 			busy := p.busy
@@ -100,4 +101,47 @@ func TestAssistantCarriedFailureWithoutFallbackEndsTurn(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestAssistantRecoveryCrossGenerationRace verifies the shared registry's n->k->reg lock order through a real gap handover (#33387).
+func TestAssistantRecoveryCrossGenerationRace(t *testing.T) {
+	k := newAssistantKeeper()
+	a, b := assistantNode(t), assistantNode(t)
+	a.keeper, b.keeper = k, k
+	id := "11111111-2222-3333-4444-555555555555"
+	p := keptProc(t, a, id, "claude")
+	p.launcher, p.model, p.busy = "claude", modelExecution{Model: "primary-model"}, true
+	release := make(chan struct{})
+	stubHandoverRecovery(t, a, b)
+	assistantRecoverySend = func(context.Context, *Node, *assistantProc, string, string, modelExecution) error {
+		<-release
+		return nil
+	}
+	a.handOverAssistants()
+	var wg sync.WaitGroup
+	burst := func(n int, fn func()) {
+		for range n {
+			wg.Add(1)
+			go func() { defer wg.Done(); fn() }()
+		}
+	}
+	burst(12, func() { _ = a.recoverAssistantResult(p, true, "API Error: safeguards flagged") })
+	burst(1, func() { _ = k.adopt(b) })
+	burst(8, func() {
+		for range 200 {
+			_ = b.recoveryReg().Lookup(id)
+		}
+	})
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("concurrent gap claim/adopt/readopt deadlocked on the recovery locks")
+	}
+	if b.recoveryReg().Lookup(id) == nil {
+		t.Fatal("the cross-generation recovery chain was lost during the concurrent handover")
+	}
+	close(release)
+	waitHandoverRecovery(t, b)
 }

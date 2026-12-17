@@ -50,7 +50,7 @@ final class HubLink: Identifiable {
         UIPlacementReader(
             scope: placementScope, region: ConversationHeaderPlacement.region,
             additionalRegions: [MessageProcessBlock.registration(on: placementScope)]
-                + (placementScope == .mac ? [] : [MessageFooterPlacement.region, ComposerActionPlacement.region])
+                + (placementScope == .mac ? [] : [MessageFooterPlacement.region, ComposerActionPlacement.region, AgyAccountsPlacement.region])
                 + (placementScope == .iPhone ? [PhoneTabPlacement.region] : [])
                 + SecondaryPlacementRegion.registrations(on: placementScope)
         )
@@ -84,6 +84,10 @@ final class HubLink: Identifiable {
 
     var phoneTabShellPlacements: AppleShellPlacements {
         AppleShellPlacements(scope: Self.placementScope, phoneTabs: uiPlacementProjection(in: PhoneTabPlacement.region.id))
+    }
+
+    var agyAccountsShellPlacements: AppleShellPlacements {
+        AppleShellPlacements(scope: Self.placementScope, agyAccounts: uiPlacementProjection(in: AgyAccountsPlacement.region.id))
     }
 
     var messageProcessProjection: UIPlacementProjection? {

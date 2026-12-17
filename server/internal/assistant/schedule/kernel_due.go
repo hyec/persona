@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
@@ -23,6 +24,42 @@ func (t Task) Next(after time.Time, loc *time.Location) time.Time {
 		return cronNext(t.Cron, after, loc)
 	}
 	return t.At
+}
+
+// NextRunActive reports whether an enabled task still owns a next run after now: its Next is
+// non-zero (clamped to any failure backoff) and its Until has not passed that next run. An overdue
+// enabled task still counts because the scheduler owns its deferred run. requireTodoID is the stale
+// sweep's extra link requirement; independent schedule_followup tasks have none.
+func (t Task) NextRunActive(now time.Time, loc *time.Location, requireTodoID bool) bool {
+	if requireTodoID && strings.TrimSpace(t.TodoID) == "" {
+		return false
+	}
+	if !t.Enabled || t.Done() {
+		return false
+	}
+	next := schedulebackoff.ClampNext(t.Enabled, t.Next(now, loc), t.FailureBackoffUntil, now)
+	if next.IsZero() {
+		return false
+	}
+	if t.Repeat != RepeatOnce && !t.Until.IsZero() && (!now.Before(t.Until) || !next.Before(t.Until)) {
+		return false
+	}
+	return true
+}
+
+// FirstFactsDailyRun returns when the earliest enabled facts-bearing daily routine runs after now,
+// zero when none is on.
+func FirstFactsDailyRun(tasks []Task, now time.Time, loc *time.Location) time.Time {
+	var due time.Time
+	for _, t := range tasks {
+		if !t.Enabled || !t.Facts || t.Repeat != RepeatDaily {
+			continue
+		}
+		if at := schedulebackoff.NextDailyRun(t.Time, t.Weekdays, now, loc); !at.IsZero() && (due.IsZero() || at.Before(due)) {
+			due = at
+		}
+	}
+	return due
 }
 
 func (sc *Schedule) nextDue(ctx context.Context, now time.Time, loc *time.Location, adjust func(context.Context, Task, time.Time, time.Time) time.Time) time.Time {

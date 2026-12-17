@@ -90,6 +90,7 @@ vi.mock("../lib/api", () => ({
 }));
 
 vi.mock("../lib/manager-choice", () => ({
+  onManagerChoice: vi.fn(),
   useShownManager: () => mocks.useShownManager(),
   shownManager: () => mocks.shownManager(),
 }));

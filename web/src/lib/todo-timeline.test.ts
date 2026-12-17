@@ -21,14 +21,20 @@ describe("fetchTodoTimeline", () => {
     const signal = new AbortController().signal;
 
     await expect(fetchTodoTimeline("todo/a b", signal)).resolves.toEqual({ rounds });
-    expect(apiMock).toHaveBeenCalledWith("/todos/todo%2Fa%20b/timeline", {
+    // Wave 2 (#34278): the Core /tasks twin is tried first; no manager header when none is known.
+    expect(apiMock).toHaveBeenCalledWith("/tasks/todo%2Fa%20b/timeline", {
       query: { limit: "100" },
       signal,
     });
   });
 
   it.each([404, 501])("returns null without throwing for an older hub's %d", async (status) => {
-    apiMock.mockRejectedValueOnce(new ApiError(status, "not supported", {}));
+    // A JSON 404 with an empty body is treated as pre-handler absence, so the helper also tries /todos; the timeline
+    // maps either prefix's 404/501 to null. A JSON 501 is a matched-route refusal and is not replayed by the helper.
+    const errors = status === 404
+      ? [new ApiError(status, "not supported", {}), new ApiError(status, "not supported", {})]
+      : [new ApiError(status, "not supported", {})];
+    for (const error of errors) apiMock.mockRejectedValueOnce(error);
     await expect(fetchTodoTimeline("todo-1")).resolves.toBeNull();
   });
 

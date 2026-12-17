@@ -33,7 +33,7 @@ func isToolCall(ctx context.Context) bool { v, _ := ctx.Value(toolCallKey{}).(bo
 // bounded here (an agent's start, a worktree, a launcher check: they take as long as they take, and their tools bound
 // them where they need to). Tests pass a map of their own instead (toolNodeWaitFor).
 var toolNodeWait = map[string]time.Duration{
-	assistantwire.DeviceSessionItems:  20 * time.Second, // agent_read: reading a transcript
+	assistantwire.DeviceSessionItems:  45 * time.Second, // agent_read: reading a large transcript
 	assistantwire.DeviceSessionSend:   60 * time.Second, // agent_send to a running agent: the node types it in or queues it
 	"session.interrupt":               20 * time.Second, // agent_interrupt
 	"session.close":                   30 * time.Second, // agent_archive with close, task_close

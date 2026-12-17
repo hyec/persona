@@ -9,6 +9,7 @@
   "launcher_not_main_chat_instead": "「{launcher}」は {machine} で Agent を起動できますが、アシスタントの会話は実行できないため、このメッセージは送信していません。ランチャーのメニューで「{instead}」を選んで送り直してください。",
   "launcher_other_kind": "「{launcher}」は {launcher_agent} で動きますが、この会話は {conversation_agent} で動いていて途中で変えられないため、このメッセージは送信していません。{conversation_agent} のランチャーを選ぶか、「{launcher}」で新しい会話を始めてください。",
   "launcher_no_substitute": "「{launcher}」は {machine} で利用できず、設定済みの代替ランチャーでもアシスタントの会話を実行できないため、このメッセージは送信していません。モデル構成 › メインチャットで選び直してください。",
+  "launcher_substitute_leaves_profile": "「{launcher}」は {machine} で利用できず、代替の {to} ではこの会話をそのまま続けられないため、このメッセージは送信していません。このチャットのモデルパネルで別の接続を選ぶか、{to} への切り替えを確認してください。",
   "launcher_swapped": "「{launcher}」は {machine} でアシスタントの会話を実行できないため、{to} で実行します",
   "launcher_swapped_model": "「{launcher}」は {machine} でアシスタントの会話を実行できないため、{to}（既定のモデル。{model} は一覧にありません）で実行します",
   "launcher_limit_backup": "「{launcher}」は利用上限に達しているため、この新しい会話は予備の {to} で実行します",

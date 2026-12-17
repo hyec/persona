@@ -75,7 +75,7 @@ registerHooks({
     if (specifier === '../platform/LocalStore') return { url: 'cap-stub:local-store', shortCircuit: true };
     if (specifier === './MutationStore') return { url: 'cap-stub:mutation-store', shortCircuit: true };
     if (specifier === '@kit.ArkTS') return { url: 'cap-stub:arkts', shortCircuit: true };
-    if (['../core/DemoRichMediaFixtures', '../core/BotmuxPresentation', '../core/OutboundSenders', '../core/RequestSource', '../core/ClientLocale', '../core/SupervisionFleet'].includes(specifier)) {
+    if (['../core/DemoRichMediaFixtures', '../core/BotmuxPresentation', '../core/OutboundSenders', '../core/RequestSource', '../core/ClientLocale', '../core/SupervisionFleet', '../core/DriverDescriptor'].includes(specifier)) {
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     }
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {

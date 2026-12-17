@@ -91,22 +91,45 @@ func TestAdmissionQueueCardShowsWaiting(t *testing.T) {
 	}
 }
 
+// queueSettle waits until every async start a sweep launched has finished its queue bookkeeping, using a ticker so
+// high-load CI runs do not spin in a hot yield loop while keeping zero fixed sleeps.
+func queueSettle(t *testing.T, s *Service) {
+	t.Helper()
+	if s.taskStarting.Load() == 0 {
+		return
+	}
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case <-tick.C:
+			if s.taskStarting.Load() == 0 {
+				return
+			}
+		case <-timeout.C:
+			t.Fatal("timed out waiting for queued starts to settle")
+		}
+	}
+}
+
 // Once the machine recovers, the next sweep starts the queued task without waiting for NextAt: the refusal's exact
 // gate line now passes, so the retry is pulled forward, still through the ordinary async start and the same gate.
 func TestAdmissionQueueRetryStartsWhenGateOpens(t *testing.T) {
 	s, f, d := admissionHub(t)
-	busyOverloaded(d)
+	useAdmissionSettings(t, s, `{"session_memory_bytes":4294967296}`)
+	d.machines["busy"] = admissionMachine(8)
+	d.samples["busy"] = admissionSample(0.5, 16*gib, 12*gib, 1)
 	p, _ := queuedStart(t, s, "busy")
-	if p.Tasks[0].Queue == nil {
-		t.Fatal("precondition: the task is queued")
-	}
-	nextAt := loadedQueue(t, s, p.ID).NextAt
+	queueSettle(t, s)
+	p.Tasks[0].Queue = loadedQueue(t, s, p.ID)
 
-	s.sweepAdmissionQueue(context.Background()) // the machine is still over every line: nothing starts
+	s.sweepAdmissionQueue(context.Background()) // memory headroom is still below the reserve: nothing starts
 	if got := taskStartMachines(f); len(got) != 0 {
 		t.Fatalf("a sweep while the gate is shut must not start anything: %v", got)
 	}
-	if q := loadedQueue(t, s, p.ID); q == nil || !q.NextAt.Equal(nextAt) {
+	if q := loadedQueue(t, s, p.ID); q == nil || !q.NextAt.Equal(p.Tasks[0].Queue.NextAt) {
 		t.Fatalf("the wait must stay untouched while the line is shut: %+v", q)
 	}
 
@@ -500,29 +523,6 @@ func TestAdmissionQueueTimesOutAfterLookbackDowntime(t *testing.T) {
 	s.sweepAdmissionQueue(context.Background())
 	if receipts := strings.Count(feedKinds(s, "conv1"), feedReceipt); receipts != 1 {
 		t.Fatalf("the durable queue must produce exactly one failure receipt, got %d", receipts)
-	}
-}
-
-// queueSettle waits until every async start a sweep launched has finished its queue bookkeeping, using a ticker so
-// high-load CI runs do not spin in a hot yield loop while keeping zero fixed sleeps.
-func queueSettle(t *testing.T, s *Service) {
-	t.Helper()
-	if s.taskStarting.Load() == 0 {
-		return
-	}
-	tick := time.NewTicker(time.Millisecond)
-	defer tick.Stop()
-	timeout := time.NewTimer(5 * time.Second)
-	defer timeout.Stop()
-	for {
-		select {
-		case <-tick.C:
-			if s.taskStarting.Load() == 0 {
-				return
-			}
-		case <-timeout.C:
-			t.Fatal("timed out waiting for queued starts to settle")
-		}
 	}
 }
 

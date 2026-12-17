@@ -476,11 +476,11 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 			return true
 		}
 		lim := s.limitsForAt(ctx, now, pt.Machine, direction, pt.Project, cfg)
-		return directionLineClear(s.directionInFlight(ctx, direction), lim.directionCap)
+		return directionLineClear(s.directionInFlight(ctx, direction), lim.DirectionCap)
 	// Every reason machineViolationWith can produce, machine facts, swap and process lines included.
 	case "assistant-tasks.admission_procs",
 		"assistant-tasks.admission_load",
-		"assistant-tasks.admission_memory",
+		"assistant-tasks.admission_memory", "assistant-tasks.admission_memory_reserve",
 		"assistant-tasks.admission_slots",
 		"assistant-tasks.admission_swap",
 		"assistant-tasks.admission_swap_memory",
@@ -494,7 +494,7 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 		}
 		lim := s.limitsForAt(ctx, now, pt.Machine, direction, pt.Project, cfg)
 		if pt.PlacementConstraints != nil {
-			lim.workload = pt.PlacementConstraints.Workload
+			lim.Workload = pt.PlacementConstraints.Workload
 		}
 		return s.machineViolation(ctx, pt.Machine, lim) == nil
 	}
@@ -502,7 +502,7 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 }
 
 // directionLineClear reports whether the direction line passes for inFlight against limit, matching
-// placementViolationLocked (which refuses whenever running >= lim.directionCap). A non-positive limit therefore
+// placementViolationLocked (which refuses whenever running >= lim.DirectionCap). A non-positive limit therefore
 // returns false rather than pulling a queued start forward into an immediate refusal.
 var directionLineClear = admissionline.DirectionLineClear
 

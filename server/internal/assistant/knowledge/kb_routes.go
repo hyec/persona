@@ -258,6 +258,12 @@ func (s *Component) routes() {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-kb_routes.source_settings_forbidden"))
 			return
 		}
+		if u.Refresh && !s.full(r) { // a rewrite now skips the rewrite pacing's cooldown: the owner's call (kb/pacing.go)
+			apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-kb_routes.refresh_forbidden"))
+			return
+		}
+		// Anyone but the owner (an extension's token): a merge or unmerge it makes waits for the rewrite cooldown.
+		u.NotOwner = !s.full(r)
 		ignored := kb.UserUnsupported(r.PathValue("kind"), u) // not applied: said, not dropped silently
 		var undo *kb.UserUpdate
 		if r.PathValue("kind") == kb.KindProject {

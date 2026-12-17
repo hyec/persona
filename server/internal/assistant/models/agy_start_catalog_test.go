@@ -57,7 +57,7 @@ func TestAgyPickerAndExplicitTurnsUseRuntimeIDs(t *testing.T) {
 			p := map[string]any{"launcher": name, "model": model, "exec": proto.ExecTurn{Spec: proto.ExecutionSpec{Runtime: "agy", Model: model}, WireModel: wire}}
 			var err error
 			if send {
-				err = c.FinishAndCheckSendModel(ctx, "server", PurposeMain, p, true, true)
+				err = c.FinishAndCheckSendModel(ctx, "server", "", PurposeMain, p, true, true)
 			} else {
 				err = c.CheckPickedStartModel(ctx, "server", name, model, p)
 			}
@@ -207,7 +207,7 @@ func TestAgySharedChannelColdCatalog(t *testing.T) {
 				}
 				err = c.ApplyAndCheckPickFor(ctx, "server", PurposeMain, p, ModelPick{Launcher: name, Runtime: spec.Runtime, Channel: spec.Channel, Model: spec.Model, Effort: spec.Effort})
 			case "send":
-				err = c.FinishAndCheckSendModel(ctx, "server", PurposeMain, p, true, true)
+				err = c.FinishAndCheckSendModel(ctx, "server", "", PurposeMain, p, true, true)
 			case "start", "refresh":
 				err = c.CheckPickedStartModel(ctx, "server", name, spec.Model, p)
 				if path == "refresh" && !slices.Equal(calls, []bool{false, true}) {

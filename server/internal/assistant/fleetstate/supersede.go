@@ -1,6 +1,7 @@
 package fleetstate
 
 import (
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -38,9 +39,16 @@ func NewOwnedAgent(machine, session string, active bool) OwnedAgent {
 	return OwnedAgent{machine: machine, session: session, active: active}
 }
 
-// NewOwnedAgentAt builds an agent link with its release/dismissal time.
-func NewOwnedAgentAt(machine, session string, active bool, releasedAt time.Time) OwnedAgent {
-	return OwnedAgent{machine: machine, session: session, active: active, releasedAt: releasedAt}
+// NewOwnedAgentAt snapshots the release or, if absent, dismissal of an agent link.
+func NewOwnedAgentAt(machine, session string, releasedAt, dismissedAt *time.Time) OwnedAgent {
+	if releasedAt == nil {
+		releasedAt = dismissedAt
+	}
+	a := NewOwnedAgent(machine, session, releasedAt == nil)
+	if releasedAt != nil {
+		a.releasedAt = *releasedAt
+	}
+	return a
 }
 
 // OwnedTask is one to-do's lifecycle state and its agent links. Closed is true for
@@ -57,9 +65,14 @@ func NewOwnedTask(closed bool, agents []OwnedAgent) OwnedTask {
 	return OwnedTask{closed: closed, agents: agents}
 }
 
-// NewOwnedTaskAt builds a to-do with its close/cancel time.
-func NewOwnedTaskAt(closed bool, closedAt time.Time, agents []OwnedAgent) OwnedTask {
-	return OwnedTask{closed: closed, closedAt: closedAt, agents: agents}
+// NewOwnedTaskAt snapshots a to-do's close/cancel time. A retryable failed start has a
+// done time but does not count as closed.
+func NewOwnedTaskAt(closed bool, closedAt *time.Time, agents []OwnedAgent) OwnedTask {
+	t := NewOwnedTask(closed, agents)
+	if closedAt != nil {
+		t.closedAt = *closedAt
+	}
+	return t
 }
 
 // SupersededKeys returns the (machine, session) keys whose needs-you wait must
@@ -128,6 +141,22 @@ func SupersededCutoffs(tasks []OwnedTask) map[[2]string]time.Time {
 		}
 	}
 	return out
+}
+
+// VisiblePendingCards filters a private copy of the pending inventory and its told IDs in place.
+// Use the same supersession cutoffs as the session rows. Directory visibility uses the original
+// machine id, while to-do ownership uses its canonical id.
+func VisiblePendingCards(cards []proto.Interaction, told map[string]bool, cutoffs map[[2]string]time.Time,
+	canonical func(string) string, hidden func(machine, session string) bool) ([]proto.Interaction, map[string]bool) {
+	cards = slices.DeleteFunc(cards, func(ix proto.Interaction) bool {
+		cutoff, gone := cutoffs[[2]string{canonical(ix.MachineID), ix.SessionID}]
+		if (gone && StaleWait(cutoff, ix.CreatedAt)) || hidden(ix.MachineID, ix.SessionID) {
+			delete(told, ix.ID)
+			return true
+		}
+		return false
+	})
+	return cards, told
 }
 
 // StaleWait reports whether a wait timestamp is old enough to be hidden by a

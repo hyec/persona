@@ -35,10 +35,7 @@ func TestIdleCompactSettingsDefaultsAndView(t *testing.T) {
 func TestIdleCompactSettingsToolApprovalAndValidation(t *testing.T) {
 	ctx := context.Background()
 	s := newTestService(t, newFakeHub().withMachine())
-	tool := func(args string) (string, bool) {
-		r := s.Tool(ctx, ToolCall{Name: "persona_settings", Arguments: json.RawMessage(args), MachineID: "server", SessionID: "c1"})
-		return r.Content[0].Text, r.IsError
-	}
+	tool := settingsToolAs(ctx, s, "c1")
 	for _, c := range []struct{ key, want string }{
 		{"assistant.idle_auto_compact", "true"}, {"assistant.idle_auto_compact_minutes", "30"}, {"assistant.idle_auto_compact_tokens", "300000"},
 		{"assistant.agent_notes_dispatch_bytes", "8192"},

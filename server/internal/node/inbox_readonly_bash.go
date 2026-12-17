@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
 	"github.com/nwverse/persona/server/internal/node/readonlyguard"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/readonlycmd"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -99,8 +100,18 @@ func (n *Node) inboxLocalReadOnlyBash(command, cwd, launchCwd string, cfg proto.
 					pipedCalls[c] = true
 				}
 			}
+		case *syntax.Assign:
+			// Prefix assignments are structurally safe here; the name policy against
+			// the matched gate's AllowedEnv is enforced in Layer 2.
+			if !readonlycmd.StaticAssignSafe(x) {
+				astSafe = false
+				return false
+			}
 		case *syntax.CallExpr:
-			if len(x.Assigns) != 0 || len(x.Args) == 0 {
+			// An empty arg list is a bare assignment statement or an empty call, never
+			// an executable read-only command. Prefix assignments are narrowed to a
+			// matched gate's declared AllowedEnv in Layer 2.
+			if len(x.Args) == 0 {
 				astSafe = false
 				return false
 			}
@@ -129,9 +140,13 @@ func (n *Node) inboxLocalReadOnlyBash(command, cwd, launchCwd string, cfg proto.
 			return false
 		}
 		if lookupOnly {
+			// `command -v/-V` is a lookup, never a gate call, so no prefix assignment.
+			if len(call.Assigns) != 0 {
+				return false
+			}
 			continue
 		}
-		if !n.inboxReadOnlySimpleCommand(words, baseCwd, pipedCalls[call], cfg, v) {
+		if !n.inboxReadOnlySimpleCommand(words, baseCwd, pipedCalls[call], cfg, v, call.Assigns) {
 			return false
 		}
 	}
@@ -218,87 +233,42 @@ func inboxReadOnlyRedirAllowed(r *syntax.Redirect) bool {
 	}
 }
 
-// literalOnlyWords converts AST words into plain strings, failing closed on any dynamic part, trailing escape,
-// NUL byte, unquoted glob metacharacter (*, ?, [), or unquoted brace expansion ({, }).
+// literalOnlyWords and literalOnlyWord are the node-root aliases of the shared
+// readonlycmd strict literal extraction; the policy lives with its unit tests there.
 func literalOnlyWords(args []*syntax.Word) ([]string, bool) {
-	out := make([]string, len(args))
-	for i, arg := range args {
-		w, ok := literalOnlyWord(arg)
-		if !ok {
-			return nil, false
-		}
-		out[i] = w
-	}
-	return out, true
+	return readonlycmd.LiteralWords(args)
 }
 
 func literalOnlyWord(word *syntax.Word) (string, bool) {
-	if word == nil {
-		return "", false
-	}
-	var out strings.Builder
-	var walk func(parts []syntax.WordPart, inDblQuotes bool) bool
-	walk = func(parts []syntax.WordPart, inDblQuotes bool) bool {
-		for _, part := range parts {
-			switch p := part.(type) {
-			case *syntax.Lit:
-				if !inDblQuotes && hasUnescapedShellGlobOrBrace(p.Value) {
-					return false
-				}
-				if writeUnescapedLit(&out, p.Value, inDblQuotes) {
-					return false
-				}
-			case *syntax.SglQuoted:
-				if p.Dollar || inDblQuotes {
-					return false
-				}
-				out.WriteString(p.Value)
-			case *syntax.DblQuoted:
-				if p.Dollar || inDblQuotes {
-					return false
-				}
-				if !walk(p.Parts, true) {
-					return false
-				}
-			default:
-				return false
-			}
-		}
-		return true
-	}
-	if !walk(word.Parts, false) {
-		return "", false
-	}
-	val := out.String()
-	if strings.ContainsRune(val, 0) {
-		return "", false
-	}
-	return val, true
+	return readonlycmd.LiteralWord(word)
 }
 
 func hasUnescapedShellGlobOrBrace(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' {
-			i++
-			continue
-		}
-		switch s[i] {
-		case '*', '?', '[', ']', '{', '}':
-			return true
-		}
-	}
-	return false
+	return readonlycmd.HasUnescapedGlobOrBrace(s)
 }
 
 // inboxReadOnlySimpleCommand checks one simple command against Categories C (already-allowed read-only gate calls),
-// A (bare --help / --version), and B (audited local read-only commands).
-func (n *Node) inboxReadOnlySimpleCommand(words []string, baseCwd string, pipedIn bool, cfg proto.AssistantLark, v larkVerdict) bool {
+// A (bare --help / --version), and B (audited local read-only commands). assigns are the call's shell prefix
+// assignments; they are accepted only for a matched command gate whose AllowedEnv declares every name.
+func (n *Node) inboxReadOnlySimpleCommand(words []string, baseCwd string, pipedIn bool, cfg proto.AssistantLark, v larkVerdict, assigns []*syntax.Assign) bool {
 	if len(words) == 0 {
 		return false
 	}
 	cmd := words[0]
 	if cmd == "" || strings.Contains(cmd, "/") || strings.Contains(cmd, `\`) || strings.HasPrefix(cmd, "=") {
 		return false
+	}
+
+	if len(assigns) != 0 {
+		// Prefix assignments stay forbidden for every non-gate command (including lark-cli,
+		// help/version and local utilities) and for gates that do not explicitly allow each name.
+		if cmd == "lark-cli" {
+			return false
+		}
+		gateIdx := gateOf(cfg.Gates, cmd)
+		if gateIdx < 0 || !n.inboxGateAssignsAllowed(assigns, cfg.Gates[gateIdx], baseCwd) {
+			return false
+		}
 	}
 
 	// Category C: already-parsed, rule-allowed read-only lark-cli or command-gate call.
@@ -345,6 +315,21 @@ func inboxReadOnlyGateCall(gateIdx int, words []string, v larkVerdict) bool {
 	return slices.ContainsFunc(v.Calls, func(c larkCall) bool {
 		return !c.CLI && c.Gate == gateIdx
 	})
+}
+
+// inboxGateAssignsAllowed adapts the pure readonlycmd assignment policy to the
+// Node's authoritative executable-env classifier and filesystem secret guard.
+func (n *Node) inboxGateAssignsAllowed(assigns []*syntax.Assign, gate proto.CommandGate, baseCwd string) bool {
+	return readonlycmd.GateAssignsAllowed(assigns, gate, baseCwd, readonlycmd.NewEnvGuard(
+		func(name string) bool {
+			return isCustomRuleExecEnvName(name) || larkShellManaged(name)
+		},
+		func(raw, cwd string) bool {
+			// Path-like env values must pass the full Layer-3 operand guard, not just the
+			// narrow secret classifier, so credential-name files such as ".env" are denied.
+			return !n.inboxReadOnlyPathAllowed(raw, cwd, false)
+		},
+	))
 }
 
 var inboxHelpMultiSubcmdCommands = map[string]bool{

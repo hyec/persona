@@ -2530,7 +2530,13 @@ let pushedHidden = false; // only a failed hidden import; the loaded loop owns i
 let resetPushedTodos: () => void = () => {};
 
 export function todosPushed() {
+  // Detach in-flight reads on both prefixes. The /todos invalidation covers the list backbone; the /tasks one covers
+  // every migrated and upcoming Core twin GET (deliverables, pipeline, decisions, timeline, reports, handoffs, …).
+  // Without it a push that lands while a /tasks sub-resource GET is dedupe-shared can reuse the hub's 409 from the
+  // changed updated_at and swallow the refresh (#34522 ARK P2). Deleting the entry lets the next read open a fresh
+  // request; the old request is not aborted here, so its own waiter still gets its answer.
   invalidateInFlightGets("/todos");
+  invalidateInFlightGets("/tasks");
   const epoch = pushedEpoch;
   void import("./todo-pushes").catch(() => null).then((m) => {
     if (epoch !== pushedEpoch) return;

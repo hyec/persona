@@ -23,4 +23,5 @@ internal/modules/lark/feishubot/conn.go a Feishu event handler's panic becomes t
 internal/node/codex_catalog_shim.go survive logs a panic in a launcher's catalog lookup goroutine instead of ending the node
 internal/node/lcu_installer_shape.go the installer shape check reads a tokenizer panic as an installer it does not accept
 internal/node/thumb.go the SVG thumbnail drawer panics on some malformed images, and a thumbnail that cannot be drawn is an error
+internal/outboundhook/dispatch.go a Provider is untrusted hook code the seam does not own; the Prepare and Observe workers recover its panics, log only the cached provider id plus a bounded type classification and fail open so one provider cannot stop the send path or its siblings (issue #34534)
 internal/rpc/rpc.go a caller-provided writer or line hook can panic in a worker, so the waiting caller receives the panic or the transport owner receives the detached failure

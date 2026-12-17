@@ -128,7 +128,7 @@ func (s *Service) loadInbox(ctx context.Context) bool {
 			continue // newer in memory than in the database
 		}
 		b.stored(it)
-		b.items[it.ID] = it
+		b.publishItem(it.ID, it)
 	}
 	return true
 }
@@ -389,17 +389,24 @@ func (s *Service) tellInboxNeedsYou() {
 	hub := s.currentHub()
 	go func() {
 		for {
-			n := 0
+			n, unread, handoffs := 0, 0, false
 			b.mu.Lock()
 			cutoff := time.Now().Add(-inboxKeepDone)
 			duplicates := b.larkDuplicates(cutoff, b.listedDoneCut(cutoff, true), true)
 			for _, it := range b.items {
-				if !duplicates.hidden[it.ID] && it.status() == StatusAction {
+				if duplicates.hidden[it.ID] {
+					continue
+				}
+				handoffs = handoffs || (len(it.Handoffs) > 0 && it.open())
+				if it.status() == StatusAction {
 					n++
+					if !it.Read {
+						unread++
+					}
 				}
 			}
 			b.mu.Unlock()
-			_ = hub.Tell(assistantwire.EventInboxNeedsYou, assistantwire.InboxNeedsYou{Count: n}) // an error: not connected, told at the handshake
+			_ = hub.Tell(assistantwire.EventInboxNeedsYou, assistantwire.InboxNeedsYou{Count: n, Unread: &unread, HasOpenHandoffs: &handoffs}) // an error: not connected, told at the handshake
 			b.needsYouMu.Lock()
 			if !b.needsYou.again {
 				b.needsYou.telling = false

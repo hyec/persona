@@ -300,7 +300,7 @@ func TestAgyCompanionSurvivesANodeKilledOutright(t *testing.T) {
 	r.handedOff.Store(true)
 	_ = r.client.Close()
 	<-r.done
-	r.streams.halt()
+	r.streams.Halt()
 	co.host.setAgyBridge(false)
 	runnerRecords.Lock()
 	clear(runnerRecords.written)

@@ -11,6 +11,7 @@ import { foldsNeedingBoundaryRecovery, insideFold, isUserInput, mergeItems, segm
 import { isEcho, type Sent } from "../../lib/echo";
 import { chosenManager } from "../../lib/manager-choice";
 import { discardFeedCache, discardMemoryPage, feedCacheAfterClear, feedCacheRunner, feedCacheScope, feedCacheStale, readFeedCache, readMemoryPage, writeFeedCache, writeMemoryPage, type FeedCache, type FeedCacheLive } from "../../lib/feed-cache";
+import type { CachedDeltaVerdict } from "../../lib/feed-cache-sync";
 import type { BranchSummary, Item, ItemsPage } from "../../lib/types";
 import { createTextThrottle, type TextThrottle } from "../../ui/stream/throttle";
 import { unlandedLive } from "../../lib/live-text";
@@ -406,11 +407,18 @@ export function useTranscript(mid: string, sid: string, opts: {
   const cacheScope = opts.cache?.scope;
   const cacheManager = opts.cache?.manager ?? "";
   const cacheMain = opts.cache?.main !== false;
+  const cacheMainRef = useRef(cacheMain);
+  cacheMainRef.current = cacheMain;
+  const cacheMainPrev = useRef(cacheMain);
+  const clearedWhileNonMain = useRef(false);
   const memoryScope = cacheScope ? null : feedCacheScope();
   const discardCached = () => {
     if (!cacheScope) discardMemoryPage(memoryScope, mid, sid);
-    else if (cacheMain) discardFeedCache(cacheScope, mid, sid);
-    else discardMemoryPage(cacheScope, mid, sid);
+    else if (cacheMainRef.current) discardFeedCache(cacheScope, mid, sid);
+    else {
+      clearedWhileNonMain.current = true;
+      discardMemoryPage(cacheScope, mid, sid);
+    }
   };
   // This is only the latest page and its live additions, never older pages or expanded folds.
   const snapshot = useRef<{ scope: string; page: FeedCache } | null>(initial && cacheScope ? { scope: cacheScope, page: initial } : null);
@@ -503,6 +511,7 @@ export function useTranscript(mid: string, sid: string, opts: {
   }, [earlierPage]);
 
   useLayoutEffect(() => {
+    clearedWhileNonMain.current = false;
     let dead = false;
     let pageRequest = 0;
     let firstPageRead = true;
@@ -779,13 +788,14 @@ export function useTranscript(mid: string, sid: string, opts: {
       const assistantState = getState().assistant;
       if (cacheScope) {
         if ((chosenManager() ?? "") !== cacheManager
-          || (cacheMain && assistantState && (assistantState.main !== sid || assistantState.machine_id !== mid))) return;
+          || (cacheMainRef.current && assistantState && (assistantState.main !== sid || assistantState.machine_id !== mid))) return;
         page.manager = cacheManager;
         snapshot.current = { scope: cacheScope, page };
+        if (page.items.length) clearedWhileNonMain.current = false;
       }
       writeMemoryPage(scope, page);
       void feedCacheRunner.run?.(4, scope, page, covered.current, page.rev, stampedAt);
-      if (cacheScope && cacheMain) writeFeedCache(cacheScope, page);
+      if (cacheScope && cacheMainRef.current) writeFeedCache(cacheScope, page);
     };
     const flushSave = () => {
       const pending = savePending;
@@ -1770,6 +1780,10 @@ export function useTranscript(mid: string, sid: string, opts: {
         ? resolveSpans(Math.max(replace ? 0 : covered.current, pageTo), spans)
         : { nextCovered: Math.max(replace ? 0 : covered.current, pageTo), pendingGap: false };
       let pendingGap = resolvedPendingGap;
+      // A cached cold delta can name more_after even when its spans are contiguous. That continuation is part of the
+      // unified commit result: the normal branch must not clear pendingGapFill or save this partial window as the last
+      // complete snapshot before the follow-up fetch closes the backlog.
+      const continuesAfter = !isFallback && Boolean(p.more_after);
       if (replace) {
         prefixReplay = pendingReplayNext !== undefined && pendingReplayNext < nextCovered
           ? { through: nextCovered, nextFrom: pendingReplayNext }
@@ -1783,7 +1797,7 @@ export function useTranscript(mid: string, sid: string, opts: {
         cancelSave();
         covered.current = nextCovered;
         if (covered.current > 0) queueGapFill();
-      } else if (gap || pendingGap) {
+      } else if (gap || pendingGap || continuesAfter) {
         if (!gap) covered.current = nextCovered;
         cancelSave();
         queueGapFill();
@@ -1905,18 +1919,32 @@ export function useTranscript(mid: string, sid: string, opts: {
         let p = await page;
         if (dead || version !== pageRequest) return;
         if (reconciling && cachedCursor) {
-          const next = await feedCacheRunner.run!(6, cachedCursor, p, clearFloor.current, latest, latestMore) as 0 | ItemsPage | null;
-          if (next === 0) {
-            // History reset, clear boundary or a skipped range: drop the cached page and take a full page.
-            forgetCachedPage();
-            seedItems = []; latest = []; latestMore = false;
-            history.current = ""; clearFloor.current = undefined; covered.current = 0;
-            setItems([]); updateHasMore(false);
+          // Null is a durable fallback page; undefined means the lazy reconcile chunk failed to load.
+          const verdict = await feedCacheRunner.run!(6, cachedCursor, p, clearFloor.current, latest, latestMore) as
+            CachedDeltaVerdict | null | undefined;
+          if (dead || version !== pageRequest) return;
+          if (verdict === null) {
+            // Keep the fallback delta and let commitPage apply its partial semantics.
+          } else if (verdict?.status === "merged") {
+            p = verdict.page;
+            // Fold the continuation into the commit result: commitPage keeps pendingGapFill set and does not save a
+            // partial snapshot before more_after catch-up closes.
+            if (p.more_after) queueGapFill();
+          } else {
+            const hardReset = verdict?.status === "authoritative" && (verdict.reason === "history" || verdict.reason === "clear");
+            if (hardReset) {
+              // History rotated or the clear boundary advanced: hide the stale frame immediately and take a full page.
+              forgetCachedPage();
+              seedItems = []; latest = []; latestMore = false;
+              history.current = ""; clearFloor.current = undefined; covered.current = 0;
+              setItems([]); updateHasMore(false);
+            } else {
+              // Untrusted range, same-generation shrink, impossible cursor or a failed lazy module: keep the rendered
+              // frame visible and replace it once the authoritative newest page commits.
+              setReplacing(true);
+            }
             p = await read();
             if (dead || version !== pageRequest) return;
-          } else if (next) {
-            p = next;
-            if (p.more_after) queueGapFill();
           }
         }
         if (ticket <= pageHub.invalidThrough) {
@@ -2124,6 +2152,25 @@ export function useTranscript(mid: string, sid: string, opts: {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mid, sid, cacheScope, memoryScope, cacheManager, assistant, readOnly, invalidateHistoryReads, updateHasMore]);
+
+  // A direct link resolves the main conversation after ChatView mounted with `main: false`: mirror the kept page into
+  // the main localStorage snapshot once it is known to be main, or drop whatever stale main snapshot stands there.
+  useEffect(() => {
+    const flipped = !cacheMainPrev.current;
+    cacheMainPrev.current = cacheMain;
+    if (!cacheScope || !cacheMain) return;
+    if (clearedWhileNonMain.current) {
+      clearedWhileNonMain.current = false;
+      discardFeedCache(cacheScope, mid, sid);
+      return;
+    }
+    const kept = snapshot.current;
+    if (!flipped || kept?.scope !== cacheScope || kept.page.machineID !== mid || kept.page.sessionID !== sid || !kept.page.items.length) return;
+    const assistantState = getState().assistant;
+    if ((chosenManager() ?? "") !== cacheManager
+      || (assistantState && (assistantState.main !== sid || assistantState.machine_id !== mid))) return;
+    writeFeedCache(cacheScope, kept.page);
+  }, [cacheScope, cacheManager, cacheMain, mid, sid]);
 
   useLayoutEffect(() => { trimVisible.current?.(items); }, [items]);
 

@@ -189,7 +189,7 @@ func evaluatePushGradingDecision(
 		inputLevel = assistantwire.LevelP2
 	}
 
-	// A scheduled briefing's first-turn notify_user is an owner-approved delivery of the briefing itself: push
+	// A scheduled briefing's first-turn notify_user or its finished push is the delivery of the briefing itself: push
 	// grading, including active attention modes, must not hold or silence it. The policy flag is set only when the
 	// assistant marks the notification and push grading is on, so this never weakens the default decision gate.
 	if policy.scheduledBriefing {

@@ -352,7 +352,7 @@ func (n *Node) launcherModelsAgent(ctx context.Context, name, agentType string) 
 			return h.agent()
 		}
 	}
-	if d := n.launcherProbeCached(ctx, name); d.Agent != "" {
+	if d, _ := n.launcherProbeCached(ctx, name); d.Agent != "" {
 		return d.Agent
 	}
 	return "claude" // a probe that failed: as claude, like every other start

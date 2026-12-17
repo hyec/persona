@@ -1078,11 +1078,13 @@ func (s *Component) maybePromptNavigationBackfill(st PageStore, machine, sid str
 				end = max(end, r.Through)
 			}
 		}
+		// Coverage ranges are (From, Through], so the exclusive lower bound passed to Covers is the clear floor
+		// itself: a range whose From is the first visible seq does not prove that seq and must schedule backfill.
 		from := 0
 		if h.ClearFloorSeq != nil && *h.ClearFloorSeq > 0 {
-			from = *h.ClearFloorSeq + 1
+			from = *h.ClearFloorSeq
 		}
-		if end < from || logread.Covers(h.NavigationCoverage, from, end) {
+		if end <= from || logread.Covers(h.NavigationCoverage, from, end) {
 			return
 		}
 	}

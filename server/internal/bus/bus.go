@@ -23,6 +23,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -53,8 +54,8 @@ const dialTimeout = 8 * time.Second
 
 // Error codes of the bus's own refusals (rpc.Error.Code).
 const (
-	CodeWrongIdentity   = "wrong_identity"   // the handshake names another identity than the token's: the hub hangs up
-	CodeStaleConnection = "stale_connection" // no handshake on this connection yet, or a newer one replaced it
+	CodeWrongIdentity   = "wrong_identity"            // the handshake names another identity than the token's: the hub hangs up
+	CodeStaleConnection = buswire.CodeStaleConnection // no handshake on this connection yet, or a newer one replaced it
 	// Only this explicit 401 code signals revocation.
 	CodeTokenRevoked = "token_revoked"
 	// CodeStoreUnavailable is the code of the hub's 503 when it cannot look tokens up (its database): try again.

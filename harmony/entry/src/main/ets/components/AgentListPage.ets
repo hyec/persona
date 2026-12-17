@@ -22,7 +22,8 @@ import type { BatchDomainItemMeta, BatchSelectionState } from '../core/BatchSele
 import { BatchSelectionBar } from './BatchSelectionBar';
 import type { BatchActionDescriptor } from './BatchSelectionBar';
 import { PhoneGroupingGlyph } from './PhoneGroupingGlyph';
-import { agentBrand, agentBrandColor } from '../design/AgentBrand';
+import { agentBrand, agentBrandColor, agentBrandGlyph } from '../design/AgentBrand';
+import { resolveAgentRowBrand, resolveDriverDisplayTitle } from '../core/DriverDescriptor';
 import { IconActions } from '../design/IconActions';
 import { util } from '@kit.ArkTS';
 import { ClientModel } from '../models/ClientModel';
@@ -139,6 +140,7 @@ class AgentRowPresentation {
   @Trace recentContent: string = '';
   @Trace provider: string = '';
   @Trace brand: string = '';
+  @Trace brandGlyph: string = '';
   @Trace status: string = '';
   /** The visible avatar mark from the effective five-phase view; empty for quiet or muted rows. */
   @Trace tone: string = '';
@@ -733,17 +735,11 @@ export struct AgentListPage {
       const data = Wire.parse(row.raw);
       presentation.raw = row.raw; presentation.data = data;
       presentation.lastText = Wire.text(data, 'last_text');
-      const agent = (Wire.text(data, 'agent') || Wire.text(data, 'agent_type')).toLowerCase();
-      const label = Wire.text(data, 'agent_label') || Wire.text(data, 'launcher');
-      const sourceKind = Wire.text(data, 'source_kind').toLowerCase();
-      const known = agent || label.toLowerCase();
-      presentation.brand = sourceKind === 'codex_app_server' || sourceKind === 'codex_history' ||
-        known.includes('codex') || known.includes('openai') ? 'codex' :
-        (known.includes('claude') ? 'claude' : '');
-      presentation.provider = label || (presentation.brand === 'codex' ? 'Codex' : presentation.brand === 'claude' ? 'Claude' : agent);
+      const resolvedBrand = resolveAgentRowBrand(data);
+      presentation.brand = resolvedBrand.brand;
+      presentation.provider = resolvedBrand.provider;
+      presentation.brandGlyph = resolvedBrand.glyph;
       presentation.rawStatus = Wire.text(data, 'status');
-      // The source kind wins over the agent field; only a record with no agent, label or source kind defaults to Claude.
-      if (!presentation.brand && !known && !sourceKind) presentation.brand = 'claude';
       presentation.updatedAt = Date.parse(Wire.text(data, 'updated_at'));
       presentation.worktree = Wire.text(data, 'worktree');
       presentation.repositoryRoot = Wire.text(data, 'repo_root');
@@ -2494,8 +2490,10 @@ export struct AgentListPage {
                 Image($r('app.media.project_agent_openai')).width(18).height(18).objectFit(ImageFit.Contain).fillColor(Colors.ink)
               } else if (binding.presentation.brand === 'claude') {
                 Image($r('app.media.project_agent_claude')).width(18).height(18).objectFit(ImageFit.Contain)
+              } else if (agentBrand(binding.presentation.brand)) {
+                Image(agentBrand(binding.presentation.brand)).width(18).height(18).objectFit(ImageFit.Contain).fillColor(agentBrandColor(binding.presentation.brand))
               } else if (binding.presentation.provider) {
-                Text(binding.presentation.provider.slice(0, 1).toUpperCase()).fontSize('16vp').minFontScale(1).maxFontScale(1).fontWeight(binding.presentation.status === 'agent_group_unread' && !binding.presentation.muted ? FontWeight.Bold : FontWeight.Medium).fontColor(Colors.ink)
+                Text(binding.presentation.brandGlyph || agentBrandGlyph(binding.presentation.provider)).fontSize('16vp').minFontScale(1).maxFontScale(1).fontWeight(binding.presentation.status === 'agent_group_unread' && !binding.presentation.muted ? FontWeight.Bold : FontWeight.Medium).fontColor(Colors.ink)
               } else SymbolGlyph(Symbols.agent).fontSize('17vp').fontColor([this.rowStatusColor(binding.presentation)])
             }.width(36).height(36).backgroundColor(Colors.subtle).borderRadius(Tokens.radiusCapsule).opacity(binding.presentation.muted ? Tokens.mutedOpacity : 1)
             if (binding.presentation.tone === 'needs_you' && this.active && !this.environment.reduceMotion) {
@@ -2680,7 +2678,12 @@ export struct AgentListPage {
 
   private rowPlace(presentation: AgentRowPresentation): string {
     const parts: string[] = [];
-    if (presentation.provider) parts.push(presentation.brand === 'claude' ? 'Claude' : presentation.brand === 'codex' ? 'Codex' : presentation.provider);
+    if (presentation.provider) {
+      parts.push(resolveDriverDisplayTitle({
+        agent: presentation.brand || presentation.provider,
+        agentLabel: presentation.provider
+      }, 'compact'));
+    }
     if (this.mixedMachines && this.workspace.groupingMode !== 'machine' && presentation.metadata[1]) parts.push(presentation.metadata[1]);
     const folder = presentation.spaceName || (presentation.worktree || presentation.cwd || presentation.repositoryRoot).split(/[\\/]/).filter((part: string) => !!part).pop();
     if (folder && !parts.includes(folder)) parts.push(folder);
@@ -3375,8 +3378,10 @@ export struct AgentListPage {
               Image($r('app.media.project_agent_claude')).width(20).height(20).objectFit(ImageFit.Contain)
             } else if (binding.presentation.brand === 'codex') {
               Image($r('app.media.project_agent_openai')).width(20).height(20).objectFit(ImageFit.Contain).fillColor(Colors.ink)
+            } else if (agentBrand(binding.presentation.brand)) {
+              Image(agentBrand(binding.presentation.brand)).width(20).height(20).objectFit(ImageFit.Contain).fillColor(agentBrandColor(binding.presentation.brand))
             } else if (this.rowTitle(binding) || binding.presentation.provider) {
-              Text((this.rowTitle(binding) || binding.presentation.provider).trim().slice(0, 1).toUpperCase())
+              Text(binding.presentation.brandGlyph || agentBrandGlyph(this.rowTitle(binding) || binding.presentation.provider))
                 .fontSize('15vp').minFontScale(1).maxFontScale(1).fontWeight(FontWeight.Bold).fontColor(Colors.ink).maxLines(1)
             } else {
               SymbolGlyph(Symbols.agent).fontSize('18vp').fontColor([Colors.secondary])

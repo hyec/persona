@@ -12,6 +12,7 @@ public struct AppleShellPlacements: Equatable, Sendable {
     public let composer: UIPlacementProjection?
     public let sidebar: UIPlacementProjection?
     public let phoneTabs: UIPlacementProjection?
+    public let agyAccounts: UIPlacementProjection?
 
     public init(
         scope: AppleUIPlacementScope,
@@ -19,7 +20,8 @@ public struct AppleShellPlacements: Equatable, Sendable {
         messages: UIPlacementProjection? = nil,
         composer: UIPlacementProjection? = nil,
         sidebar: UIPlacementProjection? = nil,
-        phoneTabs: UIPlacementProjection? = nil
+        phoneTabs: UIPlacementProjection? = nil,
+        agyAccounts: UIPlacementProjection? = nil
     ) {
         self.scope = scope
         self.header = header
@@ -27,6 +29,7 @@ public struct AppleShellPlacements: Equatable, Sendable {
         self.composer = composer
         self.sidebar = sidebar
         self.phoneTabs = phoneTabs
+        self.agyAccounts = agyAccounts
     }
 
     /// Canonical `UIPlacementReader` region registration shared by iOS, iPadOS, and macOS hosts.
@@ -36,7 +39,7 @@ public struct AppleShellPlacements: Equatable, Sendable {
             scope: scope,
             region: ConversationHeaderPlacement.region,
             additionalRegions: [MessageProcessBlock.registration(on: scope)]
-                + (scope == .mac ? [] : [MessageFooterPlacement.region, ComposerActionPlacement.region])
+                + (scope == .mac ? [] : [MessageFooterPlacement.region, ComposerActionPlacement.region, AgyAccountsPlacement.region])
                 + (scope == .iPhone ? [PhoneTabPlacement.region] : [])
                 + SecondaryPlacementRegion.registrations(on: scope)
         )
@@ -154,6 +157,13 @@ public struct AppleShellPlacements: Equatable, Sendable {
 
     public func messageDeviceChoice(_ action: MessageFooterPlacement) -> UIPlacementVisibility? {
         messages?.deviceVisibility(of: action.id)
+    }
+
+    // MARK: - Model & Accounts
+
+    /// Whether the model/account picker may open the optional Antigravity account-management shortcut.
+    public var showsAgyManageAccounts: Bool {
+        AgyAccountsPlacement.manageAccounts.shows(in: agyAccounts)
     }
 
     // MARK: - Secondary Regions

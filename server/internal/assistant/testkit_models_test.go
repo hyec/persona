@@ -1094,6 +1094,7 @@ type viaDevs struct {
 	runs  []proto.ModelRunParams // under viaMu
 	usage ai.Usage               // each run's usage
 	text  string                 // each run's answer, "": "answer to <prompt>"
+	onRun func()                 // optional hook invoked after recording a run
 }
 
 func (d *viaDevs) getErr() error                { d.viaMu.Lock(); defer d.viaMu.Unlock(); return d.err }
@@ -1143,7 +1144,11 @@ func (d *viaDevs) answerRun(id, method string, params json.RawMessage) (json.Raw
 	}
 	d.viaMu.Lock()
 	d.runs = append(d.runs, p)
+	onRun := d.onRun
 	d.viaMu.Unlock()
+	if onRun != nil {
+		defer onRun()
+	}
 	if d.err != nil {
 		return nil, d.err
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -74,7 +75,7 @@ func autoRetryableStart(err error) bool {
 	if errors.As(err, &m) && !errors.Is(err, errMachineOffline) {
 		return false // the hub's own refusal, in words
 	}
-	if transientStartErr(err) || models.StartWaitEnded(err) || errors.Is(err, errMachineOffline) || errors.Is(err, apierr.ErrOffline) {
+	if taskapp.TransientStartErr(err) || models.StartWaitEnded(err) || errors.Is(err, errMachineOffline) || errors.Is(err, apierr.ErrOffline) {
 		return true
 	}
 	return startfailure.ReadsPassing(err.Error()) // words that read as passing, saying nothing definite

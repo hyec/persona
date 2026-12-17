@@ -445,6 +445,13 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
       "module/voice/type-line", "module/voice/captions", "module/voice/picture-in-picture",
       managed("module/recording/meeting-quick-start", "settings-assistantsettings.meetings_title",
         { category: "integrations", integrationSub: "builtin_module:recording", anchor: "meetings" }, "source_manager")),
+    {
+      ...items("core/media.online-meetings", "module/recording/online-meetings"),
+      migratedHosts: [
+        "web/src/modules/recording/meetings/MeetingsPage.tsx",
+        "web/src/modules/recording/meetings/OnlineMeetings.tsx",
+      ],
+    },
     protectedSurface("core/media.live-call-and-recording"),
   ],
   "messages.workspace-toolbar": [

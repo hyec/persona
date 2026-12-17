@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { capturePendingInput } from "./prompt-session.js";
 import { completedReply, modelWork } from "./map.js";
 
 export const BG_WAIT_GRACE_MS = 5_000;
@@ -54,14 +55,48 @@ export function explicitInputs(steps: readonly TurnStep[]): number {
   return steps.filter(explicitInput).length;
 }
 
-export function captureTurnInputCursor(base: ExportedTurn, pending: readonly TurnStep[], exported: ExportedTurn, max: number) {
+export function captureTurnInputCursor(exported: ExportedTurn, max: number, pendingCount = 0) {
+  // An overlay can still display inputs already skipped by agy. Carry the
+  // reconciled count instead of counting those inputs again on the next send.
+  const exportBaseInputs = explicitInputs(exported.steps);
+  const initialInputOrdinal = Math.max(exportBaseInputs, pendingCount) + 1;
   return {
     exportedBaseMax: max,
     exportBranch: exported.branch,
     wakeCheckedMax: max,
-    inputCount: explicitInputs(base.steps) + explicitInputs(pending) + 1,
-    exportBaseInputs: explicitInputs(exported.steps),
+    inputCount: initialInputOrdinal,
+    initialInputOrdinal,
+    exportBaseInputs,
   };
+}
+
+// A delayed predecessor can have exactly the same reply. Only an explicit
+// input in the new part of this export can move the prompt's ordinal back.
+export function reconcileExportedInputOrdinal(cursor: NonNullable<ReturnType<typeof capturePendingInput>>,
+  steps: readonly TurnStep[], replyText: string, now: number, baseInputs = 0): number {
+  const { expectedOrdinal, exportBaseInputs, exportedBaseMax } = cursor;
+  let ordinal = baseInputs;
+  let found = expectedOrdinal;
+  const reply = replyText.trim();
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i]!;
+    if (!explicitInput(step)) continue;
+    if (++ordinal > expectedOrdinal) break;
+    if (ordinal <= exportBaseInputs || step.step_index === undefined || step.step_index <= exportedBaseMax) continue;
+    const ms = Date.parse(step.created_at ?? "");
+    if (!cursor.matches(step, ms)) continue;
+    // Prefer the original slot when both identical inputs have arrived.
+    if (ordinal === expectedOrdinal) return expectedOrdinal;
+    if (!cursor.repeated || ms > cursor.priorLastInputMs + 1_000 || now >= cursor.priorExpiresAt) {
+      found = ordinal;
+    } else if (reply && !cursor.priorReplies.has(reply)) {
+      for (let j = i + 1; j < steps.length && !explicitInput(steps[j]); j++) {
+        const next = steps[j]!;
+        if (completedReply(next) && replyMatchesStep(next, reply)) found = ordinal;
+      }
+    }
+  }
+  return found;
 }
 
 export function isRelevantTurnStep(step: TurnStep | undefined): boolean {
@@ -210,6 +245,7 @@ export function scanLiveWakes(turn: {
   wakeCheckedMax: number;
   inputCount: number;
   priorPending: readonly TurnStep[];
+  initialInputOrdinal?: number;
   deferredSteers?: readonly { ordinal: number }[];
   wakeScan?: WakeScan;
 }, steps: readonly TurnStep[], isPrompt: boolean, baseInputs = 0): LiveWake[] {
@@ -236,7 +272,7 @@ export function scanLiveWakes(turn: {
     }
     if (index <= turn.exportedBaseMax) continue;
     if (isPrompt && inputs > turn.inputCount) break;
-    if (isPrompt && turn.priorPending.length && inputs !== turn.inputCount) continue;
+    if (isPrompt && turn.priorPending.length && inputs < (turn.initialInputOrdinal ?? turn.inputCount)) continue;
     if (step.type === "SYSTEM_MESSAGE" || step.type === "CORTEX_STEP_TYPE_SYSTEM_MESSAGE") {
       if (delivered && index > turn.wakeCheckedMax) {
         lastWake = { reply: delivered, sys: step, idx: index, hasWork: false };

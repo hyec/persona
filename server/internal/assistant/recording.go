@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/moduleswitch"
@@ -32,18 +31,9 @@ type recordingLayer = recordinghost.Layer
 // (the port asks the switch, moduleswitch, as every provider seam does), before the kernel loads, since the module's
 // routes are registered with the knowledge base's (kbRoutes).
 func (s *Service) loadRecording() {
-	if rec, ok := recordinghost.New(s.moduleSwitch, recordingHost{s}); ok {
+	if rec, ok := recordinghost.New(s.moduleSwitch, recordingHost{s}, s.recOpts); ok {
 		s.rec = rec
 	}
-}
-
-// recordingOptions are Options' knobs of the recording module (Options.RecordingTimings).
-type recordingOptions struct {
-	mu      sync.Mutex // tests change them while the module runs
-	timings map[string]time.Duration
-	lists   map[string][]time.Duration
-	now     func() time.Time
-	after   func(time.Duration, func()) func() bool
 }
 
 // recordingWait waits, at most d, for the module's background work to end (the service stops).

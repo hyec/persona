@@ -464,6 +464,35 @@ describe("memory pages of other chats", () => {
     expect(entries()).toEqual([]);
   });
 
+  it("caps the aggregate memory bytes across heavy chats by evicting the least recently used page", () => {
+    const scope = cache.feedCacheScope()!;
+    const heavy = (sid: string) => page({ sessionID: sid, items: [item(1, "user", { text: "Question" }), item(2, "assistant", { text: "x".repeat(2_000_000) })] });
+    const writeHeavy = (...sids: string[]) => { for (const sid of sids) cache.writeMemoryPage(scope, heavy(sid)); };
+    writeHeavy("h0", "h1", "h2", "h3", "h4");
+    // Five 4 MB-scale pages exceed MEMORY_PAGES_MAX_BYTES while the page count stays well under MEMORY_PAGES.
+    expect(cache.memoryPages.size).toBe(4);
+    expect([has("h0"), has("h1"), has("h4")]).toEqual([false, true, true]);
+    // Reading refreshes recency, so the next heavy write evicts the oldest untouched page instead.
+    expect(has("h1")).toBe(true);
+    writeHeavy("h5");
+    expect([has("h2"), has("h1"), has("h5")]).toEqual([false, true, true]);
+    // Smaller replacements and discards return their bytes to the aggregate budget.
+    for (const sid of ["h1", "h3", "h4", "h5"]) cache.writeMemoryPage(scope, page({ sessionID: sid }));
+    writeHeavy("h6", "h7", "h8", "h9");
+    expect(has("h1")).toBe(true);
+    expect(cache.memoryPages.size).toBe(8);
+    cache.discardMemoryPage(scope, "machine-demo", "h6");
+    cache.discardMemoryPage(scope, "machine-demo", "h7");
+    writeHeavy("h10", "h11");
+    expect([has("h8"), has("h10"), has("h11")]).toEqual([true, true, true]);
+    expect(cache.memoryPages.size).toBe(8);
+    // Clearing resets the aggregate budget too.
+    cache.clearMemoryPages();
+    writeHeavy("c0", "c1", "c2", "c3", "c4");
+    expect([has("c0"), has("c1"), has("c4")]).toEqual([false, true, true]);
+    expect(cache.memoryPages.size).toBe(4);
+  });
+
   it("never answers for another hub, another login, or after sign-out", () => {
     write("agent");
     expect(cache.readMemoryPage(scope(), "another-machine", "agent")).toBeNull();

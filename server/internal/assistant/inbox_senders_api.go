@@ -378,7 +378,7 @@ func (s *Service) replyInboxSelectedSender(ctx context.Context, r inboxReplyReq,
 		}
 		draft = handed
 	}
-	repeated := !suggestionSendOnly(ctx) && r.once.repeated(live, r.sendID)
+	repeated := !suggestionSendOnly(ctx) && r.once.Repeated(r.sendID, live.DoneBy == "replied", live.open())
 	b.mu.Unlock()
 
 	if excluded {
@@ -407,7 +407,7 @@ func (s *Service) replyInboxSelectedSender(ctx context.Context, r inboxReplyReq,
 		// Return already=false so replyInboxDoFull still converges archival
 		// (noteSent / it.done / saveReplied) after a crash between send
 		// settlement and item archival; subsequent retries hit r.once.repeated.
-		r.once.clientID = r.sendID
+		r.once.SetClientID(r.sendID)
 		return false, nil
 	case "":
 	default:
@@ -554,6 +554,6 @@ func (s *Service) replyInboxSelectedSender(ctx context.Context, r inboxReplyReq,
 	}); err != nil {
 		return false, err
 	}
-	r.once.clientID = r.sendID
+	r.once.SetClientID(r.sendID)
 	return false, nil
 }

@@ -1,6 +1,7 @@
 """Conversation header entry ratchet, including the lazy mount from #31234."""
 import json
 import os
+from collections import Counter
 from pathlib import Path
 import shutil
 import subprocess
@@ -50,6 +51,117 @@ class CounterTests(unittest.TestCase):
         self.assertFalse(guard.violations([shown], [gated]))
         self.assertEqual(len(guard.violations([shown], [gated, gated])), 1)
         self.assertEqual(len(guard.violations([shown, gated], [shown, shown])), 1)
+
+
+class PathCanonTests(unittest.TestCase):
+    """Cross-directory moves must compare equal after one unified normalization choke point."""
+
+    SIDEBAR_OLD = "web/src/views/Sidebar.tsx"
+    SIDEBAR_NEW = "web/src/views/shell/navigation/Sidebar.tsx"
+    HOST_OLD = "web/src/views/FooHost.tsx"
+    HOST_NEW = "web/src/views/shell/FooHost.tsx"
+    LAZY = "web/src/LazyOverlay.tsx"
+
+    def canon(self, renames, *known):
+        paths = set(known)
+        for old, new in renames.items():
+            paths.update((old, new))
+        return guard.PathCanon(renames, paths)
+
+    def test_target_specifier_is_resolved_and_mapped_through_the_move_table(self):
+        canon = self.canon({self.SIDEBAR_OLD: self.SIDEBAR_NEW})
+        before = canon.canon_target("web/src/App.tsx", "./views/Sidebar#Sidebar")
+        after = canon.canon_target("web/src/App.tsx", "./views/shell/navigation/Sidebar#Sidebar")
+        self.assertEqual(before, after)
+        self.assertEqual(before, "web/src/views/shell/navigation/Sidebar#Sidebar")
+
+    def test_depth_change_of_a_moved_declarer_resolves_to_the_same_module(self):
+        canon = self.canon({self.HOST_OLD: self.HOST_NEW}, self.LAZY)
+        before = canon.canon_target(self.HOST_OLD, "../LazyOverlay#LazyOverlay")
+        after = canon.canon_target(self.HOST_NEW, "../../LazyOverlay#LazyOverlay")
+        self.assertEqual(before, after)
+        self.assertEqual(before, "web/src/LazyOverlay#LazyOverlay")
+
+    def test_chain_renames_follow_to_the_final_destination(self):
+        canon = self.canon({
+            "web/src/views/A.tsx": "web/src/views/shell/A.tsx",
+            "web/src/views/shell/A.tsx": "web/src/views/shell/navigation/A.tsx",
+        })
+        self.assertEqual(canon.canon_path("web/src/views/A.tsx"),
+                         "web/src/views/shell/navigation/A.tsx")
+        self.assertEqual(canon.canon_path("web/src/views/shell/A.tsx"),
+                         "web/src/views/shell/navigation/A.tsx")
+
+    def test_surface_owner_path_and_identity_are_canonicalized(self):
+        canon = self.canon({self.HOST_OLD: self.HOST_NEW})
+        entry = guard.Entry(
+            surface=f"Core UI in {self.HOST_OLD}", identity="FooToggle", guarded=False,
+            path=self.HOST_OLD, line=12, target="../LazyOverlay#LazyOverlay")
+        canonical = canon.entry(entry)
+        self.assertEqual(canonical.path, self.HOST_NEW)
+        self.assertIn(self.HOST_NEW, canonical.surface)
+        self.assertNotIn(self.HOST_OLD, canonical.surface)
+        self.assertEqual(canonical.target, "web/src/LazyOverlay#LazyOverlay")
+
+    def test_filter_text_rewrites_import_and_typeof_import_specifiers(self):
+        canon = self.canon({self.SIDEBAR_OLD: self.SIDEBAR_NEW})
+        cases = (
+            ('lazy(() => import("./views/Sidebar"))',
+             'lazy(() => import("web/src/views/shell/navigation/Sidebar"))'),
+            ('typeof import("./views/Sidebar")',
+             'typeof import("web/src/views/shell/navigation/Sidebar")'),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(canon.canon_text("web/src/App.tsx", text), expected)
+
+    def test_filter_counter_keys_match_across_a_move(self):
+        canon = self.canon({self.HOST_OLD: self.HOST_NEW}, self.LAZY)
+        before = Counter({(self.HOST_OLD, 'root loader import("../LazyOverlay")'): 1})
+        after = Counter({(self.HOST_NEW, 'root loader import("../../LazyOverlay")'): 1})
+        old_keys, new_keys = canon.filters(before), canon.filters(after)
+        self.assertEqual(old_keys, new_keys)
+        self.assertFalse(old_keys - new_keys)
+
+    def test_pure_move_entries_compare_equal_in_violations(self):
+        canon = self.canon({self.HOST_OLD: self.HOST_NEW}, self.LAZY)
+        before = [guard.Entry(
+            surface=f"Core UI in {self.HOST_OLD}", identity="FooToggle", guarded=False,
+            path=self.HOST_OLD, line=10, target="../LazyOverlay#LazyOverlay")]
+        after = [guard.Entry(
+            surface=f"Core UI in {self.HOST_NEW}", identity="FooToggle", guarded=False,
+            path=self.HOST_NEW, line=10, target="../../LazyOverlay#LazyOverlay")]
+        self.assertEqual(guard.violations(before, after, canon=canon), [])
+
+    def test_new_control_smuggled_into_a_move_is_still_reported(self):
+        canon = self.canon({self.HOST_OLD: self.HOST_NEW}, self.LAZY)
+        before = [guard.Entry(
+            surface=f"Core UI in {self.HOST_OLD}", identity="FooToggle", guarded=False,
+            path=self.HOST_OLD, line=10, target="../LazyOverlay#LazyOverlay")]
+        after = before + [guard.Entry(
+            surface=f"Core UI in {self.HOST_NEW}", identity="SecretButton", guarded=False,
+            path=self.HOST_NEW, line=40)]
+        failures = guard.violations(before, after, canon=canon)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("SecretButton", failures[0])
+        self.assertIn("new permanent", failures[0])
+
+    def test_removed_control_during_a_move_is_reported_as_migration_loss(self):
+        canon = self.canon({self.HOST_OLD: self.HOST_NEW}, self.LAZY)
+        old_control = guard.Entry(
+            surface=f"Core UI in {self.HOST_OLD}", identity="FooToggle", guarded=False,
+            path=self.HOST_OLD, line=10, target="../LazyOverlay#LazyOverlay")
+        before = [old_control, guard.Entry(
+            surface=f"Core UI in {self.HOST_OLD}", identity="BarButton", guarded=False,
+            path=self.HOST_OLD, line=11)]
+        after = [old_control]
+        failures = guard.violations(before, after, canon=canon)
+        self.assertTrue(any("migration loses BarButton" in line for line in failures), failures)
+
+    def test_without_a_canon_the_legacy_behavior_is_unchanged(self):
+        entry = guard.Entry("toolbar", "Foo", False, HOST, 3)
+        self.assertFalse(guard.violations([entry], [entry]))
+        self.assertEqual(len(guard.violations([entry], [entry, entry])), 1)
 
 
 @unittest.skipUnless(TYPESCRIPT.is_file(), "requires npm ci in web (the scripts-only lane has no Web install)")
@@ -117,6 +229,31 @@ class WebHostTests(unittest.TestCase):
         old, filters = guard.page_entries(before, self.parse, owners, catalog)
         new, kept = guard.page_entries(after, self.parse, owners, catalog)
         return guard.violations(old, new) or filters - kept
+
+    def test_lazy_loader_filter_survives_a_specifier_move_but_not_deletion(self):
+        catalog = slots.local()
+        owners = guard.discovery.Ownership((ROOT / guard.discovery.CLASSIFICATION).read_text(encoding="utf-8"))
+        app = "web/src/App.tsx"
+        before = (
+            'import React from "react";\n'
+            "const SidebarPeek = React.lazy(() => import(\"./views/SidebarPeek\"));\n"
+            "function Shell() { return <SidebarPeek />; }\n"
+        )
+        after = before.replace("./views/SidebarPeek", "./views/shell/overlays/SidebarPeek")
+        old_entries, old_filters = guard.page_entries({app: before}, self.parse, owners, catalog)
+        new_entries, new_filters = guard.page_entries({app: after}, self.parse, owners, catalog)
+        renames = {"web/src/views/SidebarPeek.tsx":
+                   "web/src/views/shell/overlays/SidebarPeek.tsx"}
+        canon = guard.PathCanon(renames, set(renames) | {
+            "web/src/views/SidebarPeek.tsx",
+            "web/src/views/shell/overlays/SidebarPeek.tsx", app})
+        # A pure specifier rewrite normalizes both the entries and the embedded filter text.
+        self.assertEqual(guard.violations(old_entries, new_entries, canon=canon), [])
+        self.assertEqual(canon.filters(old_filters), canon.filters(new_filters))
+        deleted = before.replace(
+            'const SidebarPeek = React.lazy(() => import("./views/SidebarPeek"));\n', "")
+        _, deleted_filters = guard.page_entries({app: deleted}, self.parse, owners, catalog)
+        self.assertTrue(canon.filters(old_filters) - canon.filters(deleted_filters))
 
     def test_module_descriptors_cannot_grant_themselves_a_shell_slot(self):
         voice = "web/src/modules/voice/module.ts"
@@ -1126,7 +1263,7 @@ export function TypeSelect({ types, value, onChange }) {
             self.assertFalse((root / "web/src").exists())
             process = subprocess.Popen(
                 ["node", str(package_dir / "web_ast.mjs"), str(TYPESCRIPT), ""],
-                cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
             try:
                 process.stdin.write(json.dumps(request) + "\n")
                 process.stdin.flush()
@@ -1282,7 +1419,7 @@ export function TypeSelect({ types, value, onChange }) {
             self.assertFalse((root / "web/src").exists())
             process = subprocess.Popen(
                 ["node", str(package_dir / "web_ast.mjs"), str(TYPESCRIPT), ""],
-                cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
             try:
                 aliases = {}
                 for target in ("SeamBaseHost", "SeamMergedHost"):

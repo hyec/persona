@@ -948,7 +948,7 @@ func TestLarkMeetingEndToEndAutoLeaveAloneNoAudioMinutesPromptly(t *testing.T) {
 	env := newCaptureE2EEnv(t,
 		voice.Config{Providers: []voice.Provider{{ID: "dev", Dialect: voice.DialectFake}}},
 		`{"title":"Stability Review","headline":"Reviewed cache stability and next steps.","conclusions":[{"text":"Add auto-leave safeguards","line":1}],"topics":[{"title":"Auto-leave","group":"Reliability","icon":"progress","decisions":[{"text":"Finalize no-audio meetings promptly","line":1}]}],"actions":[{"who":"Alex","what":"Roll out the meeting bot fix","line":1}]}`)
-	env.host.finalGapWait = 30 * time.Minute
+	env.host.knobs.MergeTimings(map[string]time.Duration{"finalGapWait": 30 * time.Minute}, nil)
 	startMinutesAndFinalWorkers(env)
 
 	plat := newLarkMeetingE2EPlatform(t, "7000999888111", "Stability Review")

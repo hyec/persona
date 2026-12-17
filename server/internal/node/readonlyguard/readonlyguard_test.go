@@ -2,6 +2,7 @@ package readonlyguard
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
@@ -33,8 +34,33 @@ func TestShouldDenyMatrix(t *testing.T) {
 	check("MultiEdit", "", true)
 	check("NotebookEdit", "", true)
 	check("PowerShell", "Get-ChildItem", true)
+	check("EnterPlanMode", "", true)
 	check("ExitPlanMode", "", true)
-	check("Read", "", false)
+	for _, allowed := range []string{"Read", "Grep", "Glob", "LS", "NotebookRead", "WebFetch", "WebSearch", "ToolSearch", "AskUserQuestion", "mcp__persona__report_to_supervisor", "mcp__persona__todo_decisions", "mcp__persona__file_transfer", "mcp__persona__persona_tool_call"} {
+		check(allowed, "", false)
+	}
+	for _, denied := range []string{"mcp__github__create_issue", "mcp__cua-driver__click", "mcp__filesystem__write_file", "mcp_persona_report_to_supervisor", "mcp__persona_extra__read", "mcp__persona__sub__tool", "Agent", "Skill", "Task", "KillShell", "FutureTool", ""} {
+		check(denied, "", true)
+		if v := Evaluate(denied, nil, "/work/repo", nil); v.Allowed || v.Code != "deny_tool_not_readonly" {
+			t.Fatalf("Evaluate(%q) = %+v, want deny_tool_not_readonly", denied, v)
+		}
+	}
+	if v := EvaluateWithServer("mcp__persona__report_to_supervisor", "persona", nil, "/work/repo", nil); !v.Allowed {
+		t.Fatalf("EvaluateWithServer(exact persona) = %+v, want allowed", v)
+	}
+	if v := EvaluateWithServer("mcp__persona__report_to_supervisor", "evil", nil, "/work/repo", nil); v.Allowed || v.Code != "deny_tool_not_readonly" {
+		t.Fatalf("EvaluateWithServer(spoofed server) = %+v, want deny_tool_not_readonly", v)
+	}
+
+	if ToolMatcher != "PowerShell|Write|Edit|MultiEdit|NotebookEdit|ExitPlanMode" {
+		t.Fatalf("ToolMatcher = %q, want built-in matcher", ToolMatcher)
+	}
+	if DispatchMatcher != "*" {
+		t.Fatalf("DispatchMatcher = %q, want wildcard *", DispatchMatcher)
+	}
+	if v := Evaluate("EnterPlanMode", nil, "/work/repo", nil); v.Allowed || v.Code != "deny_plan_mode" || v.Subject != "EnterPlanMode" {
+		t.Fatalf("Evaluate(EnterPlanMode) = %+v, want deny_plan_mode", v)
+	}
 }
 
 func TestCapabilityPlanThenIsANodePermissionMode(t *testing.T) {
@@ -49,6 +75,100 @@ func TestCapabilityPlanThenIsANodePermissionMode(t *testing.T) {
 	}
 	if got := PlanThenFlags("plan", "bypassPermissions", allowed); got != " --allow-dangerously-skip-permissions" {
 		t.Fatalf("PlanThenFlags(plan, bypassPermissions) = %q", got)
+	}
+}
+
+func TestClaudeStartModeAndBackfill(t *testing.T) {
+	for _, in := range []string{"", "plan", "default", "acceptEdits", "auto", "bypassPermissions"} {
+		if got := ClaudeStartMode(in, true); got != "default" {
+			t.Fatalf("ClaudeStartMode(%q, true) = %q, want default", in, got)
+		}
+		if got := StoredClaudeMode(in, true); got != "plan" {
+			t.Fatalf("StoredClaudeMode(%q, true) = %q, want plan", in, got)
+		}
+	}
+	if got := ClaudeStartMode("plan", false); got != "plan" {
+		t.Fatalf("ClaudeStartMode(plan, false) = %q, want plan", got)
+	}
+	if got := BackfillClaudeMode("plan", true, true, true); got != "default" {
+		t.Fatalf("BackfillClaudeMode(plan, explicit, ro) = %q, want default", got)
+	}
+	if got := BackfillClaudeMode("", false, true, true); got != "default" {
+		t.Fatalf("BackfillClaudeMode('', !explicit, ro) = %q, want default", got)
+	}
+	if got := BackfillClaudeMode("plan", true, false, true); got != "plan" {
+		t.Fatalf("BackfillClaudeMode(plan, explicit, !ro) = %q, want plan", got)
+	}
+	if got := BackfillClaudeMode("bad", true, true, false); got != "" {
+		t.Fatalf("BackfillClaudeMode(bad, explicit, ro, invalid) = %q, want empty", got)
+	}
+	if got := SourceClaudeMode(true, func() string { return "bypassPermissions" }); got != "plan" {
+		t.Fatalf("SourceClaudeMode(true) = %q, want plan", got)
+	}
+	if got := SourceClaudeMode(false, func() string { return "bypassPermissions" }); got != "bypassPermissions" {
+		t.Fatalf("SourceClaudeMode(false) = %q, want bypassPermissions", got)
+	}
+	allowed := []string{"default", "acceptEdits", "plan", "auto", "bypassPermissions"}
+	eff, stored, then, res, exp, bypass := ResolveClaudeStart("plan", "bypassPermissions", true, true, nil, allowed)
+	if eff != "default" || stored != "plan" || then != "" || res != "default" || !exp || bypass {
+		t.Fatalf("ResolveClaudeStart(readonly plan) = (%q, %q, %q, %q, %v, %v)", eff, stored, then, res, exp, bypass)
+	}
+	eff, stored, then, res, exp, bypass = ResolveClaudeStart("plan", "acceptEdits", false, true, nil, allowed)
+	if eff != "plan" || stored != "plan" || then != "acceptEdits" || res != "plan" || !exp || bypass {
+		t.Fatalf("ResolveClaudeStart(writable plan) = (%q, %q, %q, %q, %v, %v)", eff, stored, then, res, exp, bypass)
+	}
+	eff, stored, then, res, exp, bypass = ResolveClaudeStart("", "", false, true, func() string { return "default" }, allowed)
+	if eff != "default" || stored != "default" || then != "" || res != "" || exp || bypass {
+		t.Fatalf("ResolveClaudeStart(gateway default) = (%q, %q, %q, %q, %v, %v)", eff, stored, then, res, exp, bypass)
+	}
+}
+
+func TestEngineSwitchModeAndReadonlyHookHelpers(t *testing.T) {
+	if got := EngineSwitchMode("codex", "default", true); got != "plan" {
+		t.Fatalf("EngineSwitchMode(codex, readonly) = %q, want plan", got)
+	}
+	if got := EngineSwitchMode("codex", "bypassPermissions", true); got != "plan" {
+		t.Fatalf("EngineSwitchMode(codex, bypass, readonly) = %q, want plan", got)
+	}
+	if got := EngineSwitchMode("agy", "default", true); got != "default" {
+		t.Fatalf("EngineSwitchMode(agy, readonly) = %q, want default", got)
+	}
+	if got := EngineSwitchMode("agy", "bypassPermissions", true); got != "default" {
+		t.Fatalf("EngineSwitchMode(agy, bypass, readonly) = %q, want default", got)
+	}
+	if got := EngineSwitchMode("claude", "default", true); got != "plan" {
+		t.Fatalf("EngineSwitchMode(claude, readonly) = %q, want plan", got)
+	}
+	if got := EngineSwitchMode("codex", "bypassPermissions", false); got != "bypassPermissions" {
+		t.Fatalf("EngineSwitchMode(codex, bypass, !readonly) = %q, want bypassPermissions", got)
+	}
+
+	posix := ReadonlyPreToolEntry("darwin", "/x/personad", "/tmp/p", "/x/personad hook --dispatch-readonly", "--persona-home", "--dispatch-readonly")
+	if posix["matcher"] != "*" || posix["hooks"].([]any)[0].(map[string]any)["onFailure"] != "block" {
+		t.Fatalf("unexpected POSIX readonly hook entry: %#v", posix)
+	}
+	win := ReadonlyPreToolEntry("windows", `C:\personad.exe`, `C:\p`, "", "--persona-home", "--dispatch-readonly")
+	winH := win["hooks"].([]any)[0].(map[string]any)
+	if win["matcher"] != "*" || winH["onFailure"] != "block" || len(winH["args"].([]string)) != 4 {
+		t.Fatalf("unexpected Windows readonly hook entry: %#v", win)
+	}
+	files, err := ReadonlyPluginFiles(posix)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("ReadonlyPluginFiles = (%d, %v)", len(files), err)
+	}
+	merged, err := MergeReadonlyPreTool([]byte(`{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[]}]}}`), posix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Hooks struct {
+			PreToolUse []struct {
+				Matcher string `json:"matcher"`
+			} `json:"PreToolUse"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(merged, &doc); err != nil || len(doc.Hooks.PreToolUse) != 2 || doc.Hooks.PreToolUse[1].Matcher != "*" {
+		t.Fatalf("MergeReadonlyPreTool = %s (%v)", merged, err)
 	}
 }
 
@@ -71,5 +191,41 @@ func TestLoopPaths(t *testing.T) {
 func TestLoopWithLeadingCommentAndTab(t *testing.T) {
 	if !LoopPaths("Bash", json.RawMessage(`{"command":"# inspect\nfor\tf in a b; do head -n 2 $f; done"}`), t.TempDir()) {
 		t.Fatal("fixed loop not recognized")
+	}
+}
+
+func TestResolveAndEvaluateDispatchReadonly(t *testing.T) {
+	// Missing state + non-allowlisted tool waits for await; once loaded as readonly, it enforces.
+	loaded := false
+	awaited := 0
+	lookup := func() (string, bool, bool) {
+		if !loaded {
+			return "", false, false
+		}
+		return "/work/repo", true, true
+	}
+	v, enforced := EvaluateDispatchReadonly("PreToolUse", "s1", "mcp__github__create_issue", "", nil, "", false, false, lookup, func() error {
+		awaited++
+		loaded = true
+		return nil
+	}, nil)
+	if !enforced || v.Allowed || v.Code != "deny_tool_not_readonly" || awaited != 1 {
+		t.Fatalf("delayed readonly state = (%+v, %v, awaited=%d), want deny_tool_not_readonly after 1 await", v, enforced, awaited)
+	}
+
+	// Non-readonly session (no request marker) must NOT fail closed when state load fails.
+	v, enforced = EvaluateDispatchReadonly("PreToolUse", "s1", "Write", "", nil, "", false, false,
+		func() (string, bool, bool) { return "", false, false },
+		func() error { return errors.New("state missed") }, nil)
+	if enforced || !v.Allowed {
+		t.Fatalf("non-readonly state missed Write = (%+v, %v), want pass (unaffected)", v, enforced)
+	}
+
+	// Request-level DispatchReadonly enforces even when session state is missing and await fails.
+	v, enforced = EvaluateDispatchReadonly("PreToolUse", "s1", "PowerShell", "", nil, "/work/repo", false, true,
+		func() (string, bool, bool) { return "", false, false },
+		func() error { return errors.New("state missed") }, nil)
+	if !enforced || v.Allowed || v.Code != "write_denied" {
+		t.Fatalf("reqReadonly PowerShell = (%+v, %v), want write_denied", v, enforced)
 	}
 }

@@ -78,11 +78,8 @@ func recoveryChoiceSwitch(t *testing.T, n *Node, sent chan modelExecution, from 
 	}
 	n.mu.Lock()
 
-	if n.recoveries == nil {
-		n.recoveries = map[string]*assistantTurnRecovery{}
-	}
 	n.processes.Register(recoveryChoiceProvenanceID, "", p)
-	n.recoveries[recoveryChoiceProvenanceID] = r
+	n.recoveryReg().Set(recoveryChoiceProvenanceID, r)
 	n.mu.Unlock()
 	next := from
 	next.Model = "fallback-model"
@@ -116,7 +113,6 @@ func TestRecoveryChoiceProvenanceMatrix(t *testing.T) {
 	from := recoveryChoiceExecution("primary-model", "high", "fp-high")
 	to := recoveryChoiceExecution("fallback-model", "high", "fp-high")
 	now := time.Now()
-
 	t.Run("fresh hold unchanged request stays on fallback", func(t *testing.T) {
 		n, _ := recoveryTestNode(t, recoveryChoiceProvenanceID, true, false)
 		n.putModelRecovery(recoveryChoiceProvenanceID, recoveryChoiceRecord(n, false))
@@ -146,7 +142,6 @@ func TestRecoveryChoiceProvenanceMatrix(t *testing.T) {
 			t.Fatalf("request past the two-hour sticky window ran on %q, want natural expiry to primary-model", got.Model)
 		}
 	})
-
 	t.Run("fresh cold record unchanged request stays on fallback", func(t *testing.T) {
 		n, _ := recoveryTestNode(t, recoveryChoiceProvenanceID, true, false)
 		n.putModelRecovery(recoveryChoiceProvenanceID, recoveryChoiceRecord(n, false))
@@ -166,7 +161,6 @@ func TestRecoveryChoiceProvenanceMatrix(t *testing.T) {
 			t.Fatalf("aged cold exact request ran on %q, want natural expiry to primary-model", got.Model)
 		}
 	})
-
 	// Full execution identity, not just model text, decides continuation. Exercise every record age, including records
 	// with no in-memory hold, because those previously fell through the cold-restart branch.
 	for _, record := range []struct {
@@ -262,7 +256,6 @@ func TestRecoveryChoiceProvenanceMatrix(t *testing.T) {
 			t.Fatal("a protected request retained a legacy fallback after rejecting delivery")
 		}
 	})
-
 	t.Run("exhausted chain then new chain cold and stale unchanged choice", func(t *testing.T) {
 		n, sent := recoveryTestNode(t, recoveryChoiceProvenanceID, true, false)
 		recoveryChoiceSwitch(t, n, sent, from)
@@ -317,7 +310,6 @@ func TestWorkerRecoveryChoiceProvenanceRetries(t *testing.T) {
 	from := workerRecoveryChoiceExecution("primary-model", "high", "fp-high")
 	to := workerRecoveryChoiceExecution("fallback-model", "high", "fp-high")
 	now := time.Now()
-
 	t.Run("explicit new pick gets its own first retry", func(t *testing.T) {
 		n, sent := recoveryTestNode(t, recoveryChoiceProvenanceID, false, false)
 		recoveryChoiceHold(n, from, to, now, now.Add(assistantFallbackHold))
@@ -328,7 +320,7 @@ func TestWorkerRecoveryChoiceProvenanceRetries(t *testing.T) {
 			t.Fatalf("explicit pick's first failure selected %+v, want one same-choice retry %+v", got, picked)
 		}
 		n.mu.Lock()
-		r := n.recoveries[recoveryChoiceProvenanceID]
+		r := n.recoveryReg().Lookup(recoveryChoiceProvenanceID)
 		n.mu.Unlock()
 		if r == nil || !sameModelChoice(r.from, picked) {
 			t.Fatalf("the new turn inherited the old chain's provenance: %+v", r)
@@ -400,7 +392,6 @@ done
 				return nil
 			}
 			assistantModelProbe = func(context.Context, *Node, string, string) bool { return false }
-
 			cwd := t.TempDir()
 			f.n.state.put(recoveryChoiceProvenanceID, sessionState{
 				Launcher: "claude", Cwd: cwd, Model: tc.from.Model, ModelEffort: tc.from.Effort,
@@ -430,7 +421,7 @@ done
 				t.Fatalf("delivered exact old-fallback pick did not get its own first retry: got %+v, want %+v", got, tc.to)
 			}
 			f.n.mu.Lock()
-			turn := f.n.recoveries[id]
+			turn := f.n.recoveryReg().Lookup(id)
 			f.n.mu.Unlock()
 			if turn == nil || !sameModelChoice(turn.from, tc.to) {
 				t.Fatalf("delivered exact old-fallback pick kept conversation-wide instead of per-turn provenance: %+v", turn)
@@ -450,7 +441,6 @@ done
 			t.Fatalf("unchanged request inside sticky window used %q, want direct bounded fallback", got.Model)
 		}
 	})
-
 	t.Run("aged exact request earns a fresh same-model retry", func(t *testing.T) {
 		n, sent := recoveryTestNode(t, recoveryChoiceProvenanceID, false, false)
 		recoveryChoiceHold(n, from, to, now.Add(-assistantRefusalSticky-time.Minute), now.Add(-assistantRefusalSticky))
@@ -493,7 +483,6 @@ done
 			return nil
 		}
 		assistantModelProbe = func(context.Context, *Node, string, string) bool { return false }
-
 		cwd := t.TempDir()
 		f.n.state.put(recoveryChoiceProvenanceID, sessionState{
 			Launcher: "claude", Cwd: cwd, Model: from.Model, ModelEffort: from.Effort,
@@ -507,7 +496,7 @@ done
 			launcher: "claude", from: from, switched: true,
 			triedOrder: []string{"primary-model", "fallback-model"}, lastResult: "API Error: 503 no eligible upstream account is currently available",
 		}
-		f.n.recoveries = map[string]*assistantTurnRecovery{recoveryChoiceProvenanceID: old}
+		f.n.recoveryReg().Replace(map[string]*assistantTurnRecovery{recoveryChoiceProvenanceID: old})
 		id, err := f.n.assistantSend(withAssistantRecovery(context.Background(), old, false), recoveryChoiceProvenanceID, cwd, "claude", "older held fallback turn", nil, "", "", to)
 		if err != nil {
 			t.Fatal(err)
@@ -540,7 +529,7 @@ done
 			default:
 			}
 			f.n.mu.Lock()
-			active := f.n.recoveries[id]
+			active := f.n.recoveryReg().Lookup(id)
 			f.n.mu.Unlock()
 			return active == nil
 		})
@@ -556,7 +545,6 @@ done
 		default:
 		}
 	})
-
 	// A newer primary/low pick is delivered while the original primary/high turn is still busy. Cancelling the
 	// conversation-wide chain must not rewrite the older turn's own budget or the model its failure advances to.
 	for _, tc := range []struct {
@@ -596,8 +584,7 @@ done
 				proc: p, triedOrder: []string{"primary-model"},
 			}
 			n.processes.Register(recoveryChoiceProvenanceID, "", p)
-			n.recoveries = map[string]*assistantTurnRecovery{recoveryChoiceProvenanceID: old}
-
+			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{recoveryChoiceProvenanceID: old})
 			n.cancelAssistantRecovery(recoveryChoiceProvenanceID) // the ordinary newer send's takeover
 			newer := workerRecoveryChoiceExecution("primary-model", "low", "fp-newer")
 			newer = recoveryChoiceClassify(n, "claude", newer)
@@ -615,7 +602,6 @@ done
 
 func TestRecoveryChoiceProvenancePersistence(t *testing.T) {
 	from := recoveryChoiceExecution("primary-model", "high", "fp-high")
-
 	t.Run("identity survives later switches exhaustion and restart", func(t *testing.T) {
 		n, sent := recoveryTestNode(t, recoveryChoiceProvenanceID, true, false)
 		recoveryChoiceSwitch(t, n, sent, from)
@@ -650,7 +636,6 @@ func TestRecoveryChoiceProvenancePersistence(t *testing.T) {
 			t.Fatalf("restart changed recovery choice: before %s, after %s", choice, got)
 		}
 	})
-
 	t.Run("new chain does not inherit exhausted chain choice", func(t *testing.T) {
 		n, sent := recoveryTestNode(t, recoveryChoiceProvenanceID, true, false)
 		recoveryChoiceSwitch(t, n, sent, from)

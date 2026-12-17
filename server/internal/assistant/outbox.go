@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/pushrefuse"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -106,15 +107,9 @@ func (b *BusHub) reportedNow() <-chan struct{} {
 	return r.done
 }
 
-// answered recognizes a final hub refusal. Connection failures and timeouts leave delivery uncertain.
-func answered(err error) bool {
-	var re *rpc.Error
-	if errors.As(err, &re) {
-		return re.Code != bus.CodeStaleConnection
-	}
-	var ce *codedError
-	return errors.As(err, &ce)
-}
+// answered recognizes a final hub refusal. Connection failures and timeouts leave delivery uncertain. The
+// classification lives in the neutral pushrefuse leaf so the recording module calls it directly.
+func answered(err error) bool { return pushrefuse.Answered(err) }
 
 // keep puts it in the outbox; false when it could not (the caller then reports the error it had). A body that is
 // not JSON is not kept: it could never be handed over, and would hold everything behind it.

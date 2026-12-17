@@ -568,7 +568,7 @@ func (n *Node) agySessionSafeIdleCheck(h *runtimeConn, row proto.Session, checkG
 	if _, _, held := n.agyOpenIn(id); held {
 		return false
 	}
-	return true
+	return !n.agySwarmWorks(id) // its workers post to it
 }
 
 func (n *Node) deleteAgyIdleCandidates(drop []agyIdlePruneCandidate) {

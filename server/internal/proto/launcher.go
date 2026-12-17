@@ -121,6 +121,11 @@ type Launcher struct {
 	// (stripped built-in tools, isolated owner setup, strict MCP allowlist, and deterministic teardown) for guest
 	// conversations such as meeting.room (#20011). Set only by the node when attestation requirements hold.
 	GuestIsolation bool `json:"guest_isolation,omitempty"`
+	// Driver is the optional driver capability descriptor for this launcher's family (brand, aliases, modes,
+	// efforts, affordances and takeover). It is an additive, read-only hint: an older node omits it and an older
+	// client ignores it; a newer client falls back to its built-in brand table and generic rendering for an
+	// unknown family. It grants no execution authority.
+	Driver *DriverDescriptorWire `json:"driver,omitempty"`
 }
 
 // LauncherShellKind is what defines a launcher in the login shell's startup files.

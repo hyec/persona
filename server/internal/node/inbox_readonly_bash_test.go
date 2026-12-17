@@ -126,10 +126,7 @@ func TestInboxLocalReadOnlyBashAllowedMatrix(t *testing.T) {
 	needsLarkGate(t)
 	f := newInboxReadOnlyFixture(t, true, proto.ModeDefault)
 
-	cases := []struct {
-		name string
-		cmd  string
-	}{
+	cases := []struct{ name, cmd string }{
 		{"git status and log", "git -C " + filepath.ToSlash(f.repo) + " status && git -C " + filepath.ToSlash(f.repo) + " log -n 5 --oneline"},
 		{"rg piped to head", `rg -n "larkCheck" ` + filepath.ToSlash(filepath.Join(f.repo, "server", "internal", "node")) + ` | head -n 30`},
 		{"git diff help", "git diff --help"},
@@ -163,8 +160,7 @@ func TestInboxLocalReadOnlyBashAllowedMatrix(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// Default disabled must NOT allow (except standalone lark-cli read paths).
 			fOff := newInboxReadOnlyFixture(t, false, proto.ModeDefault)
-			decOff, _, err := fOff.n.larkCheck(context.Background(), testThread, fOff.repo, tc.cmd,
-				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+			decOff, _, err := fOff.n.larkCheck(context.Background(), testThread, fOff.repo, tc.cmd, proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,8 +169,7 @@ func TestInboxLocalReadOnlyBashAllowedMatrix(t *testing.T) {
 			}
 
 			before := len(f.fh.interactions())
-			dec, reason, err := f.n.larkCheck(context.Background(), testThread, f.repo, tc.cmd,
-				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+			dec, reason, err := f.n.larkCheck(context.Background(), testThread, f.repo, tc.cmd, proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -197,10 +192,8 @@ func TestInboxLocalReadOnlyBashAdversarialMatrix(t *testing.T) {
 	repoF := filepath.Join(f.repo, "f")
 
 	type tc struct {
-		name     string
-		cmd      string
-		cwd      string
-		wantDeny bool // true when hard redlines must return "deny" instead of ""
+		name, cmd, cwd string
+		wantDeny       bool // true when hard redlines must return "deny" instead of ""
 	}
 	cases := []tc{
 		// 1. Disguised read-only writes via redirections or tee
@@ -593,17 +586,9 @@ func TestInboxLocalReadOnlyBashRuntimesAndNoAlwaysBash(t *testing.T) {
 		hub.mu.Unlock()
 
 		safeInput, _ := json.Marshal(map[string]any{"command": `rg -n "larkCheck" ` + repo + ` | head -n 10`})
-		safeAsk, _ := json.Marshal(map[string]any{
-			"interaction": proto.Interaction{
-				ID:         "ix_agy_safe",
-				SessionID:  inboxSID,
-				Kind:       proto.IxPermission,
-				ToolName:   "Bash",
-				ToolInput:  safeInput,
-				Cwd:        repo,
-				AlwaysKeys: []string{"tool:Bash"},
-			},
-		})
+		safeAsk, _ := json.Marshal(map[string]any{"interaction": proto.Interaction{
+			ID: "ix_agy_safe", SessionID: inboxSID, Kind: proto.IxPermission, ToolName: "Bash",
+			ToolInput: safeInput, Cwd: repo, AlwaysKeys: []string{"tool:Bash"}}})
 		resAny, err := n.runtimeAsk(context.Background(), h, safeAsk)
 		if err != nil {
 			t.Fatal(err)
@@ -620,17 +605,9 @@ func TestInboxLocalReadOnlyBashRuntimesAndNoAlwaysBash(t *testing.T) {
 		}
 
 		writeInput, _ := json.Marshal(map[string]any{"command": "sed -i 's/a/b/' " + filepath.Join(repo, "f")})
-		writeAsk, _ := json.Marshal(map[string]any{
-			"interaction": proto.Interaction{
-				ID:         "ix_agy_write",
-				SessionID:  inboxSID,
-				Kind:       proto.IxPermission,
-				ToolName:   "Bash",
-				ToolInput:  writeInput,
-				Cwd:        repo,
-				AlwaysKeys: []string{"tool:Bash", "runtime:antigravity:tool:Bash"},
-			},
-		})
+		writeAsk, _ := json.Marshal(map[string]any{"interaction": proto.Interaction{
+			ID: "ix_agy_write", SessionID: inboxSID, Kind: proto.IxPermission, ToolName: "Bash",
+			ToolInput: writeInput, Cwd: repo, AlwaysKeys: []string{"tool:Bash", "runtime:antigravity:tool:Bash"}}})
 		resAny, err = n.runtimeAsk(context.Background(), h, writeAsk)
 		if err != nil {
 			t.Fatal(err)
@@ -2090,4 +2067,27 @@ func TestInboxReadOnlyBashGitShortlogAndVersion(t *testing.T) {
 		{"git version unexpected arg", "git version --extra"},
 		{"git -v with trailing command", "git -v status"},
 	})
+}
+func TestInboxReadOnlyEnvAssignPolicy(t *testing.T) {
+	f := newInboxReadOnlyFixture(t, true, proto.ModeDefault)
+	sk := filepath.Join(f.home, ".ssh", "id_rsa")
+	cases := map[string]bool{
+		"EXAMPLE_ACCOUNT=2 ex GET /m/1 | jq .":                         true,
+		"EX_TIMEOUT=15 ex GET /m | head -n 5":                          true,
+		"example_account=2 ex GET /m | jq .":                           false,
+		"FOO=bar ex GET /x | jq .":                                     false,
+		"PATH=/tmp ex GET /x | jq .":                                   false,
+		"EXAMPLE_ACCOUNT=$X ex GET /x | jq .":                          false,
+		"EXAMPLE_ACCOUNT=" + sk + " ex GET /x | jq .":                  false,
+		"EXAMPLE_ACCOUNT=.env ex GET /x | jq .":                        false,
+		"EXAMPLE_ACCOUNT=2 ls " + filepath.ToSlash(f.repo) + " | jq .": false,
+		"EXAMPLE_ACCOUNT=2 ex POST /c/1/m | jq .":                      false,
+	}
+	for cmd, want := range cases {
+		larkCfg := f.n.assistantLark(context.Background())
+		v := classifyLark(cmd, larkCfg.Gates, f.repo, nil)
+		if got := f.n.inboxLocalReadOnlyBash(cmd, f.repo, f.repo, larkCfg, v); got != want {
+			t.Errorf("%q = %v want %v deny=%q other=%v", cmd, got, want, v.Deny, v.Other)
+		}
+	}
 }

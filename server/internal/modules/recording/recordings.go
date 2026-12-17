@@ -11,6 +11,9 @@ import (
 // Recordings is the recording module's state in one manager: what the assistant's Service held of it before.
 type Recordings struct {
 	h Host
+	// knobs are the core's time overrides and feeder clock, injected at construction (nil: defaults and the real
+	// clock); the core's tests may change them through the same pointer while the module runs.
+	knobs *recordingwire.Knobs
 
 	// minutesMu is held while confirmed action items of meeting minutes become to-dos (kb_minutes.go): one
 	// confirmation at a time reads and records what the others made.
@@ -35,14 +38,15 @@ type Recordings struct {
 	waitStoppers      map[recordingwire.CaptureKind]recordingwire.CaptureWaitStopper
 }
 
-// New is the module's state, reaching the core through h.
-func New(h Host) *Recordings {
-	s := &Recordings{h: h}
-	// The meeting turns' clock is the feeder's, and the Just me turns' the Host's (a test's, else the real one).
+// New is the module's state, reaching the core through h, with the core's timing and clock knobs (nil: defaults and
+// the real clock).
+func New(h Host, knobs *recordingwire.Knobs) *Recordings {
+	s := &Recordings{h: h, knobs: knobs}
+	// The meeting turns' clock is the feeder's, and the Just me turns' the knobs' (a test's, else the real one).
 	s.attend.turns.now = s.attendNow
 	s.justMe.now = s.hostNow
 	if h != nil {
-		one, lists := h.Timings()
+		one, lists := knobs.Timings()
 		timingsWith(one, lists, h.Logf) // says once what it does not know
 	}
 	return s

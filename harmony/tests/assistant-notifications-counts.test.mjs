@@ -18,7 +18,7 @@ registerHooks({
     if (context.parentURL?.endsWith('/ClientModel.ets')) {
       if ([
         './Wire', './ClientBootstrap', './AssistantView', './DemoRepository', './NavigationContext', './ChatDraftStore',
-        './HubRepository', './MutationStore', './Compatibility', './InteractionDecision',
+        './HubRepository', './MutationStore', './TaskRouteCompat', './Compatibility', './InteractionDecision',
         '../core/RequestSource', '../core/ClientLocale', '../core/Domain', '../core/AgentEvents', '../core/ConversationPlan',
         '../core/ScopePolicy', '../core/StorageOwnership', '../core/MessageContent',
         '../core/MessageImageGallery', '../core/TranscriptCache', '../core/BackgroundActivity',
@@ -44,6 +44,7 @@ registerHooks({
       context.parentURL?.includes('/entry/src/main/ets/') &&
       specifier.startsWith('.')
     ) {
+      if (specifier === './TaskRouteCompat') return { url: new URL('./TaskRouteCompat.ets', context.parentURL).href, shortCircuit: true };
       if (specifier === './MutationStore') return { url: 'anc-stub:mutation-store', shortCircuit: true };
       if (specifier === '../platform/LocalStore') return { url: 'anc-stub:../platform/LocalStore', shortCircuit: true };
       if (specifier === '../platform/NativeNotifications') return { url: 'anc-stub:../platform/NativeNotifications', shortCircuit: true };

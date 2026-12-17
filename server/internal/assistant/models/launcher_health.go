@@ -1396,27 +1396,10 @@ func (c *Component) launcherHealthWithSessionLimits(ctx context.Context, machine
 
 // ---- classifying ----
 
-// launcherErrorKind projects a cause onto the existing health record format.
+// launcherErrorKind projects a cause onto the existing health record format. The projection lives in startfailure
+// as KindString so the neutral turnerr leaf shares the exact vocabulary; the ErrKind* constants are its values.
 func launcherErrorKind(f startfailure.Fact) string {
-	switch {
-	case f.Is(startfailure.KindTerminalMissing()):
-		return ErrKindNotInTerminal
-	case f.Is(startfailure.KindAgyStartTimeout()), f.Is(startfailure.KindTimeout()):
-		return ErrKindTimeout
-	case f.Is(startfailure.KindSignedOut()), f.Is(startfailure.KindAuth()):
-		return ErrKindAuth
-	case f.Is(startfailure.KindOnboarding()):
-		return ErrKindOnboarding
-	case f.Is(startfailure.KindUsageLimit()):
-		return ErrKindUsageLimit
-	case f.Is(startfailure.KindUpstreamUnavailable()):
-		return ErrKindUpstream
-	case f.Is(startfailure.KindModelRoute()):
-		return ErrKindModelRoute
-	case f.Is(startfailure.KindCLIOutdated()):
-		return ErrKindCLIOutdated
-	}
-	return ErrKindOther
+	return startfailure.KindString(f)
 }
 
 // ClassifyLauncherError retains the launcher-only vocabulary for checks,

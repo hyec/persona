@@ -66,7 +66,7 @@ func (b *inboxBook) sortBatch(batch *inboxBatch, changed []*InboxItem, now time.
 			todo = append(todo, it)
 			continue
 		}
-		b.items[it.ID] = it
+		b.publishItem(it.ID, it)
 		kept = append(kept, it)
 	}
 	sort.Slice(todo, func(i, j int) bool { return todo[i].UpdatedAt.After(todo[j].UpdatedAt) })
@@ -177,7 +177,7 @@ func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxIte
 			it.TriagedAt = it.Last
 		}
 		b.noteTriaged(it)
-		b.items[it.ID] = it
+		b.publishItem(it.ID, it)
 		w := newWrite(it)
 		b.settle(w)
 		w.paced, in = b.pace.Admitted(it.ID, v.seen, v.state == ""), append(in, w) // once its row is saved

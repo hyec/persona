@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 type taskDetails struct {
@@ -33,13 +34,10 @@ type taskDetails struct {
 type taskDetailRow struct {
 	assistantwire.TaskSummary
 	Notes           string                           `json:"notes"`
-	CreatedAt       time.Time                        `json:"created_at"`
 	Origin          string                           `json:"origin,omitempty"`
 	PlanID          string                           `json:"plan_id,omitempty"`
-	DoneAt          *time.Time                       `json:"done_at"`
 	DoneBy          string                           `json:"done_by,omitempty"`
 	DoneReason      string                           `json:"done_reason,omitempty"`
-	CancelledAt     *time.Time                       `json:"cancelled_at,omitempty"`
 	CancelledReason string                           `json:"cancelled_reason,omitempty"`
 	ReopenedAt      *time.Time                       `json:"reopened_at,omitempty"`
 	SeenAt          *time.Time                       `json:"seen_at,omitempty"`
@@ -150,15 +148,15 @@ func taskCriteria(t Todo) []BriefCriterion {
 
 func taskDetailOf(t listedTodo, ext bool) taskDetailRow {
 	row := taskDetailRow{
-		TaskSummary: *t.taskSummary, Notes: t.Notes, CreatedAt: t.CreatedAt, Origin: t.Origin, PlanID: t.PlanID, DoneAt: t.DoneAt,
-		DoneBy: t.DoneBy, DoneReason: t.DoneReason, CancelledAt: t.CancelledAt, CancelledReason: t.CancelledReason,
+		TaskSummary: *t.taskSummary, Notes: t.Notes, Origin: t.Origin, PlanID: t.PlanID,
+		DoneBy: t.DoneBy, DoneReason: t.DoneReason, CancelledReason: t.CancelledReason,
 		ReopenedAt: t.ReopenedAt, SeenAt: t.SeenAt, StartError: t.StartError, Quiet: t.Quiet,
 		Agents: nonNilSlice(t.Agents), Brief: t.Brief, Supervision: t.Supervision,
 		Stage: t.Stage, StageKind: t.StageKind, RuntimePhase: t.Phase, WaitState: t.WaitState,
 		Ask: t.Ask, DecisionReview: t.DecisionReview, Delivery: t.Delivery, Check: t.Check, ResultReport: t.ResultReport, ExternalRun: taskview.ExternalRun(t.ExternalRun),
 	}
 	// The detail neighborhood resolves direction with the sibling-aware pass; override the summary's pass with it.
-	row.EffectiveDirectionID, row.EffectiveDirectionName = t.EffectiveDirectionID, t.EffectiveDirectionName
+	row.EffectiveDirectionID, row.EffectiveDirectionName = wireids.ConversationID(t.EffectiveDirectionID), t.EffectiveDirectionName
 	if !ext {
 		row.DecisionLater = t.DecisionLater
 		row.Images = slices.Clone(t.Images)

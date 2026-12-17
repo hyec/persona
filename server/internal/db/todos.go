@@ -562,10 +562,14 @@ type TodoEdit struct {
 	// PersonalFields saves the personal checklist details in the same transaction as the to-do edit.
 	PersonalFields *PersonalTodoFieldsEdit
 	// RestartWorkAt starts a new work round at this time when Done is false, even if the task was already open.
-	RestartWorkAt         *time.Time
-	SetDue                bool
-	DueAt                 *time.Time
-	DueDate               *time.Time
+	RestartWorkAt *time.Time
+	SetDue        bool
+	DueAt         *time.Time
+	DueDate       *time.Time
+	// AutoDue marks the internal estimate-derived deadline at plan start. It is not
+	// persisted; the assistant uses it to keep hub-auto provenance distinct from an
+	// owner/tool due edit, which must be recorded as committed (#33589 R3-1).
+	AutoDue               bool
 	SetRemind             bool
 	RemindAt              *time.Time
 	Priority              *string

@@ -409,8 +409,8 @@ function DefaultPaletteSources(props: PaletteProps) {
   const defaultTodosSupported = useStore((s) => s.todosSupported);
   const several = useScope().several;
   const defaultBindings = useBindings();
-  const defaultInboxItems = useInbox((s) => s.items);
-  const { all: defaultPages, prefs: sidebarPrefs, sidePanels: defaultSidePanels } = useNavPages();
+  const defaultInboxItems = useInbox((s) => s.fullPending ? [] : s.items, false);
+  const { all: defaultPages, prefs: sidebarPrefs, sidePanels: defaultSidePanels } = useNavPages(false);
   const features = props.features ?? defaultFeatures;
   const pins = props.pins ?? defaultPins;
   const todosSupported = props.todosSupported ?? defaultTodosSupported;

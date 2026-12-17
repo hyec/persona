@@ -3941,8 +3941,10 @@ settled items). A forward request with `fresh_segment: true` explicitly selects 
 dimension is unchanged, including on `agy`. It prepares an empty new segment under the same public conversation. An
 explicit request during a running turn queues until the turn ends. If the conversation requests its own rotation,
 it should finish the turn after reporting that the switch is queued. The batch checks again before starting the
-handoff. Starting work, a blocked turn, background work, queued input, running compaction or a pending interaction
-still returns `refused` with `code: "busy"`. Automatic rotations remain idle-only.
+handoff. An offline source with no pending interaction or switch is allowed because the new segment does not depend on
+the old process. Starting work, a blocked turn, background work, queued input, running compaction, a pending interaction
+or switch and an unknown state still return `refused`, with `code` naming the precise reason (`needs_you`,
+`pending_switch`, `unknown`, `blocked` or `state_unavailable`; `busy` is reserved for durable database contention). Automatic rotations remain idle-only.
 The per-item intent is durable, so `restore_batch_id` also makes a real handoff segment toward the saved before-image
 rather than turning a same-execution restore into an in-place pick. Omitting `fresh_segment` preserves the ordinary
 classifier and queue behavior.

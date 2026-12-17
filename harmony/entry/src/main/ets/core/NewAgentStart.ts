@@ -5,6 +5,13 @@
  */
 
 import { conversationPermissionModes } from './PhoneSettingsPermissions.ts';
+import {
+  DRIVER_FAMILY_CODEX,
+  DRIVER_FAMILY_TRAEX,
+  parseDriverDescriptor,
+  resolveDriver
+} from './DriverDescriptor.ts';
+import type { DriverDescriptorWire } from './DriverDescriptor.ts';
 
 export type AgentStartBlockerKind =
   | 'hubOffline'
@@ -85,6 +92,8 @@ export interface NewAgentLauncherMeta {
   readonly agentType?: string;
   readonly source?: string;
   readonly permissionModes?: readonly string[];
+  readonly promptOptional?: boolean;
+  readonly driver?: DriverDescriptorWire | Record<string, Object>;
 }
 
 export interface NewAgentPermissionChoice {
@@ -317,16 +326,35 @@ export function isNativeOmpLauncher(launcher: NewAgentLauncherMeta | undefined):
 
 export function isTerminalTraexLauncher(launcher: NewAgentLauncherMeta | undefined): boolean {
   if (!launcher) return false;
-  const runtime = (launcher.agentType || launcher.agent || '').trim().toLowerCase();
   const source = (launcher.source || '').trim().toLowerCase();
-  return runtime === 'traex' && (source === 'zshrc' || source === '');
+  const parsed = launcher.driver ? parseDriverDescriptor(launcher.driver as Object) : undefined;
+  const resolved = resolveDriver({
+    agent: launcher.agentType || launcher.agent,
+    launcher: launcher.name,
+    driver: parsed
+  });
+  if (parsed && parsed.refuses_start_permission_modes === true && resolved.family === DRIVER_FAMILY_TRAEX) {
+    return source === 'zshrc' || source === '';
+  }
+  return resolved.family === DRIVER_FAMILY_TRAEX && (source === 'zshrc' || source === '');
 }
 
 export function isCodexLauncher(launcher: NewAgentLauncherMeta | undefined): boolean {
   if (!launcher) return false;
-  const runtime = (launcher.agentType || launcher.agent || '').trim().toLowerCase();
-  const name = launcher.name.trim().toLowerCase();
-  return runtime === 'codex' || name === 'codex' || name === 'codex-app';
+  const resolved = resolveDriver({
+    agent: launcher.agentType || launcher.agent,
+    launcher: launcher.name,
+    driver: launcher.driver
+  });
+  return resolved.family === DRIVER_FAMILY_CODEX;
+}
+
+export function supportsFirstMessageDirectStart(launcher: NewAgentLauncherMeta | undefined): boolean {
+  if (!launcher) return false;
+  if (launcher.promptOptional === true) return true;
+  const parsed = launcher.driver ? parseDriverDescriptor(launcher.driver as Object) : undefined;
+  if (parsed?.behaviors?.first_message_direct_start === true) return true;
+  return !isCodexLauncher(launcher);
 }
 
 export function supportsFirstMessageAttachments(launcher: NewAgentLauncherMeta | undefined): boolean {
@@ -337,10 +365,33 @@ export function supportsFirstMessageAttachments(launcher: NewAgentLauncherMeta |
 
 /**
  * Listed permission modes offered on New Agent beside `""` (Use Launcher's).
- * Aligns with `apple/Persona/Views/NewChat/StartModes.swift`.
+ * Aligns with `apple/Persona/Views/NewChat/StartModes.swift` and `DriverDescriptorWire`.
  */
 export function resolveNewAgentPermissionModes(launcher: NewAgentLauncherMeta | undefined): NewAgentPermissionChoice[] {
-  if (isTerminalTraexLauncher(launcher) || isNativeOmpLauncher(launcher)) {
+  if (isNativeOmpLauncher(launcher)) {
+    return [];
+  }
+  const parsed = launcher?.driver ? parseDriverDescriptor(launcher.driver as Object) : undefined;
+  if (parsed) {
+    if (parsed.refuses_start_permission_modes === true) return [];
+    const explicit = launcher?.permissionModes || [];
+    const sourceModes: readonly string[] = explicit.length > 0
+      ? explicit
+      : resolveDriver({ agent: launcher?.agentType || launcher?.agent, launcher: launcher?.name, driver: parsed }).permissionModes;
+    if (sourceModes.length > 0) {
+      const out: NewAgentPermissionChoice[] = [];
+      for (const mode of sourceModes) {
+        if (!mode || mode === 'launcher_default') continue;
+        if (conversationPermissionModes.includes(mode)) {
+          out.push({ id: mode });
+        } else {
+          out.push({ id: mode, customLabel: mode });
+        }
+      }
+      return out;
+    }
+  }
+  if (isTerminalTraexLauncher(launcher)) {
     return [];
   }
   const listed = launcher?.permissionModes || [];

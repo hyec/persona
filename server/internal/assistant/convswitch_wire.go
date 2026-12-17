@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
@@ -47,8 +48,14 @@ func (h convswitchHost) ConfirmOutbound(ctx context.Context, machine string, sel
 	return h.s.confirmOutbound(ctx, machine, self, tool, text, summary, input)
 }
 
-func (h convswitchHost) ConversationSwitchBlocked(machine string, id string, row proto.Session, fresh bool) bool {
-	return h.s.conversationSwitchBlocked(machine, id, row) || fresh && h.s.autoCompact().HasPendingInteraction(machine, id)
+func (h convswitchHost) ConversationSwitchBlocked(machine string, id string, row proto.Session, fresh bool) (blocked, needsYou bool) {
+	pending := slices.ContainsFunc(h.s.pendingInteractions(), func(ix proto.Interaction) bool {
+		return ix.SessionID == id && ix.MachineID == machine
+	})
+	pendingCompact := fresh && h.s.autoCompact().HasPendingInteraction(machine, id)
+	needsYou = row.State == proto.StateNeedsYou || row.PendingInteractions > 0 || pending || pendingCompact
+	blocked = h.s.conversationSwitchBlocked(machine, id, row) || pendingCompact
+	return blocked, needsYou
 }
 
 func (h convswitchHost) DirectionMachine(ctx context.Context, id string) string {

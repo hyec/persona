@@ -20,7 +20,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1115,12 +1117,16 @@ func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation stri
 		s.releaseTakenTodo(id)
 		return Todo{}, err
 	}
+	var carriedSourceAt time.Time
 	for _, p := range plans {
 		if p.ID == planID {
 			continue
 		}
-		for i, task := range p.Tasks {
-			if task.TodoID == id {
+		for i, old := range p.Tasks {
+			if old.TodoID == id {
+				if task.DueSource != dueExplicit && p.CreatedAt.After(carriedSourceAt) {
+					task.DueSource, carriedSourceAt = stallpolicy.CarryDueSource(old.DueSource), p.CreatedAt
+				}
 				if err := s.patchPlanTask(ctx, p.ID, i, func(t *PlanTask) { t.TodoID = "" }); err != nil {
 					s.releaseTakenTodo(id)
 					return Todo{}, err
@@ -1179,27 +1185,6 @@ func runtimeCanInterruptOnly(c proto.Session) bool {
 		c.Capabilities.Interrupt
 }
 
-// runtimeSessionBusy reports whether a session has active or queued work that must be interrupted before
-// releasing its to-do link.
-func runtimeSessionBusy(c proto.Session) bool {
-	return c.Status == proto.StatusWorking ||
-		c.Status == proto.StatusBlocked ||
-		c.Starting ||
-		c.State == proto.StateWorking ||
-		c.State == proto.StateNeedsYou ||
-		c.BackgroundWorking ||
-		c.BlockingBackgroundCount() > 0 ||
-		len(c.Queued) > 0
-}
-
-// After a pane is lost, an idle read-only session has nothing to stop (#19712).
-func uncontrollableIdleSession(c proto.Session) bool {
-	caps := c.Capabilities
-	return !c.Assistant && c.PaneID == "" && caps != nil &&
-		!caps.Send && !caps.Interrupt && !caps.Terminal && !caps.Attach &&
-		(caps.Close == nil || !*caps.Close) && !runtimeSessionBusy(c)
-}
-
 // stopContinuedAgent stops one active predecessor Agent during a task_plan(continues=...) handoff (#16231).
 // Terminal-backed Agents always use session.stop so their terminal pane stays open (#4754).
 // Non-terminal runtime sessions use their declared lifecycle control: session.close when Capabilities.Close is true
@@ -1218,7 +1203,7 @@ func (s *Service) stopContinuedAgent(ctx context.Context, a TodoAgent, sess prot
 	case listErr == nil && runtimeCanClose(sess):
 		return s.call(cctx, a.MachineID, "session.close", map[string]any{"session_id": targetID}, nil)
 	case listed && runtimeCanInterruptOnly(sess):
-		if !runtimeSessionBusy(sess) {
+		if !taskapp.RuntimeSessionBusy(sess) {
 			return nil
 		}
 		return s.call(cctx, a.MachineID, "session.interrupt", map[string]any{"session_id": targetID}, nil)
@@ -1227,7 +1212,7 @@ func (s *Service) stopContinuedAgent(ctx context.Context, a TodoAgent, sess prot
 		canFallbackClose := listErr == nil &&
 			!sess.Assistant &&
 			sess.PaneID == "" &&
-			!(listed && uncontrollableIdleSession(sess)) &&
+			!(listed && taskapp.UncontrollableIdleSession(sess)) &&
 			(sess.Capabilities == nil || (!sess.Capabilities.Terminal && (sess.Capabilities.Close == nil || *sess.Capabilities.Close)))
 		if canFallbackClose && isNoTerminalStopError(err) {
 			return s.call(cctx, a.MachineID, "session.close", map[string]any{"session_id": targetID}, nil)
@@ -1294,7 +1279,7 @@ func (s *Service) stopContinuedTaskAgents(ctx context.Context, todo Todo) ([]Tod
 		if todo.Supervision != nil && todo.Supervision.state(todo) == reviewTimedOut && listed &&
 			liveRow.SourceKind == "codex_history" && !liveRow.Assistant && !liveRow.IsSubagent &&
 			(liveRow.Status == proto.StatusDone || liveRow.Status == proto.StatusIdle) &&
-			!runtimeSessionBusy(liveRow) && liveRow.PendingInteractions == 0 && liveRow.Loop == nil &&
+			!taskapp.RuntimeSessionBusy(liveRow) && liveRow.PendingInteractions == 0 && liveRow.Loop == nil &&
 			liveRow.PaneID == "" && liveRow.Capabilities != nil && liveRow.Capabilities.Read &&
 			!liveRow.Capabilities.Send && !liveRow.Capabilities.Terminal && !liveRow.Capabilities.Interrupt &&
 			(liveRow.Capabilities.Close == nil || !*liveRow.Capabilities.Close) {
@@ -1319,7 +1304,7 @@ func (s *Service) stopContinuedTaskAgents(ctx context.Context, todo Todo) ([]Tod
 			// mark. Snapshot absence alone is not evidence of a stopped Agent.
 			timeoutStopped := err == nil && info.SessionID == a.SessionID && info.StopCause == proto.StopTimeout &&
 				todo.Supervision != nil && todo.Supervision.state(todo) == reviewTimedOut &&
-				!runtimeSessionBusy(sess) && !s.sessionUnresolvedApproval(sess) && sess.Loop == nil
+				!taskapp.RuntimeSessionBusy(sess) && !s.sessionUnresolvedApproval(sess) && sess.Loop == nil
 			if confirmedMissing || timeoutStopped {
 				s.endSessionCards(a.MachineID, a.SessionID)
 				isStopped = true
@@ -1343,7 +1328,7 @@ func (s *Service) stopContinuedTaskAgents(ctx context.Context, todo Todo) ([]Tod
 			switch {
 			case err == nil:
 				s.endSessionCards(a.MachineID, a.SessionID)
-			case listed && isNoTerminalStopError(err) && uncontrollableIdleSession(target):
+			case listed && isNoTerminalStopError(err) && taskapp.UncontrollableIdleSession(target):
 				s.logf("continues: agent %s/%s on to-do %s is read-only, has no terminal or launcher control, and is idle; treating it as stopped and releasing its link",
 					a.MachineID, a.SessionID, todo.ID)
 				s.endSessionCards(a.MachineID, a.SessionID)
@@ -1377,13 +1362,18 @@ type todoAgentReleaser interface {
 var _ todoAgentReleaser = (*db.DB)(nil)
 
 // releaseStoppedAgents lets go of the stopped agents still linked to todo id (reusableTodo), so the agent taking it
-// over is the one the to-do and its follow-up see. They stay in its history.
-func (s *Service) releaseStoppedAgents(ctx context.Context, id string, stopped []TodoAgent) error {
+// over is the one the to-do and its follow-up see. They stay in its history. still, when given, is asked with the
+// write lock held whether what the caller decided before it still holds: nothing is released when it does not.
+func (s *Service) releaseStoppedAgents(ctx context.Context, id string, stopped []TodoAgent, still ...func() bool) error {
 	if len(stopped) == 0 {
 		return nil
 	}
 	now := time.Now().UTC()
 	s.todos.writing.Lock()
+	if len(still) > 0 && !still[0]() {
+		s.todos.writing.Unlock()
+		return errTodoLinksChanged
+	}
 	if st, ok := s.todoDB().(todoAgentReleaser); ok {
 		for _, a := range stopped {
 			if err := st.ReleaseTodoAgent(ctx, id, a.MachineID, a.SessionID, now); err != nil {
@@ -1717,7 +1707,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		// adoption inside startTaskAgent: neither a blind retry nor a reroute may run, since the node can still be
 		// creating that first session and either one would open a second agent (#6540).
 		unknown := startResultUnknown(err)
-		shouldRetry := transientStartErr(err) && !unknown
+		shouldRetry := taskapp.TransientStartErr(err) && !unknown
 		if !shouldRetry && t.MachinePolicy == machineFlexible && !unknown {
 			shouldRetry = s.previewHealthPlacement(ctx, &t)
 		}
@@ -2778,16 +2768,6 @@ var (
 	agentReachBackoff  = 300 * time.Millisecond
 	agentReachMax      = 2 * time.Second
 )
-
-// transientStartErr: the agent did not start because a link on the way was down or dropped (this hub's to the
-// machine, or one further on that answered with the same words: a member hub, a connector), or the new tab's
-// terminal was not ready for the start command (proto.CodeTerminalNotReady), not because the node refused or the
-// launcher failed; worth one retry, and never counted against the launcher (launcher_health.go).
-func transientStartErr(err error) bool {
-	var re *rpc.Error
-	return errors.Is(err, rpc.ErrClosed) || errors.Is(err, apierr.ErrOffline) ||
-		errors.As(err, &re) && (re.Message == rpc.ErrClosed.Error() || re.Code == proto.CodeTerminalNotReady)
-}
 
 // taskPlanWithdrawnEvent: a conversation withdrew a plan card of its own (task_plan_withdraw). Detail: plan,
 // conversation, reason, tasks (their titles).

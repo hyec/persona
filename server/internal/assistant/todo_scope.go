@@ -391,6 +391,7 @@ func (s *Service) extensionRows(ctx context.Context, list []listedTodo, p todoPr
 			partial = true
 		default:
 			t.DecisionLater = nil
+			t.EffectiveDirectionID, t.EffectiveDirectionName = "", "" // extensions never receive the owner's direction topology
 			out = append(out, t)
 		}
 	}
@@ -469,8 +470,7 @@ func (s *Service) todoScopedWith(fn http.HandlerFunc, allowed func(http.Response
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get(RoleHeader) == roleExtension {
 			ctx, id := r.Context(), r.PathValue("id")
-			if err := s.ensureTodosLoaded(ctx); err != nil {
-				apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
+			if !s.todosReadable(ctx, w) {
 				return
 			}
 			s.todos.mu.RLock()

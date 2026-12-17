@@ -49,9 +49,13 @@ export interface Manager {
   counts_view?: boolean;
   /** This connected assistant supports reading a conversation's feed from its newest end. */
   feed_tail?: boolean;
-  /** Its open inbox items that need the user (the inbox page's badge). Absent: not known (offline, installing, an
+  /** Open inbox items that need the user, including read ones. Absent: not known (offline, installing, an
    *  older hub), counted as none. The hub pushes `managers` when it changes. */
   inbox_needs_you?: number;
+  /** Unread open Needs you items only. Older peers omit this rather than reporting zero. */
+  inbox_unread_needs_you?: number;
+  /** False excludes any open item handed to a conversation. Absence is unknown. */
+  inbox_has_open_handoffs?: boolean;
   /** The hub and this connected assistant support their own extension information-access settings. */
   extension_info_access_scoped?: boolean;
   /** The connected assistant advertises the read-only Integrations settings projection. */

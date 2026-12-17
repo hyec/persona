@@ -307,6 +307,6 @@ func (s *Service) restoreInbox(ctx context.Context, ids []string) {
 			continue
 		}
 		b.stored(&it)
-		b.items[it.ID] = &it
+		b.publishItem(it.ID, &it)
 	}
 }

@@ -164,7 +164,7 @@ it("shows and answers the linked task's current decision above the Agent compose
   const fallback = fetcher.getMockImplementation() as typeof fetch;
   fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
     const path = new URL(String(url), location.origin).pathname; // the list read carries closed_limit (#16680)
-    if (path.endsWith("/todos/task1/accept") && init?.method === "POST") {
+    if ((path.endsWith("/tasks/task1/accept") || path.endsWith("/todos/task1/accept")) && init?.method === "POST") {
       todos = [{ ...task, ask: undefined }];
       return Response.json({});
     }
@@ -189,7 +189,7 @@ it("shows and answers the linked task's current decision above the Agent compose
   const alternate = [...card()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Wait for verification");
   expect(alternate).toBeDefined();
   await act(async () => { alternate!.click(); });
-  const sends = posted("/todos/task1/accept");
+  const sends = posted("/tasks/task1/accept");
   expect(sends).toHaveLength(1);
   expect(JSON.parse((sends[0][1] as RequestInit).body as string)).toEqual({ asked_at: round, option: "Wait for verification" });
   await vi.waitFor(() => expect(card()).toBeNull());
@@ -207,7 +207,7 @@ it("offers no suggested reply while the linked task's decision waits above the c
   const fallback = fetcher.getMockImplementation() as typeof fetch;
   fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
     const path = new URL(String(url), location.origin).pathname;
-    if (path.endsWith("/todos/task1/accept") && init?.method === "POST") {
+    if ((path.endsWith("/tasks/task1/accept") || path.endsWith("/todos/task1/accept")) && init?.method === "POST") {
       todos = [{ ...task, ask: undefined }];
       return Response.json({});
     }
