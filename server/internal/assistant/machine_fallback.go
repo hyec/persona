@@ -298,7 +298,7 @@ func (s *Service) machineFallbackSweep(ctx context.Context, now time.Time) {
 		if !known {
 			row = proto.Session{MachineID: machine, SessionID: id, Assistant: true, Launcher: cfg.Launcher, PermissionMode: cmp.Or(cfg.DefaultPermissionMode, "default")}
 		}
-		before := conversationExecutionNow(machine, row, c)
+		before := models.ExecutionNow(machine, row, c)
 		if before.Machine != evidence.SourceMachine || proto.IsAgyAccountLauncher(before.Launcher) {
 			continue
 		}

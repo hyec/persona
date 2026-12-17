@@ -53,6 +53,8 @@ type recoveryStore struct {
 	pending      bool
 	unresolved   *db.ConversationInput
 	conversation *db.LogicalConversation
+	// beforeSubmit runs at the last read a rotation makes before it submits its intent.
+	beforeSubmit func()
 }
 
 func (s *recoveryStore) LogicalConversation(context.Context, string, string) (*db.LogicalConversation, error) {
@@ -62,6 +64,9 @@ func (s *recoveryStore) ConversationInputPending(context.Context, string, string
 	return s.pending, nil
 }
 func (s *recoveryStore) ConversationUnresolvedInput(context.Context, string, string) (*db.ConversationInput, error) {
+	if s.beforeSubmit != nil {
+		s.beforeSubmit()
+	}
 	return s.unresolved, nil
 }
 func (*recoveryStore) ConversationSwitch(context.Context, string, string, string) (*db.ConversationSwitch, error) {
@@ -341,6 +346,61 @@ func TestRecoveryFailureDoesNotFallThroughToIdleRotation(t *testing.T) {
 			t.Fatalf("concurrent rotations after recovery cleared: %d admitted, %d attempts", admitted, len(h.attempts))
 		}
 	})
+}
+
+// A rotation refused in the pass that admitted it settles in that same write, so no second sweep is admitted for the
+// segment whichever step it had reached. A hook holds the competing sweep at each step: its snapshot read but its
+// intent not yet submitted, the first batch admitted but not yet dispatched, and the first batch settled (also as a
+// restarted manager reads it, with no cooldown in memory).
+func TestRefusedRotationAdmitsNoSecondSweep(t *testing.T) {
+	for _, step := range []string{"before admission", "before dispatch", "after settlement", "after a restart"} {
+		t.Run(step, func(t *testing.T) {
+			h, now := recoveryFixture(t), time.Now()
+			h.policy = segmentrotate.NewPolicy(true, 1, 0, 0, 1, 1, true, true).WithTaskBoundary(0, 10)
+			h.roles, h.machines = NewRoles("chat", "box", nil), map[string]string{"chat": "box"}
+			row := failedSession(now.Add(-time.Hour), invalidArgument)
+			row.Compaction, row.ContextTokens = nil, 100
+			h.SetSessions("box", row)
+			h.switches.Rotations().SetNow(func() time.Time { return now })
+			sweep := func() int { return h.switches.Rotations().Sweep(t.Context(), New(h), now) }
+			admitted := 0
+			switch step {
+			case "before admission":
+				ref, c := segmentrotate.NewRef("box", "chat"), New(h)
+				seg, ok := c.Eligible(t.Context(), ref, now, h.policy)
+				if !ok {
+					t.Fatal("fixture not eligible")
+				}
+				h.store.beforeSubmit = func() { h.store.beforeSubmit = nil; admitted += sweep() }
+				if c.StartRotation(t.Context(), ref, now, h.policy, segmentrotate.NewTrigger(seg, 0, 0)) {
+					admitted++
+				}
+			case "before dispatch":
+				h.beforeDispatch = func() { h.beforeDispatch = nil; admitted += sweep() }
+				admitted += sweep()
+			default:
+				admitted += sweep()
+				if step == "after a restart" {
+					h.switches = convswitch.New(refusalHost{Base: h.FakeBase, h: h}, New(h).Settle)
+					h.switches.Rotations().SetNow(func() time.Time { return now })
+				}
+				admitted += sweep()
+			}
+			if h.store.beforeSubmit != nil || h.beforeDispatch != nil {
+				t.Fatal("the competing sweep never ran")
+			}
+			if admitted != 1 || len(h.attempts) != 1 {
+				t.Fatalf("%d admitted, %d attempts", admitted, len(h.attempts))
+			}
+			state, _, err := h.switches.Load(t.Context())
+			if err != nil || len(state.Batches) != 1 || !state.Batches[0].AutoFresh.Settled || state.Batches[0].Items[0].Outcome != convswitch.Refused {
+				t.Fatalf("the refusal did not settle with its outcome: %+v %v", state, err)
+			}
+			if !strings.Contains(strings.Join(h.Logs(), "\n"), "handoff refused") {
+				t.Fatal("missing refusal reason")
+			}
+		})
+	}
 }
 
 func TestIdleIntentRechecksTheProbedSegment(t *testing.T) {

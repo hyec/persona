@@ -471,6 +471,18 @@ A view that fetches once per id cannot recover when the store puts the same id b
   instructions in a constrained preview. The quiet decision is an answer with no updates, not protocol text or a signal
   to close a turn early; `task_complete` still determines completion and recorded duration.
 
+## Progress while an Assistant process is busy (#34274)
+
+A process can receive a child event or a tool-use stop reason while the parent is still waiting for a tool. Those
+events advance liveness but cannot hide that tool (#34339). Record parent text as it arrives, including deltas still
+waiting to be forwarded. Use the latest live or transcript exchange for the row and keep the original start of the
+tool for its activity. A file timestamp alone does not show progress. Check an open turn, the gap before the next
+prompt reaches disk, a recovery handoff and a late command after completion.
+
+Carry the parent text timestamp with the partial answer through runner handover (#34359). A child event can move
+the process clock again before the snapshot. Test adoption with a pending tool approval and rollback from a
+periodic record, both before any new text can repair a missing timestamp.
+
 ## Late Codex completions are not new turns
 
 Codex can append a command completion after `task_complete`. It remains visible in the transcript but must not

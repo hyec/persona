@@ -313,9 +313,7 @@ func TestCursorHistoryCalls(t *testing.T) {
 		t.Fatalf("a send is refused: %v", err)
 	}
 
-	old := cursorWatchEvery
-	cursorWatchEvery = 20 * time.Millisecond
-	t.Cleanup(func() { cursorWatchEvery = old })
+	t.Cleanup(setCursorWatchEveryForTest(20 * time.Millisecond))
 	// Over the hub connection: the watch lasts as long as it does (rpc.ConnContext), not as long as the request.
 	if err := hub.nodePeer.Call(t.Context(), "session.watch", map[string]any{"session_id": id}, nil); err != nil {
 		t.Fatal(err)

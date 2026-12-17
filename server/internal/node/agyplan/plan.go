@@ -233,7 +233,8 @@ func ResultSucceeded(errStr, status, content string) bool {
 		return false
 	}
 	if st := strings.TrimSpace(status); st != "" {
-		if strings.TrimPrefix(strings.ToUpper(st), "CORTEX_STEP_STATUS_") != "DONE" {
+		norm := strings.TrimPrefix(strings.ToUpper(st), "CORTEX_STEP_STATUS_")
+		if norm != "DONE" && norm != "FINISHED" {
 			return false
 		}
 	}

@@ -255,9 +255,20 @@ carries a wait the wake consumed. The fence is cleared when a later sync observe
 expires after ten minutes as a lost-event safety net. It is stored beside the session's `codex_wake_recovery` row
 (`fence_generation`, `fence_expires_at`) and read back once per session by a new manager process, so the reconnect
 reconciliation after a restart or hot deploy cannot pause a wake that is still working (#33849); the stored expiry
-is the original one, and a clear is stored too. If the goal is still paused after the barrier (the node read the
-owner's manual pause, or an old node reports no status and the row was paused on entry), the wake text gets one
-idempotent note that a paused goal does not pause the task; owner card answers are never annotated.
+is the original one, and a clear is stored too.
+
+The recovery and its fence are named after the wait the session is in when the wake is sent, computed from its tasks
+(`sessionGoalWait`, joined when several share it), not after what this process remembers: a wake can reach a restarted
+manager before its reconciliation has seen the wait (#34224). The stored row adds only the `:retryN` count of the same
+wait. A session that is not waiting as a whole, because another linked task works, has no current wait to name: its
+wake takes the one this process observed last, whose late pause may still come, or else `wake:manual`, which fences
+nothing; it never takes the woken task's own wait, which would hold back the next joint one. When a wait ends, the
+stored record of a finished episode answers for the resume only if this process confirmed that resume and has sent no
+pause since; otherwise the node is asked again, which leaves an active goal and the owner's own pause as they are.
+
+If the goal is still paused after the barrier (the node read the owner's manual pause, or an old node reports no status
+and the row was paused on entry), the wake text gets one idempotent note that a paused goal does not pause the task;
+owner card answers are never annotated.
 
 Watch `match` remains one literal byte substring. New admission directs ambiguous `|` alternatives to `match_any` (up to 32
 nonempty literal substrings, any hit) or `match_regex` (Go RE2, compiled at admission). Use the corresponding trigger

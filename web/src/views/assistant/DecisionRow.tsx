@@ -231,7 +231,7 @@ function DecisionEvidence({ body, mid, open, onToggle }: { body: DecisionBody; m
   );
 }
 
-export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnswered, blocked = false, moreItems, hideTitle = false, hideBriefingMark = false, dock = false }: { todo: Pick<Todo, "id" | "title" | "origin" | "manager" | "view" | "agents">; ask: TodoAsk; rowKey?: string; admission?: { current: boolean }; onBusyChange?: (busy: boolean) => void; onAnswered?: () => void; blocked?: boolean; /** What else the ⋯ menu offers (#23314): putting the decision aside (Later, Don't handle) and other ways to answer it (Ask in main chat), each group under its heading. */ moreItems?: { aside: MenuItem[]; another: MenuItem[] }; hideTitle?: boolean; hideBriefingMark?: boolean; /** Over an Agent's composer: a raised card, as the pending cards there, instead of the tray's row. */ dock?: boolean }) {
+export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnswered, blocked = false, moreItems, hideTitle = false, hideBriefingMark = false, dock = false, collapse }: { todo: Pick<Todo, "id" | "title" | "origin" | "manager" | "view" | "agents">; ask: TodoAsk; rowKey?: string; admission?: { current: boolean }; onBusyChange?: (busy: boolean) => void; onAnswered?: () => void; blocked?: boolean; /** What else the ⋯ menu offers (#23314): putting the decision aside (Later, Don't handle) and other ways to answer it (Ask in main chat), each group under its heading. */ moreItems?: { aside: MenuItem[]; another: MenuItem[] }; hideTitle?: boolean; hideBriefingMark?: boolean; collapse?: React.ReactNode; /** Over an Agent's composer: a raised card, as the pending cards there, instead of the tray's row. */ dock?: boolean }) {
   const options = askOptions(ask);
   const recommended = ask.recommend && (options.find((o) => o.label === ask.recommend) ?? options.find((o) => o.id === ask.recommend));
   const responses = askResponses(ask);
@@ -384,7 +384,7 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
 
   return (
     <div data-needs-row={rowKey} data-decision-row={ask.why_owner || ""} className={cx("@container/decision flex min-w-0 flex-col gap-1.5 px-3 py-2.5 [[data-assistant-tray=needs]_&]:bg-transparent [[data-assistant-tray=needs]_&]:shadow-none", dock ? "rounded-card bg-surface shadow-card" : "rounded-control bg-field")}>
-      {!hideTitle && <CardHead word={t("assistant-tasks.review_needs_user")} name={todo.title} onName={open} nameTitle={t("assistant-brief.open_row", { title: todo.title })} wrapName />}
+      {!hideTitle && <CardHead word={t("assistant-tasks.review_needs_user")} name={todo.title} onName={open} nameTitle={t("assistant-brief.open_row", { title: todo.title })} right={collapse} wrapName={!collapse} />}
       <div ref={questionClamp.ref} data-decision-question className={`text-card-title leading-snug font-semibold select-text whitespace-pre-wrap [overflow-wrap:anywhere] [[data-assistant-tray=needs]_&]:text-[13.5px] [[data-assistant-tray=needs]_&]:font-medium${expanded || direct && !longQuestion ? "" : direct ? " line-clamp-[30]" : " line-clamp-2"}`}>
         <DecisionContent text={questionText} mid={mediaMachine} format="inline" />
       </div>

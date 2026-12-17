@@ -42,14 +42,14 @@ func (n *Node) inboxLocalReadOnlyBash(command, cwd, launchCwd string, cfg proto.
 	if len(command) == 0 || len(command) > inboxReadOnlyMaxBytes || truncatedCommandNoteRe.MatchString(command) {
 		return false
 	}
-	if v.deny != "" || v.cliWrite || len(v.unread) > 0 || v.unparsed || v.dynamic || v.unsure {
+	if v.Deny != "" || v.CliWrite || len(v.Unread) > 0 || v.Unparsed || v.Dynamic || v.Unsure {
 		return false
 	}
-	for _, c := range v.calls {
-		if !larkCallRead(cfg.Gates, c) || larkDecision(cfg, c) != "allow" || !larkCallCanBypass(cfg.Gates, c) || c.isCLIResourceDownload() {
+	for _, c := range v.Calls {
+		if !larkCallRead(cfg.Gates, c) || larkDecision(cfg, c) != "allow" || !larkCallCanBypass(cfg.Gates, c) || c.IsCLIResourceDownload() {
 			return false
 		}
-		if c.fileBody || c.queryUnknown || c.dataInQuery {
+		if c.FileBody || c.QueryUnknown || c.DataInQuery {
 			return false
 		}
 	}
@@ -330,7 +330,7 @@ func inboxReadOnlyLarkCLICall(args []string, v larkVerdict) bool {
 			return false
 		}
 	}
-	for _, c := range v.calls {
+	for _, c := range v.Calls {
 		if c.CLI && slices.Equal(c.Args, args) {
 			return true
 		}
@@ -339,41 +339,10 @@ func inboxReadOnlyLarkCLICall(args []string, v larkVerdict) bool {
 }
 
 func inboxReadOnlyGateCall(gateIdx int, words []string, v larkVerdict) bool {
-	if len(words) < 3 {
+	if len(words) < 3 || !larkgateport.StaticReadRequest(words[1:]) {
 		return false
 	}
-	method := strings.ToUpper(words[1])
-	if method != "GET" && method != "HEAD" {
-		return false
-	}
-	if !strings.HasPrefix(words[2], "/") {
-		return false
-	}
-	// Reject output/file-writing or local-file-reading curl flags on gate calls.
-	for i := 3; i < len(words); i++ {
-		arg := words[i]
-		key, val, inline := strings.Cut(arg, "=")
-		switch key {
-		case "-s", "--silent", "-S", "--show-error", "-i", "--include":
-			if inline {
-				return false
-			}
-		case "-m", "--max-time", "--url-query", "-H", "--header":
-			if !inline {
-				if i+1 >= len(words) {
-					return false
-				}
-				i++
-				val = words[i]
-			}
-			if strings.HasPrefix(val, "@") {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return slices.ContainsFunc(v.calls, func(c larkCall) bool {
+	return slices.ContainsFunc(v.Calls, func(c larkCall) bool {
 		return !c.CLI && c.Gate == gateIdx
 	})
 }
@@ -552,7 +521,7 @@ func (n *Node) inboxReadOnlyLocalCommand(cmd string, args []string, baseCwd stri
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "realpath", "readlink":
 		return readonlyguard.CheckRealpathReadlink(cmd, args, baseCwd, n.inboxReadOnlyPathAllowed)
-	case "sha1sum", "sha256sum", "sha512sum", "shasum", "md5sum":
+	case "sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "b2sum", "shasum", "md5sum", "md5":
 		return readonlyguard.CheckChecksum(cmd, args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "diff":
 		return readonlyguard.CheckDiff(args, baseCwd, n.inboxReadOnlyPathAllowed, n.inboxReadOnlyContentSearchPathAllowed)

@@ -354,6 +354,7 @@ class RoundFileTests(RepositoryCase):
 TOKENS = "apple/PersonaTests/TokenBaseline.json"
 SHOTS = "scripts/test/committed_screenshots_baseline.txt"
 PROMPTS = changed_ratchets.PROMPT_SIZES
+TEMP_SIZE = changed_ratchets.INTERNAL_TEMP_SIZE
 
 
 class BaselineRaiseTests(RepositoryCase):
@@ -449,6 +450,57 @@ func (Module) Register(modapi.Host) error { return nil }
         self.commit("Remove the last entry")
         self.assertEqual(self.raised(), [])
 
+    def test_internal_temp_size_caps_only_shrink(self):
+        base_rows = ("# Production size caps.\n"
+                     "lark internal/modules/lark 126 51466\n"
+                     "voice internal/modules/voice 72 32404\n")
+        self.on_main(lambda: self.write(TEMP_SIZE, base_rows))
+        self.git("merge", "-q", "main")
+
+        self.write(TEMP_SIZE, "lark internal/modules/lark 130 52000\n"
+                              "voice internal/modules/voice 72 32404\n")
+        self.commit("Raise a module's frozen size cap")
+        failures, _, _ = changed_ratchets.check(self.repo, "main", "change")
+        self.assertIn("baselines only go down", failures[0])
+        self.assertEqual(failures[1:], [
+            TEMP_SIZE + ": lark/files: 126 -> 130",
+            TEMP_SIZE + ": lark/lines: 51466 -> 52000",
+        ])
+
+        self.write(TEMP_SIZE, "lark internal/modules/lark 120 50000\n"
+                              "voice internal/modules/voice 70 31000\n")
+        self.commit("Tighten both caps after code moves out")
+        self.assertEqual(self.raised(), [])
+
+        self.write(TEMP_SIZE, base_rows + "weather internal/modules/weather 3 4\n")
+        self.commit("Add a brand-new legacy module row")
+        self.assertEqual(self.raised(), [
+            TEMP_SIZE + ": adds weather/files = 3",
+            TEMP_SIZE + ": adds weather/lines = 4",
+        ])
+
+        self.write(TEMP_SIZE, "voice internal/modules/voice 72 32404\n")
+        self.commit("Remove a retired module row")
+        self.assertEqual(self.raised(), [])
+
+    def test_internal_temp_size_merge_copy_must_parse(self):
+        self.on_main(lambda: self.write(TEMP_SIZE, "lark internal/modules/lark 126 51466\n"))
+        self.git("merge", "-q", "main")
+        self.write(TEMP_SIZE, "lark internal/modules/lark 126\n")  # missing the line count
+        self.commit("Malformed size row")
+        failures, _, _ = changed_ratchets.check(self.repo, "main", "change")
+        self.assertEqual(len(failures), 1)
+        self.assertIn(TEMP_SIZE + ": the merge's copy does not read as counts", failures[0])
+
+    def test_internal_temp_size_parser(self):
+        parse = changed_ratchets.internal_temp_size_counts
+        self.assertEqual(parse("lark internal/modules/lark 126 51466\n"),
+                         {"lark": {"files": 126, "lines": 51466}})
+        for bad in ("lark internal/modules/lark 126\n", "lark d abc 10\n",
+                    "lark d -1 10\n", "lark d 1 2\nlark d 3 4\n"):
+            with self.assertRaises(ValueError):
+                parse(bad)
+
     def test_web_shell_debt_cannot_add_or_exchange_an_import_edge(self):
         path = "web/shell-imports.baseline.json"
         edge = "modules/demo/Page.tsx -> core/ChatSlots.tsx"
@@ -525,7 +577,7 @@ func (Module) Register(modapi.Host) error { return nil }
                      sleep_ratchet.BASELINE_REL, wire_types_ratchet.BASELINE_REL, everyday_copy_ratchet.BASELINE_REL,
                      "android/core/designsystem/src/main/kotlin/persona/core/designsystem/BaselineAlignment.kt"):
             self.assertFalse(changed_ratchets.is_baseline(path), path)
-        for path in (TOKENS, SHOTS, PROMPTS, "android/module-guard-baseline.txt", "android/app/lint-baseline.xml",
+        for path in (TOKENS, SHOTS, PROMPTS, TEMP_SIZE, "android/module-guard-baseline.txt", "android/app/lint-baseline.xml",
                      "server/internal/archguard/testdata/domain_layers/baseline.txt", web_font_ratchet.BASELINE_REL,
                      "server/internal/i18n/hardcoded-baseline.json", "scripts/ci/apple_stack_frames_baseline.json"):
             self.assertTrue(changed_ratchets.is_baseline(path), path)

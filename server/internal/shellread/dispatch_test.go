@@ -1340,6 +1340,67 @@ func TestGitHubAndTreeReadOnlyFalsePositives(t *testing.T) {
 			t.Errorf("TreeReads(%q) = true, want false", w)
 		}
 	}
+
+	t.Run("tree formatting and sorting short flags", func(t *testing.T) {
+		for _, w := range [][]string{
+			{"tree", "-F", "src"},
+			{"tree", "-aF", "-L", "2", "src"},
+			{"tree", "-J", "-L", "2", "src"},
+			{"tree", "-t", "src"},
+			{"tree", "-U", "src"},
+			{"tree", "-i", "src"},
+			{"tree", "-A", "src"},
+			{"tree", "-S", "src"},
+			{"tree", "-aFJtUiAS", "src"},
+			{"tree", "-FL", "2", "src"},
+		} {
+			if !TreeReads(w) {
+				t.Errorf("TreeReads(%q) = false, want true", w)
+			}
+			if !programReads(w[0], w[1:]) {
+				t.Errorf("programReads(%q) = false, want true", w)
+			}
+		}
+		for _, w := range [][]string{
+			{"tree", "-Fo", "out.txt", "src"},
+			{"tree", "-Fl", "src"},
+			{"tree", "-FR", "src"},
+		} {
+			if TreeReads(w) {
+				t.Errorf("TreeReads(%q) = true, want false", w)
+			}
+			if programReads(w[0], w[1:]) {
+				t.Errorf("programReads(%q) = true, want false", w)
+			}
+		}
+	})
+
+	t.Run("column stdin stream filter", func(t *testing.T) {
+		for _, w := range [][]string{
+			{"column", "-t"},
+			{"column", "-tx"},
+			{"column", "-t", "-s", ","},
+			{"column", "-ts,"},
+			{"column", "--table", "--separator=:", "--output-separator", " | "},
+			{"column", "--table", "--json", "--table-columns", "A,B"},
+		} {
+			if !StreamFilter(w) {
+				t.Errorf("StreamFilter(%q) = false, want true", w)
+			}
+		}
+		for _, w := range [][]string{
+			{"column", "-t", "data.tsv"},
+			{"column", "-n"},
+			{"column", "-t", "-s"},
+			{"column", "--table=1"},
+			{"column", "--unknown"},
+			{"column", "--", "data.tsv"},
+		} {
+			if StreamFilter(w) {
+				t.Errorf("StreamFilter(%q) = true, want false", w)
+			}
+		}
+	})
 }
 
 func TestCLIQueryJqPsDockerKubeFalsePositives(t *testing.T) {
@@ -1534,6 +1595,234 @@ func TestDateBSDReadOnlyFalsePositives(t *testing.T) {
 	for _, w := range refused {
 		if programReads(w[0], w[1:]) {
 			t.Errorf("programReads(%q) = true, want false", w)
+		}
+	}
+}
+
+func TestStreamFilterGrepAndRGPipelineFlags(t *testing.T) {
+	allowed := [][]string{
+		{"grep", "-I", "foo"},
+		{"grep", "-iI", "foo"},
+		{"grep", "-z", "foo"},
+		{"grep", "-T", "foo"},
+		{"grep", "-5", "foo"},
+		{"grep", "--null-data", "foo"},
+		{"grep", "--binary-files=without-match", "foo"},
+		{"grep", "--binary-files", "text", "foo"},
+		{"grep", "--files-without-match", "foo"},
+		{"grep", "--no-messages", "foo"},
+		{"grep", "--initial-tab", "foo"},
+		{"grep", "--null", "foo"},
+		{"rg", "-p", "foo"},
+		{"rg", "-0", "foo"},
+		{"rg", "-o", "#([0-9]+)", "-r", "$1"},
+		{"rg", "-o", "foo", "-r", ""},
+		{"rg", "-or$1", "foo"},
+		{"rg", "--replace", "$1", "foo"},
+		{"rg", "--replace=", "foo"},
+		{"rg", "-M", "200", "foo"},
+		{"rg", "-M200", "foo"},
+		{"rg", "--max-columns", "200", "--max-columns-preview", "foo"},
+		{"rg", "--max-columns=120", "foo"},
+		{"rg", "--heading", "--stats", "--multiline-dotall", "foo"},
+		{"rg", "--no-stats", "--vimgrep", "--include-zero", "--pretty", "foo"},
+		{"rg", "--null-data", "--binary", "--files-without-match", "--no-messages", "--null", "--no-config", "foo"},
+		{"rg", "--context-separator", "---", "--field-context-separator", ":", "--field-match-separator", "=", "foo"},
+	}
+	for _, w := range allowed {
+		if !StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = false, want true", w)
+		}
+	}
+
+	refused := [][]string{
+		{"grep", "-r", "foo"},
+		{"grep", "-M", "200", "foo"},
+		{"grep", "-Z", "foo"},
+		{"grep", "--binary-files=invalid", "foo"},
+		{"grep", "--binary-files"},
+		{"grep", "--replace", "$1", "foo"},
+		{"grep", "--max-columns", "200", "foo"},
+		{"grep", "-I", "foo", "secret.txt"},
+		{"rg", "-z", "foo"},
+		{"rg", "-5", "foo"},
+		{"rg", "-L", "foo"},
+		{"rg", "-r"},
+		{"rg", "--replace"},
+		{"rg", "-M", "abc", "foo"},
+		{"rg", "--max-columns", "abc", "foo"},
+		{"rg", "--binary-files=text", "foo"},
+		{"rg", "--pre", "cat", "foo"},
+		{"rg", "-r", "$1", "foo", "secret.txt"},
+	}
+	for _, w := range refused {
+		if StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = true, want false", w)
+		}
+	}
+}
+
+func TestDockerImageRefsAndCatUnbufferedFalsePositives(t *testing.T) {
+	const digest64 = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	allowedDocker := [][]string{
+		{"docker", "images", "alpine:3.19"},
+		{"docker", "image", "ls", "ghcr.io/org/app:v1.2.3"},
+		{"docker", "images", "localhost:5000/org/app:dev"},
+		{"docker", "images", "registry.example.com:5000/team/svc"},
+		{"docker", "images", "alpine@" + digest64},
+		{"docker", "images", "ghcr.io/org/app:v1.2.3@" + digest64},
+		{"docker", "inspect", "--format", "{{.Id}}", "alpine:3.19"},
+		{"docker", "inspect", "--format", "{{.Created}}", "ghcr.io/org/app:v1.2.3"},
+		{"docker", "inspect", "--format", "{{.Id}}", digest64},
+	}
+	for _, w := range allowedDocker {
+		if !ContainerQuery(w) {
+			t.Errorf("ContainerQuery(%q) = false, want true", w)
+		}
+	}
+	refusedDocker := [][]string{
+		{"docker", "images", "/etc/passwd"},
+		{"docker", "images", "../secret"},
+		{"docker", "images", "alpine:"},
+		{"docker", "images", "alpine:3.19:extra"},
+		{"docker", "images", "alpine@sha256:short"},
+		{"docker", "images", "ghcr.io//app:v1"},
+		{"docker", "images", "org/..:v1"},
+		{"docker", "inspect", "--format", "{{.Id}}", "/etc/passwd"},
+		{"docker", "logs", "alpine:3.19"},
+		{"docker", "stats", "--no-stream", "alpine:3.19"},
+	}
+	for _, w := range refusedDocker {
+		if ContainerQuery(w) {
+			t.Errorf("ContainerQuery(%q) = true, want false", w)
+		}
+	}
+	for _, w := range [][]string{{"cat", "-u"}, {"cat", "-nu"}} {
+		if !StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = false, want true", w)
+		}
+	}
+	if StreamFilter([]string{"cat", "-u", "file.txt"}) {
+		t.Error("StreamFilter(cat -u file.txt) = true, want false")
+	}
+}
+
+func TestStreamHeadTailClusteredShortFlags(t *testing.T) {
+	allowed := [][]string{
+		{"tail", "-rn", "10"},
+		{"tail", "-rn10"},
+		{"tail", "-qn", "+2"},
+		{"tail", "-qn2"},
+		{"tail", "-zn", "10"},
+		{"tail", "-qrc", "4KiB"},
+		{"tail", "-qc+4KiB"},
+		{"head", "-qn", "20"},
+		{"head", "-qn20"},
+		{"head", "-vn", "5"},
+		{"head", "-qc", "4KiB"},
+		{"head", "-qc4KiB"},
+	}
+	for _, w := range allowed {
+		if !StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = false, want true", w)
+		}
+	}
+	refused := [][]string{
+		{"head", "-rn", "5"},
+		{"head", "-qn", "+2"},
+		{"head", "-qc", "+4KiB"},
+		{"tail", "-rf"},
+		{"tail", "-rF"},
+		{"tail", "-qn", "-2"},
+		{"tail", "-rn"},
+		{"head", "-qn", "20", "file.txt"},
+		{"tail", "-rn", "10", "file.txt"},
+		{"head", "-"},
+	}
+	for _, w := range refused {
+		if StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = true, want false", w)
+		}
+	}
+}
+
+func TestAwkRangeFieldAndPsReadOnlyFalsePositives(t *testing.T) {
+	allowedAwk := [][]string{
+		{"awk", "{print}"},
+		{"awk", "{print;}"},
+		{"awk", "NF"},
+		{"awk", "NF {print $1}"},
+		{"awk", "NF>0 {print $1, $NF}"},
+		{"awk", "NR>=10 && NR<=20"},
+		{"awk", "NR>=10 && NR<=20 {print}"},
+		{"awk", "NR>1 && NR<=50 {print $1, $2}"},
+		{"awk", "NR==1 || NR==5 {print $0}"},
+		{"awk", "NR==10,NR==20"},
+		{"awk", "NR==10,NR==20 {print $1}"},
+		{"awk", "{print $1, $(NF-1), $NF}"},
+		{"awk", "-F:", "NR>=1 && NR<=5 {print $(NF - 1)}"},
+	}
+	for _, w := range allowedAwk {
+		if !StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = false, want true", w)
+		}
+		if !AwkReads(w[1:]) {
+			t.Errorf("AwkReads(%q) = false, want true", w[1:])
+		}
+	}
+	if !AwkReads([]string{"NR>=10 && NR<=20 {print}", "app.log"}) {
+		t.Error("AwkReads(NR>=10 && NR<=20 {print} app.log) = false, want true")
+	}
+
+	refusedAwk := [][]string{
+		{"awk", "{print > \"out\"}"},
+		{"awk", "{print | \"sh\"}"},
+		{"awk", "{print $1 > out}"},
+		{"awk", "NR>=10 && NR<=20 {print > out}"},
+		{"awk", "NR==1 {system(\"id\")}"},
+		{"awk", "{print ENVIRON[\"HOME\"]}"},
+		{"awk", "{print $(NF+1)}"},
+		{"awk", "{print $(1-1)}"},
+		{"awk", "BEGIN {print}"},
+		{"awk", "END {print}"},
+		{"awk", "NR=1 {print}"},
+		{"awk", "NR>=1 && NR<=2 && NR!=3 {print}"},
+		{"awk", "{print}", "file.txt"},
+		{"awk", "NR==10,NR==20", "file.txt"},
+	}
+	for _, w := range refusedAwk {
+		if StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = true, want false", w)
+		}
+	}
+
+	allowedPs := [][]string{
+		{"ps", "-l"},
+		{"ps", "-el"},
+		{"ps", "-l", "-p", "1234"},
+		{"ps", "-ef", "--no-header"},
+		{"ps", "-o", "pid,comm", "1234"},
+		{"ps", "1234"},
+		{"ps", "-o", "pid,comm", "1234", "5678"},
+	}
+	for _, w := range allowedPs {
+		if !ProcessQuery(w) {
+			t.Errorf("ProcessQuery(%q) = false, want true", w)
+		}
+	}
+
+	refusedPs := [][]string{
+		{"ps", "-lE"},
+		{"ps", "--no-header=true"},
+		{"ps", "1234e"},
+		{"ps", "auxe"},
+		{"ps", "e"},
+		{"ps", "eww"},
+		{"ps", "1234,5678"},
+	}
+	for _, w := range refusedPs {
+		if ProcessQuery(w) {
+			t.Errorf("ProcessQuery(%q) = true, want false", w)
 		}
 	}
 }

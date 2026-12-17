@@ -32,6 +32,12 @@ const SettingMeetingJoins = "bots.feishu.meeting_joins"
 // SealedMeetingJoinFields are the sealed fields of a kept join: the meeting's password.
 var SealedMeetingJoinFields = []string{"password_enc"}
 
+// LarkCalendarSeriesID is a repeating event in the owner's Feishu calendar, as Feishu names it: the event whose
+// occurrences a series booking joins (GET /open-apis/calendar/v4/calendars/:calendar_id/events/:event_id/instances,
+// the meetings layer's Series through the Feishu provider). Opaque outside the bot's client, which reads it from an
+// occurrence (feishubot CalendarMeetingsAsUser).
+type LarkCalendarSeriesID string
+
 // MeetingNoLength is how many digits a Feishu / Lark meeting number has.
 const MeetingNoLength = 9
 
@@ -134,4 +140,8 @@ type CalendarMeeting struct {
 	OrganizerName string
 	// Private: the event is private in the owner's calendar (visibility "private").
 	Private bool
+	// Series is the repeating event this is an occurrence of; empty for an event that does not repeat.
+	Series LarkCalendarSeriesID
+	// Declined: the owner declined this occurrence (their RSVP, self_rsvp_status "decline").
+	Declined bool
 }

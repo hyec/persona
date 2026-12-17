@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -246,5 +247,38 @@ func TestBatchPruneKeepsConcurrentReturn(t *testing.T) {
 	current.Batches = append(current.Batches, queuedBatch("parallel", "two"))
 	if changed, err := prune.merge(&current); err != nil || !changed || len(current.Batches) != 1 || current.Batches[0].ID != "parallel" {
 		t.Fatalf("pruning removed unrelated work: %+v %v", current, err)
+	}
+}
+
+// An intent's record reaches the book with its times as the process made them: here in a local zone at offset zero,
+// which the store writes as "Z" and decodes as UTC. The pass that follows admission must still settle the batch in
+// the write that records its outcome, and the caller continues from the stored copy.
+func TestBatchSettlesInThePassAfterAdmission(t *testing.T) {
+	ctx := t.Context()
+	base := platformtest.NewBase(t)
+	settle := func(_ context.Context, s *ConversationSwitchState, _ time.Time) bool {
+		changed := false
+		for _, b := range s.Batches {
+			if af := b.AutoFresh; af != nil && !af.Settled && ItemsSettled(b.Items) {
+				af.Settled, changed = true, true
+			}
+		}
+		return changed
+	}
+	observer := batchObserver{observe: func(k OperationKey) Receipt { return k.Accepted(proto.SwitchHandoff) }}
+	c := New(chatHost{fakeHost{base}, observer}, settle)
+	b := queuedBatch("rotation", "one")
+	b.AutoFresh = &ConversationSwitchAutoFresh{ActivityAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("local", 0))}
+	var state ConversationSwitchState
+	submit(t, c, &state, b)
+	if err := c.Advance(ctx, &state); err != nil {
+		t.Fatal(err)
+	}
+	saved, _, err := c.Load(ctx)
+	if err != nil || len(saved.Batches) != 1 || saved.Batches[0].Items[0].Outcome != Switched || !saved.Batches[0].AutoFresh.Settled {
+		t.Fatalf("outcome written without its settlement: %+v %v", saved, err)
+	}
+	if !reflect.DeepEqual(state, saved) {
+		t.Fatalf("the caller continues from %+v, the store holds %+v", state, saved)
 	}
 }

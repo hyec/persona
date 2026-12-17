@@ -186,7 +186,6 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 		if old != p.ExpectedHistory {
 			return ErrConversationHistoryChanged
 		}
-		storedTail := tail
 		var ranges, navCoverage []logwire.Range
 		if err := json.Unmarshal(coverage, &ranges); err != nil {
 			return err
@@ -253,10 +252,11 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 		}
 		if !generationChanged && p.Tail && p.FromSeq == 0 {
 			// A full tail rewrite proves the current end and may retract stored rows. A page can
-			// still be a partial suffix (one that omits older stored items), so only treat the
-			// omitted in-range rows as retracted when the page starts at the earliest stored item
-			// or keeps the stored tail end. Stored items, projection rows and both coverage ranges
-			// move together so full and projected reads agree and backfill cannot resurrect rows.
+			// still be a partial suffix (one that omits older stored items), and a same-tail replay
+			// is indistinguishable from a truncation by content alone, so only treat the omitted
+			// in-range rows as retracted when the page starts at the earliest stored item. Stored
+			// items, projection rows and both coverage ranges move together so full and projected
+			// reads agree and backfill cannot resurrect rows.
 			itemIDs := make([]string, 0, len(prepared))
 			minSeq := 0
 			for _, row := range prepared {
@@ -270,8 +270,7 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 				WHERE machine_id=$1 AND session_id=$2`, p.MachineID, p.SessionID).Scan(&earliest); err != nil {
 				return err
 			}
-			fullSnapshot := len(prepared) > 0 && (earliest == 0 || minSeq <= earliest ||
-				storedTail != nil && *storedTail == p.ThroughSeq)
+			fullSnapshot := len(prepared) > 0 && (earliest == 0 || minSeq <= earliest)
 			var deletedItems int64
 			if fullSnapshot {
 				tag, err := tx.Exec(ctx, `DELETE FROM conversation_items

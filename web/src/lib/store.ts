@@ -1796,6 +1796,17 @@ export function putLaunch(launch: AgentLaunch) {
   set({ launches: { ...state.launches, [launch.id]: launch } });
 }
 
+/** Forget one launch this device kept (a failed start the person discarded): nothing is sent, retried or acknowledged. */
+export function dropLaunch(id: string) {
+  const { launches } = state;
+  const launch = launches[id];
+  if (!launch) return;
+  releaseAttachments(launch.attachments);
+  const next = { ...launches };
+  delete next[id];
+  set({ launches: next });
+}
+
 export function setOutbox(key: string, list: OutboxEntry[]) {
   if (conversationKeyDeleted(key)) list = [];
   const next = { ...state.outbox };

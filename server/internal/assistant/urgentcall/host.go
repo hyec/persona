@@ -81,6 +81,9 @@ type Component struct {
 	// observeMu protects the bounded in-memory retry queue for oncall cards whose initial observation hit a transient store error (MF-2).
 	observeMu    sync.Mutex
 	observeRetry []pendingObserveRetry
+	// observeInFlight holds the keys of the claimed observation retries while they run (claimDueObserveRetries); a key
+	// maps to true once another observation of its card got through meanwhile (clearObserveRetries).
+	observeInFlight map[string]bool
 }
 
 // New is urgent calls on h, with the loop's wake-up the Service made in its New.

@@ -2408,6 +2408,16 @@ export struct ExtensionView {
     }
   }
 
+  private hasDuplicateLeadingHeaderTitle(): boolean {
+    const rootTitle = Wire.text(this.renderView(), 'title').trim();
+    if (!rootTitle) return false;
+    const sections = this.sections();
+    if (sections.length === 0) return false;
+    const items = this.choices(sections[0]['items']);
+    if (items.length === 0) return false;
+    return Wire.text(items[0], 'type') === 'header' && Wire.text(items[0], 'title').trim() === rootTitle;
+  }
+
   build() {
     Column({ space: this.unified ? 22 : (this.compact ? Tokens.gap : Tokens.page) }) {
       ForEach([this.projectionGeneration], (_generation: number) => {
@@ -2420,7 +2430,7 @@ export struct ExtensionView {
         .width('100%')
       else {
       if (this.model.isContextEvidence !== true) this.toolbarContent()
-      if (this.showTitle && Wire.text(this.renderView(), 'title')) Text(Wire.text(this.renderView(), 'title'))
+      if (this.showTitle && Wire.text(this.renderView(), 'title')) if (!this.hasDuplicateLeadingHeaderTitle()) Text(Wire.text(this.renderView(), 'title'))
         .fontSize(Tokens.typeSize(this.unified ? 'cardTitle' : 'pageTitle', this.isCompact()))
         .minFontScale(Tokens.typeMinScale(this.unified ? 'cardTitle' : 'pageTitle'))
         .maxFontScale(Tokens.typeMaxScale(this.unified ? 'cardTitle' : 'pageTitle'))

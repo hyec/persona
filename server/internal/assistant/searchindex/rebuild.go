@@ -89,6 +89,7 @@ func (c *Component) searchLoadIncremental(ctx context.Context, st searchStore, i
 	c.search.mu.Lock()
 	defer c.search.mu.Unlock()
 	c.search.cursors, c.search.readRev, c.search.readAt, c.search.retry, c.search.refusal, c.search.gone = nil, nil, nil, nil, nil, nil
+	c.search.missingRev = nil
 	c.search.prefix, c.search.verify = map[searchKey]string{}, map[searchKey]*verifyState{}
 	c.search.init()
 	for _, r := range rows {
@@ -128,10 +129,18 @@ func (c *Component) caughtUpKeys(list []proto.Session) ([]db.SearchConversationK
 	out := make([]db.SearchConversationKey, 0, len(list))
 	for _, cs := range list {
 		k := searchKey{cs.MachineID, cs.SessionID}
+		ver := searchVersion(cs)
+		// A transcript found missing has no staged rows to publish (and a 0-page missing read installs no cursor):
+		// leaving it out of the caught-up set lets the swap discard any partial stage rows and keep its complete
+		// live index, without stalling other chats. The two-value lookup keeps a zero-version unvisited chat from
+		// matching an absent entry.
+		if rev, missing := c.search.missingRev[k]; missing && rev == ver {
+			continue
+		}
 		if _, ok := c.search.cursors[k]; !ok {
 			return nil, false
 		}
-		if c.search.readRev[k] != searchVersion(cs) {
+		if c.search.readRev[k] != ver {
 			return nil, false
 		}
 		out = append(out, db.SearchConversationKey{MachineID: k.machine, SessionID: k.session})

@@ -7,7 +7,7 @@
 // progressive disclosure for empty secondary sections.
 
 import { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { TaskDetailSlot } from "../../core/TasksSlots";
+import { useTasksSlotSurface } from "../../core/tasks-slot-surface";
 import { formatDate, t } from "../../i18n";
 import { ApiError, credentialOwner, errorText, getToken, subscribeCredentialOwner } from "../../lib/api";
 import { answerTaken, blockedChoice, recordedRefusal } from "../../lib/answer-taken";
@@ -555,6 +555,7 @@ export function TaskDetailView({
   onToggleRail,
   panes,
 }: TaskDetailViewProps) {
+  const { TaskDetailSlot } = useTasksSlotSurface();
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const roster = useRoster();
   const agentLookup = useTodoLookup();

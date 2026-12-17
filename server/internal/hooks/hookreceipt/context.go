@@ -13,10 +13,11 @@ import (
 	"github.com/nwverse/persona/server/internal/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/hooks/reportindex"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 type scope struct {
-	session hookwire.SessionID
+	session wireids.SessionID
 	agent   hookwire.AgentID
 }
 type document struct {

@@ -84,6 +84,12 @@ func (c *Component) FollowsCurrentModel(ctx context.Context, machine, sid string
 		// physical logical-send boundary, which queues it behind this switch.
 		return false, nil
 	}
+	if c.host.Models().LeavesPrivateProfile(ctx, models.ModelPick{Launcher: current.Launcher, Runtime: current.Runtime, Channel: current.Channel}, models.ModelPick{Launcher: launcher}) {
+		// The node refuses to go on in place out of the managed private profile the transcript lives in, and a Lark
+		// conversation has no picker or Clear to recover: it keeps its connection, as the root's DefaultLeavesProfile
+		// keeps every other conversation that follows a default.
+		return false, nil
+	}
 	// A model or effort change within one execution path needs no new segment.
 	// Apply the whole purpose binding, not just its launcher name.
 	params["launcher"] = launcher

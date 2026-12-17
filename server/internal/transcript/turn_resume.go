@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -273,7 +274,8 @@ func isSameOwnerPromptPart(owner, it proto.Item) bool {
 }
 
 func isFinalResumeAnswer(it proto.Item) bool {
-	if it.Role != "assistant" || it.Kind != proto.KindText || it.Narration {
+	if it.Role != "assistant" || it.Kind != proto.KindText || it.Narration ||
+		it.IsError || it.ModelRefusal != nil || it.CodexHeartbeatQuiet || assistantwire.CutOff(it.Text) {
 		return false
 	}
 	if it.FullSize > 0 {

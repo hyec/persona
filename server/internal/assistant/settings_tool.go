@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
 	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
+	"github.com/nwverse/persona/server/internal/assistant/triagepace"
 	"github.com/nwverse/persona/server/internal/assistant/watchstall"
 	"github.com/nwverse/persona/server/internal/assistant/webfonts"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -404,6 +405,7 @@ func (s *Service) allOwnSettings() []ownSetting {
 		{Setting: settings.ManagerEntry(settings.TerminalCooldownKey, getSet),
 			get: s.getTerminalCooldown,
 			set: s.setTerminalCooldown},
+		{Setting: settings.ManagerEntry(settings.QuotaRoutingKey, getSet), get: s.models().QuotaRoutingDocument, set: s.setQuotaRouting},
 		{Setting: settings.ManagerEntry(autopullIdleDirectionsKey, getSet),
 			get: func(ctx context.Context) (string, error) {
 				return fmt.Sprint(autopullIdleDirectionsOf(s.settings(ctx))), nil
@@ -581,14 +583,15 @@ func (s *Service) allOwnSettings() []ownSetting {
 		{Setting: settings.ManagerEntry("assistant.urgent_relay", getSet),
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.settings(ctx).UrgentRelay), nil },
 			set: s.setUrgentRelay},
+		s.offByDefaultBoolSetting("assistant.relay_no_interrupt_owner_turn", "assistant-settings_tool.change_relay_no_interrupt_owner_turn", getSet, func(v *Settings) **bool { return &v.RelayNoInterruptOwnerTurn }),
 		{Setting: settings.ManagerEntry("assistant.relay_queue_alert_minutes", getSet),
 			get: func(ctx context.Context) (string, error) {
-				return fmt.Sprint(relayQueueAlertMinutesOf(s.settings(ctx))), nil
+				return fmt.Sprint(relaypriority.AlertMinutesOf(s.settings(ctx).RelayQueueAlertMinutes)), nil
 			},
 			set: s.setRelayQueueAlertMinutes},
 		{Setting: settings.ManagerEntry("assistant.chat_reply_relay", getSet),
 			get: func(ctx context.Context) (string, error) {
-				return fmt.Sprint(chatReplyRelayOn(s.settings(ctx))), nil
+				return fmt.Sprint(relaypriority.ChatReplyRelayOn(s.settings(ctx).ChatReplyRelay)), nil
 			},
 			set: s.setChatReplyRelay},
 		s.chatReplyMutedChatsSetting(),
@@ -687,7 +690,28 @@ func (s *Service) allOwnSettings() []ownSetting {
 	settings = append(settings, s.staleTodoOwnSettings()...)
 	settings = append(settings, s.idleAutoRotateSettings(getSet)...)
 	settings = append(settings, s.watchStallSettings(getSet)...)
+	settings = append(settings, intOwnSettings(s, getSet, triagepace.IntNames, triagepace.CatalogKey, triagepace.IntRange, triagepace.IntKeys,
+		func(v Settings, name string) int { return triagepace.IntValue(v.InboxPaceSettings, name) },
+		func(v *Settings, name string) **int { return triagepace.Field(&v.InboxPaceSettings, name) })...) // the Inbox's pacing
 	return append(settings, communicationSetting)
+}
+
+// intOwnSettings binds a component's bounded whole-number settings by short name: their catalog key, the range they
+// take, their messages (bad, unchanged, change, saved), the value in effect and the stored field.
+func intOwnSettings(s *Service, a, names []string, key func(string) string, bounds func(string) (int, int),
+	msgs func(string) (string, string, string, string), value func(Settings, string) int, field func(*Settings, string) **int) []ownSetting {
+	out := make([]ownSetting, 0, len(names))
+	for _, name := range names {
+		lo, hi := bounds(name)
+		bad, same, ch, sv := msgs(name)
+		out = append(out, ownSetting{Setting: settings.ManagerEntry(key(name), a),
+			get: func(ctx context.Context) (string, error) { return fmt.Sprint(value(s.settings(ctx), name)), nil },
+			set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+				return s.setIntSetting(ctx, raw, func(n int) bool { return n >= lo && n <= hi }, bad, value(s.settings(ctx), name), true, same, ch, false,
+					func(v *Settings) **int { return field(v, name) }, sv)
+			}})
+	}
+	return out
 }
 
 func (s *Service) watchStallSettings(a []string) []ownSetting {
@@ -702,17 +726,8 @@ func (s *Service) watchStallSettings(a []string) []ownSetting {
 				func(v *Settings) **bool { return &v.WatchStallGuard }, watchstall.GuardApplied)
 		}}
 	fields := map[string]func(*Settings) **int{"watch_max_wait_minutes": func(v *Settings) **int { return &v.WatchMaxWaitMinutes }, "watch_stall_after_minutes": func(v *Settings) **int { return &v.WatchStallAfterMinutes }, "watch_stall_escalate_minutes": func(v *Settings) **int { return &v.WatchStallEscalateMinutes }}
-	out := []ownSetting{guard}
-	for _, name := range watchstall.IntNames {
-		lo, hi := watchstall.IntRange(name)
-		bad, same, ch, sv := watchstall.IntKeys(name)
-		out = append(out, ownSetting{Setting: settings.ManagerEntry(watchstall.CatalogKey(name), a),
-			get: func(ctx context.Context) (string, error) { return fmt.Sprint(watchstall.IntValue(c(ctx), name)), nil },
-			set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-				return s.setIntSetting(ctx, raw, func(n int) bool { return n >= lo && n <= hi }, bad, watchstall.IntValue(c(ctx), name), true, same, ch, false, fields[name], sv)
-			}})
-	}
-	return out
+	return append([]ownSetting{guard}, intOwnSettings(s, a, watchstall.IntNames, watchstall.CatalogKey, watchstall.IntRange, watchstall.IntKeys,
+		func(v Settings, name string) int { return watchstall.IntValue(v.Settings, name) }, func(v *Settings, name string) **int { return fields[name](v) })...)
 }
 
 func (s *Service) labsOwnSettings() []ownSetting {
@@ -1237,10 +1252,11 @@ func (s *Service) setIdleAutoCompact(ctx context.Context, raw json.RawMessage) (
 }
 
 func (s *Service) setIntSetting(ctx context.Context, raw json.RawMessage, valid func(int) bool, badKey string, before int, unchanged bool, unchangedKey, changeKey string, tokenFormat bool, field func(*Settings) **int, savedKey string) (*ownChange, error) {
-	var value int
-	if err := json.Unmarshal(raw, &value); err != nil || !valid(value) {
+	var in *int // null is no number, not zero
+	if err := json.Unmarshal(raw, &in); err != nil || in == nil || !valid(*in) {
 		return nil, i18n.Err(badKey)
 	}
+	value := *in
 	if unchanged && value == before {
 		return &ownChange{summary: i18n.T(s.lang(ctx), unchangedKey)}, nil
 	}
@@ -2337,13 +2353,13 @@ func (s *Service) setRelayQueueAlertMinutes(ctx context.Context, raw json.RawMes
 		return nil, i18n.Err("assistant-settings_tool.bad_relay_queue_alert_minutes")
 	}
 	return s.setIntSetting(ctx, raw, func(v int) bool { return v >= 0 && v <= relaypriority.MaxQueueAlertMinutes },
-		"assistant-settings_tool.bad_relay_queue_alert_minutes", relayQueueAlertMinutesOf(s.settings(ctx)), true,
+		"assistant-settings_tool.bad_relay_queue_alert_minutes", relaypriority.AlertMinutesOf(s.settings(ctx).RelayQueueAlertMinutes), true,
 		"assistant-settings_tool.relay_queue_alert_minutes_unchanged", "assistant-settings_tool.change_relay_queue_alert_minutes", false,
 		func(v *Settings) **int { return &v.RelayQueueAlertMinutes }, "assistant-settings_tool.relay_queue_alert_minutes_saved")
 }
 
 func (s *Service) setChatReplyRelay(ctx context.Context, v json.RawMessage) (*ownChange, error) {
-	ch, err := s.setBoolSetting(ctx, v, func(ctx context.Context) bool { return chatReplyRelayOn(s.settings(ctx)) },
+	ch, err := s.setBoolSetting(ctx, v, func(ctx context.Context) bool { return relaypriority.ChatReplyRelayOn(s.settings(ctx).ChatReplyRelay) },
 		"assistant.chat_reply_relay is unchanged", func(l i18n.Lang, before, after string) string {
 			return i18n.T(l, "assistant-settings_tool.change_chat_reply_relay", i18n.Args{"before": before, "after": after})
 		}, func(v *Settings) **bool { return &v.ChatReplyRelay },
@@ -2354,7 +2370,7 @@ func (s *Service) setChatReplyRelay(ctx context.Context, v json.RawMessage) (*ow
 	apply := ch.apply
 	ch.apply = func(ctx context.Context) (string, error) {
 		out, err := apply(ctx)
-		if err == nil && !chatReplyRelayOn(s.settings(ctx)) {
+		if err == nil && !relaypriority.ChatReplyRelayOn(s.settings(ctx).ChatReplyRelay) {
 			s.dropQueuedChatReplies(ctx, "", time.Time{})
 		}
 		return out, err

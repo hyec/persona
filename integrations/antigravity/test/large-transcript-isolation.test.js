@@ -949,8 +949,10 @@ test('workerSessionBusy populates workerBgCache when diskProjection is null and 
   mkdirSync(agyDir, { recursive: true })
   writeFileSync(record, '')
 
-  let fakeNow = Date.now()
-  t.mock.method(Date, 'now', () => fakeNow)
+  // The shared wait helper also uses Date.now for its deadlines.
+  const now = Date.now
+  let offset = 0
+  t.mock.method(Date, 'now', () => now() + offset)
 
   const node = await startFakeNode(t)
   const runtime = createAgyRuntime({
@@ -961,6 +963,7 @@ test('workerSessionBusy populates workerBgCache when diskProjection is null and 
     home,
     socketPath: node.path,
     refreshMs: 0,
+    exportPollMs: 60_000, // An export poll can independently read the transcript and warm the cache.
     coldStartGateMs: 0,
     sharedAcpIdleMs: 600_000,
     log: () => {},
@@ -974,8 +977,8 @@ test('workerSessionBusy populates workerBgCache when diskProjection is null and 
   const rawId = toAgyId(sid)
   const brainDir = join(agyDir, 'brain', rawId)
   const file = createHugeTranscript(agyDir, rawId, 4198, 'w')
-  const timerStartIso = new Date(fakeNow).toISOString()
-  // Append a one-shot 10s schedule timer (deadline + 60s grace = fakeNow + 70_000).
+  const timerStartIso = new Date(Date.now()).toISOString()
+  // Append a one-shot 10s schedule timer (deadline + 60s grace = start + 70_000).
   appendFileSync(file,
     line(makeStep(4198, '', {
       type: 'PLANNER_RESPONSE',
@@ -990,7 +993,7 @@ test('workerSessionBusy populates workerBgCache when diskProjection is null and 
       content: `Created At: ${timerStartIso}\nTool is running as a background task with task id: ${rawId}/task-1\nTask Description: Timer: 10s`,
     }),
   )
-  const past = new Date(fakeNow - 10_000)
+  const past = new Date(Date.now() - 10_000)
   utimesSync(file, past, past)
   assert.ok(statSync(file).size > HUGE_TRANSCRIPT_READ_BYTES)
   writeSummaryDB(agyDir, [{ rawId, stepCount: 4200, title: 'Null Proj Timer', cwd: home, modified: timerStartIso }])
@@ -998,6 +1001,11 @@ test('workerSessionBusy populates workerBgCache when diskProjection is null and 
   // Complete a quick turn without exporting to disk so unexportedTurns is active -> diskProjection(rawId, pid) === null!
   await node.peer.call('session.send', { session_id: sid, text: 'quick unexported turn' })
   await until('quick turn settled', () => runtime.idle(), 10_000)
+
+  // Let the session list publish the turn before measuring worker-only reads.
+  await until('turn listed with background timer', () =>
+    node.last('runtime.sessions')?.sessions.some((row) =>
+      row.session_id === sid && row.last_text === 'ok' && row.background?.length === 1), 10_000)
 
   // Evict transcriptCache so workerSessionBusy sees an uncached >16 MiB file with diskProjection === null.
   releaseColdTranscriptCaches(brainDir, 0)
@@ -1022,7 +1030,7 @@ test('workerSessionBusy populates workerBgCache when diskProjection is null and 
 
   // Advance clock past timer deadline + grace (70s) without sleeping; workerBgCache must recompute
   // from compact bgSteps with 0 disk reads and retire the stale worker cleanly.
-  fakeNow += 80_000
+  offset += 80_000
   meter.reset()
   await until('worker retired after timer expiry without disk re-reads', async () => {
     await node.peer.call('runtime.binary_update', { path: process.execPath })

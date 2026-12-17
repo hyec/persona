@@ -676,6 +676,8 @@ export function TypeSelect({ types, value, onChange }) {
                       facts["core/usage.task-outcomes.filters"]["hosts"])
 
     def test_declared_script_owners_have_live_actions(self):
+        from test_ui_binding_anchors import NON_SURFACE_BINDING_ANCHORS, binding_anchor_is_live
+
         catalog = slots.local()
         owners = guard.discovery.Ownership((ROOT / guard.discovery.CLASSIFICATION).read_text(encoding="utf-8"))
         for path, roles in catalog.roles.items():
@@ -711,7 +713,14 @@ export function TypeSelect({ types, value, onChange }) {
                         # A projection can own an authorization check without rendering a control.
                         self.assertTrue(any(value.startswith(name + ":") for _, value in filters), name)
                     else:
-                        self.assertIn(catalog.location(path, name), surfaces)
+                        location = catalog.location(path, name)
+                        if (location not in surfaces
+                                and (path, name) in NON_SURFACE_BINDING_ANCHORS
+                                and binding_anchor_is_live(source, name)):
+                            # Explicitly classified handler/resolver anchors have no JSX/DOM
+                            # surface; a declaration plus a value reference is their liveness proof.
+                            continue
+                        self.assertIn(location, surfaces)
 
     def test_message_marks_cannot_borrow_a_placement_or_disguise_a_badge_as_prose(self):
         for path in ("web/src/ui/MessageBody.tsx", "web/src/views/chat/MessageStream.tsx"):

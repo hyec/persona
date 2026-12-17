@@ -41,6 +41,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/machdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/screenport"
+	"github.com/nwverse/persona/server/internal/node/steerrest"
 	"github.com/nwverse/persona/server/internal/node/tailcatnode"
 	"github.com/nwverse/persona/server/internal/node/turnresume"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -64,6 +65,7 @@ import (
 type Node struct {
 	logical                  *sessionexec.Binding[context.Context]
 	readonlyReports          map[string]readonlyReportGrant
+	answerOnly               steerrest.AnswerOnlyGuards // answer-again turns must not execute/write tools (#33624 R2-Q5)
 	cacheWarm                *assistantCachePool
 	pollExists               pollExistsCache
 	pollDirNames             pollDirNamesCache
@@ -2779,6 +2781,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case "assistant.execution":
 		return n.assistantExecution(ctx, p.SessionID), nil
 	case "assistant.send", assistantwire.DeviceAssistantAnswerAgain, assistantwire.DeviceAssistantResumeTurn:
+		defer func() { n.answerOnly.ClearOnError(method, p.SessionID, resultErr) }() // answer-again write refusal disarms (#33624 R3-B1)
 		if p.ResumeOnly {
 			if err := n.checkAssistantResumable(ctx, p.SessionID, p.Launcher); err != nil {
 				return nil, err
@@ -2788,11 +2791,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if p.TaskInput {
 			sctx = context.WithValue(promptLanguageContext(sctx, params), taskInputKey{}, true)
 		}
-		var rerr error
-		sctx, rerr = turnresume.HandleSendRPC(sctx, n, method, params, p.SessionID, p.NewSessionID)
+		sctx, rerr := turnresume.HandleSendRPC(sctx, n, method, params, p.SessionID, p.NewSessionID)
 		if rerr != nil {
 			return nil, rerr
 		}
+		n.answerOnly.SyncSend(method, p.SessionID, time.Now()) // answer-again arms; another send clears a lost-result guard (#33624 Q5)
 		if p.NewSessionID != "" {
 			// A start under a given id (a meeting's room, its follow-up: made once, also across a restart). One the
 			// node has already is that conversation: nothing is sent again.
@@ -2985,6 +2988,10 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case "session.send", proto.MethodSessionSendUnseen:
 		var opts sendOpts
 		_ = json.Unmarshal(params, &opts)
+		// Every owner channel (Web/iOS/Android/channel) sends normal messages through
+		// session.send. A non-answer-again send clears any guard left by a lost answer_again
+		// result, including echo-dedup/unseen-retry returns (#33624 R3-B1).
+		n.answerOnly.SyncSend(method, p.SessionID, time.Now())
 		var isAssistant bool
 		var assistantCwd string
 		if p.ModelSource.Role != "" {

@@ -46,29 +46,48 @@ func TestSideConversationListedStatus(t *testing.T) {
 	}
 }
 
-func TestConfirmRepeatedAbsence(t *testing.T) {
-	ready := []proto.Session{{SessionID: "conv1", Assistant: true}}
-	live := []proto.Session{{SessionID: "side1", Assistant: true}}
-	if !ConfirmRepeatedAbsence("side1", ready, ready, true) {
-		t.Fatal("two consecutive ready lists omitting id plus a missing probe must confirm")
+func TestAbsencePassConfirms(t *testing.T) {
+	if !AbsencePassConfirms(true, false, true) {
+		t.Fatal("a ready list that omits id plus a missing probe confirms the pass")
 	}
 	cases := []struct {
-		name          string
-		first, second []proto.Session
-		probeMissing  bool
+		name                 string
+		ready, listed, probe bool
 	}{
-		{"probe not missing", ready, ready, false},
-		{"first list incomplete", nil, ready, true},
-		{"second list incomplete", ready, nil, true},
-		{"id reappears in first", live, ready, true},
-		{"id reappears in second", ready, live, true},
+		{"incomplete list", false, false, true},
+		{"id listed", true, true, true},
+		{"probe unknown", true, false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if ConfirmRepeatedAbsence("side1", tc.first, tc.second, tc.probeMissing) {
-				t.Fatalf("%s must not confirm repeated absence", tc.name)
+			if AbsencePassConfirms(tc.ready, tc.listed, tc.probe) {
+				t.Fatalf("%s must not confirm the pass", tc.name)
 			}
 		})
+	}
+}
+
+func TestAdvanceAbsenceStreak(t *testing.T) {
+	if AbsenceConfirmTicks != 2 {
+		t.Fatalf("AbsenceConfirmTicks = %d, want 2 consecutive passes", AbsenceConfirmTicks)
+	}
+	n, reached := AdvanceAbsenceStreak(0, true)
+	if n != 1 || reached {
+		t.Fatalf("first confirming pass: n=%d reached=%v, want 1,false", n, reached)
+	}
+	n, reached = AdvanceAbsenceStreak(n, true)
+	if n != 2 || !reached {
+		t.Fatalf("second confirming pass: n=%d reached=%v, want 2,true", n, reached)
+	}
+	if n, reached = AdvanceAbsenceStreak(2, false); n != 0 || reached {
+		t.Fatalf("a non-confirming pass must reset the streak: n=%d reached=%v", n, reached)
+	}
+	if n, reached = AdvanceAbsenceStreak(1, false); n != 0 || reached {
+		t.Fatalf("any inconclusive pass breaks consecutiveness: n=%d", n)
+	}
+	// A reset streak must not reach on a single later pass.
+	if _, reached = AdvanceAbsenceStreak(0, true); reached {
+		t.Fatal("one pass after a reset must not confirm")
 	}
 }
 
@@ -90,14 +109,35 @@ func TestAwayFromList(t *testing.T) {
 	}
 }
 
+func TestAbsenceStreaksGate(t *testing.T) {
+	var st AbsenceStreaks
+	if got := st.Gate("side1", "gone", true); got != "" {
+		t.Fatalf("first confirming pass must stay gated, got %q", got)
+	}
+	if got := st.Gate("side1", "gone", true); got != "gone" {
+		t.Fatalf("second consecutive pass must release gone, got %q", got)
+	}
+	// A non-confirming or authoritative verdict resets the streak.
+	if got := st.Gate("side1", "", false); got != "" {
+		t.Fatalf("non-gone verdict passes through as %q", got)
+	}
+	if got := st.Gate("side1", "gone", true); got != "" {
+		t.Fatal("the streak must reset after an inconclusive pass")
+	}
+	// An authoritative tombstone/archived verdict is not subject to the streak.
+	if got := st.Gate("side2", "archived", false); got != "archived" {
+		t.Fatalf("archived must pass through immediately, got %q", got)
+	}
+}
+
 func TestPlanRestore(t *testing.T) {
 	type facts struct {
-		callerMain, hasTarget, open, ordinarySide, targetLive, currentMain, targetIsOrigin bool
+		callerMain, hasTarget, open, ordinaryOrigin, currentMain, targetIsOrigin bool
 	}
 	allow := func(mut func(*facts)) int {
-		f := facts{true, true, true, true, true, true, true}
+		f := facts{true, true, true, true, true, true}
 		mut(&f)
-		return PlanRestore(f.callerMain, f.hasTarget, f.open, f.ordinarySide, f.targetLive, f.currentMain, f.targetIsOrigin)
+		return PlanRestore(f.callerMain, f.hasTarget, f.open, f.ordinaryOrigin, f.currentMain, f.targetIsOrigin)
 	}
 	if d := allow(func(*facts) {}); d != RestoreAllowed {
 		t.Fatalf("happy path = %d, want allowed", d)
@@ -110,9 +150,8 @@ func TestPlanRestore(t *testing.T) {
 		{"not main", func(f *facts) { f.callerMain = false }, RestoreNotMainCaller},
 		{"no target", func(f *facts) { f.hasTarget = false }, RestoreNoTarget},
 		{"closed", func(f *facts) { f.open = false }, RestoreClosed},
-		{"leader target", func(f *facts) { f.ordinarySide = false }, RestoreNotOrdinarySide},
+		{"ineligible target", func(f *facts) { f.ordinaryOrigin = false }, RestoreNotOrdinarySide},
 		{"non-origin target", func(f *facts) { f.targetIsOrigin = false }, RestoreNotOrdinarySide},
-		{"offline", func(f *facts) { f.targetLive = false }, RestoreTargetOffline},
 		{"reassigned", func(f *facts) { f.currentMain = false }, RestoreReassigned},
 	}
 	for _, tc := range cases {

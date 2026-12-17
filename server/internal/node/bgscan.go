@@ -22,6 +22,7 @@ const (
 	bgMetaRefusal uint8 = 1 << iota
 	bgMetaNaming
 	bgMetaSpeed
+	bgMetaModelSet
 )
 
 // bgMatch is built lazily so short-lived CLI invocations (personad hook) pay zero startup cost.
@@ -29,10 +30,10 @@ var bgMatch = sync.OnceValue(func() *bgmatch.Matcher {
 	return bgmatch.New(slices.Concat(bgMarkers, transcript.GoalMarkers, transcript.UltracodeMarkers, transcript.PlanMarkers))
 })
 
-// bgMetaMatch groups refusal, naming, and speed markers into one byte-class table so scanBackground
+// bgMetaMatch groups refusal, naming, speed and model-switch markers into one byte-class table so scanBackground
 // scans non-matching lines once instead of running 13 separate bytes.Contains passes.
 var bgMetaMatch = sync.OnceValue(func() *bgmatch.Matcher {
-	return bgmatch.NewGroups(transcript.ModelRefusalMarkers, transcript.NamingMarkers, transcript.SpeedMarkers)
+	return bgmatch.NewGroups(transcript.ModelRefusalMarkers, transcript.NamingMarkers, transcript.SpeedMarkers, transcript.ClaudeModelSetMarkers)
 })
 
 // bgScan follows one transcript for background tasks. The quick meta only reads the tail, which in a long turn full
@@ -226,7 +227,7 @@ func scanBackground(f *os.File, off *int64, m *transcript.Meta, size int64) {
 		// Plan and Stop result lines do not name the tool: they hold the call's id.
 		if !long {
 			mask := metaMatch.Mask(line)
-			if len(line) <= 64<<10 && (match.Match(line) || containsAny(line, m.PlanPending()) || containsAny(line, m.BackgroundPending())) {
+			if bgmatch.ParseEligible(line, match.Match(line), containsAny(line, m.PlanPending()) || containsAny(line, m.BackgroundPending())) {
 				// A copy: m outlives this scan, and the parser keeps the line it was given (the tree's raw record, #8407),
 				// which here would be the pooled buffer, holding another transcript's lines by the next look (#8440).
 				transcript.ParseLine(0, bytes.Clone(bytes.TrimSuffix(line, []byte("\n"))), m)
@@ -238,6 +239,9 @@ func scanBackground(f *os.File, off *int64, m *transcript.Meta, size int64) {
 			}
 			if mask&bgMetaSpeed != 0 {
 				m.ObserveSpeed(line)
+			}
+			if mask&bgMetaModelSet != 0 {
+				m.ObserveClaudeModelSet(line)
 			}
 		} else if refusalLine != nil {
 			refusalLine = append(refusalLine, line...)

@@ -259,6 +259,9 @@ func (n *Node) enqueueCodexDesktop(ctx context.Context, cli string, src codexSou
 	if !rolloutUUID(src.thread) {
 		return refusal("codex_read_only", "Invalid Codex desktop thread ID", nil)
 	}
+	if n.codexDesktopQueuePaused(ctx, src) {
+		return errCodexDesktopQueuePaused
+	}
 	id, _ := ctx.Value(sendTraceKey{}).(string)
 	if id == "" {
 		id = newUUID()

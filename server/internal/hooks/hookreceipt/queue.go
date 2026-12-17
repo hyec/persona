@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 const maxPending = 512
@@ -65,7 +66,7 @@ func (q *Queue) expire(now time.Time) {
 // session invalidates all agents. A stop belongs to the agent that emitted it.
 func (q *Queue) Boundary(event, session, agent, source string, resume bool) {
 	if !resume {
-		q.resetHistory(scope{hookwire.SessionID(session), hookwire.AgentID(agent)}, event, source)
+		q.resetHistory(scope{wireids.SessionID(session), hookwire.AgentID(agent)}, event, source)
 	}
 	reset := event == "SessionStart" && agent == ""
 	if resume || (!reset && event != "Stop") {

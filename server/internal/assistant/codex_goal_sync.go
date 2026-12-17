@@ -136,11 +136,13 @@ func (s *Service) syncCodexGoalsForTask(ctx context.Context, t Todo, reconnect .
 		if !listed || row.Agent != "codex" {
 			continue
 		}
+		ref := SessionRef{MachineID: machine, SessionID: a.SessionID}
 		waiting, generation := s.sessionGoalWait(t, machine, a.SessionID)
+		s.goalSync.wake.ObserveWait(wakeKey(ref), generation)
 		if waiting && row.Goal == nil {
 			continue
 		}
-		ref, generation := SessionRef{MachineID: machine, SessionID: a.SessionID}, cmp.Or(generation, "clear")
+		generation = cmp.Or(generation, "clear")
 		// A terminal failure (dead terminal/thread/goal) is suppressed durably until the session
 		// incarnation changes or a sync succeeds; this beats the restart reconciliation retry.
 		if s.goalSync.terminal.Suppressed(ctx, s.store(), s.logf, codexgoal.Key(machine, a.SessionID), codexgoal.Incarnation(row)) {
@@ -167,13 +169,12 @@ func (s *Service) syncCodexGoalsForTask(ctx context.Context, t Todo, reconnect .
 			s.goalSync.wake.RememberPark(wakeKey(ref), generation)
 		}
 		if !waiting && !reconcile {
-			generation, err := s.goalSync.wake.Generation(ctx, s.wakeStore(), wakeKey(ref))
+			generation, err := s.goalSync.wake.Generation(ctx, s.wakeStore(), wakeKey(ref), "")
 			if err != nil {
 				s.logf("task %s: wake state unavailable: %v", t.ID, err)
 				continue
 			}
-			params.Generation = generation
-			params.WakeCheck = true
+			params.Generation, params.WakeCheck = generation, true
 			if _, err := s.resumeCodexGoalForWake(ctx, t, ref, params); err != nil {
 				s.logf("task %s: wake goal resume blocked: %v", t.ID, err)
 			}
@@ -236,12 +237,12 @@ func (s *Service) goalSyncResult(ctx context.Context, t Todo, ref SessionRef, ge
 }
 
 // resumeCodexGoalForWake is the synchronous barrier before an Agent receives a wake. The durable episode survives a
-// manager restart; unsupported old nodes retain their previous send behavior. It returns the goal's live status
-// after the barrier (codexgoal.GoalAfterWake): active once the node confirmed a resume, the status it read
-// otherwise, "" from an old node. A status still paused is the owner's own pause, which no wake resumes.
-func (s *Service) resumeCodexGoalForWake(ctx context.Context, t Todo, ref SessionRef, params assistantwire.GoalSyncParams) (goal string, err error) {
+// manager restart; unsupported old nodes retain their previous send behavior. It returns the goal's live status after
+// the barrier (codexgoal.GoalAfterWake). A status still paused is the owner's own pause, which no wake resumes.
+func (s *Service) resumeCodexGoalForWake(ctx context.Context, t Todo, ref SessionRef, params assistantwire.GoalSyncParams) (goal assistantwire.GoalSyncStatus, err error) {
 	var failureCode assistantwire.GoalSyncErrorCode
-	result, err := s.goalSync.wake.RecoverLive(ctx, s.wakeStore(), wakeKey(ref), params.Generation, goalResumeRetryDelay, params.Live,
+	fresh := params.Live || !s.goalSync.wake.Resumed(wakeKey(ref), params.Generation) // else the record may answer
+	result, err := s.goalSync.wake.RecoverLive(ctx, s.wakeStore(), wakeKey(ref), params.Generation, goalResumeRetryDelay, fresh,
 		func(callCtx context.Context, attempt int) error {
 			params.Retry = attempt > 1
 			rpcCtx, cancel := context.WithTimeout(context.WithoutCancel(callCtx), 35*time.Second)
@@ -326,20 +327,19 @@ func (s *Service) goalWakeBeforeSend(ctx context.Context, device, method string,
 	}
 	waiting, _ := taskGoalWait(t)
 	goalPaused := row.Goal != nil && row.Goal.Status == proto.GoalPaused
-	key := wakeKey(SessionRef{MachineID: machine, SessionID: sid})
-	knownPark, knownErr := s.goalSync.wake.Known(ctx, s.wakeStore(), key)
+	ref := SessionRef{MachineID: machine, SessionID: sid}
+	knownPark, knownErr := s.goalSync.wake.Known(ctx, s.wakeStore(), wakeKey(ref))
 	if knownErr != nil {
 		return knownErr
 	}
-	// The cached row and the remembered park decide only whether the terminal check is owed. A hub wake always has
-	// the node read the live goal first: the cache can lag a pause, and the park is forgotten by a restart (#33849).
-	// The owner's own card answer keeps the cached decision.
+	// The cached row and the remembered park decide only whether the terminal check is owed: a hub wake always has the
+	// node read the live goal first (#33849). The owner's own card answer keeps the cached decision.
 	required, live := dispatchguard.WakeRequired(waiting, knownPark, goalPaused), !devicewire.IsOwnerAnswer(ctx)
 	if !required && !live {
 		return nil
 	}
-	ref := SessionRef{MachineID: machine, SessionID: sid}
-	generation, err := s.goalSync.wake.RetryGeneration(ctx, s.wakeStore(), key)
+	_, wait := s.sessionGoalWait(t, machine, sid) // what a pause would carry; "" while another linked task works
+	generation, err := s.goalSync.wake.RetryGeneration(ctx, s.wakeStore(), wakeKey(ref), wait)
 	if err != nil {
 		return err
 	}

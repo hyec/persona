@@ -382,8 +382,10 @@ func MessageSendShadowEligible(
 	if !outboundvoice.ShouldApplyStyleAndAutoFix(identity, protoOpts, false) {
 		return false, false
 	}
-	if outboundvoice.IsBotSenderKey(string(defaultSender)) {
-		return false, false
+	for _, opt := range prepOptions {
+		if opt.ChatScope == connectorwire.OutboundChatScopeBotDM || isSelfChatOption(opt) {
+			return false, false
+		}
 	}
 	var chosen *assistantwire.InboxOutboundOption
 	for i := range prepOptions {
@@ -393,23 +395,26 @@ func MessageSendShadowEligible(
 			break
 		}
 	}
-	if chosen != nil {
-		if chosen.ChatScope == connectorwire.OutboundChatScopeBotDM ||
-			chosen.Identity == connectorwire.OutboundIdentityBot ||
-			isSelfChatOption(*chosen) {
+	if chosen != nil && !chosen.Disabled {
+		if chosen.Identity == connectorwire.OutboundIdentityBot {
 			return false, false
 		}
 		// Fail closed: Lark groups can be cross-tenant/external and OutboundChatScopeGroup
 		// does not attest same-tenant membership.
 		return true, false
 	}
+	if chosen == nil && outboundvoice.IsBotSenderKey(string(defaultSender)) {
+		return false, false
+	}
+	hasEnabledUser := false
 	for _, opt := range prepOptions {
-		if opt.Disabled {
-			continue
+		if !opt.Disabled && opt.Identity == connectorwire.OutboundIdentityUser {
+			hasEnabledUser = true
+			break
 		}
-		if opt.ChatScope == connectorwire.OutboundChatScopeBotDM || isSelfChatOption(opt) {
-			return false, false
-		}
+	}
+	if len(prepOptions) > 0 && !hasEnabledUser {
+		return false, false
 	}
 	return true, false
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/routes"
+	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -61,8 +62,21 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteCode(w, http.StatusBadRequest, assistantwire.TaskPageErrorCode(err), err)
 		return
 	}
+	s.serveCachedTodoList(w, r, todoListQuery{taskPage: "?" + r.URL.RawQuery}, func(w http.ResponseWriter, ctx context.Context) {
+		req := r.WithContext(ctx)
+		if todolist.Capturing(w) {
+			// Capture the full task page and its own validator. WriteResponse
+			// applies the original conditional request after cache admission.
+			req = r.Clone(ctx)
+			req.Header.Del("If-None-Match")
+		}
+		s.writeTaskList(w, req, page)
+	})
+}
+
+func (s *Service) writeTaskList(w http.ResponseWriter, r *http.Request, page assistantwire.TaskPage) {
 	ctx := r.Context()
-	cfg, _ := s.settingsLastGood(ctx)
+	cfg := s.todoListSettings(ctx)
 	gen, writes := s.todoViewGen(), s.trevision.writes.Load()
 	rows, p, err := s.readTaskListProjection(ctx, cfg)
 	if err != nil {
@@ -86,6 +100,11 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 			s.todoViewDiffers()
 		}
 		revision = s.taskListRevision(cfg, p, writes)
+		if revision == "" {
+			rejectTodoListCache(ctx)
+		} else {
+			observeTodoListInput(ctx, revision, func(context.Context) string { return s.currentTaskRevision(cfg) })
+		}
 	}
 	tasks := make([]assistantwire.TaskSummary, 0, len(rows))
 	counts := assistantwire.TaskListCounts{}

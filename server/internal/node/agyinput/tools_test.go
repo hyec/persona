@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -96,6 +97,40 @@ func TestAgyToolInputRetainsActivityDetails(t *testing.T) {
 			"mcp__example__lookup", `{"query":"example","toolSummary":"Find examples"}`},
 		{"numeric line bounds", "read_file", `{"Path":"\"/example/file.go\"","StartLine":"1","EndLine":"260"}`,
 			"Read", `{"EndLine":260,"StartLine":1,"file_path":"/example/file.go"}`},
+		{"default_api run_command", "default_api:run_command", `{"CommandLine":"go test ./..."}`,
+			"Bash", `{"command":"go test ./...","description":""}`},
+		{"default_api view_file", "default_api:view_file", `{"AbsolutePath":"/repo/a.go"}`,
+			"Read", `{"file_path":"/repo/a.go"}`},
+		{"multi_replace_file_content", "multi_replace_file_content", `{"TargetFile":"/repo/a.go","ReplacementChunks":[{"TargetContent":"a","ReplacementContent":"b","StartLine":1}]}`,
+			"MultiEdit", `{"edits":[{"new_string":"b","old_string":"a"}],"file_path":"/repo/a.go"}`},
+		{"default_api multi_replace_file_content", "default_api:multi_replace_file_content", `{"Path":"/repo/b.go"}`,
+			"MultiEdit", `{"file_path":"/repo/b.go"}`},
+		{"edit_file single stays Edit", "edit_file", `{"Path":"/repo/a.go","Target":"old","Replacement":"new"}`,
+			"Edit", `{"file_path":"/repo/a.go","new_string":"new","old_string":"old"}`},
+		{"edit_file batch Edits becomes MultiEdit", "edit_file", `{"Path":"/repo/a.go","Edits":[{"Target":"old1","Replacement":"new1"},{"Target":"old2","Replacement":""}]}`,
+			"MultiEdit", `{"edits":[{"new_string":"new1","old_string":"old1"},{"new_string":"","old_string":"old2"}],"file_path":"/repo/a.go"}`},
+		{"edit_file batch Edits with null Target/Replacement", "edit_file", `{"Path":"/repo/a.go","Target":null,"Replacement":null,"Edits":[{"Target":"old1","Replacement":"new1"}]}`,
+			"MultiEdit", `{"edits":[{"new_string":"new1","old_string":"old1"}],"file_path":"/repo/a.go"}`},
+		{"default_api edit_file batch Edits stringified", "default_api:edit_file", `{"Path":"/repo/a.go","Edits":"[{\"Target\":\"x\",\"Replacement\":\"y\"}]"}`,
+			"MultiEdit", `{"edits":[{"new_string":"y","old_string":"x"}],"file_path":"/repo/a.go"}`},
+		{"multi_replace_file_content JSON-stringified chunks", "multi_replace_file_content", `{"TargetFile":"/repo/a.go","ReplacementChunks":"[{\"TargetContent\":\"old\",\"ReplacementContent\":\"new\"}]"}`,
+			"MultiEdit", `{"edits":[{"new_string":"new","old_string":"old"}],"file_path":"/repo/a.go"}`},
+		{"multi_replace_file_content compact-encoded chunks", "multi_replace_file_content", `{"TargetFile":"\"/repo/a.go\"","ReplacementChunks":"[{\"TargetContent\":\"old\",\"ReplacementContent\":\"new\"}]"}`,
+			"MultiEdit", `{"edits":[{"new_string":"new","old_string":"old"}],"file_path":"/repo/a.go"}`},
+		{"multi_replace_file_content empty chunks", "multi_replace_file_content", `{"TargetFile":"/repo/a.go","ReplacementChunks":[]}`,
+			"MultiEdit", `{"edits":[],"file_path":"/repo/a.go"}`},
+		{"multi_replace_file_content preserves unknown chunk shape", "multi_replace_file_content", `{"TargetFile":"/repo/a.go","ReplacementChunks":[{"unknown":1}]}`,
+			"MultiEdit", `{"ReplacementChunks":[{"unknown":1}],"file_path":"/repo/a.go"}`},
+		{"notebook_edit NotebookPath", "notebook_edit", `{"NotebookPath":"/repo/a.ipynb","new_source":"print(1)"}`,
+			"NotebookEdit", `{"new_source":"print(1)","notebook_path":"/repo/a.ipynb"}`},
+		{"notebook_edit TargetFile", "default_api:notebook_edit", `{"TargetFile":"/repo/b.ipynb"}`,
+			"NotebookEdit", `{"notebook_path":"/repo/b.ipynb"}`},
+		{"subagent Role fallback", "invoke_subagent", `{"Role":"Survey Worker","Prompt":"Summarize."}`,
+			"Agent", `{"Role":"Survey Worker","description":"Survey Worker","prompt":"Summarize."}`},
+		{"subagent TypeName fallback", "default_api:invoke_subagent", `{"TypeName":"research","Prompt":"Check."}`,
+			"Agent", `{"TypeName":"research","description":"research","prompt":"Check."}`},
+		{"unmapped default_api tool stays intact", "default_api:custom_tool", `{"x":1}`,
+			"default_api:custom_tool", `{"x":1}`},
 	} {
 		t.Run(tc.test, func(t *testing.T) {
 			name, input := tool(tc.tool, json.RawMessage(tc.raw))
@@ -103,5 +138,64 @@ func TestAgyToolInputRetainsActivityDetails(t *testing.T) {
 				t.Fatalf("tool input = %s %s, want %s %s", name, input, tc.name, tc.want)
 			}
 		})
+	}
+}
+
+func TestAgyMultiEditFoldChangesAndTruncation(t *testing.T) {
+	foldChange := func(toolName string, raw string, truncated bool) proto.FoldChange {
+		t.Helper()
+		name, input := ToolInput(toolName, json.RawMessage(raw), truncated)
+		items := []proto.Item{
+			{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "edit"},
+			{ID: "c0u#0", Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "c0", ToolName: "Read", ToolInput: json.RawMessage(`{"file_path":"/repo/a.go"}`)},
+			{ID: "c0r#0", Seq: 3, Role: "user", Kind: proto.KindToolResult, ToolUseID: "c0", Text: "ok"},
+			{ID: "c1u#0", Seq: 4, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "c1", ToolName: name, ToolInput: input},
+			{ID: "c1r#0", Seq: 5, Role: "user", Kind: proto.KindToolResult, ToolUseID: "c1", Text: "ok"},
+			{ID: "a1#0", Seq: 6, Role: "assistant", Kind: proto.KindText, Text: "done"},
+		}
+		folded := transcript.FoldWork(items)
+		for _, it := range folded {
+			if it.Kind == proto.KindFold && it.Fold != nil && len(it.Fold.Changes) == 1 {
+				return it.Fold.Changes[0]
+			}
+		}
+		t.Fatalf("no folded change produced for %s %s (got %+v)", name, input, folded)
+		return proto.FoldChange{}
+	}
+
+	gotMulti := foldChange(
+		"multi_replace_file_content",
+		`{"TargetFile":"/repo/a.go","ReplacementChunks":[{"TargetContent":"old1","ReplacementContent":"new1\nnew2"},{"TargetContent":"","ReplacementContent":"added"}]}`,
+		false,
+	)
+	if gotMulti != (proto.FoldChange{Path: "/repo/a.go", Add: 3, Del: 1, Exact: true}) {
+		t.Fatalf("multi_replace_file_content fold change = %+v, want {Path:/repo/a.go Add:3 Del:1 Exact:true}", gotMulti)
+	}
+
+	gotBatchEdit := foldChange(
+		"edit_file",
+		`{"Path":"/repo/b.go","Edits":[{"Target":"a","Replacement":"b\nc"}]}`,
+		false,
+	)
+	if gotBatchEdit != (proto.FoldChange{Path: "/repo/b.go", Add: 2, Del: 1, Exact: true}) {
+		t.Fatalf("edit_file Edits fold change = %+v, want {Path:/repo/b.go Add:2 Del:1 Exact:true}", gotBatchEdit)
+	}
+
+	gotTruncStr := foldChange(
+		"multi_replace_file_content",
+		`{"TargetFile":"/repo/c.go","ReplacementChunks":"[{\"TargetContent\":\"old\",\"ReplacementContent\":\"long\n<truncated 20 bytes>"}`,
+		true,
+	)
+	if gotTruncStr.Path != "/repo/c.go" || gotTruncStr.Exact {
+		t.Fatalf("truncated string ReplacementChunks fold change = %+v, want Path=/repo/c.go Exact=false", gotTruncStr)
+	}
+
+	gotTruncItem := foldChange(
+		"multi_replace_file_content",
+		`{"TargetFile":"/repo/d.go","ReplacementChunks":[{"TargetContent":"old","ReplacementContent":"head\n<truncated 10 bytes>"}]}`,
+		true,
+	)
+	if gotTruncItem.Path != "/repo/d.go" || gotTruncItem.Exact || gotTruncItem.Add == 0 || gotTruncItem.Del == 0 {
+		t.Fatalf("truncated element ReplacementChunks fold change = %+v, want Path=/repo/d.go non-zero counts Exact=false", gotTruncItem)
 	}
 }

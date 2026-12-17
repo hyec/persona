@@ -34,6 +34,11 @@ type Operation struct {
 		Commit(context.Context) (string, error)
 	} `json:"-"`
 
+	// OwnerOnly disables autonomous cardless approval for this prepared operation
+	// (e.g. when the caller already determined autonomous execution is ineligible
+	// and skipped autonomous-only privacy screening). Never serialized.
+	OwnerOnly bool `json:"-"`
+
 	// Replacement identifies equivalent proposals within a conversation. A new
 	// operation replaces an older one only after that older card is Clarifying.
 	Replacement string

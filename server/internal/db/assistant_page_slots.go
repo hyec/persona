@@ -11,6 +11,12 @@ import (
 
 var ErrPageSlotDenied = errors.New("no_grant: refresh permission denied")
 
+// PageKeyFill gives the display components of a stored page view that have no key a key of their own and says what to
+// do with the page routine's grant (grant: its slots, nil when the routine has no grant or a NULL one). It returns the
+// view to store, nil when it stays, and the grant's slots to store, nil when they stay. The assistant's views decide
+// both (views.FillPageKeys); the store only holds the page and the grant locked while they do.
+type PageKeyFill func(view, grant json.RawMessage) (json.RawMessage, json.RawMessage, error)
+
 type pageSlotTxKey struct{}
 
 func pageContentWriteTime(ctx context.Context, page *AssistantPageRow, at time.Time) time.Time {
@@ -75,4 +81,70 @@ func lockPageRoutineGrant(ctx context.Context, tx pgx.Tx, page *AssistantPageRow
 		return nil, ErrPageSlotDenied
 	}
 	return slots, err
+}
+
+// FillAssistantPageKeys gives the stored view of page pageID its missing component keys (fill), with the page and its
+// routine's grant locked, and stores the grant fill rewrites with them; rewrote says it did. A key is no content: the
+// page's version and write counts stay, and the current version's history row takes the keys too, so restoring it
+// keeps them. A missing or removed page is left alone; filling a page that has its keys changes nothing.
+func (d *DB) FillAssistantPageKeys(ctx context.Context, pageID string, fill PageKeyFill) (rewrote bool, err error) {
+	if pageID == "" || fill == nil {
+		return false, nil
+	}
+	err = d.pagesTx(ctx, false, func(tx pgx.Tx) error {
+		page, err := scanAssistantPage(tx.QueryRow(ctx, `SELECT `+assistantPageColumns+`
+			FROM assistant_pages WHERE id=$1 FOR UPDATE`, pageID), true)
+		if errors.Is(err, ErrAssistantPageNotFound) {
+			return nil
+		}
+		if err != nil || page.Status == AssistantPageRemoved {
+			return err
+		}
+		var grant json.RawMessage
+		held := false
+		if page.RoutineID != "" {
+			err = tx.QueryRow(ctx, `SELECT slots FROM assistant_page_grants
+				WHERE page_id=$1 AND grantee_kind=$2 AND grantee_ref=$3 AND rights=$4 FOR UPDATE`,
+				page.ID, AssistantPageGrantRoutine, page.RoutineID, AssistantPageRightData).Scan(&grant)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+			case err != nil:
+				return err
+			default:
+				held = true
+			}
+		}
+		rewritten, err := fillPageKeys(ctx, tx, page, grant, fill)
+		if err != nil || !held || rewritten == nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE assistant_page_grants SET slots=$5
+			WHERE page_id=$1 AND grantee_kind=$2 AND grantee_ref=$3 AND rights=$4`,
+			page.ID, AssistantPageGrantRoutine, page.RoutineID, AssistantPageRightData, rewritten)
+		rewrote = err == nil
+		return err
+	})
+	return rewrote && err == nil, err
+}
+
+// fillPageKeys stores the keys fill gives page's view (page.View is updated in place), in the page and in its current
+// version's history row, and returns the grant fill rewrote, nil when it stays. Keys are only stored with the grant
+// they belong to: no keys, no rewrite.
+func fillPageKeys(ctx context.Context, tx pgx.Tx, page *AssistantPageRow, grant json.RawMessage, fill PageKeyFill) (json.RawMessage, error) {
+	view, rewritten, err := fill(page.View, grant)
+	if err != nil || view == nil {
+		return nil, err
+	}
+	if checkAssistantPageView(view) != nil {
+		return nil, nil // past the store's size with its keys: the page stays as it was, its components unkeyed
+	}
+	if _, err := tx.Exec(ctx, `UPDATE assistant_pages SET view=$2 WHERE id=$1`, page.ID, []byte(view)); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE assistant_page_versions SET view=$3 WHERE page_id=$1 AND version=$2`,
+		page.ID, page.Version, []byte(view)); err != nil {
+		return nil, err
+	}
+	page.View = view
+	return rewritten, nil
 }

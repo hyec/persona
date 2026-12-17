@@ -167,4 +167,68 @@ func TestSettledTurnMaskAndActiveTurnStartSeq(t *testing.T) {
 			t.Fatalf("closed unsequenced multi-item prompt mask = %v, want [true true true false]", got)
 		}
 	})
+
+	t.Run("real system-notice and tool-result Wake items settle prior turns and isolate late turn_duration", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			wake  proto.Item
+			reply proto.Item
+		}{
+			{
+				name:  "antigravity system notice wake sharing reply seq",
+				wake:  proto.Item{ID: "2@abc#-1", Seq: 3, Role: "system", Kind: proto.KindNotice, Wake: true, Text: BackgroundTaskUpdate},
+				reply: proto.Item{ID: "3@abc#text", Seq: 3, Role: "assistant", Kind: proto.KindText, Text: "handling wake"},
+			},
+			{
+				name:  "claude tool_result task wake",
+				wake:  proto.Item{ID: "w3#0", Seq: 3, Role: "user", Kind: proto.KindToolResult, ToolUseID: "toolu_1", Task: &proto.TaskNote{TaskID: "bg1"}, Wake: true, Text: "subagent done"},
+				reply: proto.Item{ID: "a2#0", Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "handling wake"},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				items := []proto.Item{
+					{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "turn 1"},
+					{ID: "a1#0", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "reply 1"},
+					tc.wake,
+					tc.reply,
+				}
+				if got := SettledTurnMask(items); !slices.Equal(got, []bool{true, true, false, false}) {
+					t.Fatalf("mask = %v, want [true true false false]", got)
+				}
+				beforeSeq, throughSeq, ok := ActiveTurnStartSeq(items)
+				if !ok || beforeSeq != 3 || throughSeq != 0 {
+					t.Fatalf("ActiveTurnStartSeq = (%d, %d, %v), want (3, 0, true)", beforeSeq, throughSeq, ok)
+				}
+
+				// Wake-only live tail still exposes beforeSeq=3 instead of failing closed.
+				beforeSeq, throughSeq, ok = ActiveTurnStartSeq([]proto.Item{tc.wake, tc.reply})
+				if !ok || beforeSeq != 3 || throughSeq != 0 {
+					t.Fatalf("ActiveTurnStartSeq(wake tail) = (%d, %d, %v), want (3, 0, true)", beforeSeq, throughSeq, ok)
+				}
+
+				// Late turn_duration referencing turn 1's UserItemID must not close the open wake turn.
+				withLateEnd := append(slices.Clone(items), proto.Item{
+					ID: "d1#0", Seq: 5, Role: "system", Kind: "turn_duration",
+					TurnDuration: &proto.TurnDuration{UserItemID: "u1#0"},
+				})
+				if got := SettledTurnMask(withLateEnd); !slices.Equal(got, []bool{true, true, false, false, false}) {
+					t.Fatalf("withLateEnd mask = %v, want [true true false false false]", got)
+				}
+				beforeSeq, throughSeq, ok = ActiveTurnStartSeq(withLateEnd)
+				if !ok || beforeSeq != 3 || throughSeq != 0 {
+					t.Fatalf("ActiveTurnStartSeq(withLateEnd) = (%d, %d, %v), want (3, 0, true)", beforeSeq, throughSeq, ok)
+				}
+			})
+		}
+
+		// Queued wake item must still remain inside the open turn.
+		queuedWake := []proto.Item{
+			{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "turn 1"},
+			{ID: "a1#0", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "working"},
+			{ID: "w#0", Seq: 3, Role: "system", Kind: proto.KindNotice, Wake: true, Queued: true},
+		}
+		if got := SettledTurnMask(queuedWake); !slices.Equal(got, []bool{false, false, false}) {
+			t.Fatalf("queuedWake mask = %v, want [false false false]", got)
+		}
+	})
 }

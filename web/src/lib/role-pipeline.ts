@@ -2,8 +2,8 @@
 // Only loaded when the Labs switch is on; a default install makes no request.
 import { api } from "./api";
 import { MANAGER_HEADER } from "./manager-choice";
-import type { RolePipelineState } from "./task-core-wire";
-export type { RolePipelineState };
+import type { RolePipelineSeatState, RolePipelineState } from "./task-core-wire";
+export type { RolePipelineSeatState, RolePipelineState };
 
 export type RoleStageKind = "investigate" | "design" | "implement" | "verify" | "review" | "custom";
 
@@ -20,8 +20,6 @@ export interface RolePersonalAgent {
   name: string;
   background?: boolean;
 }
-
-export type RolePipelineSeatState = "pending" | "running" | "passed" | "changes" | "failed";
 
 export interface RolePipelineVerifySeat {
   role: string;

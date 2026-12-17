@@ -476,7 +476,8 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 			if err != nil {
 				return err
 			}
-			if target.Engine != active.Engine {
+			route := current.Route(active.ID)
+			if target.Engine != active.Engine || s.models().LeavesPrivateProfile(ctx, models.ModelPick{Launcher: active.Launcher, Runtime: route.Runtime, Channel: route.Channel}, models.ModelPick{Launcher: launcher}) {
 				return logicalRefusal(ctx, "explicit_switch_required")
 			}
 		}
@@ -775,9 +776,9 @@ func (s *Service) resolveLogicalSendModel(ctx context.Context, machine, session 
 		if err != nil {
 			return true, err
 		}
-		engine := target.Engine
-		if engine != a.Engine {
-			return true, logicalRefusal(ctx, "explicit_switch_required")
+		route := c.Route(a.ID)
+		if target.Engine != a.Engine || s.models().LeavesPrivateProfile(ctx, models.ModelPick{Launcher: a.Launcher, Runtime: route.Runtime, Channel: route.Channel}, models.ModelPick{Launcher: launcher}) {
+			return true, logicalRefusal(ctx, "explicit_switch_required") // another engine, or out of the segment's managed profile
 		}
 	} else {
 		launcher = a.Launcher

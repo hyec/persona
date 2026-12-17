@@ -109,7 +109,7 @@ func provePsArgs(args []string) bool {
 		if strings.HasPrefix(a, "--") {
 			flag, val, inline := strings.Cut(a, "=")
 			switch flag {
-			case "--no-headers", "--forest":
+			case "--no-headers", "--no-header", "--forest":
 				if inline {
 					return false
 				}
@@ -175,7 +175,7 @@ func provePsArgs(args []string) bool {
 			// POSIX dashed flags only: reject macOS/BSD -E (environment dump) and unknown flags.
 			for j := 1; j < len(a); j++ {
 				switch a[j] {
-				case 'e', 'f', 'A', 'a', 'x', 'w', 'H', 'L':
+				case 'e', 'f', 'A', 'a', 'x', 'w', 'H', 'L', 'l':
 				case 'o':
 					val := a[j+1:]
 					if val == "" {
@@ -216,8 +216,11 @@ func provePsArgs(args []string) bool {
 			}
 			i++
 		default:
-			// Reject BSD `e` (environment dump, e.g., `ps auxe`, `ps eww`, `ps e`) and all other unknown flags.
-			return false
+			// Accept purely numeric positional PIDs (e.g., `ps -o pid,comm 1234`, `ps 1234`);
+			// reject BSD `e` (environment dump, e.g., `ps auxe`, `ps eww`, `ps e`) and all other unknown flags.
+			if !digits(a) {
+				return false
+			}
 		}
 	}
 	return true
@@ -615,7 +618,51 @@ func dockerFilter(v string) bool {
 	return ok && BareName(k) && val != ""
 }
 
-var dockerProjection = lazyre.New("^(?:table )?[{][{][.][A-Za-z0-9_.]+[}][}]((?:[\\t :|-]|\\\\t)+[{][{][.][A-Za-z0-9_.]+[}][}])*$")
+var (
+	dockerProjection = lazyre.New("^(?:table )?[{][{][.][A-Za-z0-9_.]+[}][}]((?:[\\t :|-]|\\\\t)+[{][{][.][A-Za-z0-9_.]+[}][}])*$")
+	dockerRegistryRe = lazyre.New("^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::[0-9]{1,5})?$")
+	dockerRepoSegRe  = lazyre.New("^[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*$")
+	dockerTagRe      = lazyre.New("^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
+	dockerDigestRe   = lazyre.New("^(?:sha256:[0-9a-fA-F]{64}|sha384:[0-9a-fA-F]{96}|sha512:[0-9a-fA-F]{128})$")
+)
+
+func validDockerImageRef(s string) bool {
+	if s == "" || len(s) > 256 || strings.Contains(s, "..") {
+		return false
+	}
+	nameTag, digest, hasDigest := strings.Cut(s, "@")
+	if hasDigest && !dockerDigestRe.MatchString(digest) {
+		return false
+	}
+	repo := nameTag
+	lastSlash := strings.LastIndexByte(nameTag, '/')
+	if colon := strings.LastIndexByte(nameTag, ':'); colon > lastSlash {
+		if !dockerTagRe.MatchString(nameTag[colon+1:]) {
+			return false
+		}
+		repo = nameTag[:colon]
+	}
+	if repo == "" || strings.HasPrefix(repo, "/") || strings.HasSuffix(repo, "/") {
+		return false
+	}
+	parts := strings.Split(repo, "/")
+	if len(parts) > 8 {
+		return false
+	}
+	start := 0
+	if len(parts) >= 2 && (strings.ContainsAny(parts[0], ".:") || parts[0] == "localhost") {
+		if !dockerRegistryRe.MatchString(parts[0]) {
+			return false
+		}
+		start = 1
+	}
+	for _, seg := range parts[start:] {
+		if !dockerRepoSegRe.MatchString(seg) {
+			return false
+		}
+	}
+	return true
+}
 
 func validDockerProjection(v string) bool {
 	if v == "json" || v == "table" {
@@ -880,7 +927,7 @@ func ContainerQuery(w []string) bool {
 			}
 		default:
 			if !strings.HasPrefix(w[i], "-") {
-				if !BareName(w[i]) {
+				if !BareName(w[i]) && !((cmd == "images" || cmd == "inspect") && validDockerImageRef(w[i])) {
 					return false
 				}
 				operands++
@@ -1401,7 +1448,7 @@ func LsofQuery(w []string) bool {
 	return true
 }
 
-const treeShortBoolFlags = "adfspugDhxNCncrQvq"
+const treeShortBoolFlags = "adfspugDhxNCncrQvqFJtUiAS"
 
 var treeFlag = lazyre.New("^-[" + treeShortBoolFlags + "]+$")
 

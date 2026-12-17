@@ -56,7 +56,19 @@ import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { orchestrationNoticePreference, OrchestrationNoticePreference } from '../platform/OrchestrationNoticePreference';
 import { HttpFailure } from '../platform/HubTransport';
+import {
+  buildDeliveryGatePayload,
+  DELIVERY_GATE_MODES,
+  deliveryGateLabelKey,
+  GITHUB_CONNECTOR_AUTH_PATH,
+  githubAuthStatusFromConnector,
+  normalizeDeliveryGate,
+  resolveEffectiveGitHubAuthStatus,
+  type NormalizedGitHubAuthStatus
+} from '../core/TasksKernel';
 import { AgentCommunicationScopesCard } from './AgentCommunicationScopesCard';
+import { CollabGroupsStatusCard } from './CollabGroupsStatusCard';
+import { DeliveryGateAuthStatusNotice } from './DeliveryGateAuthNotice';
 import { DiscoveredLaunchersSection } from './SettingsV2Subpages';
 import { AutonomyAuditSheet } from './AutonomyAuditSheet';
 
@@ -85,14 +97,24 @@ export struct PhoneAgentSettingsPage {
   @Local private autopullSaving:boolean = false;
   @Local private autopullError:string = '';
   @Local private autonomyAuditOpen:boolean = false;
+  @Local private deliveryGateSaving:boolean = false;
+  @Local private deliveryGateError:string = '';
+  @Local private githubAuthFallback:NormalizedGitHubAuthStatus | null = null;
+  private githubAuthSeq:number = 0;
+  private lastGithubAuthKey:string = '';
 
   aboutToAppear():void {
     this.govMounted = true;
     this.notice.load(this.getUIContext().getHostContext());
     this.open();
   }
-  aboutToDisappear():void { this.govMounted = false; this.textDraft.close(); this.form.close(); }
+  aboutToDisappear():void { this.govMounted = false; this.githubAuthSeq++; this.textDraft.close(); this.form.close(); }
   @Monitor('page','model.profile','model.connected') reset():void { this.open(); }
+  @Monitor('form.data')
+  onFormDataChanged():void {
+    if (!this.govMounted || this.page !== 'phone_agent_followup') return;
+    void this.maybeLoadGitHubAuthFallback();
+  }
   @Monitor('model.assistantSettingsRevision')
   onAssistantSettingsRevisionChanged():void {
     if (!this.govMounted || !this.model.connected || this.model.demo) return;
@@ -107,6 +129,7 @@ export struct PhoneAgentSettingsPage {
     if (!sameOwner || (machine && machine!==this.form.machine)) this.textDraft.close();
     this.ownerContext=current; this.draft=''; this.folderAction='block';
     this.policyError = ''; this.promptSlimError = ''; this.readSettingsError = '';
+    this.deliveryGateError = ''; this.githubAuthFallback = null; this.lastGithubAuthKey = ''; this.githubAuthSeq++;
     if (!this.model.connected) { this.form.close(); this.form.error='offline'; return; }
     this.form.open(this.model,this.page,machine || (sameOwner ? this.form.machine : '')).catch(() => undefined);
     if (this.page === 'phone_agent_followup' && !this.model.demo) {
@@ -115,6 +138,91 @@ export struct PhoneAgentSettingsPage {
   }
   private activeManager():string { return (this.model.profile.manager || this.model.rosterDefaultId || '').trim(); }
   private currentOrchestrationPolicy():string { return Wire.text(this.form.data, 'orchestration_policy'); }
+
+  private currentDeliveryGate():string {
+    return normalizeDeliveryGate(Wire.text(this.form.data, 'delivery_gate')) || 'merged';
+  }
+
+  private effectiveGitHubAuthStatus():NormalizedGitHubAuthStatus | null {
+    return resolveEffectiveGitHubAuthStatus(this.form.data, this.githubAuthFallback);
+  }
+
+  private async maybeLoadGitHubAuthFallback():Promise<void> {
+    if (!this.govMounted || (!this.model.connected && !this.model.demo) || this.page !== 'phone_agent_followup') return;
+    if (typeof this.form.data['delivery_gate'] !== 'string' || Wire.has(this.form.data, 'github_auth_status')) {
+      return;
+    }
+    const manager = this.activeManager();
+    const requestKey = JSON.stringify([this.model.scope(), manager, this.form.data['delivery_gate']]);
+    if (requestKey === this.lastGithubAuthKey) return;
+    this.lastGithubAuthKey = requestKey;
+    const owner = this.model;
+    const gen = owner.connectionGeneration();
+    const scope = owner.scope();
+    const seq = ++this.githubAuthSeq;
+    try {
+      const res = await owner.repo().call(
+        GITHUB_CONNECTOR_AUTH_PATH,
+        'GET',
+        {},
+        '',
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        managerHeader(manager)
+      );
+      if (!this.govMounted || seq !== this.githubAuthSeq || owner !== this.model || !owner.owns(gen, scope)) return;
+      this.githubAuthFallback = githubAuthStatusFromConnector(res);
+    } catch (_) {
+      if (!this.govMounted || seq !== this.githubAuthSeq || owner !== this.model || !owner.owns(gen, scope)) return;
+      this.githubAuthFallback = null;
+    }
+  }
+
+  private deliveryGateSelectItems():SelectOption[] {
+    return DELIVERY_GATE_MODES.map((mode:string):SelectOption => ({
+      value: tr(deliveryGateLabelKey(mode))
+    } as SelectOption));
+  }
+
+  private async saveDeliveryGate(nextGate:string):Promise<void> {
+    if (this.deliveryGateSaving || (!this.model.connected && !this.model.demo)) return;
+    if (nextGate === this.currentDeliveryGate()) return;
+    const manager = this.activeManager();
+    this.deliveryGateSaving = true;
+    this.deliveryGateError = '';
+    try {
+      const res = await this.model.repo().call(
+        assistantProfilePathForManager(manager),
+        'PUT',
+        buildDeliveryGatePayload(nextGate),
+        '',
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        managerHeader(manager)
+      );
+      if (!this.govMounted) return;
+      const echoed = normalizeDeliveryGate(Wire.text(res, 'delivery_gate'));
+      if (echoed !== nextGate) {
+        this.deliveryGateError = tr('delivery_gate_unconfirmed');
+        return;
+      }
+      this.form.data = res;
+      settingsV2StateStore.ingestAssistantRecord(this.model, res);
+      this.model.refreshAssistantSettings().catch(() => undefined);
+      toastCenter.success(tr('saved'));
+    } catch (err) {
+      if (!this.govMounted) return;
+      this.deliveryGateError = trError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (this.govMounted) this.deliveryGateSaving = false;
+    }
+  }
 
   private async saveAutopullIdleDirections(nextValue:boolean):Promise<void> {
     if (this.autopullSaving || !this.model.connected || this.model.demo) return;
@@ -970,6 +1078,68 @@ export struct PhoneAgentSettingsPage {
               .width('100%')
           }
         }.width('100%').padding({left:15,right:12,top:8,bottom:8}).backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
+
+        if (this.page === 'phone_agent_followup' && typeof this.form.data['delivery_gate'] === 'string') {
+          Column({ space: Tokens.spaceS }) {
+            Row({ space: 8 }) {
+              Column({ space: 2 }) {
+                Text(tr('delivery_gate'))
+                  .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('bodyUi'))
+                  .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                  .fontColor(Colors.ink)
+                Text(tr('delivery_gate_hint'))
+                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(Colors.secondary)
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Select(this.deliveryGateSelectItems())
+                .attributeModifier(SelectStyles.inline)
+                .selected(Math.max(0, DELIVERY_GATE_MODES.indexOf(this.currentDeliveryGate())))
+                .value(tr(deliveryGateLabelKey(this.currentDeliveryGate())))
+                .enabled(!this.deliveryGateSaving && (this.model.connected || this.model.demo))
+                .onSelect((index: number) => {
+                  const chosen = DELIVERY_GATE_MODES[index];
+                  if (chosen) void this.saveDeliveryGate(chosen);
+                })
+                .id('settings.agent.delivery_gate')
+            }
+            .width('100%')
+            .constraintSize({ minHeight: Tokens.controlBar })
+
+            if (this.deliveryGateError) {
+              Text(this.deliveryGateError)
+                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.danger)
+                .width('100%')
+                .id('settings.agent.delivery_gate.error')
+            }
+
+            DeliveryGateAuthStatusNotice({
+              deliveryGate: this.currentDeliveryGate(),
+              authStatus: this.effectiveGitHubAuthStatus(),
+              compact: this.environment.isCompactSlab
+            })
+          }
+          .width('100%')
+          .padding({ left: 15, right: 12, top: 8, bottom: 8 })
+          .backgroundColor(Colors.surface)
+          .borderRadius(PhoneStyle.cardRadius)
+          .id('settings.agent.delivery_gate.card')
+        }
+
+        if (this.page === 'phone_agent_followup' && (this.model.connected || this.model.demo)) {
+          CollabGroupsStatusCard({
+            model: this.model,
+            compact: this.environment.isCompactSlab
+          })
+        }
 
         if (this.page === 'phone_agent_followup' && this.model.connected && !this.model.demo) {
           DiscoveredLaunchersSection({ model: this.model })

@@ -87,13 +87,13 @@ describe("Settings › Labs", () => {
     expect(cards).toEqual([
       ["rpg_role_icons", "assistant-visual-answers", "assistant-readable-work-rows", "graph-narrow"],
       ["focused_directions", "leader-timeline", "hide-leader-view-bar", "sidebar-keep-place", "code-projects", "sidebar-derived-nav", "side-workspace", "todo-detail-layout", "task_detail_tabs", "verify-drawer"],
-      ["assistant-timeline-highlights", "assistant-main-context-menu", "session-insights", "selection-menu"],
+      ["assistant-timeline-highlights", "assistant-main-context-menu", "session-insights", "selection-menu", "selection-autofocus"],
       ["kb-topic-tree"],
       ["assistant-collaboration-workspace", "assistant-covered-by-task", "review-report"],
       ["assistant-agents-highlights", "terminal", "terminal-local-output"],
       ["health-main-chat", "health-workspace", "health-dashboard", "assistant-health-strength-atlas"],
     ]);
-    expect(host.querySelectorAll("[data-configuration]")).toHaveLength(29);
+    expect(host.querySelectorAll("[data-configuration]")).toHaveLength(30);
     expect(host.querySelectorAll("[data-configuration] h2")).toHaveLength(0);
     expect([...host.querySelectorAll("[data-configuration] h3")].map((heading) => heading.textContent)).toEqual([
       t("settings-labs.visual_answers_group"),
@@ -105,7 +105,7 @@ describe("Settings › Labs", () => {
     }
 
     const disclosures = [...host.querySelectorAll<HTMLElement>("[data-configuration-details]")];
-    expect(disclosures).toHaveLength(33);
+    expect(disclosures).toHaveLength(34);
     expect(disclosures.every((item) => item.querySelector('button[aria-expanded="false"]'))).toBe(true);
     expect(host.querySelector("details, [data-configuration] dl")).toBeNull();
     act(() => disclosures.forEach((item) => item.querySelector("button")!.click()));
@@ -875,6 +875,12 @@ describe("Settings › Labs", () => {
       await render();
       const row = host.querySelector<HTMLElement>('[data-configuration-field="derived_nav"]')!;
       expect(row.textContent).toContain(t("settings-labs.sidebar_derived_nav_title"));
+      const preview = () => row.querySelector<HTMLElement>('[data-settings-preview="sidebar-derived-nav"]')!;
+      expect(preview().getAttribute("data-preview-value")).toBe("off");
+      expect(preview().querySelector('[data-preview-side="current"]')?.getAttribute("data-preview-option")).toBe("before");
+      expect(preview().textContent).toContain(t("sidebar.camp_chats"));
+      expect(preview().textContent).toContain(t("sidebar.camp_dispatched"));
+      expect(preview().textContent).toContain(t("sidebar.camp_local"));
       await click(detailsButton(row));
       expect([...row.querySelectorAll("dd")].map((d) => d.textContent)).toEqual([
         t("settings-labs.sidebar_derived_nav_scope"),
@@ -885,14 +891,48 @@ describe("Settings › Labs", () => {
       expect(toggle.getAttribute("aria-checked")).toBe("false");
       await click(toggle);
       expect(toggle.getAttribute("aria-checked")).toBe("true");
+      expect(preview().getAttribute("data-preview-value")).toBe("on");
+      expect(preview().querySelector('[data-preview-side="current"]')?.getAttribute("data-preview-option")).toBe("after");
       expect(row.textContent).toContain(t("settings-labs.sidebar_derived_nav_saved"));
       expect(localStorage.getItem("persona.labs.sidebar_derived_nav")).toBeNull();
       await click(toggle);
       expect(toggle.getAttribute("aria-checked")).toBe("false");
+      expect(preview().getAttribute("data-preview-value")).toBe("off");
       expect(writes).toEqual([
         { sidebar_derived_nav: true, expected_sidebar_derived_nav: false },
         { sidebar_derived_nav: false, expected_sidebar_derived_nav: true },
       ]);
+    } finally {
+      act(() => chooseManager(null));
+      localStorage.removeItem("persona.labs.sidebar_derived_nav");
+    }
+  });
+
+  it("shows the sidebar_derived_nav preview at the pending choice before the save completes", async () => {
+    let resolvePut!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { resolvePut = resolve; });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
+      if (!url.endsWith("/api/v1/assistant")) return new Response("{}", { status: 404 });
+      if (init?.method === "PUT") return pending;
+      return Response.json({ manager: "example", sidebar_derived_nav: false });
+    });
+    chooseManager("example");
+    try {
+      await render();
+      const row = host.querySelector<HTMLElement>('[data-configuration-field="derived_nav"]')!;
+      const preview = () => row.querySelector<HTMLElement>('[data-settings-preview="sidebar-derived-nav"]')!;
+      expect(preview().getAttribute("data-preview-value")).toBe("off");
+      const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
+      act(() => toggle.click());
+      expect(preview().getAttribute("data-preview-value")).toBe("on");
+      expect(preview().querySelector('[data-preview-side="current"]')?.getAttribute("data-preview-option")).toBe("after");
+      await act(async () => {
+        resolvePut(Response.json({ manager: "example", sidebar_derived_nav: true }));
+      });
+      await settle();
+      expect(preview().getAttribute("data-preview-value")).toBe("on");
     } finally {
       act(() => chooseManager(null));
       localStorage.removeItem("persona.labs.sidebar_derived_nav");

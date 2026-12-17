@@ -23,7 +23,7 @@ import { announceRolePipelineChange, startRolePipeline, type RolePipelineStage }
 import { Button, cx, Dialog, IconButton, Loading, Menu, useMenu, toast, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
-import { ChatView } from "../chat/ChatView";
+import { useChatSurface } from "../chat/chat-surface";
 import { PanelHeader } from "../../ui/PanelHeader";
 import { place, TaskMark, useTaskLookup, useTaskNow, useTodo } from "./Tasks";
 import { NeedsYouBody, removeTaskNow, retryTaskNow, taskMeterLabel, useRetrying, useTaskState } from "./TaskRows";
@@ -62,6 +62,7 @@ function openInWindow(to: Route): MenuItem {
 }
 
 export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string; manager?: string; agent?: TaskPanelAgent; onClose: () => void }) {
+  const { ChatView } = useChatSurface();
   const listed = useTodo(todoId, manager);
   const detail = useTodoDetail(todoId, manager ?? listed?.manager);
   const todo = todoWithDetail(listed, detail);
@@ -525,6 +526,7 @@ function PanelMore({ items }: { items: MenuItem[] }) {
 /** An agent the main conversation's dock shows that no task stands for (#1113; iOS opens it in the task's sheet): its
  * own chat, whose header is the panel's (its state, title and machine; ⋯ opens it in a new window). */
 export function AgentPanel({ mid, sid, onClose }: { mid: string; sid: string; onClose: () => void }) {
+  const { ChatView } = useChatSurface();
   const page: Route = { name: "session", mid, sid };
   const rolesOn = useStore((s) => s.assistant?.collaboration_roles === true);
   const todo = useStore((s) => s.todos.find((t) => t.agents?.some((a) => a.machine_id === mid && a.session_id === sid)));

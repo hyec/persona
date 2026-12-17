@@ -277,4 +277,18 @@ func TestAgyBackgroundReconcilesDefaultAPIAndCortexStatuses(t *testing.T) {
 			t.Fatalf("DONE error output killed live agent task: running=%+v ended=%+v", row.Background, row.BackgroundEnded())
 		}
 	})
+
+	t.Run("DONE background step with non-empty error finishes as failed", func(t *testing.T) {
+		const convID = "55555555-1111-4111-8111-111111111105"
+		f := newPaneAgyFixture(t, convID)
+		f.writeTranscript(
+			fmt.Sprintf(`{"step_index":0,"type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"tool_calls":[{"name":"run_command","args":{"CommandLine":"false"}}]}`, ts(0)),
+			fmt.Sprintf(`{"step_index":1,"type":"GENERIC","status":"CORTEX_STEP_STATUS_DONE","error":"exit status 1","created_at":%q,"updated_at":%q,"content":"Tool is running as a background task with task id: %s/task-1\nTool summary: Fail fast"}`, ts(0), ts(time.Minute), convID),
+		)
+		row := f.sessionRow()
+		ended := row.BackgroundEnded()
+		if len(row.Background) != 0 || len(ended) != 1 || ended[0].ID != convID+"/task-1" || ended[0].Status != proto.BackgroundTaskStatusFailed {
+			t.Fatalf("errored DONE background task = running:%+v ended:%+v, want 1 failed task", row.Background, ended)
+		}
+	})
 }

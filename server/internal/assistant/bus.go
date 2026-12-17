@@ -684,8 +684,9 @@ type codedError struct {
 	kind   error
 }
 
-func (e *codedError) Error() string { return e.msg }
-func (e *codedError) Unwrap() error { return e.kind }
+func (e *codedError) Error() string     { return e.msg }
+func (e *codedError) Unwrap() error     { return e.kind }
+func (e *codedError) RelayCode() string { return e.code }
 
 // RefusalCode names a refusal that stays until something changes (conversationhistory.ClassifyReadFailure): a machine
 // another manager owns. Any other coded error is "".

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // waitSeparator joins the wait generations of the tasks that share one session. No generation contains it: a park
@@ -47,17 +46,17 @@ func (w SessionWaits) Wait() (waiting bool, generation string) {
 
 // GoalAfterWake is what a wake barrier knows of the goal once the node answered: the live status the node read
 // (action resumed is a confirmed active goal), or "" when an older node or an unanswered call reported none.
-func GoalAfterWake(resumed bool, live string) string {
+func GoalAfterWake(resumed bool, live assistantwire.GoalSyncStatus) assistantwire.GoalSyncStatus {
 	if resumed {
-		return proto.GoalActive
+		return assistantwire.GoalSyncStatusActive
 	}
 	return live
 }
 
 // PausedAfterWake reports whether a wake is delivered into a goal that is still paused, which after the barrier is
 // the owner's own pause: the live status decides, and the cached row only stands in when the node reported none.
-func PausedAfterWake(live string, cachedPaused bool) bool {
-	return live == proto.GoalPaused || live == "" && cachedPaused
+func PausedAfterWake(live assistantwire.GoalSyncStatus, cachedPaused bool) bool {
+	return live == assistantwire.GoalSyncStatusPaused || live == "" && cachedPaused
 }
 
 // ErrResumeFailed is a failed resume whose node gave no reason.
@@ -77,5 +76,5 @@ func WakeAttemptError(reply assistantwire.GoalSyncReply, callErr error, wakeChec
 			callErr = errors.New(reason)
 		}
 	}
-	return wakeCheck || reply.Goal == proto.GoalPaused, callErr
+	return wakeCheck || reply.Goal == assistantwire.GoalSyncStatusPaused, callErr
 }

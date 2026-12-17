@@ -833,7 +833,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		}
 	}
 	if a.Verdict == reviewAccepted && t.Supervision != nil && t.DoneAt == nil && t.Supervision.ResumedAt != nil {
-		if err := taskapp.StaleAcceptRefusalWithDetail(t.ID, a.Verdict, true, false, t.Supervision.ResumedAt, s.resumedAcceptWaitDetail(ctx, t)); err != nil {
+		if err := s.staleAcceptRefusalWithDetail(t.ID, a.Verdict, true, false, t.Supervision.ResumedAt, s.resumedAcceptWaitDetail(ctx, t)); err != nil {
 			return "", err
 		}
 	}
@@ -921,14 +921,20 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	}
 	modelLed := s.modelLedOrchestration(ctx)
 	reworkCap := s.maxReworkRounds(ctx)
+	// The round view is re-read inside the write closure under completionMu:
+	// a turn start after the pre-check must invalidate the accept (#33827 P1).
 	v, _, err := s.updateSupervisionGuardedWithClose(ctx, t.ID, guard, func(v *Supervision) bool {
 		if verdict == reviewAccepted && v.AutoReview != nil {
 			if autoReviewErr = codereview.RunningAcceptRefusal(v.AutoReview.viewInput(t.ID, time.Now().UTC()), reviewFallback); autoReviewErr != nil {
 				return false
 			}
 		}
-		if resumedErr = taskapp.StaleAcceptRefusal(t.ID, verdict, t.DoneAt == nil, curOpen, v.ResumedAt); resumedErr != nil {
-			return false
+		if verdict == reviewAccepted && v.ResumedAt != nil {
+			// Re-read under the serialized write boundary's completionMu (#33827 P1).
+			resumedErr = s.staleAcceptRefusalAtWork(t.ID, verdict, t.DoneAt == nil, curOpen, v.ResumedAt)
+			if resumedErr != nil {
+				return false
+			}
 		}
 		if verdict == reviewAccepted {
 			if modelLed {

@@ -14,12 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/filelinks"
+	"github.com/nwverse/persona/server/internal/agentexec/agy/promptnotice"
 	"github.com/nwverse/persona/server/internal/compat"
-	"github.com/nwverse/persona/server/internal/node/agyfilelinks"
 	"github.com/nwverse/persona/server/internal/node/agyfulltext"
 	"github.com/nwverse/persona/server/internal/node/agyinput"
 	"github.com/nwverse/persona/server/internal/node/agyplan"
-	"github.com/nwverse/persona/server/internal/node/agypromptnotice"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 	usagemeterlocal "github.com/nwverse/persona/server/internal/usagemeter/local"
@@ -56,33 +57,33 @@ type agyStepTurnError struct {
 }
 
 type agyStep struct {
-	Index                    *int                    `json:"step_index"`
-	Type                     string                  `json:"type"`
-	Source                   string                  `json:"source"`
-	Steered                  bool                    `json:"steered"`
-	Status                   string                  `json:"status"`
-	CreatedAt                string                  `json:"created_at"`
-	UpdatedAt                string                  `json:"updated_at"`
-	Content                  string                  `json:"content"`
-	ClientMsgID              string                  `json:"client_msg_id"`
-	Thinking                 string                  `json:"thinking"`
-	Error                    string                  `json:"error"`
-	TurnError                *agyStepTurnError       `json:"turn_error,omitempty"`
-	PromptNotice             *agypromptnotice.Notice `json:"prompt_notice,omitempty"`
-	Model                    string                  `json:"model"`
-	InputTokens              int64                   `json:"input_tokens"`
-	OutputTokens             int64                   `json:"output_tokens"`
-	CacheReadTokens          int64                   `json:"cache_read_tokens"`
-	CacheReadInputTokens     int64                   `json:"cache_read_input_tokens"`
-	CacheWriteTokens         int64                   `json:"cache_write_tokens"`
-	CacheCreationInputTokens int64                   `json:"cache_creation_input_tokens"`
-	CacheWrite1hTokens       int64                   `json:"cache_write_1h_tokens"`
-	ContextWindow            int                     `json:"context_window"`
-	ModelContextWindow       int                     `json:"model_context_window"`
-	Usage                    *agyStepUsage           `json:"usage"`
-	TruncatedFields          []string                `json:"truncated_fields"`
-	Media                    json.RawMessage         `json:"media"`
-	ToolCalls                []*agyToolCall          `json:"tool_calls"`
+	Index                    *int                 `json:"step_index"`
+	Type                     string               `json:"type"`
+	Source                   string               `json:"source"`
+	Steered                  bool                 `json:"steered"`
+	Status                   string               `json:"status"`
+	CreatedAt                string               `json:"created_at"`
+	UpdatedAt                string               `json:"updated_at"`
+	Content                  string               `json:"content"`
+	ClientMsgID              string               `json:"client_msg_id"`
+	Thinking                 string               `json:"thinking"`
+	Error                    string               `json:"error"`
+	TurnError                *agyStepTurnError    `json:"turn_error,omitempty"`
+	PromptNotice             *promptnotice.Notice `json:"prompt_notice,omitempty"`
+	Model                    string               `json:"model"`
+	InputTokens              int64                `json:"input_tokens"`
+	OutputTokens             int64                `json:"output_tokens"`
+	CacheReadTokens          int64                `json:"cache_read_tokens"`
+	CacheReadInputTokens     int64                `json:"cache_read_input_tokens"`
+	CacheWriteTokens         int64                `json:"cache_write_tokens"`
+	CacheCreationInputTokens int64                `json:"cache_creation_input_tokens"`
+	CacheWrite1hTokens       int64                `json:"cache_write_1h_tokens"`
+	ContextWindow            int                  `json:"context_window"`
+	ModelContextWindow       int                  `json:"model_context_window"`
+	Usage                    *agyStepUsage        `json:"usage"`
+	TruncatedFields          []string             `json:"truncated_fields"`
+	Media                    json.RawMessage      `json:"media"`
+	ToolCalls                []*agyToolCall       `json:"tool_calls"`
 	seq                      int
 	key                      string
 	branch                   string
@@ -142,15 +143,6 @@ type agyRevision struct {
 	full                    os.FileInfo // snapshot that supplied restored text
 }
 
-func isAgyStepRunning(status string) bool {
-	switch strings.ToUpper(strings.TrimSpace(status)) {
-	case "RUNNING", "PENDING", "IN_PROGRESS", "QUEUED":
-		return true
-	default:
-		return false
-	}
-}
-
 // renderedHash hashes only the fields projected into transcript items so
 // status-only transitions (such as RUNNING -> DONE) or unrendered metadata
 // changes do not masquerade as history rewrites.
@@ -180,7 +172,7 @@ func (s agyStep) renderedHash() [32]byte {
 	write(s.ClientMsgID)
 	write(s.Thinking)
 	write(s.Error)
-	write(agypromptnotice.RenderedStatus(s.Status))
+	write(promptnotice.RenderedStatus(s.Status))
 	if len(s.TruncatedFields) == 0 {
 		writeLen(0)
 	} else {
@@ -346,7 +338,7 @@ func (f *agyFold) addWithMode(raw []byte, metaOnly bool) {
 			if floor >= 0 {
 				prev := steps[floor]
 				if prev.seq == step.seq && step.Type == prev.Type && prev.CreatedAt == step.CreatedAt {
-					updatesRunning = isAgyStepRunning(prev.Status)
+					updatesRunning = nodekit.AgyLiveStatus(prev.Status)
 					if prev.Type == "GENERIC" {
 						step.backgroundStart = prev.backgroundStart
 						if step.backgroundStart == "" && updatesRunning && agyBackgroundNotice(prev.Content) != "" {
@@ -372,7 +364,7 @@ func (f *agyFold) addWithMode(raw []byte, metaOnly bool) {
 				if step.seq < last.seq || step.Type != last.Type || step.CreatedAt != last.CreatedAt {
 					rev.branch = agyDigest(rev.branch + "\n" + string(line))
 					rev.native = ""
-				} else if !metaOnly && !isAgyStepRunning(last.Status) && step.rendered != last.rendered {
+				} else if !metaOnly && !nodekit.AgyLiveStatus(last.Status) && step.rendered != last.rendered {
 					sum := sha256.Sum256(line)
 					rev.native = fmt.Sprintf("%x", sum[:10])
 				}
@@ -401,7 +393,7 @@ func (f *agyFold) revision(length int, hash [32]byte) agyRevision {
 			seq:      s.seq,
 			key:      s.key,
 			rendered: s.rendered,
-			running:  isAgyStepRunning(s.Status),
+			running:  nodekit.AgyLiveStatus(s.Status),
 		}
 	}
 	return rev
@@ -409,16 +401,16 @@ func (f *agyFold) revision(length int, hash [32]byte) agyRevision {
 
 func trimAgySpace(s string) string { return agytext.TrimJSSpace(s) }
 
-func containsFileScheme(s string) bool         { return agyfilelinks.ContainsFileScheme(s) }
+func containsFileScheme(s string) bool         { return filelinks.ContainsFileScheme(s) }
 func agyImagePath(ref string) string           { return agytext.ImagePath(ref) }
-func agyLocalFileURLToPath(dest string) string { return agyfilelinks.LocalFileURLToPath(dest) }
+func agyLocalFileURLToPath(dest string) string { return filelinks.LocalFileURLToPath(dest) }
 
 func isAgyInterruptedStep(step agyStep) bool {
-	return agypromptnotice.InterruptedErrorStep(step.Type, step.Status, step.Error, step.Content)
+	return promptnotice.InterruptedErrorStep(step.Type, step.Status, step.Error, step.Content)
 }
 
 func isAgyCancelledErrorStep(step agyStep) bool {
-	return agypromptnotice.CancelledErrorStep(step.Type, step.Status)
+	return promptnotice.CancelledErrorStep(step.Type, step.Status)
 }
 
 func isAgyCompactCommand(text string) bool { return agytext.IsCompactCommand(text) }
@@ -500,7 +492,7 @@ func agyFilterRetriedInputs(steps []agyStep, retries *agyinput.Retries) []agySte
 				}
 			}
 			if input {
-				if step.Steered || agypromptnotice.ComparableText(agyUserText(step.Content)) != marker.Text() {
+				if step.Steered || promptnotice.ComparableText(agyUserText(step.Content)) != marker.Text() {
 					break
 				}
 				if first {
@@ -548,7 +540,7 @@ func agyPrepareInputs(steps []agyStep, steered *agyinput.Steered, retrySets ...*
 		if agyExplicitInput(step) {
 			raw := agyUserText(step.Content)
 			ordinal++
-			if step.Steered || !isAgyCompactCommand(raw) && steered.Matches(ordinal, agypromptnotice.ComparableText(raw), step.ClientMsgID) {
+			if step.Steered || !isAgyCompactCommand(raw) && steered.Matches(ordinal, promptnotice.ComparableText(raw), step.ClientMsgID) {
 				if !step.Steered {
 					step.Steered = true
 					step.rendered = step.renderedHash()
@@ -578,7 +570,7 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 	var matchedWakes []string
 	var notified bool
 	var pendingNoticeKey string
-	var pendingNotice *agypromptnotice.Notice
+	var pendingNotice *promptnotice.Notice
 	var lastSeq int
 	flushPendingNotice := func(seq int) {
 		if pendingNotice == nil {
@@ -644,7 +636,7 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 					Role: "system", Kind: proto.KindNotice, Wake: true, Text: transcript.BackgroundTaskUpdate})
 			}
 			delivered, notified = "", false
-			if step.Type == "PLANNER_RESPONSE" && step.Status == "DONE" && step.Error == "" && strings.TrimSpace(step.Content) != "" && len(step.ToolCalls) == 0 {
+			if step.Type == "PLANNER_RESPONSE" && nodekit.AgyStepIsDone(step.Status) && step.Error == "" && strings.TrimSpace(step.Content) != "" && len(step.ToolCalls) == 0 {
 				delivered = step.key
 				if len(receipts) > 0 {
 					priorWakeKey = step.wakeKey()
@@ -655,7 +647,7 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 		// to take the next result, which would shift every later result onto the wrong call.
 		pairing.ObserveType(step.Type)
 		switch step.Type {
-		case "SYSTEM_MESSAGE":
+		case "SYSTEM_MESSAGE", "CORTEX_STEP_TYPE_SYSTEM_MESSAGE":
 			notified = delivered != ""
 		case "USER_INPUT":
 			if step.Source == "" || step.Source == "USER_EXPLICIT" {
@@ -710,8 +702,8 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 				it.Compact = &proto.Compact{PreTokens: pre}
 			}
 		case "PLANNER_RESPONSE":
-			if failure := agypromptnotice.PlannerFailure(step.Status, step.Error, step.Content); failure.Kind() != "" {
-				if failure.Kind() == agypromptnotice.FailureError {
+			if failure := promptnotice.PlannerFailure(step.Status, step.Error, step.Content); failure.Kind() != "" {
+				if failure.Kind() == promptnotice.FailureError {
 					text := failure.Text()
 					if !strings.HasPrefix(text, "API Error:") {
 						text = "API Error: " + text
@@ -765,7 +757,7 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 			}
 			callID, planSnap := pairing.Resolve(step.seq, step.Index, "call_"+step.key+"_0", step.Error, step.Status, text, at)
 			it := add("0", "user", proto.KindToolResult, text)
-			it.ToolUseID, it.IsError, it.PlanSnapshot = callID, step.Error != "" || step.Status == "ERROR", planSnap
+			it.ToolUseID, it.IsError, it.PlanSnapshot = callID, step.Error != "" || nodekit.AgyStepStatus(step.Status) == "ERROR", planSnap
 			if step.Error == "" && (slices.Contains(step.TruncatedFields, "content") || transcript.IsAntigravityExternalOutputNotice(text)) {
 				if history.outputs == nil {
 					history.outputs = make(map[string]int)

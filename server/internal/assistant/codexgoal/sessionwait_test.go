@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type taskWait struct {
@@ -54,7 +53,7 @@ func TestSessionWaitsPauseOnlyWhenEveryLinkedTaskWaits(t *testing.T) {
 
 func TestWakeAttemptError(t *testing.T) {
 	transport := errors.New("node offline")
-	failed := func(reason, goal string) assistantwire.GoalSyncReply {
+	failed := func(reason string, goal assistantwire.GoalSyncStatus) assistantwire.GoalSyncReply {
 		return assistantwire.GoalSyncReply{Action: assistantwire.GoalSyncFailed, Error: assistantwire.GoalSyncError(reason), Goal: goal}
 	}
 	for _, tc := range []struct {
@@ -66,13 +65,13 @@ func TestWakeAttemptError(t *testing.T) {
 		err       string
 	}{
 		{"resumed", assistantwire.GoalSyncReply{Action: assistantwire.GoalSyncResumed}, nil, false, false, ""},
-		{"owner pause left alone is not a failure", assistantwire.GoalSyncReply{Action: assistantwire.GoalSyncUnchanged, Goal: proto.GoalPaused}, nil, true, false, ""},
+		{"owner pause left alone is not a failure", assistantwire.GoalSyncReply{Action: assistantwire.GoalSyncUnchanged, Goal: assistantwire.GoalSyncStatusPaused}, nil, true, false, ""},
 		{"a wait's wake is held by every failure", failed("dialog open", ""), nil, true, true, "dialog open"},
 		{"a wait's wake is held by a lost call", assistantwire.GoalSyncReply{}, transport, true, true, "node offline"},
-		{"live read found it paused and could not resume", failed("resume was not confirmed", proto.GoalPaused), nil, false, true, "resume was not confirmed"},
+		{"live read found it paused and could not resume", failed("resume was not confirmed", assistantwire.GoalSyncStatusPaused), nil, false, true, "resume was not confirmed"},
 		{"live read itself failed", failed("thread unavailable", ""), nil, false, false, "thread unavailable"},
 		{"live read could not reach the node", assistantwire.GoalSyncReply{}, transport, false, false, "node offline"},
-		{"a failure with no reason", failed("  ", proto.GoalPaused), nil, false, true, ErrResumeFailed.Error()},
+		{"a failure with no reason", failed("  ", assistantwire.GoalSyncStatusPaused), nil, false, true, ErrResumeFailed.Error()},
 	} {
 		held, err := WakeAttemptError(tc.reply, tc.callErr, tc.wakeCheck)
 		if got := errText(err); held != tc.held || got != tc.err {
@@ -89,21 +88,22 @@ func errText(err error) string {
 }
 
 func TestGoalAfterWakeAndPausedAfterWake(t *testing.T) {
-	if got := GoalAfterWake(true, ""); got != proto.GoalActive {
+	if got := GoalAfterWake(true, ""); got != assistantwire.GoalSyncStatusActive {
 		t.Fatalf("a confirmed resume reads %q, want active even from a node that reports no status", got)
 	}
-	if got := GoalAfterWake(false, proto.GoalPaused); got != proto.GoalPaused {
+	if got := GoalAfterWake(false, assistantwire.GoalSyncStatusPaused); got != assistantwire.GoalSyncStatusPaused {
 		t.Fatalf("an untouched goal reads %q", got)
 	}
 	for _, tc := range []struct {
-		live   string
+		live   assistantwire.GoalSyncStatus
 		cached bool
 		want   bool
 	}{
-		{proto.GoalPaused, false, true}, // the cache lagged the owner's pause
-		{proto.GoalActive, true, false}, // the cache lagged the resume
-		{"", true, true},                // an older node: the entry snapshot stands in
+		{assistantwire.GoalSyncStatusPaused, false, true}, // the cache lagged the owner's pause
+		{assistantwire.GoalSyncStatusActive, true, false}, // the cache lagged the resume
+		{"", true, true}, // an older node: the entry snapshot stands in
 		{"", false, false},
+		{assistantwire.GoalSyncStatusUnknown, true, false}, // a newer node's status is not a pause
 	} {
 		if got := PausedAfterWake(tc.live, tc.cached); got != tc.want {
 			t.Errorf("PausedAfterWake(%q, %v) = %v, want %v", tc.live, tc.cached, got, tc.want)

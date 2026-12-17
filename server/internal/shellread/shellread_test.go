@@ -622,3 +622,17 @@ func TestDateLongFlagFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestChecksumAndFreePlainReadersFalsePositives(t *testing.T) {
+	for _, cmd := range []string{
+		`sha224sum README.md`,
+		`sha384sum README.md`,
+		`b2sum -l 256 README.md`,
+		`free -h`,
+		`free -m`,
+	} {
+		if !Command(cmd) {
+			t.Errorf("Command(%q) = false, want true", cmd)
+		}
+	}
+}

@@ -16,10 +16,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
-	"github.com/nwverse/persona/server/internal/node/agypanebind"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/node/vizguard"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -32,14 +32,14 @@ type agyPaneBinding struct {
 	verified     bool
 	// verifiedFor caches the exact (herdr, hook) reporter pair that already resolved
 	// definitively to this verified binding, avoiding repeated disk probes while subagents run (#32816).
-	verifiedFor agypanebind.RawReports
+	verifiedFor panebind.RawReports
 }
 
-func (b agyPaneBinding) toBind() agypanebind.Binding {
-	return agypanebind.NewBinding(b.conversation, b.verified, b.verifiedFor)
+func (b agyPaneBinding) toBind() panebind.Binding {
+	return panebind.NewBinding(b.conversation, b.verified, b.verifiedFor)
 }
 
-func agyBindingFrom(b agypanebind.Binding) agyPaneBinding {
+func agyBindingFrom(b panebind.Binding) agyPaneBinding {
 	return agyPaneBinding{conversation: b.Conversation(), verified: b.Verified(), verifiedFor: b.VerifiedFor()}
 }
 
@@ -52,8 +52,8 @@ type agyParentSubagentInfo struct {
 
 var agyEmbeddedUUIDRe = lazyre.New(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
 
-func (n *Node) agyBindEnv(rootFor func(string) string) agypanebind.Env {
-	return agypanebind.NewEnv(
+func (n *Node) agyBindEnv(rootFor func(string) string) panebind.Env {
+	return panebind.NewEnv(
 		rootFor,
 		func(dir, parent string) (bool, map[string]bool) {
 			info := n.agyParentSubagents(dir, parent)
@@ -224,14 +224,14 @@ func (n *Node) rawAgyConversationLocked(id, pane string) string {
 // Unlike rawAgyConversationLocked, it preserves a pair where herdr and hook report different
 // UUIDs so agyConversation can reconcile parent and built-in subagent reports off-lock (#32816),
 // while still rejecting missing rows, duplicate pane entries, and cross-pane contention.
-func (n *Node) rawAgyReportsLocked(id, pane string) (agypanebind.RawReports, bool) {
+func (n *Node) rawAgyReportsLocked(id, pane string) (panebind.RawReports, bool) {
 	a := n.agents[id]
 	if a.Agent != agyAgent || a.PaneID != pane || id != otherSession(a) {
-		return agypanebind.RawReports{}, false
+		return panebind.RawReports{}, false
 	}
-	rep := agypanebind.NewRawReports(n.agyHerdrReportedLocked(a), n.agyHookReportedLocked(a.PaneID))
+	rep := panebind.NewRawReports(n.agyHerdrReportedLocked(a), n.agyHookReportedLocked(a.PaneID))
 	if rep.Herdr() == "" && rep.Hook() == "" {
-		return agypanebind.RawReports{}, false
+		return panebind.RawReports{}, false
 	}
 	matches := 0
 	for _, agents := range n.hostAgents {
@@ -240,21 +240,21 @@ func (n *Node) rawAgyReportsLocked(id, pane string) (agypanebind.RawReports, boo
 				if raw.Agent != agyAgent ||
 					n.agyHerdrReportedLocked(raw) != rep.Herdr() ||
 					n.agyHookReportedLocked(raw.PaneID) != rep.Hook() {
-					return agypanebind.RawReports{}, false
+					return panebind.RawReports{}, false
 				}
 				matches++
 			} else {
 				if rep.Herdr() != "" && n.agyPaneClaimsLocked(raw, rep.Herdr()) {
-					return agypanebind.RawReports{}, false
+					return panebind.RawReports{}, false
 				}
 				if rep.Hook() != "" && rep.Hook() != rep.Herdr() && n.agyPaneClaimsLocked(raw, rep.Hook()) {
-					return agypanebind.RawReports{}, false
+					return panebind.RawReports{}, false
 				}
 			}
 		}
 	}
 	if matches != 1 {
-		return agypanebind.RawReports{}, false
+		return panebind.RawReports{}, false
 	}
 	return rep, true
 }
@@ -370,7 +370,7 @@ func (n *Node) agyConversation(id, pane string) string {
 				n.mu.Unlock()
 				return single
 			}
-			if bound.verifiedFor == rep && rep != (agypanebind.RawReports{}) {
+			if bound.verifiedFor == rep && rep != (panebind.RawReports{}) {
 				n.mu.Unlock()
 				return bound.conversation
 			}

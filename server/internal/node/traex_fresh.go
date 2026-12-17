@@ -124,11 +124,11 @@ func traexLogStart(pid int) (time.Time, bool) {
 	if runtime.GOOS == "windows" {
 		return procinfo.WindowsStartMarkTime(procinfo.StartMark(pid))
 	}
-	t, ok := agyProcessStart(pid)
+	t, ok := procinfo.StartTime(pid)
 	if ok && runtime.GOOS == "linux" {
 		// procfs rounds btime down to seconds and the process start to ticks.
 		// Only times beyond the upper bound distinguish a recycled PID.
-		t = t.Add(time.Second + time.Second/agyUserHZ)
+		t = t.Add(time.Second + time.Second/procinfo.UserHZ)
 	}
 	return t, ok
 }

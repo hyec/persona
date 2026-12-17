@@ -102,7 +102,7 @@ type conversation struct {
 	// textOnly records whether the current upstream session actually started with text-only output granted.
 	wantTextOnly bool
 	textOnly     bool
-	// tts is the per-call streaming TTS bridge when Config.HasTTS() is true on a speaking call (tts_call.go).
+	// tts is the per-call streaming TTS bridge when the call's provider resolves a TTS endpoint (Config.TTSFor; tts_call.go).
 	// ttsOutRate is the fixed output rate (16000 or 24000 Hz) announced in ready.output_rate for the whole call.
 	// ttsLastGen / ttsCancelGen gate bridge callbacks under mu; ttsCurGen/ttsCurReply/ttsCurStart/ttsFedText
 	// track the upstream reply currently feeding text; ttsDropText/ttsCutReply drop late deltas of a cut reply;
@@ -418,9 +418,15 @@ func (c *conversation) begin() error {
 	var ttsBridgeInst *ttsBridge
 	var ttsOutRate int
 	var resolvedVoice string
-	useTTS := !c.dictation && c.pl.cfg.HasTTS()
+	var tts TTSEndpoint
+	if !c.dictation {
+		tts, err = c.pl.cfg.TTSFor(c.ctx, p)
+		if err != nil {
+			return err
+		}
+	}
+	useTTS := tts.Configured()
 	if useTTS {
-		tts := c.pl.cfg.TTS()
 		ttsOutRate = ttsCallOutputRate(tts)
 		resolvedVoice = c.resolveTTSVoice(c.ctx, start.Voice, tts)
 		ttsBridgeInst = c.newCallTTSBridge(tts, ttsOutRate)

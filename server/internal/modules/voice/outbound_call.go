@@ -2,7 +2,6 @@ package voice
 
 import (
 	"context"
-	"encoding/json"
 	"net/url"
 	"path/filepath"
 	"strconv"
@@ -162,9 +161,11 @@ var readOnlyToolRe = lazyre.New(`(?i)^(?:read|grep|glob|ls)$`)
 //   - tierHigh: any hub DecisionClass, Private, OwnerProposal, ApprovalBatchID, OutwardWrite, MessagePreview,
 //     Secret, form fields, requiresScreenConfirm, all plans (IxPlan), all file-write tools (hub cannot verify
 //     node-side symlink realpaths), or any command outside the exact local-test argv whitelist.
-//   - tierLow: voiceAnswerable questions, manager-verified ReadOnlyCommand, or workspace-scoped Read/Grep/Glob/LS.
-//   - tierMedium: strictly AST-parsed exact local test commands (`go test` with safe flags + in-workspace package paths,
-//     or zero-argument `npm test` / `make test` / `cargo test`).
+//   - tierLow: voiceAnswerable questions, manager-verified ReadOnlyCommand, or workspace-scoped Read/Grep/Glob/LS whose
+//     every input key is known and checked (isSafeReadOnlyToolInput).
+//   - tierMedium: raw-character-checked exact local test commands (`go test` with safe flags + "./" package paths,
+//     or zero-argument `npm test` / `make test` / `cargo test`), the input's only command, run in the session's
+//     directory without an environment of its own (shellToolCommand).
 func classifyCallApproval(ix proto.Interaction) int {
 	if requiresScreenConfirm(ix) || ix.OutwardWrite || ix.MessagePreview != nil || ix.Secret || len(ix.Fields) > 0 ||
 		ix.DecisionClass.Valid() || ix.Private || ix.OwnerProposal || ix.ApprovalBatchID != "" {
@@ -184,7 +185,7 @@ func classifyCallApproval(ix proto.Interaction) int {
 			return tierLow
 		}
 		if readOnlyToolRe.MatchString(tool) {
-			if !isSafeReadOnlyToolInput(ix.Cwd, ix.ToolInput) {
+			if !isSafeReadOnlyToolInput(ix.Cwd, tool, ix.ToolInput) {
 				return tierHigh
 			}
 			return tierLow
@@ -195,8 +196,7 @@ func classifyCallApproval(ix proto.Interaction) int {
 			// and spoken read-back only names the path without the file contents.
 			return tierHigh
 		case "bash", "shell", "exec", "command":
-			cmd := extractToolCommand(ix.ToolInput)
-			if isSafeLocalTestOrBuildCommand(cmd) {
+			if cmd, ok := shellToolCommand(ix.Cwd, ix.ToolInput); ok && isSafeLocalTestOrBuildCommand(cmd) {
 				return tierMedium
 			}
 			return tierHigh
@@ -209,34 +209,13 @@ func classifyCallApproval(ix proto.Interaction) int {
 	}
 }
 
-func extractToolInputField(raw json.RawMessage, keys ...string) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var obj map[string]any
-	if json.Unmarshal(raw, &obj) != nil {
-		return ""
-	}
-	for _, k := range keys {
-		if s, ok := obj[k].(string); ok && strings.TrimSpace(s) != "" {
-			return strings.TrimSpace(s)
-		}
-	}
-	return ""
-}
-
-func extractToolPath(raw json.RawMessage) string {
-	return extractToolInputField(raw, "file_path", "path", "notebook_path")
-}
-
-func extractToolCommand(raw json.RawMessage) string {
-	return extractToolInputField(raw, "command", "cmd")
-}
-
-// pathWithinWorkspace ensures a file path stays inside cwd without ".." traversal or escaping the workspace.
+// pathWithinWorkspace ensures a file path stays inside cwd without ".." traversal or escaping the workspace. A path in a
+// home directory ("~/secrets.txt", "~root/x", "~") is outside it: the hub would read "~" as a folder in cwd, while the
+// runtime on the node expands it to the home directory. So is one that starts with a variable ("$HOME/x", "${HOME}/x"),
+// in case a runtime expands it.
 func pathWithinWorkspace(cwd, target string) bool {
 	target = strings.TrimSpace(target)
-	if target == "" || strings.ContainsRune(target, '\x00') {
+	if target == "" || strings.HasPrefix(target, "~") || strings.HasPrefix(target, "$") || strings.ContainsRune(target, '\x00') {
 		return false
 	}
 	cleanTarget := filepath.Clean(target)
@@ -293,27 +272,6 @@ func isSafeWorkspaceWritePath(cwd, target string) bool {
 	return true
 }
 
-// isSafeReadOnlyToolInput ensures read-only tools (Read, Grep, Glob, LS) stay inside cwd,
-// never traverse outside via glob/pattern (L-6), and never auto-read hidden dot-files such as .env or .git/config.
-func isSafeReadOnlyToolInput(cwd string, raw json.RawMessage) bool {
-	if p := extractToolPath(raw); p != "" {
-		if !pathWithinWorkspace(cwd, p) || hasDotSegment(cwd, p) {
-			return false
-		}
-	}
-	for _, key := range []string{"pattern", "glob"} {
-		pat := extractToolInputField(raw, key)
-		if pat == "" {
-			continue
-		}
-		if strings.HasPrefix(pat, "/") || strings.HasPrefix(pat, "~") || filepath.IsAbs(pat) ||
-			pat == ".." || strings.Contains(pat, "..") || strings.ContainsRune(pat, '\x00') {
-			return false
-		}
-	}
-	return true
-}
-
 func hasDotSegment(cwd, target string) bool {
 	cleanTarget := filepath.Clean(strings.TrimSpace(target))
 	rel := cleanTarget
@@ -360,7 +318,7 @@ func isSafeLocalTestOrBuildCommand(cmd string) bool {
 }
 
 // matchesLocalTestOrBuildArgv allows ONLY:
-//   - `go test` with in-workspace package paths and the tiny safe flag set (-run, -count, -v, -race, -short, -timeout, -cover),
+//   - `go test` with "./" package paths and the tiny safe flag set (-run, -count, -v, -race, -short, -timeout, -cover),
 //     rejecting all double-dash flags (--...), all path-bearing flag values, and all other flags (-toolexec, -exec, -vettool, -overlay, -o, ...);
 //   - zero-argument `npm test`, `make test`, `cargo test`.
 func matchesLocalTestOrBuildArgv(argv []string) bool {
@@ -437,25 +395,20 @@ func validGoTestFlagValue(name, val string) bool {
 	}
 }
 
+// isSafeGoTestPackageArg accepts only workspace-relative package paths: ".", "./..." and "./" paths without empty,
+// "..", or dot-prefixed segments. go test reads any other argument as an import path or a pattern ("all", "std",
+// "...", "cmd/go", "internal/x", "github.com/x/y"): the hub cannot tell whether one names the workspace's own module,
+// and under GOFLAGS=-mod=mod go fetches a module it does not have and runs that module's tests.
 func isSafeGoTestPackageArg(pkg string) bool {
-	if pkg == "" || strings.ContainsAny(pkg, "\\\x00\n\r") || strings.HasPrefix(pkg, "/") || strings.HasPrefix(pkg, "~") || filepath.IsAbs(pkg) {
-		return false
-	}
-	if pkg == "." || pkg == "..." || pkg == "./..." {
+	if pkg == "." || pkg == "./..." {
 		return true
 	}
-	trimmed := strings.TrimPrefix(pkg, "./")
-	if trimmed == "" || strings.HasPrefix(trimmed, "/") {
+	rest, ok := strings.CutPrefix(pkg, "./")
+	if !ok || rest == "" || strings.ContainsAny(rest, "\\\x00\n\r") {
 		return false
 	}
-	for _, seg := range strings.Split(trimmed, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return false
-		}
-		if seg == "..." {
-			continue
-		}
-		if strings.HasPrefix(seg, ".") {
+	for _, seg := range strings.Split(rest, "/") {
+		if seg != "..." && (seg == "" || strings.HasPrefix(seg, ".")) {
 			return false
 		}
 	}

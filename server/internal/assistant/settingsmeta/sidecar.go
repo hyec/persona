@@ -65,7 +65,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 		"main_auto_compact_turn_end", "prioritize_owner_requests", "main_background_holds_turn",
 		"agent_tasks", "task_lessons", "accept_goal_landing_check", "accept_unlanded_followup_required",
 		"handoff_requires_structure", "supervision_triage", "pr_events_route_to_agent", "urgent_relay",
-		"dashboards",
+		"relay_no_interrupt_owner_turn", "dashboards",
 	)
 	add(account, experimental, medium, off,
 		settings.PromptRuntimeSlimKey, settings.PromptDirectKey, settings.PromptWorkerSlimKey,
@@ -91,6 +91,8 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 		"memory_entity_non_main", "memory_applicability", "memory_handoff_standing",
 	)
 	add(account, experimental, high, off, "inbox.todo_forward.enabled")
+	add(account, advanced, medium, "int:10", "inbox.triage_cooldown_minutes")
+	add(account, advanced, medium, "int:60", "inbox.recheck_minutes")
 	assistant(advanced, high, "choice:rules_and_model", "outbound_privacy")
 	assistant(advanced, high, "choice:bot", "outbound_identity")
 	assistant(advanced, high, "choice:off", "outbound_voice_gate")
@@ -127,6 +129,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	assistant(advanced, medium, "int:2", "max_rework_rounds")
 	add(account, experimental, medium, "empty:object", settings.ReworkEscalationKey)
 	add(account, advanced, medium, "empty:object", settings.TerminalCooldownKey)
+	add(account, advanced, medium, "empty:object", settings.QuotaRoutingKey)
 	assistant(advanced, medium, "choice:prefer-existing", "task_workspace_preference")
 	assistant(basic, high, "int:14", "recording_audio_days")
 	assistant(basic, high, "int:0", "recording_text_days", "minutes_days")

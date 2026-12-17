@@ -1,7 +1,14 @@
 package linktray
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -335,4 +342,275 @@ func containsAny(problems []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// TestWindowsActionDispatchCoversEveryAction is the source-level exhaustiveness guard for the
+// Windows Link action dispatch. tray_panel_windows.go carries //go:build windows, so its
+// `switch id` is never compiled or run on Linux; parsing the source here is what catches a
+// catalog action that is added without a Win32 handler. The switch cases must be exactly
+// allActionIDs: every catalog action is handled and no case handles an unknown id.
+func TestWindowsActionDispatchCoversEveryAction(t *testing.T) {
+	panelSrc, err := os.ReadFile(filepath.Join(".", "tray_panel_windows.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelSrc, err := os.ReadFile(filepath.Join(".", "model.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases, err := actionDispatchCases(string(panelSrc))
+	if err != nil {
+		t.Fatalf("parse tray_panel_windows.go: %v", err)
+	}
+	constValue, err := actionConstValues(string(modelSrc))
+	if err != nil {
+		t.Fatalf("parse model.go: %v", err)
+	}
+	if problems := dispatchCoverageProblems(cases, constValue, allActionIDs); len(problems) > 0 {
+		t.Fatalf("Windows action dispatch is not exhaustive:\n  %s", strings.Join(problems, "\n  "))
+	}
+}
+
+// TestWindowsActionDispatchCoverageCatchesDrift is the negative half: synthetic dispatch
+// switch sources that drop a case, invent one, or use an expression the checker cannot
+// resolve must be reported, proving the guard detects the drift instead of passing vacuously.
+func TestWindowsActionDispatchCoverageCatchesDrift(t *testing.T) {
+	constValue := map[string]string{ActReconnect: ActReconnect, ActQuit: ActQuit}
+	want := []string{ActReconnect, ActQuit}
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "missing case",
+			src: `package linktray
+
+func (a *app) action(id string, on bool, done func(error, string)) {
+	switch id {
+	case ActReconnect:
+		a.host.Reconnect()
+	}
+}
+`,
+			want: `no case for action "quit"`,
+		},
+		{
+			name: "unknown act constant",
+			src: `package linktray
+
+func (a *app) action(id string, on bool, done func(error, string)) {
+	switch id {
+	case ActReconnect:
+		a.host.Reconnect()
+	case ActQuit:
+		a.quit()
+	case ActBogus:
+		a.host.Bogus()
+	}
+}
+`,
+			want: "ActBogus",
+		},
+		{
+			name: "string literal case",
+			src: `package linktray
+
+func (a *app) action(id string, on bool, done func(error, string)) {
+	switch id {
+	case ActReconnect:
+		a.host.Reconnect()
+	case ActQuit:
+		a.quit()
+	case "mystery":
+		a.host.Mystery()
+	}
+}
+`,
+			want: `"mystery"`,
+		},
+		{
+			name: "non-action alias",
+			src: `package linktray
+
+func (a *app) action(id string, on bool, done func(error, string)) {
+	switch id {
+	case ActReconnect:
+		a.host.Reconnect()
+	case ActQuit:
+		a.quit()
+	case someAlias:
+		a.host.Alias()
+	}
+}
+`,
+			want: "someAlias",
+		},
+		{
+			name: "unsupported selector expression",
+			src: `package linktray
+
+func (a *app) action(id string, on bool, done func(error, string)) {
+	switch id {
+	case ActReconnect:
+		a.host.Reconnect()
+	case ActQuit:
+		a.quit()
+	case other.ActX:
+		a.host.Other()
+	}
+}
+`,
+			want: "unsupported dispatch case expression",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := actionDispatchCases(tc.src)
+			if err != nil {
+				t.Fatalf("parse synthetic switch: %v", err)
+			}
+			if problems := dispatchCoverageProblems(parsed, constValue, want); !containsAny(problems, tc.want) {
+				t.Fatalf("expected a problem containing %q, got %v", tc.want, problems)
+			}
+		})
+	}
+}
+
+// dispatchCase is one expression of a case clause in the action dispatch switch. Every
+// expression is accounted for: a bare identifier resolves through the Act constants, a
+// string literal is an action id directly, and any other form is reported as unsupported
+// rather than silently skipped.
+type dispatchCase struct {
+	ident   string // bare constant identifier (e.g. ActQuit); empty unless the expression is an identifier
+	literal string // unquoted string literal value; empty unless the expression is a string literal
+	line    int    // source line, for diagnostics on unsupported forms
+}
+
+// actionDispatchCases parses src and returns every case expression in the action dispatch
+// switch (`switch id` inside (*app).action). It scans source because the file is
+// Windows-only and cannot be exercised on Linux.
+func actionDispatchCases(src string) ([]dispatchCase, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "tray_panel_windows.go", src, 0)
+	if err != nil {
+		return nil, err
+	}
+	var cases []dispatchCase
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "action" || fn.Body == nil {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			sw, ok := n.(*ast.SwitchStmt)
+			if !ok {
+				return true
+			}
+			tag, ok := sw.Tag.(*ast.Ident)
+			if !ok || tag.Name != "id" {
+				return true
+			}
+			for _, stmt := range sw.Body.List {
+				cc, ok := stmt.(*ast.CaseClause)
+				if !ok {
+					continue
+				}
+				for _, expr := range cc.List {
+					dc := dispatchCase{line: fset.Position(expr.Pos()).Line}
+					switch e := expr.(type) {
+					case *ast.Ident:
+						dc.ident = e.Name
+					case *ast.BasicLit:
+						if e.Kind == token.STRING {
+							if value, err := strconv.Unquote(e.Value); err == nil {
+								dc.literal = value
+							}
+						}
+					}
+					cases = append(cases, dc)
+				}
+			}
+			return true
+		})
+	}
+	return cases, nil
+}
+
+// actionConstValues reads the Act* action id constants declared in model.go and returns their
+// name-to-string-value mapping, so source case names can be compared with allActionIDs.
+func actionConstValues(src string) (map[string]string, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "model.go", src, 0)
+	if err != nil {
+		return nil, err
+	}
+	values := map[string]string{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if !strings.HasPrefix(name.Name, "Act") || i >= len(vs.Values) {
+					continue
+				}
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				value, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					continue
+				}
+				values[name.Name] = value
+			}
+		}
+	}
+	return values, nil
+}
+
+// dispatchCoverageProblems compares every case expression extracted from the dispatch
+// switch with the catalog action ids. It reports every wanted action the switch does not
+// handle, every case that does not map to a wanted id, and every expression form the check
+// cannot resolve; an empty slice means exact one-to-one coverage.
+func dispatchCoverageProblems(cases []dispatchCase, constValue map[string]string, want []string) []string {
+	var problems []string
+	wanted := make(map[string]bool, len(want))
+	for _, id := range want {
+		wanted[id] = true
+	}
+	handled := map[string]bool{}
+	for _, c := range cases {
+		switch {
+		case c.ident != "":
+			id, ok := constValue[c.ident]
+			if !ok {
+				problems = append(problems, fmt.Sprintf("dispatch case %s is not a declared action constant", c.ident))
+				continue
+			}
+			if !wanted[id] {
+				problems = append(problems, fmt.Sprintf("dispatch case %s handles %q, which is absent from allActionIDs", c.ident, id))
+			}
+			handled[id] = true
+		case c.literal != "":
+			if !wanted[c.literal] {
+				problems = append(problems, fmt.Sprintf("dispatch case %q is absent from allActionIDs", c.literal))
+			}
+			handled[c.literal] = true
+		default:
+			problems = append(problems, fmt.Sprintf("unsupported dispatch case expression at line %d; use an Act action constant or a plain action id", c.line))
+		}
+	}
+	for _, id := range want {
+		if !handled[id] {
+			problems = append(problems, fmt.Sprintf("dispatch switch has no case for action %q", id))
+		}
+	}
+	return problems
 }

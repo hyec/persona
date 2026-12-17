@@ -21,6 +21,7 @@
 # server/internal/archguard/testdata/domainrules/planted (assistant/fleetcount and its adapter), or start with
 # python3 scripts/gen/new_domain_slice.py.
 cmd/persona-link app-named-primitive 1
+internal/agentexec/claude/desktop app-exported-record 10
 internal/agents app-exported-record 23
 internal/agentsend app-named-primitive 1
 internal/ai app-exported-record 6
@@ -154,6 +155,7 @@ internal/kb app-exported-record TreeError #13784 #13891 #13914 #14029 #14104 #14
 internal/kb app-exported-record TreeMove #13784 #13891 #13914 #14029 #14104 #14362 #14934
 internal/kb app-named-primitive 1
 internal/lark app-exported-record 2
+internal/larkgate app-exported-record 7
 internal/lcuconfirm app-named-primitive 1
 internal/link app-exported-record 18
 internal/link app-named-primitive 1
@@ -188,7 +190,7 @@ internal/netproxy app-exported-record 1
 internal/netshape app-exported-record 1
 internal/netshape app-named-primitive 1
 internal/node app-exported-record 25
-internal/node app-named-primitive 14
+internal/node app-named-primitive 9
 internal/node/diskmap app-exported-record 1
 internal/nodeclient app-exported-record 13
 internal/nodecmd app-exported-record 1

@@ -157,8 +157,9 @@ func clipSendReason(reason string) string {
 }
 
 // ParkWarning renders the explicit park-time reminder, or "" when there is no recent failure. It never blocks the
-// park: the supervisor still decides, but it cannot miss that the rework did not go out.
-func (w *SendFailureWatch) ParkWarning(from string, now time.Time) string {
+// park: the supervisor still decides, but it cannot miss that the rework did not go out. Failure times are written in
+// loc, the user's time zone: the hub's own is usually UTC.
+func (w *SendFailureWatch) ParkWarning(from string, now time.Time, loc *time.Location) string {
 	fails := w.recent(from, now)
 	if len(fails) == 0 {
 		return ""
@@ -177,7 +178,7 @@ func (w *SendFailureWatch) ParkWarning(from string, now time.Time) string {
 		if f.machine != "" {
 			target = f.machine + "/" + target
 		}
-		at := f.at.Local().Format("15:04:05")
+		at := f.at.In(loc).Format("15:04:05")
 		b.WriteString("\n- " + at + " -> " + target + ": " + f.reason)
 	}
 	b.WriteString("\nDo not assume the rework started: confirm the target Agent is actually working (agent_read) or resend with an explicit new task before parking on the wait.")

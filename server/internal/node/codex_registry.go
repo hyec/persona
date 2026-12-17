@@ -878,10 +878,8 @@ type codexListPass struct {
 	// so sibling Codex subagents sharing a parent/root and repeated per-row checks do
 	// not re-run transcript lookups for the same id.
 	assistantRoutes map[string]assistantRouteMemo
-	// writerLockDirs caches <home>/thread-writer-locks entry names per home for this pass
-	// (backed by pollDirNames across polling passes) so offline Codex rows with no lock file
-	// do not call os.Open on every 1s pass.
-	writerLockDirs map[string]writerLockDirEntry
+	writerLockDirs  map[string]writerLockDirEntry
+	historyTurns    map[string]map[string]string
 	// writerLocks memoizes codexWriterLockHeldIn per (home, thread) within one pass so
 	// codexResumableIn and codexTakeoverRowIn probe an existing lock file at most once per pass.
 	writerLocks map[codexWriterLockKey]bool
@@ -1149,6 +1147,29 @@ func (p *codexListPass) desktopRunning(n *Node, home string) bool {
 		p.desktopRun[home] = run
 	}
 	return run
+}
+
+func (p *codexListPass) historyLastTurns(home string) map[string]string {
+	if p == nil {
+		return codexHistoryLastTurnsIn(home, nil)
+	}
+	if p.homeUnavailable(home) {
+		return nil
+	}
+	if p.historyTurns == nil {
+		p.historyTurns = map[string]map[string]string{}
+	}
+	if m, ok := p.historyTurns[home]; ok {
+		return m
+	}
+	var m map[string]string
+	if p.refreshingRollouts(home) {
+		m = codexHistoryLastTurnsCache.Cached(home)
+	} else {
+		m = codexHistoryLastTurnsIn(home, p)
+	}
+	p.historyTurns[home] = m
+	return m
 }
 
 // appState is loadCodexAppState with each home's state looked up once per pass.
@@ -1501,6 +1522,9 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 			elsewhere = true
 			s.SourceKind, s.SourceInstanceID, s.Status, s.Attached = "codex_app_server", c.spec.ID, t.status, t.joined
 			s.Capabilities.QueueEdit, s.Capabilities.QueueSendNow = ownerQueueControls(c, t)
+			if !*s.Capabilities.QueueSendNow && c.wire != nil && t.parent == "" && t.turn == "" && t.ended == "" && t.status != proto.StatusWorking && t.status != proto.StatusBlocked && n.codexDesktopQueuePausedIn(src, pass) {
+				s.Capabilities.QueueSendNow = proto.Bool(true)
+			}
 			if t.failure != "" { // turn/completed said it failed: before the rollout read has it
 				reported(t.failure, t.failureKind, m.turnErr).set(&s)
 			}
@@ -1572,9 +1596,15 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 			s.AgentName, s.AgentSurface = "Codex App", transcript.SurfaceDesktop
 			s.Capabilities.QueueEdit, s.Capabilities.QueueSendNow = proto.Bool(false), proto.Bool(false)
 			busUp := pass.desktopBusAvailable(src.home)
-			s.Capabilities.Send = busUp || pass.desktopQueueAvailable(src)
+			queueUp := !busUp && pass.desktopQueueAvailable(src)
+			paused := queueUp && n.codexDesktopQueuePausedIn(src, pass)
+			s.Capabilities.Send = busUp || (queueUp && !paused)
 			elsewhere, desktopViewOnly = s.Capabilities.Send, !s.Capabilities.Send
-			s.ReadOnlyReason = i18n.T(i18n.Default, codexDesktopUnavailableKey)
+			if paused {
+				s.ReadOnlyReason = i18n.T(i18n.Default, codexDesktopQueuePausedKey)
+			} else {
+				s.ReadOnlyReason = i18n.T(i18n.Default, codexDesktopUnavailableKey)
+			}
 			n.placeCodexDesktopIn(&s, src, src.thread, false, pass)
 			if !busUp {
 				// Interrupting a running turn requires the legacy follower bus; native queue delivery only enqueues messages.

@@ -1081,3 +1081,24 @@ func TestDelegatedExtensionRead(t *testing.T) {
 		t.Fatalf("calls=%d", n)
 	}
 }
+
+func TestMCPToolsReadAssistantNamesOncePerListing(t *testing.T) {
+	h, _ := extensionTestHub(t)
+	installMCPToolsExtension(t, h)
+	var calls atomic.Int32
+	h.opts.AssistantTools = func() []proto.Tool {
+		if calls.Add(1) == 1 {
+			return []proto.Tool{{Name: "mcptest_find"}}
+		}
+		return nil
+	}
+	for i := range 2 {
+		_, tools := h.AgentTools(t.Context(), true)
+		if got := calls.Load(); got != int32(i+1) {
+			t.Fatalf("listing %d: read assistant tools %d times in total", i+1, got)
+		}
+		if mcpTestHasTool(tools, "mcptest_find") != (i == 1) || !mcpTestHasTool(tools, "mcptest_err") {
+			t.Fatalf("listing %d did not use the current assistant tool names", i+1)
+		}
+	}
+}

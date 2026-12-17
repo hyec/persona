@@ -564,6 +564,10 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 	}
 	if verdict == reviewAccepted && a.Outcome != outcomeCannot && !a.UserCheck && t.DoneAt == nil {
+		if ferr := s.investigationAggregateError(ctx, t, t.Supervision, a.Checks); ferr != nil {
+			s.recordCloseoutRejection(ctx, t.ID, ferr.Error(), time.Now())
+			return "", ferr
+		}
 		if err := s.acceptedGapError(ctx, t, a.Checks, note, a.Reason, gapDisposition); err != nil {
 			return "", err
 		}
@@ -574,7 +578,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	if verdict == reviewAccepted { // delivery_gate: owner wait & criteria first, then PR/issue/deploy gate (supervise_review_delivery.go)
 		ctx = withFollowupWatchHints(ctx)
 		if t.Supervision != nil && t.DoneAt == nil && t.Supervision.ResumedAt != nil {
-			if err := taskapp.StaleAcceptRefusalWithDetail(t.ID, verdict, true, false, t.Supervision.ResumedAt, s.resumedAcceptWaitDetail(ctx, t)); err != nil {
+			if err := s.staleAcceptRefusalWithDetail(t.ID, verdict, true, false, t.Supervision.ResumedAt, s.resumedAcceptWaitDetail(ctx, t)); err != nil {
 				return "", err
 			}
 		}
@@ -856,6 +860,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 						return false
 					}
 				}
+				if park.Evidence != nil {
+					park.Evidence.SupervisorInitiated = verdict == reviewParked
+				}
 				if !(verdict == reviewCancelled && (currentInvestigationCancelAllowed(cur) || staleInvestigationCancelAllowed(cur, cancelCheckedAgents, cancelWorkersGone))) {
 					findingErr = s.investigationTransitionErrorWithProbe(ctx, cur, cur.Supervision, park.Evidence, staleCheckedAgents, staleWorkersGone)
 				}
@@ -880,6 +887,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if verdict == reviewAccepted && closing == nil {
 			s.tasks.completionMu.Lock()
 		}
+		// The round view is re-read inside the write closure below, which runs under
+		// completionMu: a turn start snapshotting before the lock cannot be judged stale
+		// from an earlier round view (#33827 review P1).
 		v, ledgerChanged, err = s.updateSupervisionGuardedWithClose(ctx, t.ID, guard, func(v *Supervision) bool {
 			if rechecking {
 				pending := pendingDeliveryRecheck(v)
@@ -901,8 +911,13 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					return false
 				}
 			}
-			if resumedErr = taskapp.StaleAcceptRefusal(t.ID, verdict, t.DoneAt == nil, curOpen, v.ResumedAt); resumedErr != nil {
-				return false
+			if verdict == reviewAccepted && v.ResumedAt != nil {
+				// Re-read under the write boundary's completionMu so a turn start
+				// that landed after the pre-check is observed before committing (#33827 P1).
+				resumedErr = s.staleAcceptRefusalAtWork(t.ID, verdict, t.DoneAt == nil, curOpen, v.ResumedAt)
+				if resumedErr != nil {
+					return false
+				}
 			}
 			if verdict == reviewAccepted && t.DoneAt == nil && v.Waits != nil && !withdraw {
 				w := *v.Waits
@@ -1457,7 +1472,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if !background {
 			ans += s.supervisorBacklogHintOnWait(ctx, self, t.ID, reviewParked)
 		}
-		ans += s.tasks.sendFailures.ParkWarning(self, time.Now())
+		ans += s.tasks.sendFailures.ParkWarning(self, time.Now(), s.location(ctx))
 		if park.Evidence.isScheduledRecheck() {
 			return parkwatch.RecheckAnswer(t.ID, park.Until, assistantwire.WaitRecheckParked, ans), nil
 		}

@@ -362,6 +362,7 @@ async function fixture(t, options = {}) {
     stepsTimeout: options.stepsTimeout,
     stepsNotFoundUnlessLoaded: options.stepsNotFoundUnlessLoaded,
     stepsNotFoundAlways: options.stepsNotFoundAlways,
+    rejectAutoMode: options.rejectAutoMode,
     resumeError: options.resumeError,
   }
   writeFileSync(nativeFile, JSON.stringify(snapshot))
@@ -400,7 +401,7 @@ async function fixture(t, options = {}) {
     runtime.start()
     await until('restarted inventory', () => node.all('runtime.sessions').length > before)
   }
-  return { node, row, calls, items, write, state, refresh, restart, transcript, nativeFile, brainDir: join(config, 'brain', RAW), idle: () => runtime.idle() }
+  return { node, row, calls, items, write, state, refresh, restart, transcript, nativeFile, brainDir: join(config, 'brain', RAW), idle: () => runtime.idle(), pollAppend: (id) => runtime.pollAppend(id) }
 }
 
 for (const exported of [false, true]) {
@@ -691,7 +692,7 @@ test('omitted errors of a conversation this process never loaded return at their
   const page = await items()
   assert.deepEqual(page.items.map((item) => [item.seq, item.text]),
     [[1, input.content], [2, `API Error: ${MESSAGE}`], [3, again.content], [4, `API Error: ${MESSAGE}`]])
-  assert.match(page.history, /:native-errors:1$/)
+  assert.doesNotMatch(page.history, /:native-errors/, 'transient native-error probes must not change the history token')
   await until('last error published', () => row()?.turn_error === MESSAGE)
   const reads = calls().filter((call) => call.method === 'GetCascadeTrajectorySteps')
   assert.deepEqual(reads.map((call) => call.params.stepOffset), [1, 1])
@@ -711,7 +712,7 @@ test('a failed native read shows a turn error and is retried at most twice', asy
 })
 
 for (const recovered of [true, false]) {
-  test(`a native read that fails and then ${recovered ? 'finds the error replaces' : 'finds no error drops'} the failure under a new history`, async (t) => {
+  test(`a native read that fails and then ${recovered ? 'finds the error replaces' : 'finds no error drops'} the failure without rotating history`, async (t) => {
     const { row, items, nativeFile } = await fixture(t, { stepsUnavailable: true, nativeErrorRetryMs: 0,
       nativeError: recovered ? error : { type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' } })
     const failure = 'Persona could not read this turn\'s result from Antigravity.'
@@ -722,12 +723,105 @@ for (const recovered of [true, false]) {
     delete snapshot.stepsUnavailable
     writeFileSync(nativeFile, JSON.stringify(snapshot))
     const page = await items()
-    assert.notEqual(page.history, failed.history)
+    assert.equal(page.history, failed.history, 'transient native probe recovery must keep the structural history token')
     assert.deepEqual(page.items.map((item) => [item.seq, item.text]),
       recovered ? [[1, input.content], [2, `API Error: ${MESSAGE}`]] : [[1, input.content]])
     await until('row updated', () => row()?.turn_error === (recovered ? MESSAGE : undefined))
   })
 }
+
+test('a watched transient native failure disappearing pushes a tip reset with unchanged history', async (t) => {
+  const { node, items, nativeFile } = await fixture(t, { stepsUnavailable: true, nativeErrorRetryMs: 0,
+    nativeError: { type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' } })
+  await node.peer.call('session.watch', { session_id: SESSION })
+  const failure = 'Persona could not read this turn\'s result from Antigravity.'
+  const failed = await items()
+  assert.equal(failed.items.at(-1).text, `API Error: ${failure}`)
+  const errorPush = await until('watched failure pushed', () => node.all('session.items').find((candidate) =>
+    candidate.items?.some((item) => item.text === `API Error: ${failure}`)))
+  assert.equal(errorPush.to_seq, 2)
+  const batchCount = node.all('session.items').length
+
+  const snapshot = JSON.parse(readFileSync(nativeFile, 'utf8'))
+  delete snapshot.stepsUnavailable
+  writeFileSync(nativeFile, JSON.stringify(snapshot))
+  const page = await items()
+  assert.deepEqual(page.items.map((item) => item.text), [input.content])
+  assert.equal(page.history, failed.history, 'dropping a transient native failure must not rotate history')
+
+  // The failure placeholder at seq 2 disappeared, lowering to_seq with unchanged history: the
+  // meta-dirty removal must still force a watched push so a client drops the stale error.
+  const removal = await until('watched failure removal pushed', () => node.all('session.items').slice(batchCount).find((candidate) =>
+    candidate.to_seq === 1 && candidate.from_seq === 1 && candidate.items?.length === 0))
+  assert.equal(removal.history, failed.history)
+})
+
+test('a pending meta-dirty removal is honored by the rolling-tail append calculation', async (t) => {
+  const { node, items, nativeFile } = await fixture(t, { stepsUnavailable: true, nativeErrorRetryMs: 0,
+    nativeError: { type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' } })
+  const failure = 'Persona could not read this turn\'s result from Antigravity.'
+  await node.peer.call('session.watch', { session_id: SESSION })
+  const failed = await items()
+  assert.equal(failed.items.at(-1).text, `API Error: ${failure}`)
+  const errorPush = await until('watched failure pushed', () => node.all('session.items').find((candidate) =>
+    candidate.items?.some((item) => item.text === `API Error: ${failure}`)))
+  assert.equal(errorPush.to_seq, 2)
+  assert.equal(failed.history, errorPush.history)
+
+  // While the session is not watched, drop the transient failure: the synchronous append cannot
+  // deliver, so the meta-dirty removal stays pending. A later read seeds the rolling tail.
+  await node.peer.call('session.unwatch', { session_id: SESSION })
+  const snapshot = JSON.parse(readFileSync(nativeFile, 'utf8'))
+  delete snapshot.stepsUnavailable
+  writeFileSync(nativeFile, JSON.stringify(snapshot))
+  const page = await items()
+  assert.deepEqual(page.items.map((item) => item.text), [input.content])
+  assert.equal(page.history, failed.history, 'dropping a transient native failure must not rotate history')
+
+  // Watching again must let the rolling-tail append path honor the pending meta-dirty removal
+  // (the placeholder at seq 2 disappeared, lowering to_seq with unchanged history).
+  const batchCount = node.all('session.items').length
+  await node.peer.call('session.watch', { session_id: SESSION })
+  const removal = await until('rolling tail pushed the meta-dirty removal', () => node.all('session.items').slice(batchCount).find((candidate) =>
+    candidate.to_seq === 1 && candidate.from_seq === 1 && candidate.items?.length === 0))
+  assert.equal(removal.history, failed.history)
+})
+
+test('a shrinking tail with a pending in-place meta update never emits a non-reset batch with from_seq past to_seq', async (t) => {
+  const { node, items, nativeFile, state, refresh, pollAppend } = await fixture(t, { initialCount: 3, rejectAutoMode: true })
+  // Two omitted native errors (steps 1 and 2) while the export has only the user step.
+  const snapshot = JSON.parse(readFileSync(nativeFile, 'utf8'))
+  snapshot.trajectory.steps.push(error)
+  writeFileSync(nativeFile, JSON.stringify(snapshot))
+  await node.peer.call('session.watch', { session_id: SESSION })
+  const errors = await items()
+  assert.deepEqual(errors.items.map((item) => [item.seq, item.text]),
+    [[1, input.content], [2, `API Error: ${MESSAGE}`], [3, `API Error: ${MESSAGE}`]])
+  await until('watched native errors pushed', () => node.all('session.items').find((candidate) =>
+    candidate.to_seq === 3 && candidate.items?.some((item) => item.text === `API Error: ${MESSAGE}`)))
+
+  // Drop the native error steps (history unchanged) while the session is unwatched.
+  await node.peer.call('session.unwatch', { session_id: SESSION })
+  state(1)
+  await refresh()
+
+  // Requesting auto mode inserts a transient auto-refusal notice (in-place meta dirty) at seq 2.
+  // The session is unwatched, so the pending meta-dirty set is not cleared yet.
+  await node.peer.call('session.modes', { session_id: SESSION, permission_mode: 'auto' })
+  const notice = await items()
+  assert.ok(notice.items.some((item) => item.kind === 'notice'))
+  assert.equal(notice.history, errors.history, 'the auto-refusal notice must not rotate history')
+
+  await node.peer.call('session.watch', { session_id: SESSION })
+  const batchCount = node.all('session.items').length
+  // Poll the synchronous append path with to_seq (2) below lastPushedSeq (3), unchanged history and an
+  // in-place meta-dirty seq. A non-reset batch with from_seq past to_seq would carry a stale cursor.
+  pollAppend(RAW)
+  await node.peer.call('session.watch', { session_id: SESSION })
+  const malformed = node.all('session.items').slice(batchCount).filter((candidate) =>
+    typeof candidate.from_seq === 'number' && typeof candidate.to_seq === 'number' && candidate.from_seq > candidate.to_seq)
+  assert.deepEqual(malformed, [])
+})
 
 test('rewinding a failed turn removes its recovered error', async (t) => {
   const { node, row, items } = await fixture(t)

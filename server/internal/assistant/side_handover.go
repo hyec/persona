@@ -48,7 +48,9 @@ func (s *Service) handOverUnreviewed(ctx context.Context, now time.Time) {
 		}
 		status, checked := statuses[side]
 		if !checked {
-			status, originKnown[side], _ = s.sideConversationRead(ctx, cfg, side)
+			var missing bool
+			status, originKnown[side], missing = s.sideConversationRead(ctx, cfg, side)
+			status = s.supervise.absenceStreaks.Gate(side, status, missing) // consecutive watches only (#33509)
 			statuses[side] = status
 		}
 		if !originKnown[side] {
@@ -161,9 +163,9 @@ func (s *Service) sideConversationRead(ctx context.Context, cfg Settings, id str
 	if _, deleted, err := s.deletedConversation(ctx, machine, id); err == nil && deleted {
 		return "gone", true, false
 	}
-	list2, _ := s.sessions(ctx, machine) // second consecutive fresh complete list (#33509)
-	if taskapp.ConfirmRepeatedAbsence(id, list, list2, s.probeUnlistedSession(ctx, machine, id, false) == sessionPresenceMissing) {
-		return "gone", true, true
+	probeMissing := s.probeUnlistedSession(ctx, machine, id, false) == sessionPresenceMissing
+	if taskapp.AbsencePassConfirms(taskapp.SideRuntimeInventoryReady(id, "", list), false, probeMissing) {
+		return "gone", true, true // gated across independent watches by handOverUnreviewed
 	}
 	return "", true, false
 }
@@ -195,17 +197,14 @@ func (s *Service) conversationAway(ctx context.Context, cfg Settings, id string)
 	if found, away := taskapp.AwayFromList(list, id); found {
 		return away
 	}
-	if _, deleted, err := s.deletedConversation(ctx, machine, id); err == nil && deleted {
-		return true
-	}
-	return taskapp.SideRuntimeInventoryReady(id, "", list)
+	// A list omission is not an away fact: the gone path's cross-watch streak owns it (#33509 P1).
+	_, deleted, err := s.deletedConversation(ctx, machine, id)
+	return err == nil && deleted
 }
 
 func (s *Service) restoreOriginAllowed(ctx context.Context, self string, t Todo, target string) bool {
 	cfg := s.settings(ctx)
-	c, ok := s.session(ctx, s.directionMachine(ctx, cfg, target), target)
-	r := s.supervisionRoleOf(ctx, target)
-	return taskapp.PlanRestore(s.isMain(ctx, self), target != "", !t.closedForGood(), !r.IsLeader() && !r.IsBackground(), ok && c.Assistant && !c.IsDeleted() && !c.Archived, t.Supervision != nil && t.Supervision.Supervisor == cfg.Main, target == t.Origin) == taskapp.RestoreAllowed // #33509
+	return taskapp.PlanRestore(s.isMain(ctx, self), target != "", !t.closedForGood(), s.ordinarySideEligible(ctx, target), t.Supervision != nil && t.Supervision.Supervisor == cfg.Main, target == t.Origin) == taskapp.RestoreAllowed // #33509
 }
 
 func (s *Service) moveHandoverAsks(ctx context.Context, t Todo, side, to string) {

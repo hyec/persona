@@ -160,6 +160,8 @@ type Options struct {
 // Manager is the extensions, connectors and bots as the manager runs them.
 type Manager struct {
 	localUsage machineUsageCache
+	// meetingsL: the meetings the assistant joins and books, at any provider (meetings_api.go).
+	meetingsL meetingsLayer
 	// handoffRulesMu: one change of the hand-off rules at a time (secret_handoff_rules.go).
 	handoffRulesMu sync.Mutex
 	// ownerUITokens are the one-use owner tokens ui.action hands extensions granted assistant.entries.write

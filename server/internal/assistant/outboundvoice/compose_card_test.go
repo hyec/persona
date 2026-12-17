@@ -305,4 +305,43 @@ func TestFormatAsyncPendingMessageSendJSONAndOptionHelpers(t *testing.T) {
 	if _, err := ResolveMessageSendOption(opts, proto.SenderKey("larkcli:bot"), proto.SenderKey("larkcli:user"), errInvalid); !errors.Is(err, errInvalid) {
 		t.Fatalf("expected disabled option error, got %v", err)
 	}
+
+	// Defense-in-depth autonomous sender guard on ResolveMessageSendOptionForApproval.
+	typedOpts := []assistantwire.InboxOutboundOption{
+		{Key: proto.SenderKey("larkcli:bot"), Identity: connectorwire.OutboundIdentityBot},
+		{Key: proto.SenderKey("larkcli:user"), Identity: connectorwire.OutboundIdentityUser},
+		{Key: proto.SenderKey("disabled:bot"), Identity: connectorwire.OutboundIdentityBot, Disabled: true},
+	}
+	if got, err := ResolveMessageSendOptionForApproval(typedOpts, "", proto.SenderKey("larkcli:bot"), true, errInvalid); err != nil || got == nil || got.Key != proto.SenderKey("larkcli:bot") {
+		t.Fatalf("autonomous enabled bot = (%+v, %v), want larkcli:bot", got, err)
+	}
+	if _, err := ResolveMessageSendOptionForApproval(typedOpts, "", proto.SenderKey("larkcli:user"), true, errInvalid); !errors.Is(err, errInvalid) {
+		t.Fatalf("autonomous user identity must be rejected, got %v", err)
+	}
+	if _, err := ResolveMessageSendOptionForApproval(typedOpts, "", proto.SenderKey("disabled:bot"), true, errInvalid); !errors.Is(err, errInvalid) {
+		t.Fatalf("autonomous disabled bot must be rejected, got %v", err)
+	}
+	if _, err := ResolveMessageSendOptionForApproval(nil, "", "", true, errInvalid); !errors.Is(err, errInvalid) {
+		t.Fatalf("autonomous empty prepOptions must be rejected, got %v", err)
+	}
+	if got, err := ResolveMessageSendOptionForApproval(typedOpts, "", proto.SenderKey("larkcli:user"), false, errInvalid); err != nil || got == nil || got.Key != proto.SenderKey("larkcli:user") {
+		t.Fatalf("owner-approved user identity = (%+v, %v), want larkcli:user", got, err)
+	}
+	if got, err := ResolveMessageSendOptionForApproval(nil, "", "", false, errInvalid); err != nil || got != nil {
+		t.Fatalf("owner-approved empty prepOptions = (%+v, %v), want (nil, nil)", got, err)
+	}
+	dupOpts := []assistantwire.InboxOutboundOption{
+		{Key: proto.SenderKey("larkcli:bot"), Identity: connectorwire.OutboundIdentityBot},
+		{Key: proto.SenderKey("larkcli:bot"), Identity: connectorwire.OutboundIdentityUser},
+	}
+	if _, err := ResolveMessageSendOptionForApproval(dupOpts, "", proto.SenderKey("larkcli:bot"), true, errInvalid); !errors.Is(err, errInvalid) {
+		t.Fatalf("autonomous duplicate sender key must be rejected, got %v", err)
+	}
+	autoIx := MessageSendAutonomousInteraction(false, typedOpts[:1], proto.SenderKey("larkcli:bot"))
+	if !proto.AutonomousApprovalEligible(autoIx) {
+		t.Fatalf("MessageSendAutonomousInteraction with enabled bot should satisfy AutonomousApprovalEligible: %+v", autoIx)
+	}
+	if proto.AutonomousApprovalEligible(MessageSendAutonomousInteraction(false, nil, "")) {
+		t.Fatal("MessageSendAutonomousInteraction with empty prepOptions must fail AutonomousApprovalEligible")
+	}
 }

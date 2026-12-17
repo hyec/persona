@@ -23,8 +23,11 @@ import {
   taskIdleCueKey,
   taskStatusLabelKey
 } from './TaskIdleReason.ts';
+import type { DeliveryVerification } from './DeliveryVerification.ts';
+import { parseDeliveryVerificationFromTaskObject } from './DeliveryVerification.ts';
 import type { RolePipelineSummaryView } from './RolePipelineWorkflow.ts';
 import { parseRolePipelineSummary, rolePipelinePath } from './RolePipelineWorkflow.ts';
+export * from './DeliveryVerification.ts';
 export * from './InboxSuggestionErrors.ts';
 export * from './RolePipelineWorkflow.ts';
 
@@ -276,6 +279,8 @@ export interface TasksKernelDetailRecord {
   readonly external_run?: TasksKernelExternalRunInfo;
   readonly ask?: TasksKernelAskInfo;
   readonly role_pipeline?: RolePipelineSummaryView;
+  readonly delivery_gate?: string;
+  readonly delivery_verification?: DeliveryVerification;
 }
 
 export interface TasksKernelDetailResponse {
@@ -1002,7 +1007,9 @@ export function parseCoreTaskDetailResponse(
       wait_state: waitState,
       external_run: externalRun,
       ask,
-      role_pipeline: parseRolePipelineSummary(taskObj['role_pipeline'])
+      role_pipeline: parseRolePipelineSummary(taskObj['role_pipeline']),
+      delivery_gate: asStr(taskObj, 'delivery_gate').trim() || undefined,
+      delivery_verification: parseDeliveryVerificationFromTaskObject(taskObj, raw)
     },
     criteriaCount: criteriaRaw.length,
     criteriaMetCount: criteriaMet,

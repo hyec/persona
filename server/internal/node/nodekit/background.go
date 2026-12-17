@@ -39,6 +39,16 @@ func AgyTerminalStatus(raw string) (proto.BackgroundTaskStatus, bool) {
 	}
 }
 
+// AgyStepTerminalStatus maps a terminal Antigravity step status and error text to BackgroundTaskStatus.
+// A DONE/COMPLETED/FINISHED step carrying a non-empty error is recorded as failed, matching background.js.
+func AgyStepTerminalStatus(status, errText string) (proto.BackgroundTaskStatus, bool) {
+	st, ok := AgyTerminalStatus(status)
+	if ok && st == proto.BackgroundTaskStatusCompleted && strings.TrimSpace(errText) != "" {
+		return proto.BackgroundTaskStatusFailed, true
+	}
+	return st, ok
+}
+
 // AgyLiveStatus reports whether an Antigravity step or task status is still active.
 func AgyLiveStatus(raw string) bool {
 	switch AgyStepStatus(raw) {

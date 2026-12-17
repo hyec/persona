@@ -28,7 +28,7 @@ func (c *Component) update(ctx context.Context, state *ConversationSwitchState, 
 	start := book.revision()
 	var wrote bool
 	var current ConversationSwitchState
-	_, err := store.UpdateSetting(ctx, conversationSwitchesKey, func(raw json.RawMessage) (json.RawMessage, error) {
+	saved, err := store.UpdateSetting(ctx, conversationSwitchesKey, func(raw json.RawMessage) (json.RawMessage, error) {
 		if len(raw) != 0 {
 			if err := json.Unmarshal(raw, &current); err != nil {
 				return nil, err
@@ -43,6 +43,12 @@ func (c *Component) update(ctx context.Context, state *ConversationSwitchState, 
 	})
 	if err == nil {
 		if wrote {
+			// Continue from the stored copy. A record the edit added still holds its times as this process made
+			// them (a monotonic reading, the local zone), and the next merge compares it with what the store decodes.
+			var stored ConversationSwitchState
+			if json.Unmarshal(saved, &stored) == nil {
+				current = stored
+			}
 			book.remember(start, current, true)
 		}
 		*state = current

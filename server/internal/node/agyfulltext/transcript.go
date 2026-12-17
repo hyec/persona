@@ -6,8 +6,8 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/filelinks"
 	"github.com/nwverse/persona/server/internal/lazyre"
-	"github.com/nwverse/persona/server/internal/node/agyfilelinks"
 )
 
 var (
@@ -18,7 +18,7 @@ var (
 
 // AssistantText normalizes local file links outside code while preserving fences, lists and indented code.
 func AssistantText(raw string) string {
-	if !agyfilelinks.ContainsFileScheme(raw) {
+	if !filelinks.ContainsFileScheme(raw) {
 		return raw
 	}
 	lines := strings.Split(raw, "\n")
@@ -55,7 +55,7 @@ func AssistantText(raw string) string {
 			continue
 		}
 		blank = trimmed == ""
-		lines[i] = agyfilelinks.RewriteFileLinksLine(line)
+		lines[i] = filelinks.RewriteFileLinksLine(line)
 	}
 	return strings.Join(lines, "\n")
 }

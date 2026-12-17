@@ -543,3 +543,84 @@ func TestAgyDirectReadRetryScanSkipsNonTransientError(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyMetaFastPathInvalidatesOnInPlaceSteeredAndRetrySidecarUpdates(t *testing.T) {
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	ts := func(d time.Duration) string { return at.Add(d).Format(time.RFC3339) }
+	settled := time.Now().Add(-time.Minute).Truncate(time.Second)
+
+	readTurns := func(t *testing.T, f *directAgyFixture, sid string) int {
+		t.Helper()
+		var info struct {
+			Turns int `json:"turns"`
+		}
+		if err := f.call("session.info", map[string]any{"session_id": sid}, &info); err != nil {
+			t.Fatalf("session.info: %v", err)
+		}
+		return info.Turns
+	}
+
+	for _, tc := range []struct {
+		name       string
+		parentID   string
+		subID      string
+		sidecar    string
+		initial    string
+		updated    string
+		transcript []string
+	}{
+		{
+			name:     "in-place steered sidecar update",
+			parentID: "44444444-5555-4666-8777-888888888831",
+			subID:    "eeeeeeee-5555-4666-8777-888888888831",
+			sidecar:  ".persona-steered-inputs",
+			initial:  `[]`,
+			updated:  `[{"ordinal":2,"text":"Steered follow-up."}]`,
+			transcript: []string{
+				`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"` + ts(0) + `","content":"Owner request."}`,
+				`{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"` + ts(time.Second) + `","content":"Partial answer."}`,
+				`{"step_index":2,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"` + ts(2*time.Second) + `","content":"Steered follow-up."}`,
+				`{"step_index":3,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"` + ts(3*time.Second) + `","content":"Steered answer."}`,
+			},
+		},
+		{
+			name:     "in-place retry sidecar update",
+			parentID: "44444444-5555-4666-8777-888888888832",
+			subID:    "eeeeeeee-5555-4666-8777-888888888832",
+			sidecar:  ".persona-prompt-retries",
+			initial:  `{"version":1,"retries":[]}`,
+			updated:  retryMarkerJSON(-1, 1, "Retry me.", at, at.Add(1500*time.Millisecond), at.Add(10*time.Second)),
+			transcript: []string{
+				`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"` + ts(0) + `","content":"Retry me."}`,
+				`{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"` + ts(time.Second) + `","content":""}`,
+				`{"step_index":2,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"` + ts(2*time.Second) + `","content":"Retry me."}`,
+				`{"step_index":3,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"` + ts(3*time.Second) + `","content":"Recovered."}`,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDirectAgyFixture(t, tc.parentID)
+			subSID, _ := f.attachSubagent(tc.subID, tc.transcript...)
+			subBrain := filepath.Join(f.agyDir, "brain", tc.subID)
+			transcriptPath := filepath.Join(subBrain, ".system_generated", "logs", "transcript.jsonl")
+			if err := os.Chtimes(transcriptPath, settled, settled); err != nil {
+				t.Fatal(err)
+			}
+			sidecarPath := filepath.Join(subBrain, tc.sidecar)
+			if err := os.WriteFile(sidecarPath, []byte(tc.initial), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// Warm the stat-cached metadata entry on the settled transcript.
+			if got := readTurns(t, f, subSID); got != 2 {
+				t.Fatalf("warm-up turns = %d, want 2", got)
+			}
+			// Overwrite the existing sidecar in place (leaving the brain directory ctime/mtime unchanged).
+			if err := os.WriteFile(sidecarPath, []byte(tc.updated), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := readTurns(t, f, subSID); got != 1 {
+				t.Fatalf("after %s: turns = %d, want 1 (stale cached metadata returned)", tc.name, got)
+			}
+		})
+	}
+}

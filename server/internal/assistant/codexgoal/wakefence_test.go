@@ -10,22 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-func TestWakeGenerationBaseNormalizesNamespacesAndRetrySuffix(t *testing.T) {
-	cases := map[string]string{
-		"wait:abc12345":                            "wait:abc12345",
-		"wake:wait:abc12345":                       "wait:abc12345",
-		"wake:park:2026-12-12T03:52:35.123456789Z": "park:2026-12-12T03:52:35.123456789Z",
-		"wake:wait:abc12345:retry2":                "wait:abc12345",
-		"wait:abc12345:retry3":                     "wait:abc12345",
-		"wake:wait:abc12345:retry":                 "wait:abc12345:retry", // no digits: not a retry suffix
-	}
-	for in, want := range cases {
-		if got := wakeGenerationBase(in); got != want {
-			t.Errorf("wakeGenerationBase(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // fenceStore is the codex_wake_recovery fence columns in memory, with the reads and writes counted.
 type fenceStore struct {
 	fences      map[assistantwire.SessionRef]wakeFence

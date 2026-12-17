@@ -6,7 +6,14 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
-var awkSafePrintRe = lazyre.New(`^(?:NR *(?:==|!=|<=|>=|<|>) *[0-9]+ *)?\{ *print +(?:\$(?:[0-9]+|NF)|NR|NF)(?: *, *(?:\$(?:[0-9]+|NF)|NR|NF))* *;? *\}$`)
+const (
+	awkSafeCond   = `(?:(?:NR|NF) *(?:==|!=|<=|>=|<|>) *[0-9]+|NF)`
+	awkSafePat    = awkSafeCond + `(?: *(?:&&|\|\||,) *` + awkSafeCond + `)?`
+	awkSafeField  = `(?:\$(?:[0-9]+|NF|\( *NF *- *[0-9]+ *\))|NR|NF)`
+	awkSafeAction = `\{ *print(?: +` + awkSafeField + `(?: *, *` + awkSafeField + `)*)? *;? *\}`
+)
+
+var awkSafePrintRe = lazyre.New(`^ *(?:` + awkSafePat + `(?: *` + awkSafeAction + `)?|` + awkSafeAction + `) *$`)
 
 // StreamFilter accepts only projections over stdin. No file operands, programs,
 // module imports, environment lookups or options taking external inputs.
@@ -34,6 +41,8 @@ func StreamFilter(w []string) bool {
 		return stdinSed(a)
 	case "awk":
 		return stdinAwk(a)
+	case "column":
+		return stdinColumn(a)
 	}
 	return false
 }
@@ -52,7 +61,7 @@ func allShortIn(arg, allowed string) bool {
 
 func stdinCat(args []string) bool {
 	for _, a := range args {
-		if allShortIn(a, "nbsvetETA") {
+		if allShortIn(a, "nbsvetETAu") {
 			continue
 		}
 		switch a {
@@ -61,6 +70,57 @@ func stdinCat(args []string) bool {
 		default:
 			return false
 		}
+	}
+	return true
+}
+
+func stdinColumn(args []string) bool {
+	// Omit -n fail-closed: BSD column -n is boolean while util-linux column -n takes a table name.
+	const (
+		shortBool = "txeLJd"
+		shortVal  = "socNORTWH"
+	)
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "--") {
+			key, _, inline := strings.Cut(a, "=")
+			switch key {
+			case "--table", "--fillrows", "--json", "--table-noheadings", "--table-empty-lines", "--table-header-repeat":
+				if inline {
+					return false
+				}
+			case "--separator", "--output-separator", "--output-width", "--table-columns",
+				"--table-order", "--table-right", "--table-truncate", "--table-hide", "--table-wrap":
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+				}
+			default:
+				return false
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			for j := 1; j < len(a); j++ {
+				ch := a[j]
+				if strings.IndexByte(shortVal, ch) >= 0 {
+					if j+1 == len(a) {
+						if i+1 >= len(args) {
+							return false
+						}
+						i++
+					}
+					j = len(a)
+				} else if strings.IndexByte(shortBool, ch) < 0 {
+					return false
+				}
+			}
+			continue
+		}
+		// Any positional argument is a file operand: rejected for stdin-only StreamFilter.
+		return false
 	}
 	return true
 }
@@ -103,51 +163,82 @@ func StdinHeadTailArgs(args []string) bool { return stdinHeadTail(args, true, fa
 func stdinHeadTail(args []string, allowPlus, allowReverse bool) bool {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		switch a {
-		case "-q", "--quiet", "--silent", "-v", "--verbose", "-z", "--zero-terminated":
-			continue
-		case "-r":
-			if !allowReverse {
+		if strings.HasPrefix(a, "--") {
+			flag, val, inline := strings.Cut(a, "=")
+			switch flag {
+			case "--quiet", "--silent", "--verbose", "--zero-terminated":
+				if inline {
+					return false
+				}
+			case "--lines":
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if !validHeadTailCount(val, allowPlus) {
+					return false
+				}
+			case "--bytes":
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if !validHeadTailByteCount(val, allowPlus) {
+					return false
+				}
+			default:
 				return false
 			}
 			continue
-		case "-n", "--lines":
-			if i+1 >= len(args) || !validHeadTailCount(args[i+1], allowPlus) {
+		}
+		if !strings.HasPrefix(a, "-") || len(a) < 2 {
+			return false
+		}
+		if digits(a[1:]) {
+			continue
+		}
+		for j := 1; j < len(a); j++ {
+			switch a[j] {
+			case 'q', 'v', 'z':
+			case 'r':
+				if !allowReverse {
+					return false
+				}
+			case 'n', 'c':
+				val := a[j+1:]
+				if val == "" {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if a[j] == 'n' {
+					if !validHeadTailCount(val, allowPlus) {
+						return false
+					}
+				} else if !validHeadTailByteCount(val, allowPlus) {
+					return false
+				}
+				j = len(a)
+			default:
 				return false
 			}
-			i++
-			continue
-		case "-c", "--bytes":
-			if i+1 >= len(args) || !validHeadTailByteCount(args[i+1], allowPlus) {
-				return false
-			}
-			i++
-			continue
 		}
-		if v, ok := strings.CutPrefix(a, "-n"); ok && validHeadTailCount(v, allowPlus) {
-			continue
-		}
-		if v, ok := strings.CutPrefix(a, "-c"); ok && validHeadTailByteCount(v, allowPlus) {
-			continue
-		}
-		if v, ok := strings.CutPrefix(a, "--lines="); ok && validHeadTailCount(v, allowPlus) {
-			continue
-		}
-		if v, ok := strings.CutPrefix(a, "--bytes="); ok && validHeadTailByteCount(v, allowPlus) {
-			continue
-		}
-		if strings.HasPrefix(a, "-") && len(a) > 1 && digits(a[1:]) {
-			continue
-		}
-		return false
 	}
 	return true
 }
 
 func stdinGrep(args []string, isRG bool) bool {
-	shortBool := "iqvncFEwohxsLlHaPbGU"
+	shortBool := "iqvncFEwohxsLlHaPbGUIzT"
 	if isRG {
-		shortBool = "iqvncFwHoxsSNIPaUlb"
+		shortBool = "iqvncFwHoxsSNIPaUlbp0"
 	}
 	readVal := func(i int, val string, inline bool) (int, string, bool) {
 		if inline {
@@ -169,14 +260,15 @@ func stdinGrep(args []string, isRG bool) bool {
 			flag, val, inline := strings.Cut(a, "=")
 			switch flag {
 			case "--ignore-case", "--invert-match", "--line-number", "--count",
-				"--files-with-matches", "--quiet", "--fixed-strings", "--word-regexp",
-				"--line-regexp", "--only-matching", "--no-filename", "--with-filename",
-				"--text", "--line-buffered", "--byte-offset":
+				"--files-with-matches", "--files-without-match", "--quiet", "--no-messages",
+				"--fixed-strings", "--word-regexp", "--line-regexp", "--only-matching",
+				"--no-filename", "--with-filename", "--text", "--binary",
+				"--line-buffered", "--byte-offset", "--null", "--null-data":
 				if inline {
 					return false
 				}
 			case "--silent", "--extended-regexp", "--perl-regexp", "--basic-regexp",
-				"--no-group-separator", "--no-ignore-case", "--binary":
+				"--no-group-separator", "--no-ignore-case", "--initial-tab":
 				if isRG || inline {
 					return false
 				}
@@ -188,13 +280,40 @@ func stdinGrep(args []string, isRG bool) bool {
 				if i, _, ok = readVal(i, val, inline); !ok {
 					return false
 				}
+			case "--binary-files":
+				if isRG {
+					return false
+				}
+				var ok bool
+				if i, val, ok = readVal(i, val, inline); !ok || (val != "binary" && val != "without-match" && val != "text") {
+					return false
+				}
 			case "--case-sensitive", "--smart-case", "--no-line-number", "--count-matches",
-				"--no-heading", "--trim", "--column", "--json", "--pcre2", "--multiline",
-				"--block-buffered", "--no-context-separator", "--passthru", "--passthrough",
-				"--crlf", "--no-crlf", "--no-unicode", "--no-column", "--stop-on-nonmatch",
-				"--no-follow":
+				"--heading", "--no-heading", "--trim", "--column", "--json", "--pcre2",
+				"--multiline", "--multiline-dotall", "--block-buffered", "--no-context-separator",
+				"--passthru", "--passthrough", "--crlf", "--no-crlf", "--no-unicode",
+				"--no-column", "--stop-on-nonmatch", "--no-follow", "--stats", "--no-stats",
+				"--vimgrep", "--include-zero", "--pretty", "--max-columns-preview", "--no-config":
 				if !isRG || inline {
 					return false
+				}
+			case "--max-columns":
+				if !isRG {
+					return false
+				}
+				var ok bool
+				if i, val, ok = readVal(i, val, inline); !ok || !digits(val) {
+					return false
+				}
+			case "--replace", "--context-separator", "--field-context-separator", "--field-match-separator":
+				if !isRG {
+					return false
+				}
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
 				}
 			case "--color", "--colour":
 				if isRG {
@@ -228,6 +347,9 @@ func stdinGrep(args []string, isRG bool) bool {
 			continue
 		}
 		if !afterEnd && strings.HasPrefix(a, "-") && len(a) > 1 {
+			if !isRG && digits(a[1:]) {
+				continue
+			}
 			for j := 1; j < len(a); j++ {
 				ch := a[j]
 				switch ch {
@@ -239,6 +361,27 @@ func stdinGrep(args []string, isRG bool) bool {
 					}
 					if ch == 'e' {
 						patternSeen = true
+					}
+					j = len(a)
+				case 'M':
+					if !isRG {
+						return false
+					}
+					val := a[j+1:]
+					var ok bool
+					if i, val, ok = readVal(i, val, val != ""); !ok || !digits(val) {
+						return false
+					}
+					j = len(a)
+				case 'r':
+					if !isRG {
+						return false
+					}
+					if j+1 == len(a) {
+						if i+1 >= len(args) {
+							return false
+						}
+						i++
 					}
 					j = len(a)
 				default:

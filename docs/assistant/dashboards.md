@@ -13,7 +13,7 @@ Keeping a dashboard with a bound routine records the watch and eligible display 
 
 A display field is a component whose key appears once on the page (root or detail pages) and that has one of the closed
 data shapes below (#33627). The routine replaces it whole, with the same key and the same type, and only while the
-owner's grant covers that key:
+owner's grant covers that key. How components get their keys is under "Display field keys" below:
 
 | Type | Fields the routine may write |
 | --- | --- |
@@ -42,7 +42,8 @@ field at all, and a component that is offered can be sent back exactly as `get` 
 pass the page floor (`wire.ParseAgentPage`: 64 KB, 300 components a page). One schema
 (`server/internal/assistant/views/pages_slots_kinds.go`) decides both which stored components are display fields and
 what the routine's `page patch` accepts in their place; a refused item is explained by its own type's shape. The
-owner's menu names each field by its key and a word for its type ("spend (chart)").
+owner's menu names each field by its own words (a text, a label, a chart's title, a table's caption, the first stat's
+label) and a word for its type ("Spent (stats)"), or else as the nth field of its type ("chart 2"); never by its key.
 
 Grants record keys and types, not fields. A grant saved before these shapes (#33627) therefore keeps naming what it
 named: a NULL grant stays readings only, and a granted `metric` key can now also refresh its `detail`, its `tone`
@@ -50,9 +51,37 @@ named: a NULL grant stays readings only, and a granted `metric` key can now also
 `progress`, `stat_grid`, `chart`, `table` or `graph` until the owner grants it in **Choose what can refresh** (or keeps
 a new page with a bound routine).
 
-The manager locks the kept page and its grant together before using the existing reading and patch writers. Revocation and refresh are serialized. An already committed refresh remains visible. A refresh that reaches the lock after revocation, removal or pause cannot write. Use `expected_version` for a conditional refresh and `get` to inspect the currently authorized values.
+### Display field keys
 
-Each manual refresh gets a private database identifier. A display update completes only the request it cleared in the same transaction. If the request ends before its watcher starts, cleanup checks that identifier so it cannot discard a newer tap from the same device, even at the same timestamp. A replacement grant waits for the previous revocation to detach its watcher.
+Assistants draw dashboards without component keys, so the manager gives each component in a display field's shape that
+has no key one of its own, `persona.field.<random>`, when a page is created, updated or kept (`keyPageView` in
+`server/internal/assistant/views/pages_slots_keys.go`, #34121); a page its keys would take past the page floor gets
+none. A key names a component, not a place, and only the manager makes these keys. When the owning conversation
+updates a page:
+
+- a component it sends back with its key keeps the key, and the grant that names it, wherever it moves; a key it puts
+  on a component of another type, on two components, or on a new page is dropped and the component keyed anew;
+- a component it sends without a key keeps the key of the replaced page's component of the same type and the same
+  words (a text, a label, a chart's title, a table's caption, the first stat's label) when exactly one component on
+  each side has them; with other words, no words, or more than one match, it gets a new key;
+- on a kept page with a bound routine, an update that would drop a key the routine's grant names while a component of
+  that type comes without a key is refused (`keys_lost`): the conversation reads the page with `page get` and sends the
+  components back with their keys. Leaving a component out is not refused; its grant ends with it.
+
+A grant therefore lapses when its component goes; it never moves to one the owner did not choose. The `page` tool
+asks the assistant to get a kept page first and send each component back with its key.
+
+A page kept before this, its display fields without keys, held the grant Keep wrote then: one that names nothing (no
+readings, no field). The manager gives such a page its keys once, with the page and the grant locked, the first time
+its routine runs or reads it, the owner opens **Choose what can refresh** or taps **Refresh now**, or the owning
+conversation reads or updates it (the update then replaces the keyed page). Only on a page with no display field of
+the assistant's own key, the same transaction rewrites that empty grant to name exactly the fields it just keyed: what
+the owner's Keep meant, said once (`FillPageKeys`), and logged. The menu never offers an empty choice, so only Keep
+wrote such a grant. Everywhere else the empty grant stays what #33645 made it, a grant to nothing: on a page whose
+display fields carry the assistant's own keys (a chart page kept before charts could refresh) it is not rewritten even
+when a keyless component on it gets a key now, and a NULL grant or a grant that names fields is never rewritten.
+Giving keys changes neither the page's version nor its write counts; the current version's history row takes the keys
+too, so restoring that version keeps them.
 
 ## Who it serves
 

@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func TestScopedReport(t *testing.T) {
@@ -256,7 +257,7 @@ func TestReadyReportsSurviveEvictionAndCompact(t *testing.T) {
 	q.entryFor(child).ready = []document{{Source: "report.md"}}
 	q.entryFor(child).background = true
 	for i := 0; i < maxPending; i++ {
-		q.entryFor(scope{session: hookwire.SessionID(string(rune(i + 1)))})
+		q.entryFor(scope{session: wireids.SessionID(string(rune(i + 1)))})
 	}
 	if len(q.history) != maxPending || q.history[child] == nil {
 		t.Fatal("evicted pending report")

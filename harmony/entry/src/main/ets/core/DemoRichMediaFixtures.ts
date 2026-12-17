@@ -324,6 +324,74 @@ export const DEMO_HTML_VIEW_BLOCK: Record<string, Object> = {
   ]
 };
 
+export const DEMO_V17_HEALTH_CHART_BLOCK: Record<string, Object> = {
+  title: 'Weekly Steps & Resting HR',
+  fallback: '7-day steps (avg 8,943) vs resting heart rate (avg 55.7 bpm).',
+  sections: [
+    {
+      items: [
+        {
+          type: 'header',
+          title: 'Weekly Steps & Resting HR',
+          subtitle: '7-day HarmonyOS Health summary',
+          thumbnail: {
+            path: '/demo/ReleaseDesk/preview-card.png',
+            aspect: 'wide'
+          }
+        },
+        {
+          type: 'chart',
+          kind: 'bar',
+          title: 'Steps vs Resting HR',
+          unit: 'steps',
+          right_unit: 'bpm',
+          series: [
+            {
+              name: 'Steps',
+              kind: 'bar',
+              axis: 'left',
+              tone: 'positive',
+              points: [
+                { label: 'Mon', value: 7200, display: '7,200' },
+                { label: 'Tue', value: 8900, display: '8,900' },
+                { label: 'Wed', value: 9400, display: '9,400' },
+                { label: 'Thu', value: 6800, display: '6,800' },
+                { label: 'Fri', value: 10200, display: '10,200' },
+                { label: 'Sat', value: 11500, display: '11,500' },
+                { label: 'Sun', value: 8600, display: '8,600' }
+              ]
+            },
+            {
+              name: 'Resting HR',
+              kind: 'line',
+              axis: 'right',
+              tone: 'caution',
+              points: [
+                { label: 'Mon', value: 58, display: '58 bpm' },
+                { label: 'Tue', value: 56, display: '56 bpm' },
+                { label: 'Wed', value: 55, display: '55 bpm' },
+                { label: 'Thu', value: 59, display: '59 bpm' },
+                { label: 'Fri', value: 54, display: '54 bpm' },
+                { label: 'Sat', value: 53, display: '53 bpm' },
+                { label: 'Sun', value: 55, display: '55 bpm' }
+              ]
+            }
+          ],
+          reference_lines: [
+            { value: 8000, label: 'Daily goal', tone: 'positive', axis: 'left' }
+          ]
+        }
+      ]
+    }
+  ]
+};
+
+export const DEMO_ACTION_BATCH_SUMMARY: string = [
+  'Review 2 personal Lark messages before 2026-12-31 23:59:59 UTC.',
+  '1. Send as Demo User via lark.send\nTo: "Release Team" oc_demo_release\nText: "Wave 55 demo build passed on all targets."',
+  '2. Send as Demo User via lark.reply\nTo: "Design QA" oc_demo_qa\nIn reply to om_qa_42 ("Mina": "Ready for visual pass?")\nText: "Yes, ready on Phone, Foldable, and Mate XT 2."'
+].join('\n\n');
+
 export function utf8Bytes(value: string): number {
   let bytes = 0;
   for (let index = 0; index < value.length; index++) {

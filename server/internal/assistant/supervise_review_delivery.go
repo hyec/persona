@@ -26,15 +26,16 @@ func (s *Service) deliveryGateForMode(ctx context.Context, mode assistantwire.Co
 
 // reviewDelivery identifies the delivery inputs used outside the closure transaction.
 type reviewDelivery struct {
-	Gate             string                       `json:"gate,omitempty"`
-	RepoRevision     *int64                       `json:"repo_revision,omitempty"`
-	Stage            *db.TodoReviewStage          `json:"stage,omitempty"`
-	CompletionMode   assistantwire.CompletionMode `json:"completion_mode,omitempty"`
-	DeliverySnapshot bool                         `json:"delivery_snapshot,omitempty"`
-	DeliveryPRs      []string                     `json:"delivery_prs,omitempty"`
-	DeliveryIssues   []string                     `json:"delivery_issues,omitempty"`
-	PRHeads          map[string]string            `json:"pr_heads,omitempty"`
-	uncheckedPRs     []string                     // observations, stored in TaskReview.DeliveryVerification
+	Gate             string                              `json:"gate,omitempty"`
+	RepoRevision     *int64                              `json:"repo_revision,omitempty"`
+	Stage            *db.TodoReviewStage                 `json:"stage,omitempty"`
+	CompletionMode   assistantwire.CompletionMode        `json:"completion_mode,omitempty"`
+	DeliverySnapshot bool                                `json:"delivery_snapshot,omitempty"`
+	DeliveryPRs      []string                            `json:"delivery_prs,omitempty"`
+	DeliveryIssues   []string                            `json:"delivery_issues,omitempty"`
+	PRHeads          map[string]string                   `json:"pr_heads,omitempty"`
+	OwnerAttestation *assistantwire.TodoOwnerAttestation `json:"owner_attestation,omitempty"`
+	uncheckedPRs     []string                            // observations, stored in TaskReview.DeliveryVerification
 }
 
 func (p *reviewDelivery) guard(g db.TodoReviewGuard) db.TodoReviewGuard {
@@ -141,6 +142,12 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 				proof.uncheckedPRs = append(proof.uncheckedPRs, pr)
 				recordFollowupWatchHint(ctx, pr, repository.PRFollowupWatchHostNotConnected, repository.PRFollowupReasonUnsupportedHost)
 				continue
+			}
+			if state := taskapp.NotLiveState(err); state == deployUnverified {
+				if att := s.liftingAttestation(t, proof); att != nil && taskapp.LiftableUnverified(mode, state, true, true) {
+					proof.OwnerAttestation = att
+					continue
+				}
 			}
 			if legacy && pr == t.PRURL {
 				if current, cleanupErr := s.tryForgetNonPR(ctx, t, err); cleanupErr != nil {

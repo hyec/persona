@@ -15,29 +15,6 @@ import (
 // recovery attempts, and it is persisted with the fence, so a restart does not extend it.
 const wakeFenceTTL = 10 * time.Minute
 
-// wakeGenerationBase reduces a resume generation to the bare wait generation the pause sync
-// carries. It strips the "wake:" resume namespace and any ":retryN" recovery suffix, so a retried
-// wake fences the same underlying wait episode.
-func wakeGenerationBase(generation string) string {
-	generation = strings.TrimPrefix(generation, "wake:")
-	if i := strings.LastIndex(generation, ":retry"); i >= 0 {
-		suffix := generation[i+len(":retry"):]
-		if suffix != "" && allDigits(suffix) {
-			generation = generation[:i]
-		}
-	}
-	return generation
-}
-
-func allDigits(s string) bool {
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 // wakeFence matches late pause syncs to the wake episode that resumed the goal.
 type wakeFence struct {
 	base    string
@@ -69,7 +46,7 @@ type WakeFenceBook struct {
 // Arm records a confirmed resume for one wake generation and persists it. A failed write is logged and leaves the
 // fence in memory: this process still holds the pause back.
 func (b *WakeFenceBook) Arm(ctx context.Context, store codexwake.FenceStore, logf func(string, ...any), ref assistantwire.SessionRef, generation string, now time.Time) {
-	fence := wakeFence{base: wakeGenerationBase(generation), expires: now.Add(wakeFenceTTL)}
+	fence := wakeFence{base: codexwake.WaitOf(generation), expires: now.Add(wakeFenceTTL)}
 	if fence.base == "" {
 		return
 	}

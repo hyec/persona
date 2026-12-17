@@ -270,6 +270,22 @@ export function preloadSidePanel() {
   sidePanelPreloader?.();
 }
 
+// The side-question action warms both the side panel and the side-question panel together. The chunk owner registers
+// the pair so chat content can request the warm-up without importing the protected chunk module.
+let sideQuestionPreloader: (() => unknown) | null = null;
+
+export function registerSideQuestionPreloader(fn: () => unknown) {
+  sideQuestionPreloader = fn;
+  return () => {
+    if (sideQuestionPreloader === fn) sideQuestionPreloader = null;
+  };
+}
+
+/** Warm the side panel plus the side-question panel chunks on user intent. */
+export function preloadSideQuestionPanels(): unknown {
+  return sideQuestionPreloader?.();
+}
+
 export function openPanel(p: Panel | null, options?: OpenPanelOptions) {
   if (p) preloadSidePanel();
   pendingVideo = p?.kind === "file" && options?.playVideo ? p : null;

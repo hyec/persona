@@ -3,8 +3,11 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -328,15 +331,31 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 	return err
 }
 
-// nodeSessionsSQL reads a machine's sessions from the last 60 days through node_sessions_started (0418), with the
-// model settings PutNodeSession keeps beside each one.
+// NodeSessionStop reads the committed marker after the state writer has merged pending
+// snapshots. Neither an unrelated session nor the age of this session affects the lookup.
+func (d *DB) NodeSessionStop(ctx context.Context, machine, id string) (NodeSession, bool, error) {
+	var row NodeSession
+	err := d.pool.QueryRow(ctx, `SELECT s.value->>'stop_cause', (s.value->>'stop_cause_at')::bigint
+		FROM node_sessions n JOIN settings s ON s.key = 'node_model.' || n.machine_id || '.' || n.session_id
+		WHERE n.machine_id = $1 AND n.session_id = $2`, machine, id).Scan(&row.StopCause, &row.StopCauseAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return NodeSession{}, false, nil
+	}
+	return row, err == nil, err
+}
+
+// A user stop or exit can arrive long after launch. Keep it for the same 60-day
+// recovery window after the write, or a restart would treat the stop as unknown.
 // settings holds a node_model row for every session ever started, so the row is fetched per session through
 // settings_pkey: a join on the computed key lets the planner hash all of settings instead. The jsonb comes back
 // whole because extracting its fields in an outer SELECT repeats the subquery once per field.
 const nodeSessionsSQL = `SELECT n.session_id, n.pane, n.launcher, n.cwd, n.started_at, n.tasks, n.creation_id, n.incarnation,
 		COALESCE((SELECT s.value FROM settings s WHERE s.key = 'node_model.' || n.machine_id || '.' || n.session_id), '{}')
 		FROM node_sessions n
-		WHERE n.machine_id = $1 AND (n.started_at > now() - interval '60 days' OR n.creation_id <> '')`
+		WHERE n.machine_id = $1 AND (n.started_at > now() - interval '60 days' OR n.creation_id <> ''
+			OR (n.updated_at > now() - interval '60 days' AND
+				(SELECT s.value->>'stop_cause' FROM settings s WHERE s.key = 'node_model.' || n.machine_id || '.' || n.session_id)
+				IN ('user', 'exit')))`
 
 // nodeModel is the node_model.<machine>.<session> settings value PutNodeSession writes.
 type nodeModel struct {

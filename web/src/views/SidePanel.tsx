@@ -15,6 +15,7 @@ import { ResizeHandle } from "../ui/ResizeHandle";
 import { useCloseOnBack } from "../lib/back-close";
 import { mediaMatches, NARROW, PHONE, useMedia } from "../lib/viewport";
 import { t } from "../i18n";
+import { KeptPanelShownContext } from "./KeptPanelShown";
 import { PageBoundary } from "./PageBoundary";
 import { ConversationTasksPanel } from "./chat/ConversationTasksPanel";
 import { panelLabel, useWorkspaceRow, type WorkspaceView } from "./WorkspaceTabs";
@@ -424,7 +425,7 @@ export function SidePanelView({
               <div className="relative flex min-h-0 flex-1 flex-col">
                 {own(panel, content)}
                 {kept.map((p) => (
-                  <KeptPanel key={keptKey(p)} kind={p.kind} shown={keptKey(p) === keptKey(panel)} releaseAfter={p.kind === "screen" ? SCREEN_KEPT_MS : undefined}>
+                  <KeptPanel key={keptKey(p)} kind={p.kind} shown={keptKey(p) === keptKey(panel)} releaseAfter={p.kind === "screen" ? SCREEN_KEPT_MS : TERMINAL_KEPT_MS}>
                     {own(p, (
                       <PageBoundary page={keptKey(p)}>
                         <Suspense fallback={loading}>
@@ -443,8 +444,8 @@ export function SidePanelView({
   );
 }
 
-/** How long the Screen tab's screen stays connected once another tab is chosen (#30419, the owner's D5): its stream costs
- *  the computer and the network far more than a terminal's text. */
+// Keep short tab switches instant, then release the hidden stream and its DOM.
+const TERMINAL_KEPT_MS = 30_000;
 const SCREEN_KEPT_MS = 30_000;
 
 /** A workspace tab's own panel's identity: the Terminal tab's terminal, the Screen tab's screen; "" for any other. */
@@ -456,13 +457,13 @@ function keptKey(p: Panel): string {
  * A workspace tab's own panel kept mounted while another tab is shown (#30419), so its stream and picture are there the
  * moment it is chosen again: in one place whether shown or not (moving it would mount it again), at the size it is shown
  * at, invisible and out of reach (not display:none: xterm measures 100px in a hidden box and would resize the pane).
- * `releaseAfter`: let go that long after it was hidden (the screen); without it, kept until the panel closes.
+ * `releaseAfter`: let go that long after it was hidden.
  */
-function KeptPanel({ kind, shown, releaseAfter, children }: { kind: string; shown: boolean; releaseAfter?: number; children: ReactNode }) {
+function KeptPanel({ kind, shown, releaseAfter, children }: { kind: string; shown: boolean; releaseAfter: number; children: ReactNode }) {
   const [alive, setAlive] = useState(shown);
   if (shown && !alive) setAlive(true);
   useEffect(() => {
-    if (shown || releaseAfter === undefined) return;
+    if (shown) return;
     const timer = setTimeout(() => setAlive(false), releaseAfter);
     return () => clearTimeout(timer);
   }, [shown, releaseAfter]);
@@ -475,7 +476,7 @@ function KeptPanel({ kind, shown, releaseAfter, children }: { kind: string; show
       aria-hidden={!shown || undefined}
       className={shown ? "flex min-h-0 flex-1 flex-col" : "pointer-events-none invisible absolute inset-0 flex flex-col"}
     >
-      {children}
+      <KeptPanelShownContext.Provider value={shown}>{children}</KeptPanelShownContext.Provider>
     </div>
   );
 }

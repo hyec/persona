@@ -547,6 +547,15 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 		// turned off (supervise_switch.go); the switch applies to them as soon as they are listed again.
 		go s.cancelNodeSupervision(context.Background(), machine, slices.Clone(list))
 	}
+	// Avoid checking the logical owner of every listed session when there is nothing to deliver.
+	// Recheck under the lock after the lookups, since the queue can change while it is unlocked.
+	b := &s.relays
+	b.mu.Lock()
+	empty := !s.relayLocked(context.Background()) || len(b.st.Queue) == 0
+	b.mu.Unlock()
+	if empty {
+		return
+	}
 	ctx := context.Background()
 	cfg := s.settings(ctx)
 	leads := s.queueLeads(ctx)
@@ -560,7 +569,6 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 		}
 		undeliveredWaiting[i] = s.keptMessages().HasWaiting(list[i].SessionID) || s.directionClearInProgress(ctx, machine, list[i].SessionID) || s.isShadowedAssistant(cfg, machine, list[i].SessionID)
 	}
-	b := &s.relays
 	b.mu.Lock()
 	if !s.relayLocked(context.Background()) || len(b.st.Queue) == 0 {
 		b.mu.Unlock()
@@ -832,6 +840,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			var permBackoff time.Duration
 			if err != nil && !keep {
 				failure = relayFailureOf(err)
+				msg.InterruptAttempted = msg.InterruptAttempted || supervisequeue.IsSteerTimeout(err) // persist for dequeue retry (#33624 R2-Q6)
 				if failure == relayFailedRefused {
 					refused = true
 					stays, then = s.relayRefused(machine, id, msg, err)
@@ -1310,7 +1319,7 @@ func (s *Service) drainHeldRelays(ctx context.Context, now time.Time) {
 
 func (s *Service) sweepRelayQueueAlerts(ctx context.Context, now time.Time) {
 	here := s.settings(ctx)
-	mins := relayQueueAlertMinutesOf(here)
+	mins := relaypriority.AlertMinutesOf(here.RelayQueueAlertMinutes)
 	if mins <= 0 {
 		return
 	}

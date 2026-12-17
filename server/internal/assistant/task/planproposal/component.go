@@ -111,10 +111,14 @@ func NewWithLimiter(h Host, now func() time.Time, limit int, window time.Duratio
 	return &Component{host: h, limiter: rateLimiter{now: now, limit: limit, window: window}}
 }
 
-// Routes registers the scoped, fail-closed task-plan proposal endpoints on the Host.
+// Routes registers the scoped, fail-closed task-plan proposal endpoints on the Host. The Wave 0 S2 /tasks twins use
+// the same handlers and the same narrow Handle port; the handler's extension checks and the tasks.plan scope decide
+// visibility, exactly as on the legacy routes.
 func (c *Component) Routes() {
 	c.host.Handle(assistantwire.RouteTodoTaskPlans, c.handlePropose)
 	c.host.Handle(assistantwire.RouteTodoTaskPlan, c.handleGetProposed)
+	c.host.Handle(assistantwire.RouteTaskPlans, c.handlePropose)
+	c.host.Handle(assistantwire.RouteTaskPlan, c.handleGetProposed)
 }
 
 // HandleOwnerBackendStart serves POST /api/v1/todos/{id}/backend-workspace/start for full-role owners.

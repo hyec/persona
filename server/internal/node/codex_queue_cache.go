@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -166,17 +167,11 @@ func listCodexQueueTexts(c *codexRemote, threadID string) ([]string, error) {
 	}
 	ctx, cancel := context.WithTimeout(baseCtx, 8*time.Second)
 	defer cancel()
-	_, entries, err := codexQueueListAll(ctx, c, threadID)
+	entries, err := codexQueueListAll(ctx, c, threadID)
 	if err != nil {
 		return nil, err
 	}
-	texts := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if tx := e.Text(); tx != "" {
-			texts = append(texts, tx)
-		}
-	}
-	return texts, nil
+	return codexdesktop.QueueEntryTexts(entries), nil
 }
 
 func (n *Node) runCodexQueueRefresh(q *codexQueueCache, threadID string, st *codexQueueRefreshState, curRemote *codexRemote, startGen uint64) {

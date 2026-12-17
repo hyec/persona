@@ -407,9 +407,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		if m, err = s.placePlanStart(ctx, t, own, params, retry); err != nil {
 			return "", "", err
 		}
-		resolved, tierPickRes, fit, _, err = s.resolvePlanTask(ctx, t, launchadapt.DraftFromTaskPlan, keep, &m)
+		resolved, tierPickRes, fit, _, err = s.resolvePlanTask(models.WithRetryDeferUnhealthy(ctx, retry, t.autoRetrying), t, launchadapt.DraftFromTaskPlan, keep, &m)
 	} else {
-		resolved, tierPickRes, fit, _, err = s.resolvePlanTask(ctx, t, launchadapt.DraftFromTaskPlan, keep)
+		resolved, tierPickRes, fit, _, err = s.resolvePlanTask(models.WithRetryDeferUnhealthy(ctx, retry, t.autoRetrying), t, launchadapt.DraftFromTaskPlan, keep)
 	}
 	if err != nil {
 		return "", "", s.models().FixedQuotaRefusal(ctx, t.Machine, t.MachinePolicy == machineFixed, err)
@@ -540,7 +540,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		s.applyStartExtras(ctx, t, caller, facts, defaults, fit.Agent, params, presetNote)
 	}
 	defaultGoal := s.applyStartGoal(ctx, t, defaults, withDefaults, fit.Agent, defaultGoalRefusedOn(m, params, fit), params)
-	if t.MachinePolicy == machineFixed || (t.Tier != "" && !t.startFilled.Preset) {
+	if t.MachinePolicy == machineFixed || (t.Tier != "" && !t.startFilled.Preset) || retry || t.autoRetrying {
 		launcher := s.models().StartLauncher(ctx, t.Launcher)
 		r, bad := s.models().LauncherUnusableNow(ctx, m.ID, launcher)
 		if bad && r.Kind == models.ErrKindUsageLimit && tierPickRes != nil {

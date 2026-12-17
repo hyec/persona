@@ -645,8 +645,11 @@ func (d *DB) updateAssistantPage(ctx context.Context, u AssistantPageUpdate, pat
 // AssistantPageKeep is the owner's Keep on a draft's preview card.
 type AssistantPageKeep struct {
 	RoutineSlots func(*AssistantPageRow) json.RawMessage `json:"-"`
-	OfferView    string
-	Device       string
+	// FillKeys gives the page's display components their missing keys before RoutineSlots reads them (a draft
+	// written before drafts were given keys); nil leaves the view as it is.
+	FillKeys  PageKeyFill `json:"-"`
+	OfferView string
+	Device    string
 	// Pin also pins the page, unless AssistantPagesPinnedMost are pinned: it is then kept without.
 	Pin bool
 	// AlertOn enables the page's alert switch in the same tap as Keep.
@@ -713,6 +716,9 @@ func (d *DB) KeepAssistantPage(ctx context.Context, k AssistantPageKeep) (p *Ass
 			kept_at = $3, pinned = $4, pinned_at = CASE WHEN $4 THEN $3::timestamptz END, on_overview = $5,
 			alert = CASE WHEN $6 THEN $7::jsonb ELSE alert END, updated_at = $3
 			WHERE id = $1 RETURNING `+assistantPageColumns, id, k.Device, at, pin, k.OnOverview, alertUpdate, alertParam), true)
+		if err == nil && k.FillKeys != nil {
+			_, err = fillPageKeys(ctx, tx, p, nil, k.FillKeys)
+		}
 		if err == nil && p.RoutineID != "" && k.RoutineSlots != nil {
 			err = grantInitialPageRoutine(ctx, tx, p, cmp.Or(k.Device, "owner"), k.RoutineSlots(p), at)
 		}

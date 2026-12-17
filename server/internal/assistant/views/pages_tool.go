@@ -387,6 +387,7 @@ func (s *Component) pageCreate(ctx context.Context, st PageStore, callMachine st
 	if err != nil {
 		return "", err
 	}
+	stored, _ = keyNewPageView(stored, nil)
 	l := s.host.Lang(ctx)
 	preview := PagePreviewWatch(v, watch, s.host.PageRoutineRule(ctx, "", l), title, why, l)
 	card := "view_" + randomHex(8)
@@ -420,6 +421,9 @@ func (s *Component) pageUpdate(ctx context.Context, st PageStore, c PageCaller, 
 	if err != nil {
 		return "", err
 	}
+	if p, err = s.keyedRoutinePage(ctx, st, p); err != nil {
+		return "", err
+	}
 	note, err := pageLine("note", in.Note, pageNoteMost)
 	if err != nil {
 		return "", err
@@ -445,6 +449,11 @@ func (s *Component) pageUpdate(ctx context.Context, st PageStore, c PageCaller, 
 	case hasView:
 		v, storedView, err = parsePageView(in.View)
 		if err != nil {
+			return "", err
+		}
+		var fresh map[string]string
+		storedView, fresh = keyNewPageView(storedView, p.View)
+		if err := s.routineKeysKept(ctx, st, p, storedView, fresh); err != nil {
 			return "", err
 		}
 	case clearWatch:
@@ -485,6 +494,53 @@ func (s *Component) pageUpdate(ctx context.Context, st PageStore, c PageCaller, 
 		s.pageWritten(row)
 	}
 	return assistantwire.ToolJSON(map[string]any{"version": row.Version})
+}
+
+// keyedRoutinePage is kept page p with a bound routine read again after its display fields got their keys
+// (FillKeys), so the conversation that writes it reads, and replaces, the keys its routine's grant names; any other
+// page is p.
+func (s *Component) keyedRoutinePage(ctx context.Context, st PageStore, p *db.AssistantPageRow) (*db.AssistantPageRow, error) {
+	if p.Status != db.AssistantPageActive || p.RoutineID == "" {
+		return p, nil
+	}
+	if err := s.FillKeys(ctx, st, p.ID); err != nil {
+		return nil, err
+	}
+	return st.AssistantPage(ctx, p.ID)
+}
+
+// routineKeysKept refuses an update of kept page p to view when a key its routine's grant names is gone while a
+// component of that key's type came without a key (fresh: the keys view was given anew): most likely the same
+// component, sent back without its key, which would end the owner's grant. Removing a component is not refused.
+func (s *Component) routineKeysKept(ctx context.Context, st PageStore, p *db.AssistantPageRow, view json.RawMessage, fresh map[string]string) error {
+	if p.Status != db.AssistantPageActive || p.RoutineID == "" || len(fresh) == 0 {
+		return nil
+	}
+	grants, err := st.AssistantPageGrants(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	var granted pageSlots
+	for _, g := range grants {
+		if g.GranteeKind == db.AssistantPageGrantRoutine && g.GranteeRef == p.RoutineID && len(g.Slots) > 0 {
+			_ = json.Unmarshal(g.Slots, &granted)
+		}
+	}
+	present := map[string]bool{}
+	_, items := pageViewItems(view)
+	for _, item := range items {
+		present[item.key()] = true
+	}
+	freshKinds := map[string]bool{}
+	for _, kind := range fresh {
+		freshKinds[kind] = true
+	}
+	for key, kind := range granted.Items {
+		if !present[key] && freshKinds[kind] {
+			return fmt.Errorf("keys_lost: the page's scheduled task may refresh the %s with key %q, which this update drops while sending a %s without a key; read the page with page get and send each component back with its key (leave out only components you mean to remove)", kind, key, kind)
+		}
+	}
+	return nil
 }
 
 // WritablePage is page id when the caller may write it.
@@ -534,6 +590,11 @@ func (s *Component) pageGet(ctx context.Context, st PageStore, c PageCaller, in 
 	// the main conversation reads every kept page outside DenyMainRead spaces; a draft is its conversation's
 	if !writes && !(c.main && p.Status == db.AssistantPageActive && !s.pageOwnerSpaceHidden(ctx, c.space, p)) {
 		return "", errors.New("forbidden: another conversation keeps this page")
+	}
+	if writes {
+		if p, err = s.keyedRoutinePage(ctx, st, p); err != nil {
+			return "", err
+		}
 	}
 	return s.pageGetResponse(ctx, st, p, !writes)
 }
@@ -951,6 +1012,7 @@ func (c *Component) applyPageOffer(w http.ResponseWriter, r *http.Request, st Vi
 		RoutineSlots: func(page *db.AssistantPageRow) json.RawMessage {
 			return PageJSON(declaredPageSlots(page))
 		},
+		FillKeys:   FillPageKeys,
 		OfferView:  a.Key,
 		Device:     device,
 		Pin:        a.Action == PageOfferKeepPin,

@@ -5,8 +5,9 @@ package reportindex
 
 import (
 	"encoding/json"
-	"regexp"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 const budget = 1024
@@ -31,8 +32,8 @@ type manifest struct {
 	Truncated  bool      `json:"truncated,omitempty"`
 }
 
-var numeric = regexp.MustCompile(`[-+]?[0-9]+([.,][0-9]+)*%?`)
-var gap = regexp.MustCompile(`(?i)\b(unverified|not verified|todo|tbd)\b|未验证|待验证|未検証`) // i18n-ignore
+var numeric = lazyre.New(`[-+]?[0-9]+([.,][0-9]+)*%?`)
+var gap = lazyre.New(`(?i)\b(unverified|not verified|todo|tbd)\b|未验证|待验证|未検証`) // i18n-ignore
 
 // Build uses inclusive, one-based line ranges. Keep flags for the whole
 // document even when individual sections no longer fit.

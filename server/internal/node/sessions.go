@@ -536,6 +536,9 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 				s.RequestedModel = &model
 			}
 		}
+		if a.Agent == "claude" {
+			n.adoptClaudeTerminalModel(&s, rollout, pass) // a /model confirmed in it (#34074)
+		}
 		if a.Agent == "codex" && !isCodexWaitID(id) && pass != nil && !pass.unavailable[id] {
 			if pass.liveRows == nil {
 				pass.liveRows = map[string]proto.Session{}

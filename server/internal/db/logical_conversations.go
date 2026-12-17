@@ -914,7 +914,61 @@ func (d *DB) ConversationSwitch(ctx context.Context, machine, session, operation
 	return &op, err
 }
 
+// EquivalentSourceHistory reports whether two source history tokens describe the same
+// structural transcript lineage. Runtimes may append transport-only observation suffixes
+// (a native-error probe, native-read failure or auto-refusal notice) without a branch
+// switch, rewind, truncation or prefix rewrite; those suffixes never justify invalidating
+// earlier segments or the logical conversation's verified prefix.
+//
+// Two suffixes stay structural. Older JS Antigravity nodes encode their unsafe same-index
+// rewrite generation in ":revision:<hash>" (":rewrite:<hash>" was introduced later), so a
+// changed revision hash can be a real content rewrite that must rotate projection_version
+// and logical history for rolling upgrades. A ":wake:<hash>" suffix marks a visible wake
+// notice in the transcript, so a wake change must rotate too rather than be dropped as a
+// transport-only refresh.
+func EquivalentSourceHistory(previous, current string) bool {
+	if previous == current {
+		return true
+	}
+	return sourceHistoryStructuralKey(previous) == sourceHistoryStructuralKey(current)
+}
+
+func sourceHistoryStructuralKey(history string) string {
+	if !strings.Contains(history, ":") {
+		return history
+	}
+	parts := strings.Split(history, ":")
+	out := make([]string, 0, len(parts))
+	for i := 0; i < len(parts); i++ {
+		switch parts[i] {
+		case "native-errors", "auto-refusal":
+			if i+1 < len(parts) {
+				i++
+			}
+		case "native-read-failed":
+		default:
+			out = append(out, parts[i])
+		}
+	}
+	return strings.Join(out, ":")
+}
+
+// ObserveConversationSource records a segment's source history generation. A structural
+// change rotates the logical conversation history and projection version; an equivalent
+// transport-only token update records the new literal token and revision while preserving
+// the conversation's stable prefix and every frozen segment.
 func (d *DB) ObserveConversationSource(ctx context.Context, machine, session, history string) error {
+	return d.observeConversationSource(ctx, machine, session, history)
+}
+
+// ObserveConversationSourceEquivalent is the narrow counterpart used by read paths that
+// already observed an equivalent source history token: it records the literal token for
+// active segments without rotating history or invalidating frozen segments.
+func (d *DB) ObserveConversationSourceEquivalent(ctx context.Context, machine, session, history string) error {
+	return d.observeConversationSource(ctx, machine, session, history)
+}
+
+func (d *DB) observeConversationSource(ctx context.Context, machine, session, history string) error {
 	if history == "" {
 		return errors.New("missing source generation")
 	}
@@ -933,11 +987,26 @@ func (d *DB) ObserveConversationSource(ctx context.Context, machine, session, hi
 			return err
 		}
 		var id, old, state string
-		if err = tx.QueryRow(ctx, `SELECT id,source_history,state FROM conversation_segments WHERE machine_id=$1 AND session_id=$2 FOR UPDATE NOWAIT`, machine, session).Scan(&id, &old, &state); err != nil {
+		var frozenEnd *int
+		if err = tx.QueryRow(ctx, `SELECT id,source_history,state,frozen_end FROM conversation_segments WHERE machine_id=$1 AND session_id=$2 FOR UPDATE NOWAIT`, machine, session).Scan(&id, &old, &state, &frozenEnd); err != nil {
 			return err
 		}
 		if old == history {
 			return nil
+		}
+		if old != "" && EquivalentSourceHistory(old, history) {
+			if frozenEnd != nil {
+				// A retired frozen segment's pinned generation is immutable; an equivalent
+				// transport-only token update must not rewrite it or invalidate the prefix.
+				return nil
+			}
+			if state != "abandoned" && state != "prepared" {
+				if _, err = tx.Exec(ctx, `UPDATE logical_conversations SET revision=revision+1 WHERE machine_id=$1 AND session_id=$2`, c.MachineID, c.SessionID); err != nil {
+					return err
+				}
+			}
+			_, err = tx.Exec(ctx, `UPDATE conversation_segments SET source_history=$3 WHERE machine_id=$1 AND session_id=$2`, machine, session, history)
+			return err
 		}
 		if old != "" && state != "abandoned" && state != "prepared" {
 			if _, err = tx.Exec(ctx, `UPDATE logical_conversations SET projection_version=projection_version+1,revision=revision+1,history='logical:'||md5(history||$3||$4||(projection_version+1)::text) WHERE machine_id=$1 AND session_id=$2`, c.MachineID, c.SessionID, id, history); err != nil {

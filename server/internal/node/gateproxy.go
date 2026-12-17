@@ -555,13 +555,13 @@ func gateAgentRequestAccount(g proto.CommandGate, r *http.Request) string {
 // JSON value and never downgrade ambiguous JSON to a wildcard.
 func (p *gateProxy) issue(snapshot execpolicy.Snapshot, gate proto.CommandGate, session string, c larkCall, through proto.LarkLetThrough, now time.Time) {
 	var match func([]byte) bool
-	if c.bodyLiteral || !strings.Contains(c.Body, "$") {
-		if c.fileBodyAmbiguous {
+	if c.BodyLiteral || !strings.Contains(c.Body, "$") {
+		if c.FileBodyAmbiguous {
 			return
 		}
 		if v, ok := decodeGateJSON([]byte(c.Body)); ok {
 			match = matchGateBody(v)
-		} else if !c.fileBodyTruncated && isAmbiguousJSONPayload([]byte(c.Body)) {
+		} else if !c.FileBodyTruncated && isAmbiguousJSONPayload([]byte(c.Body)) {
 			return
 		}
 	}
@@ -732,7 +732,7 @@ func (p *gateProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			} else if inspectableJSONObject(body) {
 				c.Body = string(body)
 			} else {
-				c.opaqueBody = true
+				c.OpaqueBody = true
 			}
 			// All of the body is in hand, so it goes on from here and not from the server's: once the proxy begins to
 			// answer, net/http closes the server's body and a read of it fails, and the transport does read it, past the
@@ -740,17 +740,17 @@ func (p *gateProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// failed read closes the connection to the API with the answer half read.
 			r.Body = io.NopCloser(bytes.NewReader(body))
 		} else {
-			c.opaqueBody = true
+			c.OpaqueBody = true
 			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), gateRest(r, len(body))))
 		}
 	} else {
 		if r.ContentLength > 0 {
-			c.opaqueBody = true
+			c.OpaqueBody = true
 		} else if r.Body != nil && r.Body != http.NoBody {
 			var peek [1]byte
 			n, perr := io.ReadFull(r.Body, peek[:])
 			if n > 0 {
-				c.opaqueBody = true
+				c.OpaqueBody = true
 				r.Body = gateBody{io.MultiReader(bytes.NewReader(peek[:n]), r.Body), r.Body}
 			} else if perr != nil && perr != io.EOF {
 				gateRefuse(w, http.StatusBadRequest, "读不完请求："+perr.Error())
@@ -797,7 +797,7 @@ func (p *gateProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		gateRefuse(w, http.StatusForbidden, "这个操作按配置不允许（"+c.Method+" "+c.Path+"）。")
 		return
 	default:
-		if isJSON && !c.opaqueBody && !gk.space && !gk.remote && actionbatchgate.ExactHTTP(r, g, rest, c.Path, gateAgentAccountHeader(g)) {
+		if isJSON && !c.OpaqueBody && !gk.space && !gk.remote && actionbatchgate.ExactHTTP(r, g, rest, c.Path, gateAgentAccountHeader(g)) {
 			if proof, ok := n.matchBatch(r.Context(), snapshot.Generation(), session, g, c, true); ok {
 				through = proof
 				break
@@ -814,12 +814,12 @@ func (p *gateProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body = rewriteBody
 		isJSON = true
 		c.Body = ""
-		c.opaqueBody = false
+		c.OpaqueBody = false
 		if len(bytes.TrimSpace(body)) > 0 {
 			if inspectableJSONObject(body) {
 				c.Body = string(body)
 			} else {
-				c.opaqueBody = true
+				c.OpaqueBody = true
 			}
 		}
 		if larkDecision(cfg, c) == "deny" {
@@ -842,7 +842,7 @@ func (p *gateProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// before the API answered leaves no 2xx, and whether the API executed the call is not known: nothing is told.
 	defer func() {
 		if sw.status/100 == 2 && !larkGateRead(g, c) {
-			p.reportSent(n, proto.LarkSent{Command: command, Method: c.Method, Path: c.Path, SessionID: session, Account: c.Account, LetThrough: through}, body, isJSON && !c.opaqueBody, sw.reply)
+			p.reportSent(n, proto.LarkSent{Command: command, Method: c.Method, Path: c.Path, SessionID: session, Account: c.Account, LetThrough: through}, body, isJSON && !c.OpaqueBody, sw.reply)
 		}
 	}()
 	if g.Relay {

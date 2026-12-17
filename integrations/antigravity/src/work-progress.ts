@@ -152,8 +152,9 @@ type ForegroundDecision =
 
 export function createWorkProgress(dir: string, nativeWorking: (state?: NativeState) => boolean, timing: {
   grace: number; quiet: number; probe: number; limit: number; epoch: number;
-}, log: (line: string) => void) {
+}, log: (line: string) => void, convDirOf: (id: string) => string | undefined = () => dir) {
   const generated = (id: string, ...parts: string[]) => join(dir, "brain", id, ".system_generated", ...parts);
+  const resolveConvDir = (id: string) => convDirOf(id) || dir;
 
   function phase(turn: ForegroundTurn, now: number) {
     const elapsed = now - turn.foregroundAt;
@@ -162,7 +163,7 @@ export function createWorkProgress(dir: string, nativeWorking: (state?: NativeSt
     return "";
   }
 
-  function writtenAt(id: string, requireContent: boolean, convDir = dir) {
+  function writtenAt(id: string, requireContent: boolean, convDir = resolveConvDir(id)) {
     const db = join(convDir, "conversations", `${id}.db`);
     let latest = 0;
     for (const file of [db, `${db}-wal`, generated(id, "logs", "transcript.jsonl"), generated(id, "logs", "transcript_full.jsonl")]) {
@@ -177,7 +178,7 @@ export function createWorkProgress(dir: string, nativeWorking: (state?: NativeSt
     return latest;
   }
 
-  function activityAt(id: string, nativeModifiedMs: number, convDir = dir, quietAfterMs = 0, now = Date.now()) {
+  function activityAt(id: string, nativeModifiedMs: number, convDir = resolveConvDir(id), quietAfterMs = 0, now = Date.now()) {
     const filesAt = writtenAt(id, false, convDir);
     if (filesAt < 0) return 0;
     let latest = Math.max(nativeModifiedMs > 0 ? nativeModifiedMs : 0, filesAt);
@@ -203,8 +204,12 @@ export function createWorkProgress(dir: string, nativeWorking: (state?: NativeSt
 
   function swarmProgress(worker: Worker, id: string, states: ReadonlyMap<string, NativeState>) {
     const since = Math.max(Date.now() - (timing.probe || PROBE_MS), workFloor(worker, id));
-    return swarmWorkers(generated(id, "swarm", "members.json"), id.toLowerCase()).some(child =>
-      nativeWorking(states.get(child)) && writtenAt(child, true) >= since);
+    const coordDir = resolveConvDir(id);
+    return swarmWorkers(generated(id, "swarm", "members.json"), id.toLowerCase()).some(child => {
+      if (!nativeWorking(states.get(child))) return false;
+      const childDir = resolveConvDir(child);
+      return writtenAt(child, true, childDir !== dir ? childDir : coordDir) >= since;
+    });
   }
 
   // The worker can own tasks left by another turn, including one in a different loaded session.

@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/chatsearch"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // memIndexStore is the indexStore/searchStore in memory: live and staged generations, cursors with prefix hashes,
@@ -468,17 +469,26 @@ func (h *testHost) setList(list ...proto.Session) {
 
 // testFeed pages a fake transcript after a seq with a configurable page size and history token.
 type testFeed struct {
-	mu      sync.Mutex
-	items   map[string][]proto.Item
-	history map[string]string
-	page    int
-	reads   []string
-	delay   time.Duration
-	fail    error
+	mu           sync.Mutex
+	items        map[string][]proto.Item
+	history      map[string]string
+	missing      map[string]bool // transcript answers not_found
+	missingAfter map[string]int  // transcript answers not_found once read after this seq
+	attempts     map[string]int
+	page         int
+	reads        []string
+	delay        time.Duration
+	fail         error
 }
 
 func newTestFeed() *testFeed {
-	return &testFeed{items: map[string][]proto.Item{}, history: map[string]string{}}
+	return &testFeed{items: map[string][]proto.Item{}, history: map[string]string{}, missing: map[string]bool{}, missingAfter: map[string]int{}, attempts: map[string]int{}}
+}
+
+func (f *testFeed) attemptCount(session string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.attempts[session]
 }
 
 func (f *testFeed) fetch(ctx context.Context, _ string, session string, after int) (searchPage, error) {
@@ -491,9 +501,16 @@ func (f *testFeed) fetch(ctx context.Context, _ string, session string, after in
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.attempts[session]++
 	if err := f.fail; err != nil {
 		f.fail = nil
 		return searchPage{}, err
+	}
+	if f.missing[session] {
+		return searchPage{}, &rpc.Error{Code: "not_found", Message: "missing"}
+	}
+	if at, ok := f.missingAfter[session]; ok && after >= at {
+		return searchPage{}, &rpc.Error{Code: "not_found", Message: "missing"}
 	}
 	f.reads = append(f.reads, fmt.Sprintf("%s %d", session, after))
 	var page []proto.Item
@@ -1418,5 +1435,216 @@ func TestSwapCursorReloadFailureRetriesAndRestoresMemoryCursors(t *testing.T) {
 	}
 	if rows := st.rows(true, "offline"); len(rows) != 1 || rows[0].Body != "offlineword preserved" {
 		t.Fatalf("preserved offline rows lost: %+v", rows)
+	}
+}
+
+// A staged rebuild whose listed conversation answers not_found (0 pages read) must not count it as caught up: the
+// swap still completes for the other, caught-up conversation, while the missing transcript's complete live index is
+// carried over intact and stays searchable, and is not re-read until its version changes.
+func TestStagedRebuildMissingTranscriptKeepsLiveIndex(t *testing.T) {
+	c, _, feed, st := indexRig(t, "trip", "missing")
+	feed.history["trip"] = "h1"
+	feed.history["missing"] = "h1"
+	feed.items["trip"] = []proto.Item{tmsg(1, "user", "oldtripword")}
+	feed.items["missing"] = []proto.Item{tmsg(1, "user", "missingword one"), tmsg(2, "assistant", "missingword two")}
+	runSweeps(t, c, func() bool {
+		_, tripOK := st.cursor(true, "trip")
+		_, missingOK := st.cursor(true, "missing")
+		return tripOK && missingOK
+	})
+	if got := answerWords(t, c, "missingword"); len(got) != 2 {
+		t.Fatalf("initial missing-transcript live index: %v", got)
+	}
+
+	// New generation: trip has new words, and missing's transcript now answers not_found.
+	feed.mu.Lock()
+	feed.history["trip"] = "h2"
+	feed.items["trip"] = []proto.Item{tmsg(1, "user", "newtripword")}
+	feed.missing["missing"] = true
+	feed.mu.Unlock()
+	st.RequestResetAt(time.Now())
+	runSweeps(t, c, func() bool { return st.swaps == 1 })
+
+	if st.swaps != 1 {
+		t.Fatalf("staged rebuild swaps = %d, want 1", st.swaps)
+	}
+	if got := answerWords(t, c, "newtripword"); len(got) != 1 {
+		t.Fatalf("caught-up conversation not swapped into the live generation: %v", got)
+	}
+	if got := answerWords(t, c, "oldtripword"); len(got) != 0 {
+		t.Fatalf("old live rows of the caught-up conversation survived the swap: %v", got)
+	}
+	rows := st.rows(true, "missing")
+	if len(rows) != 2 || rows[0].Body != "missingword one" || rows[1].Body != "missingword two" {
+		t.Fatalf("missing-transcript live rows after swap: %+v, want the complete 2-row live generation", rows)
+	}
+	if got := answerWords(t, c, "missingword"); len(got) != 2 {
+		t.Fatalf("missing-transcript chat no longer searchable after swap: %v", got)
+	}
+	if cur, ok := st.cursor(true, "missing"); !ok || cur.History != "h1" || cur.AfterSeq != 2 {
+		t.Fatalf("missing-transcript live cursor after swap %+v ok=%v, want h1 through 2", cur, ok)
+	}
+
+	// Its live cursor was reloaded and the missing answer holds at this version: the next sweep must not hammer it.
+	before := feed.attemptCount("missing")
+	if next := c.searchSweep(t.Context()); next < 0 {
+		t.Fatalf("sweep next %v", next)
+	}
+	if got := feed.attemptCount("missing"); got != before {
+		t.Fatalf("missing-transcript chat re-read at the same version: attempts %d -> %d", before, got)
+	}
+	if st.swaps != 1 || len(st.rows(true, "missing")) != 2 {
+		t.Fatalf("quiet sweep changed the swapped generation: swaps=%d rows=%+v", st.swaps, st.rows(true, "missing"))
+	}
+}
+
+// A staged read that writes page 1 to the stage and then hits a missing transcript on page 2 must not count as
+// caught up: the swap discards the partial stage rows and cursors and keeps the chat's complete live index.
+func TestStagedRebuildPartialStageThenMissingKeepsLiveIndex(t *testing.T) {
+	c, _, feed, st := indexRig(t, "trip", "missing")
+	feed.page = 1
+	feed.history["trip"] = "h1"
+	feed.history["missing"] = "h1"
+	feed.items["trip"] = []proto.Item{tmsg(1, "user", "oldtripword")}
+	feed.items["missing"] = []proto.Item{
+		tmsg(1, "user", "oldword one"),
+		tmsg(2, "assistant", "oldword two"),
+		tmsg(3, "user", "oldword three"),
+	}
+	runSweeps(t, c, func() bool {
+		cur, ok := st.cursor(true, "missing")
+		return ok && cur.AfterSeq == 3
+	})
+	if got := len(st.rows(true, "missing")); got != 3 {
+		t.Fatalf("initial missing-transcript rows %d, want 3", got)
+	}
+
+	// New generation: missing's page 1 is staged, then page 2 answers not_found.
+	feed.mu.Lock()
+	feed.history["trip"] = "h2"
+	feed.items["trip"] = []proto.Item{tmsg(1, "user", "newtripword")}
+	feed.history["missing"] = "h2"
+	feed.items["missing"] = []proto.Item{
+		tmsg(1, "user", "partialword one"),
+		tmsg(2, "assistant", "partialword two"),
+	}
+	feed.missingAfter["missing"] = 1
+	feed.mu.Unlock()
+	st.RequestResetAt(time.Now())
+	runSweeps(t, c, func() bool { return st.swaps == 1 })
+
+	if st.swaps != 1 {
+		t.Fatalf("staged rebuild swaps = %d, want 1", st.swaps)
+	}
+	rows := st.rows(true, "missing")
+	if len(rows) != 3 || rows[0].Body != "oldword one" || rows[1].Body != "oldword two" || rows[2].Body != "oldword three" {
+		t.Fatalf("missing-transcript live rows after swap %+v, want the complete 3-row live generation", rows)
+	}
+	if got := answerWords(t, c, "partialword"); len(got) != 0 {
+		t.Fatalf("partial staged rows survived the swap: %v", got)
+	}
+	if got := answerWords(t, c, "oldword"); len(got) != 3 {
+		t.Fatalf("original live rows of the missing-transcript chat not searchable: %v", got)
+	}
+	if cur, ok := st.cursor(true, "missing"); !ok || cur.History != "h1" || cur.AfterSeq != 3 {
+		t.Fatalf("missing-transcript live cursor after swap %+v ok=%v, want h1 through 3", cur, ok)
+	}
+	if got := answerWords(t, c, "newtripword"); len(got) != 1 {
+		t.Fatalf("caught-up conversation not swapped into the live generation: %v", got)
+	}
+	if got := answerWords(t, c, "oldtripword"); len(got) != 0 {
+		t.Fatalf("old live rows of the caught-up conversation survived the swap: %v", got)
+	}
+}
+
+// A listed chat whose search version is 0 (Rev 0, epoch UpdatedAt) and that has not yet been read in a staged rebuild
+// must not be mistaken for a transcript found missing: a zero-value map lookup would match version 0, skip reading
+// it, and let caughtUpKeys call the rebuild caught up before the chat was covered. Once its transcript does answer
+// not_found at version 0, it must still be excluded from the caught-up set so its live index survives the swap.
+func TestZeroVersionUnvisitedChatNotMistakenForMissing(t *testing.T) {
+	c, h, feed, st := indexRig(t, "trip", "zero")
+	h.mu.Lock()
+	h.list[1].Rev = 0
+	h.list[1].UpdatedAt = time.Unix(0, 0).UTC()
+	h.mu.Unlock()
+	feed.history["trip"] = "h1"
+	feed.history["zero"] = "h1"
+	feed.items["trip"] = []proto.Item{tmsg(1, "user", "oldtripword")}
+	feed.items["zero"] = []proto.Item{tmsg(1, "user", "oldzeroword")}
+	runSweeps(t, c, func() bool {
+		_, tripOK := st.cursor(true, "trip")
+		_, zeroOK := st.cursor(true, "zero")
+		return tripOK && zeroOK
+	})
+	list, _ := c.Conversations(t.Context())
+	zeroVer := int64(-1)
+	for _, s := range list {
+		if s.SessionID == "zero" {
+			zeroVer = searchVersion(s)
+		}
+	}
+	if zeroVer != 0 {
+		t.Fatalf("zero chat searchVersion = %d, want 0 so the zero-value map lookup is exercised", zeroVer)
+	}
+
+	// Rebuild generation: trip catches up first; zero's staged read is held at its fetch.
+	feed.mu.Lock()
+	feed.history["trip"] = "h2"
+	feed.items["trip"] = []proto.Item{tmsg(1, "user", "newtripword")}
+	feed.history["zero"] = "h2"
+	feed.items["zero"] = []proto.Item{tmsg(1, "user", "newzeroword")}
+	feed.mu.Unlock()
+	st.RequestResetAt(time.Now())
+
+	entered, blocked := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	orig := feed.fetch
+	c.search.mu.Lock()
+	c.search.fetch = func(ctx context.Context, machine, session string, after int) (searchPage, error) {
+		if session == "zero" {
+			once.Do(func() { close(entered); <-blocked })
+		}
+		return orig(ctx, machine, session, after)
+	}
+	c.search.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.searchSweep(t.Context())
+	}()
+	select {
+	case <-entered:
+	case <-done:
+		t.Fatal("staged sweep finished without reading the zero-version unvisited chat (skipped as missing)")
+	case <-time.After(5 * time.Second):
+		t.Fatal("staged sweep did not reach the zero-version unvisited chat")
+	}
+	// trip is read and caught up; zero is not. The swap must wait for zero rather than treating it as missing.
+	list, _ = c.Conversations(t.Context())
+	keys, caughtUp := c.caughtUpKeys(list)
+	// Now let zero's fetch answer not_found (a transcript the computer does not have at version 0).
+	feed.mu.Lock()
+	feed.missing["zero"] = true
+	feed.mu.Unlock()
+	close(blocked)
+	<-done
+	c.search.mu.Lock()
+	c.search.fetch = orig
+	c.search.mu.Unlock()
+	if caughtUp {
+		t.Fatalf("staged rebuild reported caught up before the zero-version chat was read: %v", keys)
+	}
+	runSweeps(t, c, func() bool { return st.swaps == 1 })
+	if st.swaps != 1 {
+		t.Fatalf("staged rebuild swaps = %d, want 1", st.swaps)
+	}
+	if got := answerWords(t, c, "newtripword"); len(got) != 1 {
+		t.Fatalf("caught-up chat not swapped: %v", got)
+	}
+	if rows := st.rows(true, "zero"); len(rows) != 1 || rows[0].Body != "oldzeroword" {
+		t.Fatalf("zero-version missing chat's live rows after swap: %+v, want the original live row preserved", rows)
+	}
+	if got := answerWords(t, c, "oldzeroword"); len(got) != 1 {
+		t.Fatalf("zero-version missing chat no longer searchable after swap: %v", got)
 	}
 }

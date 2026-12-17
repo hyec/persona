@@ -3,8 +3,10 @@ import { useAssistantIdentity } from "../../lib/assistant-identity";
 import { useRpgRoleIcons, type RpgRole } from "../../ui/RpgRoleIcon";
 import { useAssistantTitle, useManagerOffline } from "../ManagerParts";
 import { SessionDetailNotice } from "../../ui/SessionDetailNotice";
-import { defaultManager, LinkManager, MANAGER_HEADER, useShownManager } from "../../lib/manager-choice";
+import { defaultManager, sameManager, LinkManager, MANAGER_HEADER, useShownManager } from "../../lib/manager-choice";
 import { ReviewSourceContext } from "../../ui/review-source-context";
+import { taskInConversation } from "../../lib/task-cards";
+import { byTime } from "../../lib/times";
 import { decisionLaterKey } from "../../lib/assistant-entries";
 import { usePromptCacheExpired } from "../../lib/prompt-cache";
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
@@ -670,7 +672,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const idle = state === "idle" || state === "unread";
   const known = Boolean(syntheticEmbedded) || runtimeKnown || Boolean(heldSubRow);
   // Read the same ask as Needs you. The session's current task link wins after a move, including across managers.
-  const decisionTodo = useStore((s) => {
+  const agentDecision = useStore((s) => {
     if (!inPage || assistant || embedded || !session) return undefined;
     const manager = session.manager || defaultManager();
     const todo = s.todos.find((todo) => !todo.done_at &&
@@ -678,7 +680,6 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       todo.agents?.some((a) => !a.released_at && !a.dismissed_at && a.machine_id === mid && a.session_id === sid));
     return todo && openAsk(todo)?.outcome === "decide" && !todo.ask?.questions?.length && waitsForOwner(todo) ? todo : undefined;
   });
-  const decisionDeferred = useFeed((s) => decisionTodo ? Boolean(s.later[decisionLaterKey(decisionTodo)]) : false);
   // The main conversation is always Persona (#1313): not its first message, the node's title for it.
   const assistantInfo = useStore((s) => s.assistant);
   const readOnlySession = useStore((s) => s.readOnlySession);
@@ -4223,6 +4224,27 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const stacked = useMemo(() => turnSplit.rest.filter((ix) => !taskDecisionKeys.has(decisionKey(ix))), [turnSplit.rest, taskDecisionKeys]);
   const trayAsks = useMemo(() => (assistant ? splitTurnAsks(interactions, mid, sid).rest : interactions), [assistant, interactions, mid, sid]);
   const actionBarAsks = useMemo(() => (isMain ? docked : trayAsks).filter((ix) => !taskDecisionKeys.has(decisionKey(ix))), [isMain, docked, trayAsks, taskDecisionKeys]);
+  // Main watches all tasks in its tray. Only an owning conversation can use the
+  // composer's task slot, and live questions take precedence over a saved ask.
+  const later = useFeed((s) => s.later);
+  const ownerDock = assistant && !isMain && !embedded && !takeover && !picker && !composerLockedByHistory &&
+    !docked.length && !allTaskDecisions.length;
+  const ownedTasks = useStore((s) => ownerDock ? s.todos : undefined);
+  const decisionTodo = useMemo(() => {
+    if (!ownedTasks) return agentDecision;
+    let oldest: typeof agentDecision;
+    for (const todo of ownedTasks) {
+      if (!sameManager(todo.manager, skillManager) || !taskInConversation(todo, sid)) continue;
+      const ask = openAsk(todo);
+      if (ask?.outcome !== "decide" || ask.questions?.length || !waitsForOwner(todo) || later[decisionLaterKey(todo)]) continue;
+      if (!oldest || byTime(ask.asked_at, oldest.ask?.asked_at) < 0) oldest = todo;
+    }
+    return oldest;
+  }, [ownedTasks, agentDecision, skillManager, sid, later]);
+  const decisionKeyHere = decisionTodo && decisionLaterKey(decisionTodo);
+  const decisionDeferred = Boolean(decisionKeyHere && later[decisionKeyHere]);
+  const [trayOpen, setTrayOpen] = useState(false);
+  const [collapsedDecision, setCollapsedDecision] = useState<string>();
   // A card waits in this chat's dock (its own or a child's, a task decision here or in To Decide): the composer offers no
   // suggested reply, so the card stays the one place to answer it (#23226).
   const cardWaits = docked.length > 0 || taskDecisions.length > 0 || Boolean(decisionTodo && !decisionDeferred);
@@ -4307,7 +4329,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
 
   // One card slot (#23417): the Agent's own cards block it from going on, so they lead; the task decision its linked
   // task waits on opens from a row under them that says what it is. With only one of the two, no row and no extra press.
-  const decisionHere = Boolean(decisionTodo) && !decisionDeferred;
+  const decisionHere = Boolean(decisionTodo) && !decisionDeferred && (!assistant || (!trayOpen && collapsedDecision !== decisionKeyHere));
   const [decisionOpen, setDecisionOpen] = useState(false);
   const bothWait = Boolean(pendingCards) && decisionHere;
   useEffect(() => {
@@ -4329,18 +4351,19 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
 
   // No room for a card (a short screen, the keyboard up): the decision folds to one line, as the card stack does. The
   // line gives the room back the same way — dismissing the keyboard, or opening it where the screen is merely short.
-  const [decisionUnfolded, setDecisionUnfolded] = useState(false);
-  const noCardRoom = (short || keyboard) && !decisionUnfolded;
+  const [unfoldedDecision, setUnfoldedDecision] = useState<string>();
+  const foldDecision = short || (assistant && narrow);
+  const noCardRoom = keyboard || (foldDecision && unfoldedDecision !== decisionKeyHere);
   useEffect(() => {
-    if (!short && !keyboard) setDecisionUnfolded(false);
-  }, [short, keyboard, decisionTodo?.id, decisionTodo?.ask?.asked_at]);
+    if (!foldDecision && !keyboard) setUnfoldedDecision(undefined);
+  }, [foldDecision, keyboard]);
   const decisionSummary = showDecision && noCardRoom && (
     <FoldRow
       label={t("assistant-tasks.review_needs_user")}
       detail={decisionAsk?.headline || decisionAsk?.question || decisionAsk?.verdict || ""}
       onClick={() => {
         if (keyboard) composerBox.current?.querySelector<HTMLElement>(COMPOSER_INPUT)?.blur();
-        else setDecisionUnfolded(true);
+        else setUnfoldedDecision(decisionKeyHere);
       }}
     />
   );
@@ -5020,7 +5043,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               focusDecision={commandReveal?.pending ? `${commandReveal.id}\0c${commandReveal.seq}` : routeCardKey}
               inCall={takeover} turnItems={turnSplit.turn.length ? tr.items : undefined} openDecisionSource={openDecisionSource} sourceOpen={decisionDrill !== null}
               decisionScroll={decisionScroll} jump={jumpByDecision ? inlineJump : undefined}
-              replying={foregroundWorking || (streaming && foreground)} onDecisionCardShownChange={setAssistantDecisionCardShown} />
+              replying={foregroundWorking || (streaming && foreground)} onDecisionCardShownChange={setAssistantDecisionCardShown} onTrayOpenChange={setTrayOpen} />
             {!takeover && <RouteChip conversation={sid} />}
             {/* items handed to this conversation that are still open ("Wrap up", #5932) are an entry in the capsule
                 row above, not a second row of chips of their own (#24989) */}
@@ -5044,7 +5067,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         {decisionSummary}
         {showDecision && !noCardRoom && decisionTodo && (
           <Suspense fallback={null}>
-            <TaskDecision key={`${decisionTodo.manager}/${decisionTodo.id}/${decisionTodo.ask?.asked_at}`} decision={decisionTodo} rowKey={`task:${decisionTodo.id}`} dock />
+            <TaskDecision key={`${decisionTodo.manager}/${decisionTodo.id}/${decisionTodo.ask?.asked_at}`} decision={decisionTodo} rowKey={`task:${decisionTodo.id}`} dock
+              aside={assistant} onCollapse={assistant ? () => setCollapsedDecision(decisionKeyHere) : undefined} />
           </Suspense>
         )}
         {!assistant && session?.model_fallback && <Suspense fallback={null}><ModelFallbackCard session={session} headless={false} /></Suspense>}

@@ -118,7 +118,7 @@ func TestPageSlotManualRefresh(t *testing.T) {
 		t.Helper()
 		menu := mustPage(t, service, id, wire.UIRequest{Action: "persona.slots"}).View
 		for _, button := range menu.Sections[0].Items {
-			if strings.Contains(button.Title, "streak") {
+			if strings.Contains(button.Title, "(number)") {
 				mustPage(t, service, id, wire.UIRequest{Action: button.Action.ID, State: menu.State})
 				break
 			}
@@ -212,7 +212,7 @@ func TestPageSlotOwnerControls(t *testing.T) {
 		}
 		t.Fatalf("missing choice %q", title)
 	}
-	choose("streak")
+	choose("(number)")
 	data := mustCall(map[string]any{"action": "get", "id": id})
 	raw, _ := json.Marshal(data)
 	if strings.Contains(string(raw), "guide") || strings.Contains(string(raw), "h1") || data["watch"] != nil || data["recent_actions"] != nil {

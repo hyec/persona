@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
@@ -149,11 +151,15 @@ func (d *logicalDevices) Has(machine string) bool {
 }
 
 func (d *logicalDevices) Canonical(machine string) string {
+	physical := d.Devices.Canonical(machine)
+	if physical == machine {
+		return machine // A logical root would have exactly the same id.
+	}
 	rows, _, err := d.s.readLogicalIndex(false)
 	if err == nil && fleetinventory.HasRoot(rows, machine) {
 		return machine
 	}
-	return d.Devices.Canonical(machine)
+	return physical
 }
 
 func (d *logicalDevices) List() []devices.Summary { return d.listMachines(false) }
@@ -348,6 +354,67 @@ func (s *Service) notedSpaceForIDs(ctx context.Context, ids []string, existingSp
 			return "", false
 		}
 	}
+	return s.chooseNotedSpace(lookupCtx, ids, existingSpace, noted)
+}
+
+// A missing segment is not negatively cached. Read all unresolved IDs for a list
+// in one snapshot, without sharing a space decision between different roots.
+func (s *Service) fillPlaceholderSpaces(machine string, list []proto.Session, index map[[2]string]*db.LogicalConversation) {
+	s.resolvePlaceholderSpaces(context.Background(), machine, list, index, nil)
+}
+
+// Inventory only fills missing spaces. The assistant view supplies known to
+// recheck even explicit spaces and distinguish a confirmed default from a miss.
+func (s *Service) resolvePlaceholderSpaces(ctx context.Context, machine string, list []proto.Session, index map[[2]string]*db.LogicalConversation, known []bool) {
+	var ids []string
+	type span struct{ row, end int }
+	var spans []span
+	for i := range list {
+		row := &list[i]
+		if !row.LogicalPlaceholder || (known == nil && (!row.Assistant || row.Space != "")) {
+			continue
+		}
+		if len(spans) == 0 && index == nil {
+			var err error
+			_, index, err = s.readLogicalIndex(false)
+			if err != nil {
+				return
+			}
+		}
+		ids = append(ids, logicalrow.ConversationSpaceIDs(index[[2]string{machine, row.SessionID}], row.SessionID)...)
+		spans = append(spans, span{i, len(ids)})
+	}
+	if len(spans) == 0 {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+	}
+	noted, err := s.readNotedSpaces(ctx, ids)
+	start := 0
+	for _, group := range spans {
+		keys := ids[start:group.end]
+		start = group.end
+		// A failed lookup must not hide a fully cached sibling or resolve
+		// a root from incomplete information.
+		if err != nil && slices.ContainsFunc(keys, func(id string) bool { _, ok := noted[id]; return !ok }) {
+			continue
+		}
+		if space, ok := s.chooseNotedSpace(ctx, keys, list[group.row].Space, noted); ok {
+			if known != nil {
+				known[group.row] = true
+			}
+			list[group.row].Space = space
+		}
+	}
+}
+
+func (s *Service) chooseNotedSpace(lookupCtx context.Context, ids []string, existingSpace string, noted map[string]string) (string, bool) {
 	found := false
 	best := ""
 	bestRank := -1
@@ -405,47 +472,64 @@ func (d *logicalDevices) Session(machine, session string) (proto.Session, bool) 
 }
 
 func (d *logicalDevices) Sessions(machine string) ([]proto.Session, bool) {
-	list, found, err := d.readSessions(machine, false)
+	list, found, err := d.readSessions(nil, machine, false)
 	return list, found && err == nil
 }
 
 // readSessions distinguishes an index read error from a successful projection with no such machine.
-func (d *logicalDevices) readSessions(machine string, useLastGood bool) ([]proto.Session, bool, error) {
-	rows, index, err := d.s.readLogicalIndex(useLastGood)
+func (d *logicalDevices) readSessions(dst []proto.Session, machine string, useLastGood bool) ([]proto.Session, bool, error) {
+	rows, index, err := d.s.readLogicalIndex(useLastGood, useLastGood)
 	if err != nil {
 		return nil, false, err
 	}
-	var out []proto.Session
+	list, known := d.projectSessions(dst, machine, rows, index)
+	return list, known, nil
+}
+
+func (d *logicalDevices) projectSessions(dst []proto.Session, machine string, rows []db.LogicalConversation, index map[[2]string]*db.LogicalConversation) ([]proto.Session, bool) {
+	out := dst
 	known := false
-	// When machine aliases another physical machine (Canonical != machine), that host already lists
-	// its own non-logical sessions; only project logical conversations rooted on machine here.
+	// The canonical machine already lists the ordinary physical sessions of its aliases.
 	if d.Devices.Canonical(machine) == machine {
 		var physical []proto.Session
-		physical, known = d.Devices.Sessions(machine)
-		out = make([]proto.Session, 0, len(physical))
-		for _, row := range physical {
-			if c, err := d.s.physicalLogicalIndex(index, machine, row.SessionID); err == nil && c == nil {
-				out = append(out, row)
+		if dst == nil {
+			physical, known = d.Devices.Sessions(machine)
+		} else {
+			physical, known = d.Devices.AppendSessions(dst, machine)
+		}
+		// Keep the caller's prefix, and compact only the owned copy of this machine's rows.
+		out = physical[:len(dst)]
+		aliases := d.s.physicalAliases(machine)
+		lookup := conversationhistory.IndexLookup(index, func(string) []string { return aliases })
+		for i := len(dst); i < len(physical); i++ {
+			if c, err := lookup(machine, physical[i].SessionID); err == nil && c == nil {
+				out = append(out, physical[i])
 			}
 		}
+		clear(physical[len(out):])
 	} else if d.Devices.Has(machine) {
 		known = true
 	}
+	start := len(out)
 	for i := range rows {
 		c := &rows[i]
 		if c.MachineID == machine {
-			if row, ok := d.logicalRow(c, true); ok {
+			if row, ok := d.logicalRow(c, false); ok {
 				out = append(out, row)
 				known = true
 			}
 		}
 	}
-	return out, known, nil
+	d.s.fillPlaceholderSpaces(machine, out[start:], index)
+	return out, known
 }
 
 func (d *logicalDevices) AppendSessions(dst []proto.Session, machine string) ([]proto.Session, bool) {
-	list, ok := d.Sessions(machine)
-	return append(dst, list...), ok
+	list, ok, err := d.readSessions(dst, machine, false)
+	if err != nil {
+		return dst, false
+	}
+	return list, ok
 }
 
 func (d *logicalDevices) SessionsWhere(machine string, keep func(*proto.Session) bool) ([]proto.Session, bool) {

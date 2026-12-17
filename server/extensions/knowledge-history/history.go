@@ -79,7 +79,8 @@ type historyDriver struct {
 	// localPaceUsed tracks whether localPacer was restored or used, so non-local runs omit local_pace from status.json.
 	localPaceUsed bool
 	lastStepLocal bool
-	pageOverride  int // refreshed at the gate, separate from the anchor limit
+	pageOverride  int      // refreshed at the gate, separate from the anchor limit
+	runLast       []string // kb.history run_last, refreshed at the gate: chats read only when no other is ready
 	// localAnchorSeedDisabled disables fast local anchor seeding for the remainder of the current runSource execution
 	// after a connector returns fill != "local" or refuses local paging (without persisting LocalSeed.Done).
 	localAnchorSeedDisabled bool

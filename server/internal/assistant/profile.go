@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
-	"github.com/nwverse/persona/server/internal/assistant/integrationscompat"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"net/http"
@@ -26,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/sidebar"
 	"github.com/nwverse/persona/server/internal/assistant/startops"
@@ -102,6 +102,7 @@ func (s *Service) savedEffectiveLauncher(ctx context.Context) (string, bool) {
 // Settings are the assistant's settings, as saved.
 type Settings struct {
 	assistantwire.UILabs
+	assistantwire.InboxPaceSettings
 	PromiseCheck *bool `json:"promise_check,omitempty"`
 	// WorkspaceRules are used only by explicit backend preparation.
 	WorkspaceRules workspacenaming.Rules `json:"workspace_rules,omitempty"`
@@ -572,7 +573,8 @@ type Settings struct {
 	// UrgentRelay enables the opt-in urgent conversation_send priority channel: urgent/p0 messages jump ahead of normal
 	// queued relays, skip the 2-minute post-owner quiet window, and authorized interrupt: true sends reuse native
 	// Interject preemption on busy non-owner turns. false is off (the default).
-	UrgentRelay bool `json:"urgent_relay,omitempty"`
+	UrgentRelay               bool  `json:"urgent_relay,omitempty"`
+	RelayNoInterruptOwnerTurn *bool `json:"relay_no_interrupt_owner_turn,omitempty"` // queue machine relays behind an active owner turn (#33479); nil/false off
 	// RelayQueueAlertMinutes reminds a wake-intended conversation_send sender once after its queued message waits at
 	// least this many minutes without delivery. nil or 0 is off (the default).
 	RelayQueueAlertMinutes *int `json:"relay_queue_alert_minutes,omitempty"`
@@ -1009,13 +1011,6 @@ func (s *Service) interjectBackground(ctx context.Context) bool {
 	return v != nil && *v
 }
 
-func relayQueueAlertMinutesOf(v Settings) int {
-	if v.RelayQueueAlertMinutes == nil || *v.RelayQueueAlertMinutes <= 0 {
-		return 0
-	}
-	return *v.RelayQueueAlertMinutes
-}
-
 // startRequestedTasks: task_plan starts the tasks the user asked for without waiting for "Start" (start_requested_tasks,
 // on by default).
 func (s *Service) startRequestedTasks(ctx context.Context) bool {
@@ -1415,15 +1410,12 @@ type assistantView struct {
 	ConversationTopicsContext     bool     `json:"conversation_topics_context"`
 	ConversationTopicsAuto        bool     `json:"conversation_topics_auto"`
 	TasksKernel                   bool     `json:"tasks_kernel"` // Deprecated: Keep for clients that still check assistant.tasks-kernel.
-	SettingsV2                    bool     `json:"settings_v2"`  // Deprecated: Old profile flag only (assistant.settings-v2-boolean).
-	TodosV2                       bool     `json:"todos_v2"`     // Deprecated: Old profile flag only (assistant.todos-v2-boolean).
 	TodosV2AutoSeen               string   `json:"todos_v2_auto_seen"`
 	TodosV2PendingReviewSLAHours  int      `json:"todos_v2_pending_review_sla_hours"`
 	TodosV2CanWaitSLAHours        int      `json:"todos_v2_can_wait_sla_hours"`
 	TodosV2FoldChildren           bool     `json:"todos_v2_fold_children"`
 	TodosV2QuietHours             string   `json:"todos_v2_quiet_hours"`
 	TodosV2DigestWindowMinutes    int      `json:"todos_v2_digest_window_minutes"`
-	IntegrationsV2                bool     `json:"integrations_v2"` // Deprecated: Old profile flag only (assistant.integrations-v2-boolean).
 	AgentsHighlights              bool     `json:"agents_highlights"`
 	TimelineHighlights            bool     `json:"timeline_highlights"`
 	ReadableWorkRows              bool     `json:"readable_work_rows"`
@@ -1525,8 +1517,9 @@ type assistantView struct {
 	ParkWatchAutoApprove bool `json:"park_watch_auto_approve"`
 	watchstall.View           // effective values flattened into the view JSON
 	// UrgentRelay and RelayQueueAlertMinutes are in effect (false / 0 when off).
-	UrgentRelay            bool `json:"urgent_relay"`
-	RelayQueueAlertMinutes int  `json:"relay_queue_alert_minutes"`
+	UrgentRelay               bool `json:"urgent_relay"`
+	RelayQueueAlertMinutes    int  `json:"relay_queue_alert_minutes"`
+	RelayNoInterruptOwnerTurn bool `json:"relay_no_interrupt_owner_turn"`
 	// AutoSupervisionMessages is in effect (true unless the mode is off), for clients that know only the switch.
 	AutoSupervisionMessages bool `json:"auto_supervision_messages"`
 	// AutoSupervisionMode is in effect: all, outcomes or off.
@@ -1566,6 +1559,12 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	dictationReady := s.dictationReadyNow(v)
 	v.MeetingTranscriptionInstall = nil // the hub's own, never shown
 	v.DictationTranscriptionInstall = nil
+	// The retired v2 boolean shells stay in storage for binary rollback, but the
+	// protocol-2 wire projection must never emit them. Clear the promoted copies
+	// so the embedded Settings cannot serialize the rollback values.
+	v.TodosV2 = nil
+	v.IntegrationsV2 = nil
+	v.SettingsV2 = labsPreference{}
 	if sp == "" {
 		v.MainMachineID = s.confirmedMainMachine(ctx, v)
 	} else {
@@ -1628,15 +1627,12 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ConversationTopicsAuto:          settings.BoolOn(v.ConversationTopicsAuto),
 		AutoApproveReversibleSettings:   s.autoApproveReversibleSettings(ctx, v),
 		TasksKernel:                     true,
-		SettingsV2:                      true,
-		TodosV2:                         true,
 		TodosV2AutoSeen:                 v.todosV2AutoSeenMode(),
 		TodosV2PendingReviewSLAHours:    v.todosV2PendingReviewSLAHours(),
 		TodosV2CanWaitSLAHours:          v.todosV2CanWaitSLAHours(),
 		TodosV2FoldChildren:             v.todosV2FoldChildrenOn(),
 		TodosV2QuietHours:               v.todosV2QuietHours(),
 		TodosV2DigestWindowMinutes:      v.todosV2DigestWindowMinutes(),
-		IntegrationsV2:                  integrationscompat.IntegrationsV2CompatibilityValue,
 		AgentsHighlights:                v.agentsHighlightsOn(),
 		UILabs:                          v.UILabs,
 		TimelineHighlights:              v.timelineHighlightsOn(),
@@ -1697,7 +1693,8 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ParkWatchAutoApprove:           parkWatchAutoApproveOn(v),
 		View:                           watchstall.Projection(v.Settings),
 		UrgentRelay:                    v.UrgentRelay,
-		RelayQueueAlertMinutes:         relayQueueAlertMinutesOf(v),
+		RelayQueueAlertMinutes:         relaypriority.AlertMinutesOf(v.RelayQueueAlertMinutes),
+		RelayNoInterruptOwnerTurn:      relaypriority.BoolPtrOn(v.RelayNoInterruptOwnerTurn),
 		AutoSupervisionMessages:        autoSupervisionOf(v),
 		AutoSupervisionMode:            supervisionModeOf(v),
 		SupervisionTriage:              v.supervisionTriageOn(),
@@ -1735,7 +1732,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 func (s *Service) viewConversations(ctx context.Context, v Settings, withArchived bool, space string) []proto.Session {
 	convs := []proto.Session{}
 	if d, ok := s.device(ctx, v.MachineID); ok {
-		convs = sidebar.Append(convs, s.viewMachineConversations(ctx, d), "", space, true, func(c proto.Session) (string, bool) { return s.conversationRowSpace(ctx, c) })
+		convs = s.appendMachineConversations(ctx, convs, d, "", space, true)
 	}
 	if space == "" {
 		convs = s.appendExtraViewConversations(ctx, v, true, convs)
@@ -1764,12 +1761,24 @@ func (s *Service) viewMachineConversations(ctx context.Context, d Device) []prot
 		// sessions can outnumber them by thousands.
 		if m, found := s.fleetMachine(d.ID); found {
 			s.seedFleetSessionViews(ctx)
-			return s.decorateInventory(m.ID, s.assistantSessions(ctx, m), false)
+			return s.decorateInventory(m.ID, s.assistantSessions(ctx, m), false, resolvedAssistantSpaces)
 		}
 		return nil
 	}
 	list, _ := s.sessions(ctx, d.ID)
 	return list
+}
+
+func (s *Service) appendMachineConversations(ctx context.Context, convs []proto.Session, d Device, machine, space string, withArchived bool) []proto.Session {
+	rows := s.viewMachineConversations(ctx, d)
+	return sidebar.Append(convs, rows, machine, space, withArchived, func(c proto.Session) (string, bool) {
+		// assistantSessions already removed every unresolved placeholder from this
+		// fleet snapshot. A separate main route still needs an independent lookup.
+		if c.LogicalPlaceholder && s.fleetOn() {
+			return c.Space, true
+		}
+		return s.conversationRowSpace(ctx, c)
+	})
 }
 
 func (s *Service) appendExtraViewConversations(ctx context.Context, v Settings, withArchived bool, convs []proto.Session) []proto.Session {
@@ -1787,9 +1796,7 @@ func (s *Service) appendExtraViewConversations(ctx context.Context, v Settings, 
 			continue
 		}
 		if d, ok := s.device(ctx, mid); ok {
-			for _, c := range s.viewMachineConversations(ctx, d) {
-				appendConv(d.ID, c)
-			}
+			convs = s.appendMachineConversations(ctx, convs, d, d.ID, "", withArchived)
 		}
 	}
 	return s.dedupeAssistantConversations(v, convs)

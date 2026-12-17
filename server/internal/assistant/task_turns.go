@@ -1355,14 +1355,14 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 		}
 	}
 	if !needsWork && allFresh && t.Supervision != nil && t.Supervision.ResumedAt != nil && last.SessionID != "" {
-		resumedAt, st := *t.Supervision.ResumedAt, t.Supervision.state(t)
+		resumedAt := *t.Supervision.ResumedAt
 		gen, conn := s.machineProofEpochLocked(last.MachineID)
 		r, waits := b.retry[turnRecoveryKey{Todo: t.ID, Machine: last.MachineID, Session: last.SessionID}]
 		retryHold := waits && r.look == lookOf(last) && r.conn.Equal(conn) && now.Before(r.at)
-		if st != reviewPending && st != reviewTimedOut && st != reviewClosing &&
-			!b.doc.ResumedRecovered[t.ID].Equal(resumedAt) && !b.settling(t.ID) && !retryHold &&
+		// Review states (a watch wake enters pending_review with resumed_at set) must not skip reconciliation.
+		if !b.doc.ResumedRecovered[t.ID].Equal(resumedAt) && !b.settling(t.ID) && !retryHold &&
 			b.resumedLooked[t.ID] != (resumedLook{resumedAt: resumedAt, target: proofLookOf(last, conn, gen)}) &&
-			!(known && (e.JudgeFailures > 0 || e.deferredAction() != nil || e.State == turnDone && e.Judged != nil && !e.Judged.At.Before(resumedAt))) {
+			!(known && (e.JudgeFailures > 0 || e.deferredAction() != nil)) {
 			needsWork = true
 		}
 	}
@@ -1403,7 +1403,6 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 		}) {
 			s.restoreUnlinkedJudgment(recoveryCtx, t, e)
 		}
-		ranRecover := false
 		for _, row := range candidates {
 			key, look := turnRecoveryKey{Todo: t.ID, Machine: row.MachineID, Session: row.SessionID}, lookOf(row)
 			_, conn := s.machineProofEpoch(row.MachineID)
@@ -1415,7 +1414,6 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 				continue
 			}
 			looked := s.recoverTurn(recoveryCtx, t, row)
-			ranRecover = ranRecover || !s.roundProofs(t, agents).Aborted(row) // an aborted stopped child leaves the round to its peers
 			b.mu.Lock()
 			if looked {
 				b.looked[key] = look
@@ -1425,7 +1423,7 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 			}
 			b.mu.Unlock()
 		}
-		if !ranRecover && t.Supervision != nil && t.Supervision.ResumedAt != nil {
+		if t.Supervision != nil && t.Supervision.ResumedAt != nil {
 			s.recoverUnjudgedResumed(recoveryCtx, t, agents, gone)
 		}
 	}()
@@ -1524,9 +1522,7 @@ func (s *Service) recoverUnjudgedResumed(ctx context.Context, t Todo, curRaw []p
 	if cur.Supervision.AutoReview != nil && cur.Supervision.AutoReview.State == autoRunning || s.taskStartOnWay(cur.ID) {
 		return
 	}
-	if st := cur.Supervision.state(cur); st == reviewPending || st == reviewTimedOut || st == reviewClosing {
-		return
-	}
+	// No review-state gate: a watch wake can enter pending_review while retaining resumed_at; downstream checks stay fail-closed.
 	resumedAt := *cur.Supervision.ResumedAt
 	b := &s.tasks.turns
 	b.mu.Lock()
@@ -1534,9 +1530,13 @@ func (s *Service) recoverUnjudgedResumed(ctx context.Context, t Todo, curRaw []p
 		b.mu.Unlock()
 		return
 	}
-	if e, known := b.doc.Turns[cur.ID]; known &&
-		(e.JudgeFailures > 0 || e.deferredAction() != nil || e.State == turnDone && e.Judged != nil && !e.Judged.At.Before(resumedAt)) {
+	if e, known := b.doc.Turns[cur.ID]; known && (e.JudgeFailures > 0 || e.deferredAction() != nil) {
 		b.mu.Unlock()
+		return
+	}
+	if e, known := b.doc.Turns[cur.ID]; known && e.State == turnDone && e.Judged != nil && !e.Judged.At.Before(resumedAt) {
+		b.mu.Unlock()
+		clearSupervisionResumed(ctx, s, cur.ID, e.Work, nil)
 		return
 	}
 	b.mu.Unlock()

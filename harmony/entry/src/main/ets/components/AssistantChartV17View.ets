@@ -43,8 +43,8 @@ import { Tokens } from '../design/Tokens';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 
-const TICK_FONT: number = 10.5;
-const LABEL_AREA_H: number = 20;
+const TICK_FONT: number = 11.5;
+const LABEL_AREA_H: number = 22;
 const PLOT_TOP_PAD: number = 8;
 
 interface IsolatedAreaPoint {
@@ -500,7 +500,7 @@ export struct AssistantChartV17View {
         this.ctx.lineJoin = 'round';
         this.ctx.strokeStyle = palette.card;
         this.ctx.strokeText(lbl.text, x, lbl.placedY);
-        this.ctx.fillStyle = palette.inkSecondary;
+        this.ctx.fillStyle = isDark ? palette.ink : palette.inkSecondary;
         this.ctx.fillText(lbl.text, x, lbl.placedY);
       }
       this.ctx.restore();
@@ -627,7 +627,7 @@ export struct AssistantChartV17View {
         tx = geom.plotRight;
       }
       this.ctx.textAlign = align;
-      this.ctx.fillStyle = palette.inkTertiary;
+      this.ctx.fillStyle = palette.inkSecondary;
       this.ctx.globalAlpha = this.inspectedIndex >= 0 && this.inspectedIndex !== idx ? 0.55 : 1;
       this.ctx.fillText(lblText, tx, geom.plotBottom + 14);
     }

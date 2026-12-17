@@ -9,6 +9,7 @@ import { storedValue } from "../../lib/compatibility";
 import { Fragment, memo, Suspense, useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { useQuickPrompts } from "../../lib/extension-declared";
 import { promptCommands, type ComposerCommand as Command } from "../../lib/extension-prompts";
+import { AGENT_COMMANDS } from "../../lib/composer-default-commands";
 import { shownManager, useShownManager } from "../../lib/manager-choice";
 import { useSavedPromptRowSnapshot } from "../../lib/saved-prompt-rows";
 import { privatePlacementsGeneration, usePrivateUIPlacements, usePrivateUIPlacementsGeneration } from "../../lib/ui-placements-client";
@@ -21,7 +22,6 @@ import {
   type PinnedSavedPromptAction,
 } from "./composer-saved-prompt-placements";
 import { LOOP_TEXT, loopHint } from "../../lib/loop-command";
-import { WORKFLOWS_COMMAND } from "../../lib/background-panel";
 import { credentialOwner } from "../../lib/api";
 import { baseName } from "../../lib/format";
 import { lazyPage } from "../../lib/lazy-page";
@@ -30,6 +30,7 @@ import { focusTaken } from "../../lib/dock-focus";
 import { useComposition } from "../../lib/ime";
 import { COMPACT_COMPOSER, COMPOSER_LINES, lineCount, offersExpand } from "./composer-grow";
 import type { FollowUpDeliveryMode, FollowUpOverride } from "./follow-up-delivery";
+import type { Outgoing } from "../../lib/composer-outgoing";
 import { FollowUpModeToggle, type FollowUpModeToggleProps } from "./FollowUpModeToggle";
 import { INPUT_MAX } from "./dock";
 import { ComposerStagedArea } from "./ComposerStagedArea";
@@ -79,7 +80,7 @@ import type { ComposerPanelHandle, MentionRow, MentionSource, PanelPick } from "
 import { OverlayBoundary } from "../LazyOverlay";
 import type { PlanMode } from "./PermissionPicker";
 import { useSendHistory } from "./useSendHistory";
-import { permissionsCommand, PERMISSIONS_COMMAND, requestPermissionPicker } from "../../lib/permissions-command";
+import { PERMISSIONS_COMMAND, requestPermissionPicker } from "../../lib/permissions-command";
 import { hasSlashSkillQuery, openPickerCommand, rankCommands, SLASH_LIMIT } from "../../lib/composer-commands";
 import { escapeCountsForEdit, upStartsEdit, type EditLastBox } from "../../lib/edit-last-key";
 import { t } from "../../i18n";
@@ -118,22 +119,8 @@ const NUDGE_MS = 4000;
 
 export type { Attachment } from "../../lib/composer-images";
 
-export interface Outgoing {
-  text: string;
-  images: { mime: string; data: string }[];
-  /** Ctrl/⌘+Enter hands the message over immediately through the queue's Send now action. */
-  sendNow?: boolean;
-  /** Single-message reverse delivery override from Ctrl/⌘+Enter ("immediate" steers, "queue" queues instead of steering). */
-  followUpOverride?: FollowUpOverride;
-  /** A real Quote action, not typed Markdown, a comment or an edit's restored quote (#10346): keep an earlier reader's
-   *  place; already at the end, the send follows as usual. UI-only, never part of the hub's wire body. */
-  quoteReply?: boolean;
-  /** A confirmed refusal restores comments that target or carry an image to the composer. UI-only. */
-  restoreCommentDraft?: boolean;
-  /** An edit of the last message, sent after its rewind (#4605): the old prompt, which Claude may have put back in its
-   *  box, cleared exactly before typing. A refusal leaves the edit in the box unsent, not as a failed bubble. */
-  edit?: { clearDraft: string };
-}
+// The shared send shape lives in lib/composer-outgoing so start flows and business pages can name it without the host.
+export type { Outgoing };
 
 interface ConfirmState {
   word: string;
@@ -147,21 +134,8 @@ const PASTE_CHIP_CHARS = 800;
 const PASTE_CHIP_LINES = 12;
 const ENTRY_DRAG_TYPE = "application/x-persona-file";
 
-export const AGENT_COMMANDS: Command[] = [
-  { word: t("chat-composer.cmd_continue_word"), desc: t("chat-composer.cmd_continue_desc"), text: t("chat-composer.cmd_continue_text") },
-  { word: t("chat-composer.cmd_commit_word"), desc: t("chat-composer.cmd_commit_desc"), text: t("chat-composer.cmd_commit_text") },
-  { word: t("chat-composer.cmd_report_word"), desc: t("chat-composer.cmd_report_desc"), text: t("chat-composer.cmd_report_text") },
-  // Persona's own (cindy's /workflows): the chat page opens the Background tasks panel instead of sending it (#5421)
-  { word: WORKFLOWS_COMMAND, desc: t("chat-composer.cmd_workflows_desc"), text: WORKFLOWS_COMMAND },
-  // the agent's own commands: the palette names it beside them (agentCommands)
-  { word: "/compact", desc: t("chat-composer.cmd_compact_desc"), text: "/compact", agent: true },
-  { word: "/context", desc: t("chat-composer.cmd_context_desc"), text: "/context", agent: true },
-  { word: "/model", desc: t("chat-composer.cmd_model_desc"), text: "/model ", agent: true },
-  // Persona's own: opens the permission picker with every mode instead of sending it (#6476, lib/permissions-command.ts)
-  permissionsCommand(),
-  { word: "/loop", desc: t("chat-composer.cmd_loop_desc"), text: LOOP_TEXT, agent: true },
-  { word: "/clear", desc: t("chat-composer.cmd_clear_desc"), text: "/clear", confirm: t("chat-composer.cmd_clear_confirm"), agent: true },
-];
+// The default command catalogue lives in lib/composer-default-commands so task editors can filter it without the host.
+export { AGENT_COMMANDS };
 
 function parseSlash(draft: string) {
   const m = /^\/(\S*)$/.exec(draft);

@@ -1,6 +1,9 @@
 package readonlyguard
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestCheckFileCommandsFalsePositives(t *testing.T) {
 	allowSafe := func(arg, _ string, _ bool) bool { return arg != ".env" && arg != "secret" }
@@ -135,4 +138,38 @@ func TestCheckFileCommandsFalsePositives(t *testing.T) {
 			t.Fatal("CheckGo accepted unsafe flag, traversal, or nil callback")
 		}
 	})
+}
+
+func TestCheckChecksumExtraVariants(t *testing.T) {
+	allowSafe := func(arg, _ string, _ bool) bool {
+		return arg != "" && arg != ".env" && !strings.Contains(arg, "..")
+	}
+	for _, tc := range []struct {
+		cmd  string
+		args []string
+		want bool
+	}{
+		{"sha224sum", []string{"README.md"}, true},
+		{"sha384sum", []string{"--tag", "README.md"}, true},
+		{"b2sum", []string{"README.md"}, true},
+		{"b2sum", []string{"-l", "256", "README.md"}, true},
+		{"b2sum", []string{"--length=256", "README.md"}, true},
+		{"md5", []string{"README.md"}, true},
+		{"md5", []string{"-qr", "README.md"}, true},
+		{"md5", []string{"-s", "hello"}, true},
+		{"md5", []string{"-p"}, true},
+		{"b2sum", []string{"-c", "sums.txt"}, false},
+		{"b2sum", []string{"-l"}, false},
+		{"b2sum", []string{"-l", "256", ".env"}, false},
+		{"sha256sum", []string{"-l", "256", "README.md"}, false},
+		{"md5", []string{"-q", ".env"}, false},
+		{"md5", []string{"-s", "hello", ".env"}, false},
+		{"md5", []string{"-s"}, false},
+		{"md5", []string{"-c", "sums.txt"}, false},
+		{"md5", []string{"--tag", "README.md"}, false},
+	} {
+		if got := CheckChecksum(tc.cmd, tc.args, "/work", allowSafe); got != tc.want {
+			t.Errorf("CheckChecksum(%q, %q) = %v, want %v", tc.cmd, tc.args, got, tc.want)
+		}
+	}
 }

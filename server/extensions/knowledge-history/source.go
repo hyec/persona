@@ -333,7 +333,8 @@ type historyWork struct {
 func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySource, info history.ArchiveSource) error {
 	d.source, d.info, d.halted, d.pausedSince, d.lastOK = src.Name, info, nil, time.Time{}, false
 	d.sourceCfg = src
-	d.pageOverride = src.PageLimit // The first window can be planned before the first gate.
+	d.pageOverride = src.PageLimit            // The first window can be planned before the first gate.
+	d.runLast = normalizeRunLast(src.RunLast) // so is the first pick, and nothing carries over from another source
 	name := src.Name
 	d.running.Store(&name)
 	status := d.status(src.Name)
@@ -575,7 +576,7 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 			var next int
 			var delay time.Duration
 			if !needLocalSeed {
-				next, delay = nextHistoryWork(work, i, now)
+				next, delay = nextHistoryWork(work, i, now, d.lastFilter())
 			}
 			remoteAt, remoteHold := d.preparePacer(d.remotePacer, now)
 			localAt, localHold := d.preparePacer(d.localPacer, now)
@@ -648,7 +649,7 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 		var next int
 		var delay time.Duration
 		if len(work) > 0 && !anchorTurn {
-			next, delay = nextHistoryWork(work, i, d.now())
+			next, delay = nextHistoryWork(work, i, d.now(), d.lastFilter())
 		}
 		if search != nil && (anchorTurn || len(work) == 0 || delay > 0) {
 			if err := advanceAnchors(); err != nil {
@@ -718,6 +719,10 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 			}
 			gone = done
 			if w.retrying || d.useLocalHistoryPace() != wasLocal || len(pending) > 0 || n+1 < pages && d.status(name).RequeueDeferred {
+				break
+			}
+			// A run_last chat's batch yields as soon as another chat is ready again.
+			if last := d.lastFilter(); last != nil && last(*w) && otherReady(work, d.now(), last) {
 				break
 			}
 		}

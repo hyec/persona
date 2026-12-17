@@ -142,6 +142,9 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 		if !ok {
 			return "", false, fmt.Errorf("space %q has no directory on this version", space)
 		}
+		if docs := s.spaceDocs(); docs != nil {
+			docs.BeforePrepare(ctx, space, s.canonical(machine))
+		}
 		dir, tmpl, track = trackRel(e), trackTemplateSpace, e
 	}
 	key := machine + "\x00" + dir
@@ -294,6 +297,11 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 	if err := s.call(ctx, machine, DeviceAssistantPrepare, params, &prep); err != nil {
 		return "", false, err
 	}
+	if tmpl == trackTemplateSpace && prep.SpaceMDDigest != "" {
+		if docs := s.spaceDocs(); docs != nil {
+			docs.Prepared(ctx, space, s.canonical(machine), prep.SpaceMDDigest)
+		}
+	}
 	given.spaceMD = prep.SpaceMDDigest
 	s.preparedMu.Lock()
 	if s.prepared == nil {
@@ -366,6 +374,7 @@ func (s *Service) refreshInstructions(ctx context.Context) {
 	if s.hello(ctx).Assistant.Standby {
 		return // a mesh member: the center's assistant is the one in use (docs/mesh.md)
 	}
+	s.checkSpaceDocs(ctx, "")
 	machine := s.settings(ctx).MachineID
 	if machine == "" {
 		return
@@ -2070,6 +2079,8 @@ func (s *Service) resolveSendModel(ctx context.Context, machine, sid string, p m
 				}
 			}
 		}
+		// Following a default that would leave the managed profile the session runs in keeps its connection instead.
+		followsSetting = followsSetting && !(known && s.models().DefaultLeavesProfile(ctx, machine, s.conversationModelPurpose(ctx, machine, sid), c.Launcher))
 		if known && !followsSetting {
 			l = c.Launcher // no launcher picked: the one this conversation runs
 			if l != "" {
@@ -2162,8 +2173,8 @@ func (s *Service) sendOnPick(ctx context.Context, machine, sid string, p map[str
 		}
 		pick.MachineID = machine
 	}
-	if err := s.models().OtherKindPick(ctx, machine, sid, pick.Launcher); err != nil {
-		return err
+	if err := errors.Join(s.models().OtherKindPick(ctx, machine, sid, pick.Launcher), s.models().StalePickRefusal(ctx, machine, sid, pick, lang)); err != nil {
+		return err // a pick of another kind, or one out of the session's managed profile: nothing is sent
 	}
 	return preservePermissionMode(p, func() error {
 		return s.models().ApplyAndCheckPickFor(ctx, machine, s.conversationModelPurpose(ctx, machine, sid), p, pick)

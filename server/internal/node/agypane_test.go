@@ -1754,29 +1754,17 @@ func TestAgySubagentHookAndHerdrDisagreementKeepsPaneBound(t *testing.T) {
 
 func TestAgyPerfOptimizationsPreserveSemantics(t *testing.T) {
 	const conv = "11111111-7777-4333-8444-555555555555"
-	// 1. Text helper fast paths match edge cases.
 	for _, tc := range []struct {
 		in   string
 		want bool
-	}{
-		{"plain text", false},
-		{"http://example.com", false},
-		{"[a](file:///tmp/x)", true},
-		{"[a](FILE:///tmp/x)", true},
-		{"see FiLe://localhost/tmp/x", true},
-	} {
+	}{{"plain text", false}, {"http://example.com", false}, {"[a](file:///tmp/x)", true}, {"[a](FILE:///tmp/x)", true}, {"see FiLe://localhost/tmp/x", true}} {
 		if got := containsFileScheme(tc.in); got != tc.want {
 			t.Fatalf("containsFileScheme(%q) = %v, want %v", tc.in, got, tc.want)
 		}
 	}
-	if got := trimAgySpace("\uFEFF\u00A0\u3000 hello \u2003\n"); got != "hello" {
-		t.Fatalf("trimAgySpace = %q, want %q", got, "hello")
+	if trimAgySpace("\uFEFF\u00A0\u3000 hello \u2003\n") != "hello" || !isAgyCompactCommand(" /COMPACT focus ") || !isAgyCompactCommand("/compact") || isAgyCompactCommand("/compactness") {
+		t.Fatal("text helper edge case mismatch")
 	}
-	if !isAgyCompactCommand(" /COMPACT focus ") || !isAgyCompactCommand("/compact") || isAgyCompactCommand("/compactness") {
-		t.Fatal("isAgyCompactCommand edge case mismatch")
-	}
-
-	// 2. parseAgyStepsMeta produces identical usage, turn, and background summaries as parseAgySteps.
 	raw := []byte(strings.Join([]string{
 		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-15T10:00:00Z","content":"Investigate issue"}`,
 		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-15T10:00:01Z","model":"gemini-test","input_tokens":4000,"output_tokens":80,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"go test\""}},{"name":"read_file","args":{"Path":"\"a.go\""}}]}`,
@@ -1788,30 +1776,19 @@ func TestAgyPerfOptimizationsPreserveSemantics(t *testing.T) {
 		`{"step_index":7,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-15T10:01:02Z","tool_calls":[{"name":"read_file","args":{"Path":"\"b.go\""}}]}`,
 	}, "\n") + "\n")
 	fullSteps, _ := parseAgySteps(raw, conv)
-	metaSteps := parseAgyStepsMeta(raw, conv)
-	if len(fullSteps) != len(metaSteps) {
-		t.Fatalf("step len mismatch: meta=%d full=%d", len(metaSteps), len(fullSteps))
+	uFull, uMeta := extractAgyUsage(fullSteps), extractAgyUsage(parseAgyStepsMeta(raw, conv))
+	if len(fullSteps) != len(parseAgyStepsMeta(raw, conv)) || uFull.model != uMeta.model || uFull.contextTokens != uMeta.contextTokens || uFull.outputTokens != uMeta.outputTokens || uFull.turns != uMeta.turns || uFull.compactions != uMeta.compactions || uFull.lastInput != uMeta.lastInput || len(uFull.checkpoints) != len(uMeta.checkpoints) || summarizeAgyTurn(fullSteps) != summarizeAgyTurn(parseAgyStepsMeta(raw, conv)) {
+		t.Fatalf("meta/full mismatch: usage=%+v/%+v", uMeta, uFull)
 	}
-	if uFull, uMeta := extractAgyUsage(fullSteps), extractAgyUsage(metaSteps); uFull.model != uMeta.model || uFull.contextTokens != uMeta.contextTokens || uFull.outputTokens != uMeta.outputTokens || uFull.turns != uMeta.turns || uFull.compactions != uMeta.compactions || uFull.lastInput != uMeta.lastInput || len(uFull.checkpoints) != len(uMeta.checkpoints) {
-		t.Fatalf("extractAgyUsage mismatch: meta=%+v full=%+v", uMeta, uFull)
-	}
-	if tFull, tMeta := summarizeAgyTurn(fullSteps), summarizeAgyTurn(metaSteps); tFull != tMeta {
-		t.Fatalf("summarizeAgyTurn mismatch: meta=%+v full=%+v", tMeta, tFull)
-	}
-
-	// 3. Unsettled agyRead unchanged reuse, TextLang pre-marking, same-second rewrite detection, and meta snapshot reuse.
 	dir := t.TempDir()
-	logPath, recent := agyTestFile(t, dir, conv, string(raw)), time.Now()
-	if err := os.Chtimes(logPath, recent, recent); err != nil {
-		t.Fatal(err)
-	}
+	logPath, recent, key := agyTestFile(t, dir, conv, string(raw)), time.Now(), filepath.Join(dir, conv)
+	_ = os.Chtimes(logPath, recent, recent)
 	var n Node
 	root, err := agyBrain(dir, conv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	key := filepath.Join(dir, conv)
 	h1, _, err1 := n.agyRead(root, key, conv, nil)
 	h2, _, err2 := n.agyRead(root, key, conv, nil)
 	if err1 != nil || err2 != nil || h1.token != h2.token || len(h1.items) != len(h2.items) {
@@ -1820,10 +1797,9 @@ func TestAgyPerfOptimizationsPreserveSemantics(t *testing.T) {
 	if metaSnap, ok := n.agyTranscriptMetaIn(dir, conv, recent.Add(100*time.Millisecond).UTC(), agyTranscriptPath); !ok || metaSnap.outputTokens != 200 || metaSnap.turn.activity == "" {
 		t.Fatalf("meta from warm snapshot = (%+v, %v)", metaSnap, ok)
 	}
-	// Same-second, same-size in-place rewrite with restored mtime must invalidate both snapshot meta reuse and agyRead cache.
 	rewritten := strings.Replace(string(raw), "All checks passed cleanly.", "Different reply text here.", 1)
 	if len(rewritten) != len(raw) {
-		t.Fatalf("test fixture must keep equal length")
+		t.Fatal("test fixture must keep equal length")
 	}
 	agyTestWrite(t, logPath, rewritten)
 	_ = os.Chtimes(logPath, recent, recent)
@@ -1832,5 +1808,29 @@ func TestAgyPerfOptimizationsPreserveSemantics(t *testing.T) {
 	}
 	if h3, _, err := n.agyRead(root, key, conv, nil); err != nil || h3.token == h1.token {
 		t.Fatalf("same-second rewrite not detected: err=%v tok1=%q tok3=%q", err, h1.token, h3.token)
+	}
+	// Unsettled notices/steered/retries sidecars must bypass agyReadSnapshot's secondary fast path.
+	settled := time.Now().Add(-time.Minute).Truncate(time.Second)
+	for _, sc := range []struct{ name, body string }{{".persona-prompt-notices", `{"version":1,"notices":[]}`}, {".persona-steered-inputs", `[]`}, {".persona-prompt-retries", `{"version":1,"retries":[]}`}} {
+		sdir := t.TempDir()
+		_ = os.Chtimes(agyTestFile(t, sdir, conv, string(raw)), settled, settled)
+		agyTestWrite(t, filepath.Join(sdir, "brain", conv, sc.name), sc.body)
+		sRoot, err := agyBrain(sdir, conv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = sRoot.Close() })
+		sn, sKey := Node{}, filepath.Join(sdir, conv)
+		if _, _, err := sn.agyRead(sRoot, sKey, conv, nil); err != nil {
+			t.Fatalf("%s warm-up: %v", sc.name, err)
+		}
+		snap, _ := sn.agySnapshots.peek(sKey)
+		if snap.files.sameSettledSidecars(snap.files, time.Now()) || !snap.files.sameSettledSidecars(snap.files, time.Now().Add(time.Minute)) {
+			t.Fatalf("%s sameSettledSidecars settle check failed", sc.name)
+		}
+		snap.history.token = "stale-sidecar-cache"
+		if h, _, err := sn.agyRead(sRoot, sKey, conv, nil); err != nil || h.token == "stale-sidecar-cache" {
+			t.Fatalf("%s unsettled sidecar reused stale secondary fast path: err=%v tok=%q", sc.name, err, h.token)
+		}
 	}
 }

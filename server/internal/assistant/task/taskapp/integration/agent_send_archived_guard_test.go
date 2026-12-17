@@ -80,13 +80,20 @@ func TestArchivedTaskRetiredResumeWithoutTodoIDFailsFast(t *testing.T) {
 }
 
 // A parked review must surface a recent failed agent_send for the same supervisor conversation, with target and reason,
-// so it cannot wait on rework that never went out. Uses the in-memory fake store so it needs no Postgres.
+// so it cannot wait on rework that never went out, with the failure's time in the zone the user's settings name (#34094).
+// Uses the in-memory fake store so it needs no Postgres.
 func TestParkedReviewWarnsAboutRecentFailedAgentSend(t *testing.T) {
+	// UTC+5:45 all year: no whole-hour machine zone shows the same clock.
+	const userZone = "Asia/Kathmandu"
+	loc, err := time.LoadLocation(userZone)
+	if err != nil {
+		t.Fatal(err)
+	}
 	fh := newResumeFakeHub()
 	st := newResumeFakeStore()
 	if err := st.PutSetting(t.Context(), "assistant", map[string]any{
 		"machine_id": "server", "main": "main0001", "leaders": []string{"lead0001"},
-		"orchestration_policy": "autonomous",
+		"orchestration_policy": "autonomous", "timezone": userZone,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +120,9 @@ func TestParkedReviewWarnsAboutRecentFailedAgentSend(t *testing.T) {
 	args, _ := json.Marshal(map[string]any{
 		"machine": "box", "session_id": "ghost000001", "text": "send rework", "resume": true,
 	})
+	sendFrom := time.Now()
 	sendRes := svc.Tool(t.Context(), assistant.ToolCall{MachineID: "server", SessionID: "lead0001", Name: "agent_send", Arguments: args})
+	sendTo := time.Now()
 	if !sendRes.IsError {
 		t.Fatalf("expected the unresolved-target send to fail, got %+v", sendRes)
 	}
@@ -134,5 +143,13 @@ func TestParkedReviewWarnsAboutRecentFailedAgentSend(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("park result missing %q:\n%s", want, out)
 		}
+	}
+	// The failure happened in one of the seconds the send took; its line starts with that second on the user's clock.
+	inUserZone := false
+	for at := sendFrom.Truncate(time.Second); !at.After(sendTo); at = at.Add(time.Second) {
+		inUserZone = inUserZone || strings.Contains(out, "\n- "+at.In(loc).Format("15:04:05")+" -> box/ghost000001")
+	}
+	if !inUserZone {
+		t.Fatalf("the failed send was at %s in %s; park result:\n%s", sendFrom.In(loc).Format("15:04:05"), userZone, out)
 	}
 }

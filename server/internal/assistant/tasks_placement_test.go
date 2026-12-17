@@ -479,3 +479,36 @@ func TestFixedTaskRechecksAStaleRecordBeforeRefusing(t *testing.T) {
 		t.Fatalf("the passing probe did not clear the record: %+v", r)
 	}
 }
+
+func TestRetryOfFlexibleDefaultTaskOnUsageLimitedLauncher(t *testing.T) {
+	for _, mode := range []string{"retry", "auto_retry"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFakeHub()
+			f.sessions["box"] = nil
+			f.settings = &Settings{Timezone: "Asia/Shanghai"}
+			f.hello.Agents.LauncherHealth.Enabled = new(true)
+			s := newServiceOnOpts(t, f, nil, Options{})
+			ctx := t.Context()
+			reset := time.Now().Add(3 * time.Hour)
+			s.models().RecordHealth(ctx, "box", "claude", models.HealthResult{
+				Err: "You've hit your usage limit", Source: models.HealthSourceCheck,
+				Kind: models.ErrKindUsageLimit, ResetsAt: &reset,
+			})
+			if r := healthState(s, "box", "claude"); r.Kind != models.ErrKindUsageLimit || !r.Unusable() {
+				t.Fatalf("usage limit not recorded: %+v", r)
+			}
+			first := &PlanTask{Machine: "box", Cwd: "/work", MachinePolicy: machineFlexible}
+			if _, _, err := s.startTaskAgent(ctx, first, false); err == nil {
+				t.Fatalf("first try started on a usage-limited launcher; starts %v", taskStartMachines(f))
+			}
+			again := &PlanTask{Machine: "box", Cwd: "/work", MachinePolicy: machineFlexible}
+			retry := mode == "retry"
+			again.autoRetrying = !retry
+			_, _, err := s.startTaskAgent(ctx, again, retry)
+			starts := taskStartMachines(f)
+			if err == nil || len(starts) != 0 {
+				t.Errorf("%s dispatched to %v (err=%v, why=%q) on a usage-limited launcher", mode, starts, err, again.Why)
+			}
+		})
+	}
+}

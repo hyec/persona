@@ -533,7 +533,7 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 				at = updated
 				record.recordSeen(updated, i)
 			}
-			if status, ok := nodekit.AgyTerminalStatus(step.Status); ok {
+			if status, ok := nodekit.AgyStepTerminalStatus(step.Status, step.Error); ok {
 				record.finish(status, at, true)
 			}
 		}

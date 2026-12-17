@@ -136,8 +136,8 @@ func TestDevicePrefThroughHub(t *testing.T) {
 	if got.Status != devicewire.DevicePrefStatusOffline {
 		t.Fatalf("a disconnected target returned %+v", got)
 	}
-	if code, body := call(t, srv.Config.Handler, http.MethodPut, "/api/v1/assistant?manager="+assistantwire.AssistantID, h.cfg.Token, `{"settings_v2":false}`); code != http.StatusConflict || body["code"] != "settings_v2_graduated" {
-		t.Fatalf("refuse settings v2 opt-out: %d %v", code, body)
+	if code, body := call(t, srv.Config.Handler, http.MethodPut, "/api/v1/assistant?manager="+assistantwire.AssistantID, h.cfg.Token, `{"settings_v2":false}`); code != http.StatusOK || body["code"] == "settings_v2_graduated" {
+		t.Fatalf("retired settings v2 opt-out is a no-op: %d %v", code, body)
 	}
 	var remaining assistantwire.DevicePrefTargets
 	requireNoError(t, json.Unmarshal([]byte(textOf(tool(list))), &remaining))

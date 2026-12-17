@@ -93,7 +93,7 @@ func (n *Node) prepareActionBatch(ctx context.Context, b proto.ActionBatch, appr
 			return nil, actionbatchgate.ErrUnavailable
 		}
 		g := cfg.Gates[index]
-		c := larkCall{Gate: index, Method: a.Method, Path: a.Path, Query: a.Query, Account: normalizeAgentAccount(a.Account), Body: a.Body, bodyLiteral: true}
+		c := larkCall{Gate: index, Method: a.Method, Path: a.Path, Query: a.Query, Account: normalizeAgentAccount(a.Account), Body: a.Body, BodyLiteral: true}
 		if _, ok := gateAgentToken(g); !ok || !isLarkGateTitle(g.Title) || !larkCallUserMessageSend(c) || larkDecision(cfg, c) != "confirm" || larkCallHasVoiceHardBlocks(cfg, c) {
 			return nil, actionbatchgate.ErrUnavailable
 		}
@@ -116,7 +116,7 @@ func (n *Node) prepareActionBatch(ctx context.Context, b proto.ActionBatch, appr
 }
 
 func (n *Node) matchBatch(ctx context.Context, generation uint64, session string, g proto.CommandGate, c larkCall, consume bool) (proto.LarkLetThrough, bool) {
-	if c.Method != "POST" || !larkCallUserMessageSend(c) || !consume && !c.bodyLiteral && strings.Contains(c.Body, "$") {
+	if c.Method != "POST" || !larkCallUserMessageSend(c) || !consume && !c.BodyLiteral && strings.Contains(c.Body, "$") {
 		return proto.LarkLetThrough{}, false
 	}
 	machine, epoch, local := n.batchOrigin(session)

@@ -144,21 +144,21 @@ func TestCodexGoalSyncLeavesMissingAndUserPausedGoalsAlone(t *testing.T) {
 	for _, tc := range []struct {
 		name, status string
 		waiting      bool
+		goal         assistantwire.GoalSyncStatus
 	}{
-		{"missing", "", true},
-		{"user paused", proto.GoalPaused, false},
-		{"blocked", proto.GoalBlocked, true},
+		{"missing", "", true, ""},
+		{"user paused", proto.GoalPaused, false, assistantwire.GoalSyncStatusPaused},
+		{"blocked", proto.GoalBlocked, true, assistantwire.GoalSyncStatusBlocked},
+		{"limited, in the app-server's words", "usageLimited", true, assistantwire.GoalSyncStatusUsageLimited},
+		{"a status a newer Codex added", "archived", true, assistantwire.GoalSyncStatusUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, rpc, id := newGoalSyncNode(t, tc.status, false)
 			reply, err := n.codexGoalSync(context.Background(), assistantwire.GoalSyncParams{
 				SessionID: wireids.SessionID(id), Waiting: tc.waiting, Generation: "g1",
 			})
-			if err != nil || reply.Action != assistantwire.GoalSyncUnchanged {
-				t.Fatalf("sync = %+v, %v", reply, err)
-			}
-			if rpc.setCount() != 0 {
-				t.Fatalf("untouched goal sent %d mutations", rpc.setCount())
+			if err != nil || reply.Action != assistantwire.GoalSyncUnchanged || reply.Goal != tc.goal || rpc.setCount() != 0 {
+				t.Fatalf("sync = %+v, %v after %d mutations; want unchanged with goal %q", reply, err, rpc.setCount(), tc.goal)
 			}
 		})
 	}

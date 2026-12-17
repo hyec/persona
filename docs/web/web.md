@@ -2781,9 +2781,14 @@ The selected assistant shares **Keep the sidebar in place**, **New To verify dra
 the browser's existing choices. An upgraded hub sends null until a choice is saved. Web honors an existing browser
 opt-in until the hub stores an explicit value, which then takes precedence. The Code projects lens selection stays local.
 
-In Settings under Safety approvals, owners can let Assistant change reversible display preferences and Labs directly.
-This is off by default. Assistant records each direct change in decision history with its original value for undo.
-Workspace checkpoint rewind, the Web sandbox for visual answers, and changes to the permission itself still require owner confirmation.
+Under the `guided` orchestration policy (the default), a trusted internal caller changes Tier 1 Labs and reversible
+display preferences without a confirmation card; any other caller gets the card. Under `autonomous`, the autonomy
+engine's gate decides instead. The **Let Assistant change reversible settings** switch under Safety approvals does not
+decide whether the card appears. It decides which switch the decision history names, and how
+`assistant.main_background_folded`, `assistant.recent_task_chats` and `assistant.briefing_waits` read `null`
+([config](../operations/config.md#managerjson), `assistant.auto_approve_reversible_settings`). Assistant
+records each direct change in decision history with its original value for undo. Workspace checkpoint rewind, the Web
+sandbox for visual answers, and changes to the permission itself still require owner confirmation.
 
 **Keep the sidebar in place** (#21604,
 `web/src/lib/labs-sidebar-keep-place.ts`), off by default. On, opening an Agent from a to-do group in the sidebar holds the

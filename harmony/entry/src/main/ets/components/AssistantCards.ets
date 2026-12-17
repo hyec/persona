@@ -3923,8 +3923,8 @@ export struct AssistantCards {
   @Builder decisionArrow(next:boolean) {
     Button({type:ButtonType.Normal}) {
       Stack() {
-        PhoneOutlineIcon({name:'decisionChevron',color:Colors.systemControls && Colors.styleID==='glass' && !this.canMoveDecision(next) ?
-          $r('app.color.decision_pager_disabled') : Colors.ink})
+        PhoneOutlineIcon({name:'decisionChevron',color:this.canMoveDecision(next) ? Colors.ink :
+          (Colors.systemControls && Colors.styleID==='glass' ? $r('app.color.decision_pager_disabled') : Colors.secondary)})
           .rotate({angle:next ? -90 : 90}).scale({x:Math.min(this.environment.fontScale,Tokens.interfaceScaleFor(13)),
             y:Math.min(this.environment.fontScale,Tokens.interfaceScaleFor(13))})
       }.width(this.metric(28)).height(this.metric(28))

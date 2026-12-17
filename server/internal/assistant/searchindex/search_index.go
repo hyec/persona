@@ -80,6 +80,7 @@ type searchIndex struct {
 	prefix        map[searchKey]string               // each conversation's rolling prefix hash through its indexed rows
 	verify        map[searchKey]*verifyState         // resumable prefix verification checkpoints across yields
 	readRev       map[searchKey]int64                // each conversation's searchVersion when it was last read through
+	missingRev    map[searchKey]int64                // each conversation's searchVersion when its transcript was found missing
 	readAt        map[searchKey]time.Time            // when it was last read
 	retry         map[searchKey]time.Time            // a failed read waits until then
 	refusal       map[searchKey]searchRefusal        // deterministic refusal backoff and log throttling
@@ -106,6 +107,9 @@ func (x *searchIndex) init() {
 		x.retry, x.gone = map[searchKey]time.Time{}, map[searchKey]time.Time{}
 		x.refusal = map[searchKey]searchRefusal{}
 		x.prefix, x.verify = map[searchKey]string{}, map[searchKey]*verifyState{}
+	}
+	if x.missingRev == nil {
+		x.missingRev = map[searchKey]int64{}
 	}
 	if x.wake == nil {
 		x.wake = make(chan struct{}, 1)
@@ -343,7 +347,13 @@ func (s *Component) searchSweep(ctx context.Context) time.Duration {
 		listed[k] = true
 		delete(s.search.gone, k)
 		cur, read := s.search.cursors[k]
-		if read && s.search.readRev[k] == searchVersion(c) {
+		ver := searchVersion(c)
+		if read && s.search.readRev[k] == ver {
+			continue
+		}
+		// A transcript found missing at this version stays missing until the version changes; the two-value lookup
+		// keeps an unvisited conversation (version 0) from being mistaken for a missing one.
+		if rev, missing := s.search.missingRev[k]; missing && rev == ver {
 			continue
 		}
 		if wait, blocked := s.search.retryWait(k, searchVersion(c), now); blocked {
@@ -445,6 +455,7 @@ func (s *Component) searchSweep(ctx context.Context) time.Duration {
 		if err == nil {
 			delete(s.search.retry, k)
 			delete(s.search.refusal, k)
+			delete(s.search.missingRev, k)
 			s.search.readAt[k] = time.Now()
 			if done {
 				s.search.readRev[k] = searchVersion(d.c)
@@ -459,7 +470,16 @@ func (s *Component) searchSweep(ctx context.Context) time.Duration {
 			hadError = true
 			switch failClass {
 			case conversationhistory.ReadFailureMissing: // no transcript: not again until it changes
-				s.search.cursors[k], s.search.readRev[k] = cur, searchVersion(d.c)
+				ver := searchVersion(d.c)
+				s.search.missingRev[k] = ver
+				if !s.search.rebuild {
+					s.search.cursors[k], s.search.readRev[k] = cur, ver
+				} else {
+					// A missing transcript proves nothing about the staged generation: keep it out of the caught-up
+					// set even if an earlier page updated its cursor, so the swap discards its partial stage rows and
+					// preserves its complete live index.
+					delete(s.search.readRev, k)
+				}
 				delete(s.search.retry, k)
 				delete(s.search.refusal, k)
 			case conversationhistory.ReadFailurePermanent:

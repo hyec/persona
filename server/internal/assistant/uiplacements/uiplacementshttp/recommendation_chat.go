@@ -132,6 +132,26 @@ func globalChatBuckets() []assistantwire.UIPlacementBucket {
 			},
 		},
 		{
+			// The checkpoint-fork candidate bar is itself gated by the beta
+			// workspace_checkpoint_rewind capability. Its adopt/discard decisions are
+			// new optional entries, so they default hidden and stay reachable on feeds
+			// that predate the region (the Web projection preserves that exposure).
+			Scope: "global", RegionID: "core/conversation.checkpoint-fork",
+			Entries: []assistantwire.UIPlacementEntry{
+				web("core/conversation.checkpoint-fork-adopt", hidden),
+				web("core/conversation.checkpoint-fork-discard", hidden),
+			},
+		},
+		{
+			// AGY multi-account picker: selecting an account is the essential model
+			// path, while the shortcut to the machine account-management destination
+			// is an optional entry that defaults hidden.
+			Scope: "global", RegionID: "core/model.agy-accounts",
+			Entries: []assistantwire.UIPlacementEntry{
+				web("core/model.agy-manage-accounts", hidden),
+			},
+		},
+		{
 			Scope: "global", RegionID: "core/conversation.task-tray",
 			Entries: []assistantwire.UIPlacementEntry{
 				web("core/conversation.task-tray-bar", pinned),

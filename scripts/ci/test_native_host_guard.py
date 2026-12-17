@@ -670,6 +670,62 @@ class NativeHosts(unittest.TestCase):
         self.blocked(SCREEN, 'if (enabled) { Switch(checked, onCheckedChange = setMode) }',
                      'Switch(checked, onCheckedChange = setMode)', 'Switch')
 
+    def test_extra_control_camel_case_regex(self):
+        # An extra control is an uppercase-leading class name ending in a known
+        # control suffix. LowerCamel call sites and ordinary views do not match.
+        for word in ('CapsuleControl', 'FooButton', 'BarToggle'):
+            with self.subTest(word=word):
+                self.assertTrue(guard.extra_control(word))
+        for word in ('fooButton', 'NormalView'):
+            with self.subTest(word=word):
+                self.assertFalse(guard.extra_control(word))
+
+    def _positional_entries(self, source):
+        parsed = guard.Source(source, 'kt')
+        return list(guard.actions('android/platform/capsule/Probe.kt', parsed, 0,
+                                  len(parsed.words), 'probe'))
+
+    def test_positional_actions_extract_key_and_dispatch_by_position(self):
+        self.assertEqual(guard.POSITIONAL_ACTIONS['CapsuleControl'], (1, 2))
+        self.assertEqual(guard.POSITIONAL_ACTIONS['setOnClickPendingIntent'], (0, 1))
+        # CapsuleControl(label, stableTag, onClick): the stable ID is argument 1
+        # and the dispatch is argument 2; the presentation label is ignored.
+        capsule = (
+            'fun probe() {\n'
+            '    CapsuleControl(label, "capsule.more", { showMenu(CapsuleMenu.More) })\n'
+            '}'
+        )
+        self.assertEqual(self._positional_entries(capsule),
+                         [('probe', 'CapsuleControl', 'capsule.more', 'showMenu')])
+        capsule_atomic = 'fun probe() { CapsuleControl(label, "capsule.close", onClose) }'
+        self.assertEqual(self._positional_entries(capsule_atomic),
+                         [('probe', 'CapsuleControl', 'capsule.close', 'onClose')])
+        # setOnClickPendingIntent(viewId, pendingIntent): the view ID is argument
+        # 0 and the PendingIntent dispatch is argument 1.
+        pending = (
+            'fun probe() {\n'
+            '    setOnClickPendingIntent(R.id.quota_card, '
+            'PendingIntent.getActivity(context, 0, open, 0))\n'
+            '}'
+        )
+        self.assertEqual(self._positional_entries(pending),
+                         [('probe', 'setOnClickPendingIntent', 'R.id.quota_card', 'getActivity')])
+        pending_bare = 'fun probe() { setOnClickPendingIntent(R.id.refresh, pendingIntent) }'
+        self.assertEqual(self._positional_entries(pending_bare),
+                         [('probe', 'setOnClickPendingIntent', 'R.id.refresh', 'pendingIntent')])
+
+    def test_positional_actions_reject_short_and_lookalike_sources(self):
+        for source in (
+            # Fewer arguments than the key/target positions require.
+            'fun probe() { CapsuleControl(label, "capsule.more") }',
+            'fun probe() { setOnClickPendingIntent(R.id.only) }',
+            # Membership is exact and case-sensitive, not a substring or lowerCamel match.
+            'fun probe() { capsuleControl(label, "tag", { go() }) }',
+            'fun probe() { setOnClickPendingIntentExtra(R.id.x, y) }',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self._positional_entries(source), [])
+
 
 if __name__ == '__main__':
     unittest.main()

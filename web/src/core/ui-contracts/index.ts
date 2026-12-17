@@ -16,6 +16,13 @@ type Host<Role extends string, Region extends WebUIPlacementRegionID> = {
 }[Region];
 
 export { useChatStageHost, type ChatStageHost } from "./chat-stage";
+export {
+  registerPhoneTabBarView,
+  getPhoneTabBarView,
+  type PhoneTabBarPreviewProps,
+  type PhonePreviewTab,
+  type PhonePreviewOptionalTab,
+} from "./phone-preview";
 
 // Optional slots are bound to the Web registry. Live controls have no editable placement.
 export type ChatSlot = "composer.trailingAction" | "chat.tail" | "chat.bar" | "interaction.asked" | "starter.trailingAction";

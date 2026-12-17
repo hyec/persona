@@ -3706,6 +3706,10 @@ documenting an order.
 
 ## Compile production and test callers after shared helper changes
 
+After a package move, run `go vet ./...` from the server too (#34363). Assigning a package variable to a new one
+copies a mutex. Keep that lock with its users and remove unused exports. A type alias still names the original
+package's struct, so give its fields names in test literals.
+
 A helper refactor can leave a missing tuple return, a test caller without a new context argument, or a runtime reader naming the old helper. Compile both production and test packages after merging; retain the existing read-only database helper and exercise its failure paths rather than adding a parallel implementation.
 
 ## A custom `DialTLSContext` owns its handshake deadline (2026-11-19, #11028)

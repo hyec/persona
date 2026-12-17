@@ -202,6 +202,11 @@ func (h *staleAcceptHub) DeviceCall(ctx context.Context, p assistant.DeviceCall)
 			},
 		})
 	}
+	if p.Method == proto.MethodWatchCheck {
+		// A valid unchanged baseline for admission preflight; the trigger is
+		// evaluated by the poller, not the preflight.
+		return json.Marshal(proto.RoutineCheckResult{ExitCode: 0, OutputHash: strings.Repeat("a", 64), Summary: "1797336729"})
+	}
 	return h.resumeFakeHub.DeviceCall(ctx, p)
 }
 

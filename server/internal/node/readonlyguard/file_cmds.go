@@ -441,20 +441,28 @@ func CheckRealpathReadlink(cmd string, args []string, baseCwd string, allowPath 
 	return true
 }
 
-// CheckChecksum validates read-only checksum utilities (`sha1sum`, `sha256sum`, `sha512sum`, `shasum`, `md5sum`).
+// CheckChecksum validates read-only checksum utilities (`sha1sum`, `sha224sum`, `sha256sum`, `sha384sum`,
+// `sha512sum`, `b2sum`, `shasum`, `md5sum`, and BSD `md5`).
 // Deliberately excludes -c / --check because a checksum manifest file can name arbitrary secret paths.
 func CheckChecksum(cmd string, args []string, baseCwd string, allowPath func(arg, baseCwd string, recursive bool) bool) bool {
+	if cmd == "md5" {
+		return CheckFileReader(args, baseCwd, "qrp", "s", nil, false, false, allowPath)
+	}
 	shortBool := "btz"
 	shortVal := ""
 	longFlags := map[string]bool{
 		"--binary": false, "--text": false, "--tag": false, "--zero": false,
 	}
-	if cmd == "shasum" {
+	switch cmd {
+	case "shasum":
 		shortBool = "btzU0"
 		shortVal = "a"
 		longFlags["--algorithm"] = true
 		longFlags["--UNIVERSAL"] = false
 		longFlags["--01"] = false
+	case "b2sum":
+		shortVal = "l"
+		longFlags["--length"] = true
 	}
 	return CheckFileReader(args, baseCwd, shortBool, shortVal, longFlags, false, false, allowPath)
 }

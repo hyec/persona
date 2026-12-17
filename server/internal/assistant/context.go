@@ -198,6 +198,10 @@ type contextState struct {
 	standing            memoryapp.Pins
 	phone               livesnapshot.PhoneActivity
 	profiles            sync.Map // session id → the prompt profile notePromptProfile last logged for it
+	// usage: the merged usage accounts read with snap (usageKnown: there is a fleet to ask), turned into the model
+	// allowance line at each message's own time (livesnapshot/quota.go), so its countdowns are never as old as the read.
+	usage      []proto.UsageAccount
+	usageKnown bool
 }
 
 // notePromptProfile logs which prompt profile the main conversation's or a direction leader's context has (direct or
@@ -251,6 +255,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	cs := &s.live
 	cs.mu.Lock()
 	snap, at, took, most, slowest := cs.snap, cs.at, cs.took, cmp.Or(cs.wait, snapshotWait), cmp.Or(cs.slowest, snapshotSlowest)
+	usage, usageKnown := cs.usage, cs.usageKnown
 	var wait chan struct{}
 	if snap == nil || time.Since(at) >= snapshotFresh {
 		if wait = cs.snapping; wait == nil {
@@ -276,7 +281,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 			}
 		}
 		cs.mu.Lock()
-		snap = cs.snap
+		snap, usage, usageKnown = cs.snap, cs.usage, cs.usageKnown
 		cs.mu.Unlock()
 	}
 	if snap == nil {
@@ -321,6 +326,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 		}
 		out.DefaultCodingAgent = s.models().DefaultCodingAgentSummary(ctx)
 	}
+	out.Quota = livesnapshot.Quota(usage, usageKnown, out.Now, out.Now.Location()) // the model allowance line (#34143)
 	if background {
 		out = livesnapshot.Background(out)
 	} else if !main && scope == "" && self != "" && (cfg.Main != "" || s.runsScheduledTask(ctx, self)) {
@@ -435,6 +441,15 @@ func (s *Service) takeSnapshot(done chan struct{}) {
 		snap.Chats, snap.Calendar = snapshotChats(live), snapshotCalendar(live, now)
 		connectors = time.Since(t)
 	}()
+	var usage []proto.UsageAccount
+	usageKnown := s.devs != nil
+	if usageKnown {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			usage = s.snapshotUsage(ctx)
+		}()
+	}
 	for _, m := range devices {
 		snap.Machines = append(snap.Machines, prompts.SnapshotMachine{Name: m.Name, ID: m.ID, Online: m.Online})
 	}
@@ -470,6 +485,7 @@ func (s *Service) takeSnapshot(done chan struct{}) {
 	cs := &s.live
 	cs.mu.Lock()
 	cs.snap, cs.at, cs.took, cs.snapping = &snap, time.Now(), took, nil
+	cs.usage, cs.usageKnown = usage, usageKnown
 	cs.mu.Unlock()
 	close(done)
 }
@@ -770,4 +786,28 @@ func planSnapshotRow(p *TaskPlan, loc *time.Location) prompts.SnapshotPlan {
 		}
 	}
 	return sp
+}
+
+// snapshotQuotaWait: how long a snapshot read waits for the usage accounts (snapshotUsage), well within snapshotWait.
+const snapshotQuotaWait = time.Second
+
+// snapshotUsage is the merged usage accounts for a snapshot read. The manager answers from its cache while that is
+// fresh, but a refresh asks every online computer and does not stop when ctx does (devices/usagewindows.go), so the
+// read waits at most snapshotQuotaWait (or until ctx is done) and then keeps the accounts the last snapshot had: a
+// slow computer never holds the other sections up, and the refresh it started is there for the next read.
+func (s *Service) snapshotUsage(ctx context.Context) []proto.UsageAccount {
+	got := make(chan []proto.UsageAccount, 1)
+	go func() { got <- s.models().UsageAccounts(context.WithoutCancel(ctx)) }()
+	timer := time.NewTimer(snapshotQuotaWait)
+	defer timer.Stop()
+	select {
+	case accounts := <-got:
+		return accounts
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	cs := &s.live
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	return cs.usage
 }

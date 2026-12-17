@@ -43,6 +43,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -51,7 +52,6 @@ import (
 	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -2918,30 +2918,11 @@ func sendParams(session, text string, dismissNotice bool) map[string]any {
 	return p
 }
 
-// silentRow: c stopped on the hub's own word that its turn had no output (silent_turns.go, #10187): not finished, and
-// the owner's to continue, as the apps' Needs-you tray has an interrupted task.
-func silentRow(c proto.Session) bool {
-	return c.TurnError != "" && proto.SilentTurnKind(c.TurnErrorKind) && (c.State == proto.StateUnread || c.State == proto.StateIdle)
-}
-
-// upstreamRow: c stopped on an exhausted upstream account pool or >= 2 consecutive no-work upstream 5xx turns (#13372):
-// surfaced in agents_list and the live snapshot while keeping wire State and TurnErrorKind unchanged.
-func upstreamRow(c proto.Session) bool {
-	return c.TurnError != "" && c.TurnErrorCode == proto.TurnErrorUpstreamUnavailable &&
-		(c.State == proto.StateUnread || c.State == proto.StateIdle)
-}
-
-// agentsListState is c's state as agents_list filters and sorts it: a silentRow or upstreamRow is needs_you, as the
-// snapshot groups it (snapshotAgentGroup), never "done, not seen" or hidden under idle.
-func agentsListState(c proto.Session) string {
-	if silentRow(c) || upstreamRow(c) {
-		return proto.StateNeedsYou
-	}
-	if unverifiedAgyTurn(c) {
-		return proto.StateUnknown
-	}
-	return c.State
-}
+func silentRow(c proto.Session) bool          { return todoruntime.SilentRow(c) }
+func upstreamRow(c proto.Session) bool        { return todoruntime.UpstreamRow(c) }
+func agentsListState(c proto.Session) string  { return todoruntime.AgentsListState(c) }
+func agyTerminalSession(c proto.Session) bool { return todoruntime.AgyTerminalSession(c) }
+func unverifiedAgyTurn(c proto.Session) bool  { return todoruntime.UnverifiedAgyTurn(c) }
 
 // agentsListLabel is how agents_list names c's state: as the apps' rows do, a silentRow or upstreamRow as what it is.
 func agentsListLabel(c proto.Session) string {
@@ -2954,50 +2935,6 @@ func agentsListLabel(c proto.Session) string {
 		return "被停下了，没做完" // i18n-ignore: agents_list output for the model, as the lines around it
 	}
 	return "中断了，没做完" // i18n-ignore: agents_list output for the model, as the lines around it
-}
-
-func agyTerminalSession(c proto.Session) bool {
-	return c.Agent == "agy" && c.PaneID != "" && c.SourceKind != "runtime"
-}
-
-func unverifiedAgyTurn(c proto.Session) bool {
-	return agyTerminalSession(c) && !c.NativeTurnVerified && (c.State == proto.StateWorking || c.State == proto.StateUnread)
-}
-
-// kbUpdateText is the words a kb_update writes (names, notes, summaries, log lines, profile items), not its ids, links
-// or settings.
-func kbUpdateText(args json.RawMessage) string {
-	var u kbwire.Update
-	if json.Unmarshal(args, &u) != nil {
-		return ""
-	}
-	parts := []string{u.Name, u.Status, u.Goal, u.MyRole, u.Note, u.Summary, u.Log}
-	if u.Pinned != nil {
-		parts = append(parts, *u.Pinned)
-	}
-	if u.CommunicationStyle != nil {
-		parts = append(parts, *u.CommunicationStyle)
-	}
-	parts = append(parts, u.Aliases...)
-	parts = append(parts, u.Tags...)
-	if p := u.Profile; p != nil {
-		for _, items := range [][]kbwire.ProfileItem{p.Facts, p.Views, p.Inferences} {
-			for _, it := range items {
-				parts = append(parts, it.Text, it.Basis)
-			}
-		}
-		for _, c := range p.Commitments {
-			parts = append(parts, c.Text)
-		}
-	}
-	var b strings.Builder
-	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
-			b.WriteString(p)
-			b.WriteByte('\n')
-		}
-	}
-	return strings.TrimSpace(b.String())
 }
 
 // kbWriteCheckKey carries what a knowledge-base write from a conversation is checked against (withKBWriteCheck).

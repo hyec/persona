@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -54,21 +55,17 @@ func (n *Node) enrichAgyDesktopSession(s *proto.Session, runtimeRows []proto.Ses
 	conversation, hasConv := agyDesktopConversation(s.SessionID)
 	needCwd := s.Cwd == ""
 	needTitle := !s.TitleManual && agyDesktopStandInTitle(*s)
-	needUpdated := s.UpdatedAt.IsZero()
-	needBreakdown := s.ContextTokens > 0 && s.ContextBreakdown() == nil
+	needMeta := needCwd || needTitle || agysubagent.DesktopNeedsParent(*s) ||
+		s.UpdatedAt.IsZero() || (s.ContextTokens > 0 && s.ContextBreakdown() == nil)
 
 	var meta agySessionMeta
 	var hasMeta bool
-	if hasConv && (needCwd || needTitle || needUpdated || needBreakdown) {
+	if hasConv && needMeta {
 		meta, hasMeta = n.agyDesktopTranscriptMeta(conversation)
 	}
 
-	if hasMeta && meta.parentID != "" && !s.StartedByPersona && !strings.EqualFold(meta.parentID, conversation) {
-		s.IsSubagent = true
-		s.SetAgentIntroduced(true)
-		if s.ParentSessionID == "" {
-			s.ParentSessionID = agyDesktopPrefix + strings.ToLower(meta.parentID)
-		}
+	if hasMeta {
+		agysubagent.ApplyDesktopParent(s, conversation, meta.parentID, agyDesktopPrefix)
 	}
 
 	if needCwd {

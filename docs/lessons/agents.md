@@ -2024,6 +2024,13 @@ and the newest page after evicting the parsed export. The list needs native back
 must show the live prompt and tools even before they appear in the export. A raw checkpoint cannot reconstruct
 hidden retries or renumbered steps. Resume the live projection from its immutable prefix.
 
+## Measure Antigravity worker reads after the list has caught up (#34328)
+
+A turn can finish before its session row is published. The delayed list and the export poll can both read the
+transcript independently of a worker check. In a cache test, wait for the row with the reply and the timer, then
+evict the transcript and start counting reads. Keep the export poll outside that window. Advance the clock by an
+offset when testing expiry so that the polling helper can still reach its own deadline.
+
 ## An Antigravity list without transcript rereads still reread its small files
 
 With transcripts reused, every session list still read agy's `settings.json` once per session, its
@@ -2904,7 +2911,7 @@ Once every conversation ran in a runner, the node's test fixtures had to change 
 ## Cursor CLI panes: hooks, approvals and what herdr sees
 
 Checked against cursor-agent 2026.12.04 and herdr 0.9.5 while linking Persona's Cursor panes to their conversations
-(`server/internal/node/cursor_pane.go`, `cursorask.go`, `cursorhooks.go`).
+(`server/internal/agentexec/cursor/cursor_pane.go`, `cursorask.go`, `cursorhooks.go`).
 
 - **A `beforeShellExecution` hook that answers `allow` does not skip Cursor's own allowlist.** Only `skipApproval`
   skips it; `allow` just adds no requirement, `ask` forces the box and `deny` refuses. A hook can be the only gate only
@@ -2967,3 +2974,24 @@ list's critical path and discard the result as soon as the transcript, trajector
 
 Follow the result through the node as well. A native read can change only the diagnosis on a previously
 published idle row. Include that change in the session list key even when no recognized error code is available.
+
+## A `/effort` picker Persona opened must be closed on every way out (2026-12-17, #34199, 2.1.325)
+
+- **The picker can be drawn after the node stops looking for it.** `tuiSetEffort` used to send one Esc when it did not
+  see the picker within 3 s. On a loaded computer Claude drew it later, so that Esc reached the empty box, and the
+  picker held the terminal for 20 minutes. Other failures after `/effort` was typed (keys refused, the confirm key not
+  readable, the caller's context ending) left it open with no Esc at all. Every error after `/effort` now closes it
+  (`closeEffortPicker`): on a context of its own, Esc only while the picker is at the bottom of the screen (a second Esc
+  on Claude's empty box opens its rewind), and done only once the picker has stayed off the screen for a settle window.
+- **Blocked is a dialog, not a turn.** The effort change called a blocked Agent "working" while every send to it was
+  refused for its dialog: the user got two contradicting reasons for one screen. Refuse it as `dialog_open` with the
+  dialog's first line. A settings picker that Esc closes with nothing changed (`/effort` → `Cancelled`) is closed
+  before the change, and by a send with `dismiss_notice`.
+- **herdr's blocked status lags the screen.** After an interrupt's Esc closed the picker, the next instruction passed
+  the node's screen check and was then refused by herdr's `agent.prompt` as `agent_blocked`. When the host refuses a
+  Claude prompt as blocked and the screen shows no dialog, read the screen again and retry for a few seconds
+  (`promptPastStaleBlock`). A dialog that appears meanwhile refuses the send as that dialog, and nothing is typed.
+- To see the real picker, start `claude` in a throwaway `tmux` session in an empty directory and type `/effort`. Its
+  footer changes between versions (2.1.325: `←/→ to adjust · Enter to confirm · s for this session only · Esc to
+  cancel`), so recognise it by the `Effort` heading and the `←/→ … adjust … Esc … cancel` footer, not by the keys in
+  between.

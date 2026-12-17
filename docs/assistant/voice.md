@@ -1158,13 +1158,14 @@ Reject (ii), "add realtime type to model providers": it would need a new API ret
 | `PERSONA_VOICE_HUB_CONFIG` (new) | Adopted entry's original `config` (`providers`, `default`, `owner`, `notes`, `archive_*`, `stt_*` except `stt_key`, `tts_*` except `tts_key`); entry `env` also retained |
 | `PERSONA_VOICE_GATEWAY_CONFIG` | The upstream a quota gateway extension's `gateway_url` and API key give (id `gateway`, codex dialect) |
 | `PERSONA_VOICE_VOLC_CONFIG` | The upstream the built-in Volcengine Speech extension's key gives (id `volc`, volc dialect, #1229, 5.11): only while that extension is on with a new-console key (an old console's App ID gives none). A change of it restarts the voice extension |
+| `PERSONA_VOICE_DEEPSEEK_CONFIG` | The pipeline upstream the built-in DeepSeek Speech extension's settings and key give (id `deepseek`, pipeline dialect; [deepseek-speech.md](../extensions/deepseek-speech.md)): only while that extension is on with a key. A change of it restarts the voice extension |
 | `PERSONA_HUB_URL` / `PERSONA_HUB_TOKEN` | Unchanged |
 
 ### 5.5 Merge (`voice.LoadConfig`)
 
 - If `PERSONA_EXTENSION_CONFIG` has `providers`, read old format for manual local-run compatibility.
 - Otherwise manager.json upstreams come first; form upstream with `url` appends as fixed id `custom`. Id collisions favor manager.json, with `/info.warnings` entry.
-- `owner` / `notes` / `archive_*` / `stt_*` / `tts_*`: nonempty form values win (`stt_key` and `tts_key` are secrets only, never read from manager.json, and attach only when the form supplies `stt_url` or `tts_url` respectively). Invalid STT or TTS values emit warnings (`stt_url`, `stt_model`, `tts_url`, `tts_model`, `tts_default_voice`, `tts_sample_rate`) without stopping the extension (#17843, #32085).
+- `owner` / `notes` / `archive_*` / `stt_*` / `tts_*`: nonempty form values win (`stt_key` and `tts_key` are secrets only, never read from manager.json, and attach only when the form supplies `stt_url` or `tts_url` respectively). Invalid STT or TTS values emit warnings (`stt_url`, `stt_model`, `stt_format`, `tts_url`, `tts_model`, `tts_format`, `tts_default_voice`, `tts_sample_rate`) without stopping the extension (#17843, #32085).
 - **Keyless local endpoints** (#32085): the settings form activates without an API key when `dialect` is `pipeline` or when `url` is a plaintext `ws://` or `http://` endpoint on a loopback or private/local host (for example `ws://127.0.0.1:8080/v1/live` or `http://127.0.0.1:11434/v1`). Remote `wss://` endpoints still require `key`.
 - The form upstream has no `tools`: auto, declared unless its service refuses them (5.2, #1420).
 - **Start even without usable upstreams** (none, form upstream missing Key for a remote endpoint, or `pipeline` missing `stt_url` / `tts_url`):
@@ -1207,6 +1208,7 @@ calls, and with only that key saved a call connects (`/info.setup` empty, the ex
   call (its `items`, or the call itself), answered with a `conversation.item.create` tool item by `call_id`; something
   to speak about now is a user item followed by `input_audio_buffer.commit`; `error` keeps the service's numeric code.
 - **Voices**: its own list (`builtinVoices`), Vivi first.
+- **Global TTS**: the provider sets `external_tts: false`, so a globally configured streaming TTS endpoint (5.10) does not turn Volcengine calls text-only or replace their audio; Volcengine speaks with its own voice end to end.
 - What is documented and what is assumed, and the real-key check: `docs/lessons/voice.md` "Volcengine (#1229)".
 
 ### 5.8 Migration and rollback
@@ -1224,25 +1226,29 @@ calls, and with only that key saved a call connects (`/info.setup` empty, the ex
 
 ### 5.10 Streaming TTS (#17843)
 
-An optional OpenAI-compatible streaming TTS endpoint lets voice calls speak with any self-hosted or wrapped voice service while leaving calls unchanged when `tts_url` is empty (`server/internal/modules/voice/tts_config.go`, `models.go`):
+An optional OpenAI-compatible streaming TTS endpoint lets voice calls speak with any self-hosted or wrapped voice service while leaving calls unchanged when `tts_url` is empty (`server/internal/modules/voice/tts_config.go`, `models.go`). Each upstream in `providers` may also declare its own endpoint, and `external_tts: false` keeps a service that speaks for itself (Volcengine) on its own audio:
 
 | Setting | Source | Rules |
 | --- | --- | --- |
 | `tts_url` | Form or manager.json | `http://` or `https://` base URL (`https://tts.example.com[:port][/prefix]`) or full `…/v1/audio/speech` URL (no userinfo, query or fragment). A base URL appends `/v1/audio/speech` and `/v1/audio/voices`; a full speech URL is used as is with sibling `…/v1/audio/voices`. A bad value disables TTS with warning `tts_url` and never stops the extension. |
 | `tts_model` | Form or manager.json | Sent as `model` in speech requests; empty sends `"default"`. Non-whitespace, up to 128 characters; invalid values warn (`tts_model`) and use `"default"`. |
+| `tts_format` | Form or manager.json | Speech API format: `openai` (the default; empty means this) or `deepseek`. With `deepseek`, `tts_url` is used as is (no `/v1/audio/speech` or `/v1/audio/voices` appended), the request body is `{"text", "voice_id", "format": "pcm"}` with no `model`, `speed`, `language` or `stream` field, the audio is taken as 24 kHz mono PCM16LE, and the voice list is the fixed `stella` (default, female) and `tide` (male) without a network request (`tts_default_voice` outside those two falls back to `stella`). Any other value warns (`tts_format`) and is treated as `openai`. |
 | `tts_default_voice` | Form or manager.json | Voice id (`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`) used when the app picks none or picks one the endpoint does not list; invalid values warn (`tts_default_voice`) and are ignored. |
 | `tts_sample_rate` | Form or manager.json | Optional fallback PCM rate in Hz (`8000`–`48000`) when the endpoint sends no rate header; out-of-range values warn (`tts_sample_rate`) and are ignored. |
 | `tts_send_language` | Form or manager.json | Optional boolean (default `true`): include an optional ISO 639-1 `language` hint (`ja` or `zh`) inferred per reply in TTS speech requests. Set to `false` to omit the field entirely. |
 | Secret `tts_key` | Extension secret only | Optional key sent as `Authorization: Bearer` to the form's `tts_url`. It can be saved before `tts_url` and stays when `tts_url` changes or is cleared (unused while it is empty; #28946). Only whether it is set is ever shown or logged. |
+
+- **Endpoint selection per provider (`Config.TTSFor`)**: a call uses the endpoint its resolved provider selects, in this order: the provider's own `tts_url` / `tts_model` / `tts_format` / `tts_default_voice` / `tts_sample_rate` (JSON fields of the same names; its requests, speech and voices list alike, carry the provider's own credential from `key`, `key_file` or `key_command` as `Authorization: Bearer`) when the provider declares its own `tts_url`; none when the provider's `external_tts` is `false` (the upstream speaks with its own audio); otherwise the global `tts_url` settings above. A provider without its own `tts_url` and with `external_tts` unset or `true` keeps the global endpoint exactly as before. The call's `ttsBridge`, voice resolution and `GET /voices` voice list all use this one resolved endpoint, so two providers with different endpoints do not share a call's bridge or its cached voices. `POST /speak` read-aloud sessions and meeting transcription are unchanged.
+- **Volcengine**: `VolcProvider` sets `external_tts: false`, so a global `tts_url` never turns a Volcengine call text-only, never replaces its audio, and never receives its calls' TTS requests (5.11).
 
 - **Endpoint contract**:
   - Required: `POST <speech URL>` with JSON `{"model", "input", "voice", "response_format": "pcm", "stream": true}` (plus optional `"language"` when inferred and `tts_send_language` is on) streaming headerless signed 16-bit little-endian mono PCM (rate from `X-Audio-Sample-Rate` or `X-Persona-Audio-Rate`, else the `rate` parameter of an audio `Content-Type` such as `audio/L16; rate=22050`, else `tts_sample_rate`, else `24000`). `stream: true` asks endpoints that synthesize a whole piece before answering to send each internal clause as it is ready. `language` carries an ISO 639-1 reply language (`"ja"` as soon as the reply has hiragana, katakana, `U+30FC` or `U+3005`, locked for the turn; else `"zh"` once the turn reaches 8 Han characters with no kana; undecided turns reuse the previous turn's language in the same call only when the turn has received at least one Han character, so English-only and symbol-only turns omit `"language"`). Neither optional field is part of the standard speech request schema, so an endpoint may refuse either or both, and many do so without naming them:
     - **Before an optional field has worked on the call's client**: any HTTP 400/422 (or event stream for `stream`) is sent again without it. Sending that field stops for the rest of the call, logged once, only when the endpoint answers the resend with audio or a non-400/422 status (and for `language`, not a transient 408/429/5xx). A request refused both ways was bad for another reason, and a network error on the resend proves nothing.
     - **After an optional field has worked**: only an event stream (for `stream`), or a 400/422 that names the field (`stream`/`streaming` or `language` as a whole word), is sent again without it. Sending it stops only when that resend works.
   - Optional: `GET <voices URL>` returning either `{"voices": [{"id", "name", "languages"}], "default": "…"}` or `{"voices": ["a", "b"]}`.
-- **Voice list (`GET /voices`)**: while TTS is configured, `catalog.voices` queries `GET <voices URL>` with a short timeout (5 s) and sends `Authorization: Bearer` only when `tts_key` is set. `tts_default_voice` is always included and marked `default` (otherwise the endpoint's `default`, else the first voice). Good responses are cached 10 minutes; a `404` / `405` / `501` returns only `tts_default_voice` (not stale, cached); a transient or network failure serves the last good list marked `stale: true` (or `tts_default_voice` alone, marked `stale: true`, when no list was ever read). Without `tts_url`, `GET /voices` is unchanged.
+- **Voice list (`GET /voices`)**: while the selected provider resolves a TTS endpoint, `catalog.voices` queries `GET <voices URL>` with a short timeout (5 s) and sends `Authorization: Bearer` only when that endpoint's key is set. `tts_default_voice` is always included and marked `default` (otherwise the endpoint's `default`, else the first voice). Good responses are cached 10 minutes per endpoint; a `404` / `405` / `501` returns only `tts_default_voice` (not stale, cached); a transient or network failure serves the last good list marked `stale: true` (or `tts_default_voice` alone, marked `stale: true`, when no list was ever read). Without a resolved TTS endpoint, `GET /voices` is unchanged.
 - **Call integration** (`tts_call.go`, `tts_bridge.go`, `session_upstream.go`, `reply_audio.go`):
-  - **Scope**: when `Config.HasTTS()` is true, every speaking call (protocol 2 bound calls, meeting calls and protocol 1 calls) creates a `ttsBridge` and requests text-only output (`output_modalities: ["text"]`) with no upstream voice; if the upstream refuses text-only output, it restarts without the field, remembers the refusal for that provider and discards upstream audio. Dictation (`mode: "dictation"`), `POST /speak` read-aloud sessions, and meeting transcription are unchanged.
+  - **Scope**: when the call's provider resolves a TTS endpoint (`Config.TTSFor`, 5.14 for provider-level settings), every speaking call (protocol 2 bound calls, meeting calls and protocol 1 calls) creates a `ttsBridge` and requests text-only output (`output_modalities: ["text"]`) with no upstream voice; if the upstream refuses text-only output, it restarts without the field, remembers the refusal for that provider and discards upstream audio. Dictation (`mode: "dictation"`), `POST /speak` read-aloud sessions, and meeting transcription are unchanged.
   - **Output rate and voice**: `ready.output_rate` is fixed at `24000` Hz (or `tts_sample_rate` when `16000` or `24000`) for the whole call including reconnects; the bridge resamples any other endpoint rate into 20 ms mono PCM16 frames. The voice sent to the TTS endpoint is the app's chosen voice when present in the cached TTS voice list or equal to `tts_default_voice`, else `tts_default_voice`, else the list's default, else the first listed voice, else empty (logged once); stale realtime voice ids are never sent to the TTS endpoint.
   - **Audio, captions and boundaries**: upstream `evAudio` is dropped; assistant `"text"` deltas (in text-only sessions) or `"transcript"` deltas (in refusal-fallback sessions; never both for one reply) feed the bridge while captions (`asstText`) remain unchanged. Each 20 ms bridge frame runs the same path as `evAudio` under `conversation.mu` after a generation check (`replyVoiced`, `modelActed`, `pace.played`, `replyAudio.add`, `closeUser`, `c.out`) and logs as `tts audio`. On protocol 2, `reply{start}` is sent when a TTS turn begins synthesizing its first speakable piece and `reply{end}` when `onDone` finishes or cancels that turn (not at the upstream's earlier `evTurnEnd`); silent-reply detection (`c.silent`) is also decided when the turn ends (or at `evTurnEnd` for tool-only replies with no text).
   - **Queueing, cancellation and failures**: consecutive non-interruption replies enqueue behind the active TTS turn (`EnqueueTurn`) so earlier speech finishes playing before the next reply starts. Upstream `evInterrupted` (excluding superseded `incomplete` for an already-completed reply), app `interrupt`, reconnect (`lost`), suspension/hold (`pause`), and hang-up/shutdown cancel the bridge (and all queued turns), advance the generation watermark so no late frames follow `clear`/`reply{end}`, and drop remaining text deltas of the interrupted reply (`Close` runs outside `conversation.mu` at shutdown). Quiet pause waits while the bridge is active. A turn whose pieces all fail still ends with `reply{end}` and the call continues.
@@ -1869,8 +1875,52 @@ The `pipeline` dialect (`server/internal/modules/voice/pipeline_config.go`, `pip
 | `url` | Form or manager.json | `http://` or `https://` Chat Completions base URL (`http://127.0.0.1:11434`, `http://127.0.0.1:11434/v1`) or full `…/chat/completions` URL (no userinfo, query, or fragment). Normalized to `…/v1/chat/completions` (or `…/chat/completions` when `/v1` or the suffix is already present), with sibling `…/models` for model discovery. API key (`key`) is optional. |
 | `stt_url` | Form or manager.json | Required for `pipeline`. `http://` or `https://` base URL (`http://127.0.0.1:8000`, `http://127.0.0.1:8000/v1`) or full `…/audio/transcriptions` URL (no userinfo, query, or fragment). Invalid values warn (`stt_url`) and disable pipeline STT. |
 | `stt_model` | Form or manager.json | Sent as `model` in STT multipart uploads; empty sends `"whisper-1"`. Invalid values warn (`stt_model`) and fall back to `"whisper-1"`. |
+| `stt_format` | Form or manager.json | Speech API format: `openai` (the default; empty means this) or `deepseek`. With `deepseek`, `stt_url` is used as is (no `/v1/audio/transcriptions` appended) while the multipart upload and `text` response stay the same. Any other value warns (`stt_format`) and is treated as `openai`. |
 | Secret `stt_key` | Extension secret only | Optional key sent as `Authorization: Bearer` only to the form's `stt_url`. |
-| `tts_url` / `tts_*` | Form or manager.json | Required for `pipeline`. Uses the existing streaming TTS bridge (5.10) so text deltas from the Chat LLM stream straight to 20 ms PCM16LE frames back to the client. |
+| `tts_url` / `tts_*` | Form or manager.json | Required for `pipeline` (globally). Uses the existing streaming TTS bridge (5.10) so text deltas from the Chat LLM stream straight to 20 ms PCM16LE frames back to the client. |
+| Provider `tts_url`, `tts_model`, `tts_format`, `tts_default_voice`, `tts_sample_rate` | manager.json / hub.json `providers[]` | Optional per-provider streaming TTS endpoint (5.10). When a provider declares its own `tts_url`, calls on that provider use it instead of the global `tts_url`; `tts_format: "deepseek"` uses DeepSeek's fixed `/v1/tools/tts` request shape and voice list. The provider's own speech and voices requests carry its credential (`key`, `key_file` or `key_command`, the same `Authorization: Bearer` its upstream uses). |
+| Provider `external_tts` | manager.json / hub.json `providers[]` | Optional boolean. `false` keeps the provider on its own upstream audio: no external streaming TTS is used even when a global `tts_url` is set (Volcengine sets this). Unset or `true`: a provider without its own `tts_url` uses the global `tts_url` as before. |
+| Provider `chat_headers` | manager.json / hub.json `providers[]` | Optional JSON object of extra HTTP headers sent on this provider's Chat Completions requests (for example `x-opencode-session`). `Authorization`, `Content-Type` and `Accept` are reserved and never overridden; a reserved, malformed or non-string header is ignored with warning `chat_headers`. |
+| Provider `chat_extra` | manager.json / hub.json `providers[]` | Optional JSON object whose top-level fields are merged into each Chat Completions request body (for example `{"reasoning_effort":"none"}` or `{"thinking":{"type":"disabled"}}`). `model`, `messages`, `stream` and `tools` are reserved and never overridden. A non-object value is ignored with warning `chat_extra`. |
+
+- **Per-provider streaming TTS**: a pipeline provider inherits the global streaming TTS endpoint when it declares no `tts_url` of its own; with its own `tts_url` it uses that endpoint and its own `tts_*` fields instead, even if a different global `tts_url` is configured, and authenticates its speech and voices requests with the provider's own key (`key`, `key_file` or `key_command`). The missing-TTS warning (`pipeline_no_tts`) is emitted only when a pipeline provider has no `tts_url` of its own and no global streaming TTS is configured either (unless the provider sets `external_tts: false`). Calls and `GET /voices` resolve the endpoint per selected provider (`Config.TTSFor`).
+- **Chat headers and extra body fields**: each Chat Completions request carries the provider's `chat_headers` (except the reserved headers, which are skipped) and merges `chat_extra`'s top-level fields into the body (except the reserved fields, which are skipped), so an OpenAI-compatible gateway that needs a session header or a reasoning switch works without changing the call protocol. For example, `hub.json`:
+  - DeepSeek's official API (STT and DeepSeek-format streaming TTS alongside chat; `PERSONA_VOICE_DEEPSEEK_CONFIG` builds this provider automatically from the built-in DeepSeek Speech extension's settings and key, [deepseek-speech.md](../extensions/deepseek-speech.md)):
+    ```json
+    {
+      "providers": [{
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "url": "https://api.deepseek.com",
+        "dialect": "pipeline",
+        "key": "<key>",
+        "default_model": "deepseek-chat",
+        "stt_url": "https://api.deepseek.com/v1/tools/asr",
+        "stt_format": "deepseek",
+        "tts_url": "https://api.deepseek.com/v1/tools/tts",
+        "tts_format": "deepseek",
+        "tts_default_voice": "stella"
+      }]
+    }
+    ```
+    The provider's own `tts_url` is authenticated with the provider's `key` as `Authorization: Bearer` (the same key its chat requests use).
+  - OpenCode Go (session header and no reasoning, with local or wrapped STT/TTS endpoints):
+    ```json
+    {
+      "providers": [{
+        "id": "opencode",
+        "name": "OpenCode Go",
+        "url": "https://opencode.ai/go/v1",
+        "dialect": "pipeline",
+        "key": "<key>",
+        "default_model": "glm-4.6",
+        "stt_url": "http://127.0.0.1:8000",
+        "tts_url": "http://127.0.0.1:8880",
+        "chat_headers": {"x-opencode-session": "voice-call"},
+        "chat_extra": {"reasoning_effort": "none"}
+      }]
+    }
+    ```
 
 - **Setup and warnings**: when the settings form selects `pipeline` without a valid `stt_url` or without streaming TTS (`tts_url`), the form upstream is not activated: with no other upstream it reports `GET /info.setup` (`pipeline_stt`, `pipeline_tts`, or `pipeline_stt_and_tts`) and `needs_setup`; when another upstream from `manager.json` serves, it emits `pipeline_no_stt` / `pipeline_no_tts` warnings.
 - **Audio → VAD → STT**: incoming PCM16LE frames (16 kHz default, or 24 kHz) run through `pipelineVAD` using `gate.go`'s energy and noise-floor rule on 20 ms frames on the audio stream's sample clock (200 ms pre-roll, 60 ms speech onset confirmation, 100 ms minimum voiced filter, 660 ms trailing silence end-of-utterance, 30 s cap). Confirmed speech onset while an assistant reply is streaming or playing cancels the in-flight Chat Completions HTTP stream and emits `evInterrupted` so `ttsBridge` stops and sends `clear`. Completed utterances are wrapped as RIFF/WAVE mono PCM16LE and posted as `multipart/form-data` (`file=audio.wav`, `model`, `response_format=json`) to `stt_url`, emitting final `evUser` captions.

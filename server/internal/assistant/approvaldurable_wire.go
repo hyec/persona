@@ -272,7 +272,7 @@ func (s *Service) applyPreparedMessageSend(
 		fail(err)
 		return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
 	}
-	autonomousSend := !meta.NeedsPrivacyReview && proto.AutonomousAllowed(proto.Interaction{Kind: proto.IxPermission, ToolName: "message_send", Private: meta.NeedsPrivacyReview}, res, time.Now())
+	autonomousSend := !meta.NeedsPrivacyReview && meta.Identity == "bot" && proto.AutonomousAllowed(outboundvoice.MessageSendAutonomousInteraction(meta.NeedsPrivacyReview, meta.PrepOptions, meta.DefaultSender), res, time.Now())
 	if (!res.UserAllowed() && !autonomousSend) || (meta.NeedsPrivacyReview && res.Remembered) {
 		err := errors.New("the owner did not approve: nothing was sent.")
 		fail(err)
@@ -291,7 +291,7 @@ func (s *Service) applyPreparedMessageSend(
 		fail(vErr)
 		return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, vErr)
 	}
-	chosen, optErr := outboundvoice.ResolveMessageSendOption(meta.PrepOptions, res.SelectedSender, meta.DefaultSender, errInvalidSenderSelection)
+	chosen, optErr := outboundvoice.ResolveMessageSendOptionForApproval(meta.PrepOptions, res.SelectedSender, meta.DefaultSender, autonomousSend, errInvalidSenderSelection)
 	if optErr != nil {
 		fail(optErr)
 		return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, optErr)

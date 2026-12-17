@@ -76,6 +76,8 @@ import { NodePrompt } from "./views/NodePrompt";
 import { SidebarResize } from "./views/SidebarResize";
 import { SidebarRowHoverHost } from "./views/SidebarRowHover";
 import { closePanel, registerSidePanelPreloader, usePanel, useSidePanelHost } from "./lib/panel";
+import { registerTodoTriageLoader } from "./lib/todo-triage-loader";
+import { registerPhoneTabBarView, type PhoneTabBarPreviewProps } from "./core/ui-contracts";
 import { ExtensionNavPage } from "./views/extensions/ExtensionSlots";
 import { useExtensionPlace } from "./lib/extension-slots";
 import { AttentionSignals } from "./lib/attention-signals";
@@ -169,6 +171,13 @@ const Palette: RootOverlay<"core/shell.search-and-command-palette"> = lazyPage((
 const ToastLift: RootOverlay<"ToastLift"> = lazyPage(() => import("./ui/toast-lift").then((m) => m.ToastLift));
 // the phone tab bar (lib/phone-nav.ts) loads only where it is drawn: a narrow screen that chose it
 const PhoneTabBar = lazyPage(() => import("./views/PhoneTabBar").then((m) => m.PhoneTabBar));
+// The settings Interface Layout preview renders the pure view through the public contract; keep the host module lazy.
+const PhoneTabBarPreview = lazyPage(() => import("./views/PhoneTabBar").then((m) => m.PhoneTabBarView));
+function PhoneTabBarPreviewBridge(props: PhoneTabBarPreviewProps) {
+  const { onNavigate, ...rest } = props;
+  return <PhoneTabBarPreview {...rest} onNavigate={onNavigate ? (event, to) => onNavigate(event, to) : undefined} />;
+}
+registerPhoneTabBarView(PhoneTabBarPreviewBridge);
 function PhoneToasts(props: ToastLiftProps) {
   return (
     <OverlayBoundary open onClose={() => {}}>
@@ -221,9 +230,14 @@ function openWorkspaceInTree(target: WorkspaceTarget) {
   navigate({ name: "agent-list" });
 }
 
-// The recorder in features/tasks/todo-view-shadow.ts can load before App. It reads triage here to keep
-// lib/todo-triage.ts in the first screen's chunk (docs/lessons/web.md #10226).
+// The recorder in features/tasks/todo-view-shadow.ts can load before App. Bind its triage loader to this same
+// first-screen module so lib/todo-triage.ts stays in the first screen's chunk (docs/lessons/web.md #10226) and the
+// shadow never imports App.
 export { openMergePRs, supersededFailedStarts, triage } from "./lib/todo-triage";
+registerTodoTriageLoader(async () => {
+  const m = await import("./lib/todo-triage");
+  return { triage: m.triage, supersededFailedStarts: m.supersededFailedStarts, openMergePRs: m.openMergePRs };
+});
 
 // What the desktop app's tray can start (#21379): its own chunk, loaded only in an app that has the bridge's setLive.
 if (typeof window !== "undefined" && window.personaDesktop?.setLive) void import("./lib/desktop-live-offers").then((m) => m.startDesktopOffers());

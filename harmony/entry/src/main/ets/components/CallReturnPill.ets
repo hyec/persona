@@ -250,8 +250,8 @@ export struct CallReturnPill {
           .width('100%')
           .padding({ left: Tokens.spaceM, right: Tokens.spaceS, top: 4, bottom: 4 })
           .backgroundColor(Colors.surface)
-          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
           .borderRadius(Tokens.radiusCapsule)
+          .clip(true)
           .border({
             width: PhoneStyle.surfaceEdgeWidth(0.5),
             color: PhoneStyle.floatingBorder(this.env.dark),

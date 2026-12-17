@@ -151,6 +151,9 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 		if reason, deny := turnresume.PreToolDeny(n, sid); deny {
 			return preToolDecision("deny", reason), nil
 		}
+		if reason, deny := n.answerOnly.Deny(sid, in.ToolName, time.Now()); deny { // answer-again is reply-only (#33624 R2-Q5)
+			return preToolDecision("deny", reason), nil
+		}
 		if name, ok := compat.PersonaMCPTool(in.ToolName); ok {
 			session := n.canonicalAssistantSession(sid)
 			if !n.localToolVisibleThrough(ctx, session, name, toolfold.SOTAAuthority(name)) {

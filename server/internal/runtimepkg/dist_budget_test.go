@@ -690,7 +690,27 @@ func TestDistBudget(t *testing.T) {
 	// Reading a changed AGY export at the native error wait boundary (#33999)
 	// adds 12 B packed (518,656 B -> 518,668 B, exact measured size).
 	// The merged tree includes both increases, for a combined budget of 518,674 B.
-	const budget = 518_674
+	// Keeping Antigravity segment history tokens stable across equivalent projection handoffs, normal appends
+	// and transient tail metadata, with structural rewrite tracking and structured rotation logging
+	// (`integrations/antigravity/lib/{runtime,map}.js`, #33784) adds 1,773 B packed on top of that tree
+	// (518,674 B -> 520,447 B, exact measured size with Go 1.27.4).
+	// Eliminating full 0..N stepsToItems remaps in Antigravity syncTranscriptAppend (bounded itemsStateCache with
+	// minSeq skip-emit, F===stepCount prefix reuse, oversized captureStepIds bypass, lazy renderedSeqMap, live-overlay
+	// and unwatched early exits, async huge-transcript yielded poll path) and replacing unbounded applyTranscriptLine
+	// argument spreads in integrations/antigravity/lib/{map,runtime}.js add 2,723 B packed
+	// (520,447 B -> 523,170 B, exact measured size with Go 1.27.1).
+	// Resolving managed-profile conversationDir in Antigravity work-progress (`quiet`, `activityAt`, `swarmProgress`)
+	// and stripping optional `default_api:` tool prefixes in `integrations/antigravity/lib/map.js` (#34272) add
+	// 171 B packed (523,170 B -> 523,341 B, exact measured size with Go 1.27.4).
+	// Forcing Antigravity meta-dirty removal pushes past the stale append guards and consulting the
+	// pending meta-dirty set in the rolling-tail append calculation (#34140 review;
+	// `integrations/antigravity/lib/runtime.js`) add 93 B packed (523,170 B -> 523,263 B, exact
+	// measured size with Go 1.27.4).
+	// The merged tree includes both increases, for a combined budget of 523,434 B.
+	// Normalizing Antigravity `multi_replace_file_content` ReplacementChunks and batch `edit_file` Edits
+	// to canonical `MultiEdit` `edits` in `integrations/antigravity/lib/map.js` (#34307) raises the packed
+	// total to 523,555 B (+121 B over 523,434 B, exact measured size with Go 1.27.4).
+	const budget = 523_555
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

@@ -244,6 +244,70 @@ func TestMessageSendComposeEligibleExcludesSelfChatAndFailsClosed(t *testing.T) 
 	if ok, internalWS := comp.MessageSendComposeEligible("user", userProto, groupOpt, "lark:user", false, "lark", "oc_team_1", "Team", "Alice"); !ok || internalWS {
 		t.Fatalf("Lark group = (%v, %v), want (true, false)", ok, internalWS)
 	}
+
+	// Disabled larkcli:bot default with an enabled personal user option falls through to Airlock
+	// compose while keeping active enabled bot and self-chat/bot-only cases excluded.
+	disabledBotWithUserProto := []proto.SenderOption{
+		{Key: "larkcli:bot", Connector: "larkcli", Identity: proto.OutboundIdentityBot, Disabled: true},
+		{Key: "plugone:user", Connector: "plugone", Identity: proto.OutboundIdentityUser},
+	}
+	disabledBotWithUserPrep := []assistantwire.InboxOutboundOption{
+		{Key: "larkcli:bot", Connector: "larkcli", Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup, Disabled: true},
+		{Key: "plugone:user", Connector: "plugone", Identity: connectorwire.OutboundIdentityUser, ChatScope: connectorwire.OutboundChatScopeGroup, Label: "Me (Alice)", ResolvedName: "Team"},
+	}
+	if ok, internalWS := MessageSendShadowEligible("bot", disabledBotWithUserProto, disabledBotWithUserPrep, "larkcli:bot", false); !ok || internalWS {
+		t.Fatalf("disabled bot default + enabled user group = (%v, %v), want (true, false)", ok, internalWS)
+	}
+	disabledBotWithSelfPrep := []assistantwire.InboxOutboundOption{
+		{Key: "larkcli:bot", Connector: "larkcli", Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup, Disabled: true},
+		{Key: "plugone:user", Connector: "plugone", Identity: connectorwire.OutboundIdentityUser, ChatScope: connectorwire.OutboundChatScopeOwnerDM, Label: "Me (Alice)", ResolvedName: "Alice"},
+	}
+	if ok, _ := MessageSendShadowEligible("bot", disabledBotWithUserProto, disabledBotWithSelfPrep, "larkcli:bot", false); ok {
+		t.Fatal("disabled bot default + self-chat user option must be excluded")
+	}
+	enabledBotWithUserProto := []proto.SenderOption{
+		{Key: "larkcli:bot", Connector: "larkcli", Identity: proto.OutboundIdentityBot},
+		{Key: "plugone:user", Connector: "plugone", Identity: proto.OutboundIdentityUser},
+	}
+	enabledBotWithUserPrep := []assistantwire.InboxOutboundOption{
+		{Key: "larkcli:bot", Connector: "larkcli", Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup},
+		{Key: "plugone:user", Connector: "plugone", Identity: connectorwire.OutboundIdentityUser, ChatScope: connectorwire.OutboundChatScopeGroup, Label: "Me (Alice)", ResolvedName: "Team"},
+	}
+	if ok, _ := MessageSendShadowEligible("bot", enabledBotWithUserProto, enabledBotWithUserPrep, "larkcli:bot", false); ok {
+		t.Fatal("active enabled bot default must remain excluded even when a user option also exists")
+	}
+	disabledBotOnlyOtherBotPrep := []assistantwire.InboxOutboundOption{
+		{Key: "larkcli:bot", Connector: "larkcli", Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup, Disabled: true},
+		{Key: "other:bot", Connector: "other", Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup},
+	}
+	if ok, _ := MessageSendShadowEligible("user", userProto, disabledBotOnlyOtherBotPrep, "larkcli:bot", false); ok {
+		t.Fatal("disabled bot default with only another bot option must be excluded")
+	}
+	if ok, _ := MessageSendShadowEligible("user", userProto, nil, "larkcli:bot", false); ok {
+		t.Fatal("legacy nil prepOptions with bot defaultSender must remain excluded")
+	}
+	// Gap A: identity="user" with bot-only prepOptions and empty defaultSender must NOT run user-voice compose.
+	botOnlyPrep := []assistantwire.InboxOutboundOption{
+		{Key: "other:bot", Connector: "other", Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup},
+	}
+	if ok, _ := MessageSendShadowEligible("user", userProto, botOnlyPrep, "", false); ok {
+		t.Fatal("identity=user with bot-only prepOptions and empty defaultSender must be excluded")
+	}
+	// Gap B: BotDM / self-chat metadata on a disabled option must NOT be lost when another enabled option has unknown scope.
+	disabledBotDMWithUnknownUserPrep := []assistantwire.InboxOutboundOption{
+		{Key: "larkcli:bot", Connector: "larkcli", Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeBotDM, Disabled: true},
+		{Key: "plugone:user", Connector: "plugone", Identity: connectorwire.OutboundIdentityUser, ChatScope: connectorwire.OutboundChatScopeUnknown, Label: "Me (Alice)", ResolvedName: "Helper"},
+	}
+	if ok, _ := MessageSendShadowEligible("bot", disabledBotWithUserProto, disabledBotDMWithUnknownUserPrep, "larkcli:bot", false); ok {
+		t.Fatal("disabled BotDM option alongside unknown-scope user option must be excluded")
+	}
+	disabledSelfWithUnknownUserPrep := []assistantwire.InboxOutboundOption{
+		{Key: "lark:user", Connector: "lark", Identity: connectorwire.OutboundIdentityUser, ChatScope: connectorwire.OutboundChatScopeOwnerDM, Label: "Me (Alice)", ResolvedName: "Alice", Disabled: true},
+		{Key: "plugone:user", Connector: "plugone", Identity: connectorwire.OutboundIdentityUser, ChatScope: connectorwire.OutboundChatScopeUnknown, Label: "Me (Alice)", ResolvedName: "Notes"},
+	}
+	if ok, _ := MessageSendShadowEligible("user", userProto, disabledSelfWithUnknownUserPrep, "plugone:user", false); ok {
+		t.Fatal("disabled self-chat option alongside unknown-scope user option must be excluded")
+	}
 }
 
 func TestComposeSyncOneShotAndDialectResidualPropagation(t *testing.T) {

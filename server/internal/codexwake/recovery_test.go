@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 type memoryStore struct {
@@ -182,8 +184,115 @@ func TestRecoverTerminalFailureSurvivesRestartAndOnlyNewExplicitWakeGetsBudget(t
 	}); err == nil {
 		t.Fatal("terminal failure was forgotten")
 	}
-	next, err := b.RetryGeneration(ctx, store, k)
+	next, err := b.RetryGeneration(ctx, store, k, "")
 	if err != nil || next != generation+":retry2" {
 		t.Fatalf("next generation=%q err=%v", next, err)
+	}
+}
+
+func TestWaitOfNormalizesNamespacesAndRetrySuffix(t *testing.T) {
+	cases := map[string]string{
+		"wait:abc12345":                            "wait:abc12345",
+		"wake:wait:abc12345":                       "wait:abc12345",
+		"wake:park:2026-12-12T03:52:35.123456789Z": "park:2026-12-12T03:52:35.123456789Z",
+		"wake:wait:abc12345:retry2":                "wait:abc12345",
+		"wait:abc12345:retry3":                     "wait:abc12345",
+		"wake:wait:abc12345:retry":                 "wait:abc12345:retry", // no digits: not a retry suffix
+		"wake:park:a+wait:b:retry12":               "park:a+wait:b",
+	}
+	for in, want := range cases {
+		if got := WaitOf(in); got != want {
+			t.Errorf("WaitOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Each case is what a process knows when a wake asks for its name: the wait it remembers, the stored row and the wait
+// the session is in now.
+func TestGenerationNamesTheSessionsCurrentWait(t *testing.T) {
+	ctx, k := context.Background(), Key{Machine: "box", Session: "s1"}
+	row := func(generation, failure string) State {
+		return State{MachineID: k.Machine, SessionID: k.Session, Generation: generation, Attempts: 1, Done: true, LastError: assistantwire.GoalSyncError(failure)}
+	}
+	for _, tc := range []struct {
+		name, remembered string
+		row              State
+		wait, want       string
+	}{
+		{"a restart and no row", "", State{}, "park:b", "wake:park:b"},
+		{"a restart and another wait's row", "", row("wake:park:a", ""), "park:b", "wake:park:b"},
+		{"a restart and another wait's failed row", "", row("wake:park:a:retry3", "busy"), "park:b", "wake:park:b"},
+		{"a restart keeps the same wait's retry count", "", row("wake:park:b:retry3", "busy"), "park:b", "wake:park:b:retry3"},
+		{"a shared session's joined wait", "park:a", row("wake:park:a", ""), "park:a+wait:b", "wake:park:a+wait:b"},
+		{"the remembered retry count stays", "park:b:retry2", row("wake:park:b", "busy"), "park:b", "wake:park:b:retry2"},
+		{"a new wait replaces the remembered one", "park:a:retry2", row("wake:park:a:retry2", "busy"), "park:b", "wake:park:b"},
+		{"the wait just ended", "park:b", row("wake:park:a", ""), "", "wake:park:b"},
+		{"no wait known, the last episode finished", "", row("wake:park:a", ""), "", "wake:manual"},
+		{"no wait known, the last episode failed", "", row("wake:park:a", "busy"), "", "wake:park:a"},
+	} {
+		var b Book
+		store := &memoryStore{}
+		if tc.remembered != "" {
+			b.RememberPark(k, tc.remembered)
+		}
+		if tc.row.Generation != "" {
+			_ = store.PutCodexWakeRecovery(ctx, tc.row)
+		}
+		got, err := b.Generation(ctx, store, k, tc.wait)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: Generation = %q, %v; want %q", tc.name, got, err, tc.want)
+		}
+	}
+}
+
+// Naming the wait again, for a late pause or the next wake, does not give a failed recovery its count back.
+func TestRetryCountSurvivesTheSameWaitAndARestart(t *testing.T) {
+	ctx, k, store := context.Background(), Key{Machine: "box", Session: "s1"}, &memoryStore{}
+	fail := func(context.Context, int) error { return errors.New("dialog open") }
+	b := new(Book)
+	for _, want := range []string{"wake:park:a", "wake:park:a:retry2", "wake:park:a:retry3", "wake:park:a:retry4"} {
+		b.RememberPark(k, "park:a")
+		got, err := b.RetryGeneration(ctx, store, k, "park:a")
+		if err != nil || got != want {
+			t.Fatalf("generation = %q, %v; want %q", got, err, want)
+		}
+		if _, err := b.Recover(ctx, store, k, got, time.Microsecond, fail); err == nil {
+			t.Fatal("the failing episode succeeded")
+		}
+		if want == "wake:park:a:retry2" {
+			b = new(Book) // the manager restarts
+		}
+	}
+	if got, err := b.RetryGeneration(ctx, store, k, "park:b"); err != nil || got != "wake:park:b" {
+		t.Fatalf("a new wait is named %q, %v", got, err)
+	}
+}
+
+// Only a recovery this process finished, with no pause sent since, says the goal is active.
+func TestResumedOnlyUntilTheNextPauseAndInThisProcess(t *testing.T) {
+	ctx, k, store := context.Background(), Key{Machine: "box", Session: "s1"}, &memoryStore{}
+	ok := func(context.Context, int) error { return nil }
+	b := new(Book)
+	resume := func() {
+		t.Helper()
+		if _, err := b.RecoverLive(ctx, store, k, "wake:park:a", time.Microsecond, true, ok); err != nil || !b.Resumed(k, "wake:park:a") {
+			t.Fatalf("err=%v resumed=%v after a finished recovery", err, b.Resumed(k, "wake:park:a"))
+		}
+	}
+	resume()
+	b.ObserveWait(k, "park:a")
+	b.ObserveWait(k, "")
+	if !b.Resumed(k, "wake:park:a:retry2") || b.KnownPark(k) {
+		t.Fatal("observing the same wait changed what is known of it")
+	}
+	if b.RememberPark(k, "park:a"); b.Resumed(k, "wake:park:a") {
+		t.Fatal("a pause sent after the resume was forgotten")
+	}
+	resume()
+	if b.ObserveWait(k, "park:b"); b.Resumed(k, "wake:park:a") || b.Resumed(k, "wake:park:b") {
+		t.Fatal("a new wait kept the old one's outcome")
+	}
+	if new(Book).Resumed(k, "wake:park:a") {
+		t.Fatal("a restarted process claims the resume")
 	}
 }

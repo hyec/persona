@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/promptnotice"
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/agyfulltext"
 	"github.com/nwverse/persona/server/internal/node/agyinput"
-	"github.com/nwverse/persona/server/internal/node/agypromptnotice"
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/transcript/diskindex"
 )
@@ -66,12 +66,13 @@ func agyExportReusable(info os.FileInfo, now time.Time) bool {
 	return info == nil || (now.Sub(info.ModTime()) > agyExportSettle && now.Sub(fileChangeTime(info)) > agyExportSettle)
 }
 
+func (f *agyPaneFiles) sameSettledSidecars(c *agyPaneFiles, now time.Time) bool {
+	return sameAgyExport(f.receipts, c.receipts) && agyExportReusable(c.receipts, now) && sameAgyExport(f.notices, c.notices) && agyExportReusable(c.notices, now) &&
+		sameAgyExport(f.steered, c.steered) && agyExportReusable(c.steered, now) && sameAgyExport(f.retries, c.retries) && agyExportReusable(c.retries, now)
+}
 func (f *agyPaneFiles) reusable(current *agyPaneFiles, now time.Time) bool {
 	return f != nil && !f.unverifiedAppend && f.source == current.source && f.screen == current.screen &&
-		sameAgyExport(f.primary, current.primary) && sameAgyExport(f.full, current.full) && sameAgyExport(f.receipts, current.receipts) &&
-		sameAgyExport(f.notices, current.notices) && sameAgyExport(f.steered, current.steered) && sameAgyExport(f.retries, current.retries) &&
-		agyExportReusable(current.primary, now) && agyExportReusable(current.full, now) && agyExportReusable(current.receipts, now) &&
-		agyExportReusable(current.notices, now) && agyExportReusable(current.steered, now) && agyExportReusable(current.retries, now)
+		sameAgyExport(f.primary, current.primary) && agyExportReusable(current.primary, now) && sameAgyExport(f.full, current.full) && agyExportReusable(current.full, now) && f.sameSettledSidecars(current, now)
 }
 
 // Share the unadorned projection across the pane, watch and local RPC fallback.
@@ -110,7 +111,7 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 	if receiptsFile != nil && !receiptsFile.Mode().IsRegular() {
 		receiptsFile = nil
 	}
-	noticesFile, steeredFile, retriesFile := agypromptnotice.Stat(root), agyinput.StatSteered(root), agyinput.StatRetries(root)
+	noticesFile, steeredFile, retriesFile := promptnotice.Stat(root), agyinput.StatSteered(root), agyinput.StatRetries(root)
 	if fullFile != nil && !fullFile.Mode().IsRegular() {
 		fullFile = nil
 	}
@@ -160,10 +161,8 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 	var full *agyParsed
 	var fullChecked, fullUnchanged bool
 	if cached != nil && cached.files.source == source && primaryUnchanged && cached.files.screen == screenVersion &&
-		sameAgyExport(cached.files.primary, files.primary) &&
-		sameAgyExport(cached.files.receipts, files.receipts) && agyExportReusable(files.receipts, now) &&
-		sameAgyExport(cached.files.notices, files.notices) && sameAgyExport(cached.files.steered, files.steered) &&
-		sameAgyExport(cached.files.retries, files.retries) && sameAgyExport(cached.files.full, files.full) {
+		sameAgyExport(cached.files.primary, files.primary) && sameAgyExport(cached.files.full, files.full) &&
+		cached.files.sameSettledSidecars(files, now) {
 		switch {
 		case fullFile == nil && cached.full == nil:
 			fullChecked, fullUnchanged = true, true
@@ -630,11 +629,11 @@ func agySaveCheckpoint(root *os.Root, key, source, conversation string, info os.
 }
 
 func withAgyPromptNotices(root *os.Root, steps []agyStep) []agyStep {
-	receipts := agypromptnotice.Read(root)
+	receipts := promptnotice.Read(root)
 	if len(receipts) == 0 {
 		return steps
 	}
-	index := agypromptnotice.NewIndex(receipts)
+	index := promptnotice.NewIndex(receipts)
 	inputs := 0
 	var out []agyStep
 	for i := range steps {
@@ -643,7 +642,7 @@ func withAgyPromptNotices(root *os.Root, steps []agyStep) []agyStep {
 			continue
 		}
 		inputs++
-		notice := index.Match(inputs, step.CreatedAt, agypromptnotice.ComparableText(agyUserText(step.Content)))
+		notice := index.Match(inputs, step.CreatedAt, promptnotice.ComparableText(agyUserText(step.Content)))
 		if notice == nil {
 			continue
 		}

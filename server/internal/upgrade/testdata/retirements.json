@@ -35,7 +35,13 @@
     {"file": "server/internal/assistant/settings/copy.go", "match": "symbol", "value": "UnmarshalLabsPreference", "count": 1},
     {"file": "server/internal/assistant/settings/copy.go", "match": "symbol", "value": "MarshalLabsPreference", "count": 1},
     {"file": "server/internal/assistant/integrationscompat/integrations_compat.go", "match": "symbol", "value": "ChannelExpectedRevision", "count": 1},
-    {"file": "server/internal/assistant/channels_routes.go", "match": "symbol", "value": "ChannelExpectedRevision", "count": 1}
+    {"file": "server/internal/assistant/channels_routes.go", "match": "symbol", "value": "ChannelExpectedRevision", "count": 1},
+    {"file": "server/internal/assistant/start.go", "match": "literal", "value": "params[\"settings_v2\"]", "count": 1},
+    {"file": "server/internal/node/node.go", "match": "json-key", "value": "settings_v2", "count": 1},
+    {"file": "server/internal/node/node.go", "match": "symbol", "value": "SettingsV2", "count": 3},
+    {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "v.TodosV2 = nil", "count": 1},
+    {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "v.IntegrationsV2 = nil", "count": 1},
+    {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "v.SettingsV2 = labsPreference{}", "count": 1}
   ],
   "items": [
     {
@@ -54,9 +60,18 @@
         {"match": "symbol", "value": "TodosV2"},
         {"match": "symbol", "value": "todosV2"}
       ],
-      "evidence": [],
-      "state": "deprecated",
-      "removed_in": ""
+      "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.20.0"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/main/docs/protocol/rolling-upgrade-compatibility.md#retirement-checks"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/30273"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/30921"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/30912"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/32834"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/32838"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/33002"}
+      ],
+      "state": "removed",
+      "removed_in": "v0.21.0"
     },
     {
       "id": "assistant.integrations-v2-boolean",
@@ -77,9 +92,18 @@
         {"match": "symbol", "value": "IntegrationsV2"},
         {"match": "symbol", "value": "integrationsV2"}
       ],
-      "evidence": [],
-      "state": "deprecated",
-      "removed_in": ""
+      "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.20.0"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/main/docs/protocol/rolling-upgrade-compatibility.md#retirement-checks"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/30273"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/30921"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/30912"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/32834"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/32838"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/33002"}
+      ],
+      "state": "removed",
+      "removed_in": "v0.21.0"
     },
     {
       "id": "assistant.settings-v2-boolean",
@@ -97,9 +121,18 @@
         {"match": "symbol", "value": "SettingsV2"},
         {"match": "symbol", "value": "settingsV2"}
       ],
-      "evidence": [],
-      "state": "deprecated",
-      "removed_in": ""
+      "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.20.0"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/main/docs/protocol/rolling-upgrade-compatibility.md#retirement-checks"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/30273"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/30921"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/30912"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/32834"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/32838"},
+        {"check": "five-client-coverage", "url": "https://github.com/nwverse/persona/pull/33002"}
+      ],
+      "state": "removed",
+      "removed_in": "v0.21.0"
     },
     {
       "id": "assistant.expected-todos-v2",
@@ -115,9 +148,15 @@
         {"match": "symbol", "value": "ExpectedTodosV2"},
         {"match": "symbol", "value": "expectedTodosV2"}
       ],
-      "evidence": [],
-      "state": "deprecated",
-      "removed_in": ""
+      "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.20.0"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/main/docs/protocol/rolling-upgrade-compatibility.md#retirement-checks"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/30273"},
+        {"check": "write-contract", "url": "https://github.com/nwverse/persona/issues/30273"},
+        {"check": "write-contract", "url": "https://github.com/nwverse/persona/blob/main/docs/protocol/rolling-upgrade-compatibility.md#retirement-checks"}
+      ],
+      "state": "removed",
+      "removed_in": "v0.21.0"
     },
     {
       "id": "assistant.expected-integrations-v2",
@@ -133,9 +172,15 @@
         {"match": "symbol", "value": "ExpectedIntegrationsV2"},
         {"match": "symbol", "value": "expectedIntegrationsV2"}
       ],
-      "evidence": [],
-      "state": "deprecated",
-      "removed_in": ""
+      "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.20.0"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/main/docs/protocol/rolling-upgrade-compatibility.md#retirement-checks"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/30273"},
+        {"check": "write-contract", "url": "https://github.com/nwverse/persona/issues/30273"},
+        {"check": "write-contract", "url": "https://github.com/nwverse/persona/blob/main/docs/protocol/rolling-upgrade-compatibility.md#retirement-checks"}
+      ],
+      "state": "removed",
+      "removed_in": "v0.21.0"
     },
     {
       "id": "assistant.legacy-todos-get",

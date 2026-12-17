@@ -2224,8 +2224,8 @@ func TestGateURLQueryLiteralDollarNeedsNoExpansion(t *testing.T) {
 	if !ok || deny != "" {
 		t.Fatalf("parseGateCall = ok %v, deny %q", ok, deny)
 	}
-	if c.queryUnknown || c.Query != "a=cost%24" {
-		t.Errorf("parseGateCall query = %q, unknown %v; want literal dollar a=cost%%24", c.Query, c.queryUnknown)
+	if c.QueryUnknown || c.Query != "a=cost%24" {
+		t.Errorf("parseGateCall query = %q, unknown %v; want literal dollar a=cost%%24", c.Query, c.QueryUnknown)
 	}
 }
 

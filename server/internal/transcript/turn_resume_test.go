@@ -242,3 +242,76 @@ func TestAssessTurnResumeMultiItemOwnerPrompt(t *testing.T) {
 		}
 	})
 }
+
+func TestAssessTurnResumeIgnoresErrorCutoffRefusalAndQuietHeartbeatAnswers(t *testing.T) {
+	cases := []struct {
+		name string
+		item proto.Item
+	}{
+		{
+			name: "assistant error item",
+			item: proto.Item{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Upstream connection reset", IsError: true},
+		},
+		{
+			name: "clipped assistant error item",
+			item: proto.Item{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Upstream error details...", IsError: true, FullSize: 65536},
+		},
+		{
+			name: "API error cutoff text without IsError",
+			item: proto.Item{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "API Error: 503 Service Unavailable"},
+		},
+		{
+			name: "clipped API error cutoff text",
+			item: proto.Item{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "API Error: 500 internal server error...", FullSize: 40960},
+		},
+		{
+			name: "login refusal cutoff text",
+			item: proto.Item{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Please run /login · API Error: 403"},
+		},
+		{
+			name: "model refusal item",
+			item: proto.Item{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Upstream refused the request",
+				ModelRefusal: &proto.ModelRefusal{Subtype: "model_refusal_fallback"}},
+		},
+		{
+			name: "codex quiet heartbeat item",
+			item: proto.Item{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "No alert to report.", CodexHeartbeatQuiet: true},
+		},
+	}
+	for _, tc := range cases {
+		t.Run("owner/"+tc.name, func(t *testing.T) {
+			items := append(resumeOwnerItems(), tc.item)
+			boundary, reason := AssessTurnResume(items, false, "owner-1")
+			if reason != TurnResumeEligible || boundary.HasFinalAnswer() {
+				t.Fatalf("owner %s: reason=%q hasFinal=%v, want Eligible/false", tc.name, reason, boundary.HasFinalAnswer())
+			}
+		})
+		t.Run("settled_continuation/"+tc.name, func(t *testing.T) {
+			items := resumeToolBatch(resumeOwnerItems(), "mcp__persona__kb_search")
+			checkpoint := items[len(items)-1].Seq
+			prompt := prompts.RenderAssistantAnswerAgain(prompts.AssistantAnswerAgain{Language: "English", Interrupted: true})
+			contItem := tc.item
+			contItem.ID = "cont-err#0"
+			contItem.Seq = checkpoint + 2
+			items = append(items,
+				proto.Item{ID: "prompt#0", Seq: checkpoint + 1, Role: "user", Kind: proto.KindText, Text: prompt},
+				contItem,
+			)
+			boundary, reason := AssessTurnResumeSettled(items, "owner-1", checkpoint, nil)
+			if reason != TurnResumeEligible || boundary.HasFinalAnswer() {
+				t.Fatalf("settled continuation %s: reason=%q hasFinal=%v, want Eligible/false", tc.name, reason, boundary.HasFinalAnswer())
+			}
+		})
+	}
+
+	t.Run("prose quoting API error still counts as answered", func(t *testing.T) {
+		items := append(resumeOwnerItems(), proto.Item{
+			ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText,
+			Text: "The log recorded API Error: 503 earlier, and the retry succeeded.",
+		})
+		boundary, reason := AssessTurnResume(items, false, "owner-1")
+		if reason != TurnResumeAlreadyAnswered || !boundary.HasFinalAnswer() {
+			t.Fatalf("prose quoting API error: reason=%q hasFinal=%v, want AlreadyAnswered/true", reason, boundary.HasFinalAnswer())
+		}
+	})
+}

@@ -266,3 +266,21 @@ func TestModuleSourceRefresh(t *testing.T) {
 		}
 	}
 }
+
+func TestModuleSourceRefreshWithoutHub(t *testing.T) {
+	st := &platformtest.MemStore{}
+	s := assistant.New(assistant.Options{Store: func() assistant.Store { return st }, Modules: []modapi.Module{sourceModule{}}})
+	for _, state := range []string{"disabled", "enabled"} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPut, assistantwire.ModulesPath,
+			strings.NewReader(`{"module":"source-test","state":"`+state+`"}`))
+		r.Header.Set(assistant.RoleHeader, "full")
+		r.Header.Set(assistantwire.ManagerHeader, assistantwire.AssistantID)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		var out assistantwire.ModuleSwitchView
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil ||
+			slices.Contains(out.Loaded, "source-test") != (state == "enabled") {
+			t.Fatalf("%s without hub: HTTP %d, %s", state, w.Code, w.Body)
+		}
+	}
+}

@@ -49,7 +49,7 @@ import { LarkThread } from "../inbox/LarkThread";
 import { AgentAvatar } from "../agents/AgentAvatar";
 import { QuotaBattery, QuotaRing } from "../agents/AgentQuota";
 import { AgentConversation } from "../agents/AgentsView";
-import { ChatView } from "../chat/ChatView";
+import { useChatSurface } from "../chat/chat-surface";
 import { useMessagesHome } from "../../lib/messages-home";
 import {
   arrangeConversations, conversationPreview, larkChatsFor, unreadBadge, useLarkChats, type LarkChatsStore, type LarkConversation,
@@ -147,6 +147,7 @@ export function Messages({ id: larkId, sourceTarget, agent, coding, onToggleSide
   coding?: { mid: string; sid: string };
   onToggleSidebar: () => void;
 }) {
+  const { ChatView } = useChatSurface();
   const id = agent || coding || sourceTarget ? undefined : larkId;
   const open = Boolean(id || sourceTarget || agent || coding);
   const lark = useLarkOn();

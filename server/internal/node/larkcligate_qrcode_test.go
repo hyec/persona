@@ -15,12 +15,12 @@ import (
 func larkCLIGateDecision(cmd string) string {
 	v := classifyLark(cmd, nil, "", fakeRisk)
 	switch {
-	case v.deny != "":
+	case v.Deny != "":
 		return "deny"
-	case v.other || v.unsure:
+	case v.Other || v.Unsure:
 		return "other"
 	}
-	for _, c := range v.calls {
+	for _, c := range v.Calls {
 		if larkDecision(proto.AssistantLark{}, c) == "confirm" {
 			return "confirm"
 		}
@@ -107,16 +107,16 @@ func TestLarkCLIAuthQRCodeOutputPolicy(t *testing.T) {
 	args := func(out string) []string {
 		return []string{"auth", "qrcode", "https://example.com/verify", "--output", out}
 	}
-	relaxed := larkDownloadOpts{relaxedPath: true, cwd: work, home: home}
+	relaxed := larkDownloadOpts{RelaxedPath: true, Cwd: work, Home: home}
 	for _, tc := range []struct {
 		name string
 		out  string
 		opts larkDownloadOpts
 		want string
 	}{
-		{"remote /tmp", "/tmp/qr-remote.png", larkDownloadOpts{remote: true}, "write"},
-		{"remote ascii", "", larkDownloadOpts{remote: true}, "read"},
-		{"strict relative", "qr.png", larkDownloadOpts{cwd: work, home: home}, "write"},
+		{"remote /tmp", "/tmp/qr-remote.png", larkDownloadOpts{Remote: true}, "write"},
+		{"remote ascii", "", larkDownloadOpts{Remote: true}, "read"},
+		{"strict relative", "qr.png", larkDownloadOpts{Cwd: work, Home: home}, "write"},
 		{"relaxed relative", "qr.png", relaxed, "read"},
 		{"relaxed home", "~/work/qr.png", relaxed, "read"},
 		{"relaxed not a png", "qr.sh", relaxed, "write"},

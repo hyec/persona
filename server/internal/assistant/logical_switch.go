@@ -93,21 +93,6 @@ func (s *Service) checkLogicalTarget(ctx context.Context, machine, launcher, res
 // turnresume component that shares it.
 func sessionEngineAgent(row proto.Session) string { return turnresume.SessionEngineAgent(row) }
 
-// conversationExecutionNow is what a conversation runs on now: its logical conversation's active segment once it
-// switched, else what its row says (on machine when the row names none).
-func conversationExecutionNow(machine string, row proto.Session, c *db.LogicalConversation) models.ConversationExecution {
-	if c != nil && c.Epoch > 1 {
-		if active, ok := c.Active(); ok {
-			route := c.Route(active.ID)
-			return models.ConversationExecution{Machine: active.MachineID, Runtime: route.Runtime, Channel: route.Channel, Launcher: active.Launcher, Model: active.Model, Effort: active.Effort, PermissionMode: active.PermissionMode}
-		}
-	}
-	model := row.Model
-	if row.RequestedModel != nil {
-		model = *row.RequestedModel
-	}
-	return models.ConversationExecution{Machine: cmp.Or(row.MachineID, machine), Launcher: cmp.Or(row.Launcher, sessionEngineAgent(row)), Model: model, Effort: row.Effort, PermissionMode: row.PermissionMode}
-}
 func (s *Service) segmentsEnabled(ctx context.Context) bool {
 	if s.store() == nil {
 		return false
@@ -242,7 +227,7 @@ func (l logicalSwitches) Inspect(ctx context.Context, k convswitch.OperationKey,
 	if err != nil {
 		return convswitch.SwitchSnapshot{}, err
 	}
-	return k.InspectPick(ctx, l.s.models(), row, c, conversationExecutionNow(m, row, c))
+	return k.InspectPick(ctx, l.s.models(), row, c, models.ExecutionNow(m, row, c))
 }
 
 func (l logicalSwitches) Apply(ctx context.Context, q convswitch.ConditionalSwitch) (convswitch.Receipt, error) {
@@ -371,7 +356,7 @@ func (s *Service) beginLogicalSwitchWithBinding(ctx context.Context, machine, id
 		if row, known = s.session(ctx, machine, id); !known && (c == nil || c.Epoch <= 1) {
 			return nil, logicalRefusal(ctx, "unavailable")
 		}
-		p.ApplyFreshSegmentExecution(conversationExecutionNow(machine, row, c))
+		p.ApplyFreshSegmentExecution(models.ExecutionNow(machine, row, c))
 	}
 	p, err := s.specSwitchRequest(ctx, p)
 	if err != nil {
@@ -408,7 +393,7 @@ func (s *Service) beginLogicalSwitchWithBinding(ctx context.Context, machine, id
 	if health, bad := s.models().LauncherUnusable(ctx, p.MachineID, p.Launcher); bad {
 		return nil, s.logicalUnhealthyTargetRefusal(ctx, p.MachineID, p.Launcher, health)
 	}
-	p.ConfigDir, err = s.conversationSwitchConfigDir(ctx, target.Engine, p.ConfigDir)
+	p.ConfigDir, err = s.models().SwitchConfigDir(ctx, target.Engine, p.ConfigDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1017,7 +1002,11 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			// A failed receipt lookup leaves the earlier prepare unconfirmed. Only
 			// a definite failure of the initial prepare can reject it here.
 			if err != nil && method == "assistant.segment.prepare" && logicalNotTaken(err) {
-				return s.rejectLogicalSwitchPreparation(ctx, st, c, op, clear, "preparation refused", err)
+				reason, refusal := "preparation refused", (*rpc.Error)(nil)
+				if clear != nil && errors.As(busError(err), &refusal) && refusal.Code == proto.TurnErrorNotLoggedIn {
+					reason = clearNotLoggedIn // a Clear keeps the node's reason for its receipt (directionClearReceipt)
+				}
+				return s.rejectLogicalSwitchPreparation(ctx, st, c, op, clear, reason, err)
 			}
 			s.notesSendOutcome(ctx, notes, true) // the node runs the prepared policy, or may (in doubt)
 			notes = nil
@@ -1140,6 +1129,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 		s.logicalRebind(ctx, c)
 		if clear != nil && c != nil {
 			defer s.resumeDirectionClearDeliveries(c.MachineID, c.SessionID)
+			s.clearSignedOutNotice(ctx, c, op.OperationID, clear)
 		}
 		if c != nil && s.supervises(ctx, c.SessionID) {
 			s.syncAgyIdleCompactionToNodes(ctx)
@@ -1185,24 +1175,6 @@ func (s *Service) isZeroTurnEmptyTail(ctx context.Context, c *db.LogicalConversa
 	return (emptyPage || missingTranscript) && s.isZeroTurnPreparedSegment(ctx, c, source)
 }
 
-// conversationSwitchConfigDir preserves an explicit per-switch profile. When none is
-// requested, it returns the assistant profile only for the native Claude Code launcher.
-// Runtime/external Claude adapters reject config_dir; sending one there would turn a valid
-// switch into a prepare failure.
-func (s *Service) conversationSwitchConfigDir(ctx context.Context, engine, requested string) (string, error) {
-	if engine != "claude" {
-		return "", nil
-	}
-	if requested != "" {
-		return requested, nil
-	}
-	binding, err := s.models().ResolveModel(ctx, "assistant")
-	if err != nil {
-		return "", err
-	}
-	return binding.ConfigDir, nil
-}
-
 func (s *Service) beginZeroTurnRecoverySwitch(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation, active logwire.Segment) (*db.LogicalConversation, error) {
 	launcher := active.Launcher
 	if launcher == "" {
@@ -1222,7 +1194,7 @@ func (s *Service) beginZeroTurnRecoverySwitch(ctx context.Context, st logicalCon
 	if role && !target.SupervisionPolicy {
 		return nil, s.supervisionRuntimeRefusal(ctx, active.MachineID)
 	}
-	configDir, err := s.conversationSwitchConfigDir(ctx, target.Engine, "")
+	configDir, err := s.models().SwitchConfigDir(ctx, target.Engine, "")
 	if err != nil {
 		return nil, err
 	}
@@ -1567,7 +1539,7 @@ func renderLogicalHandoff(language string, h mainHandoff, text string) string {
 }
 
 func logicalHandoffExecution(row proto.Session, c *db.LogicalConversation, items []proto.Item) (string, string) {
-	prev := conversationExecutionNow(c.MachineID, row, c)
+	prev := models.ExecutionNow(c.MachineID, row, c)
 	return strings.TrimSpace(prev.Launcher), cmp.Or(strings.TrimSpace(prev.Model), strings.TrimSpace(row.Model), segmentrotate.LastAssistantModel(items))
 }
 

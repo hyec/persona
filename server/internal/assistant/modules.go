@@ -79,7 +79,7 @@ func (s *Service) loadModules(mods []modapi.Module, off []string) {
 			if !slices.Equal(before.Kernel().Modules(), s.moduleRuntime.Current().Kernel().Modules()) {
 				broadcastSettingsChanged(ctx, s)
 			}
-			if hub, ok := s.hub.(interface{ PublishManagerStatus() }); ok {
+			if hub, ok := s.currentHub().(interface{ PublishManagerStatus() }); ok {
 				hub.PublishManagerStatus()
 			}
 		})

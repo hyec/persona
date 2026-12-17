@@ -498,7 +498,7 @@ approval. Older nodes keep their ordinary per-command confirmations. No approval
   - The assistant's cards, always listed since #5509 (an older hub lists them only with its `assistant.persona_view` / `assistant.html_views` switches on): `assistant_views` (declarative actions carry `expected_version`, live cards, and the APIs registered by in-body cards are available), `assistant_html_bridge` (`…/html-actions` is available; whether a client runs HTML still depends on its own security sign-off, and it does not run JS based on this flag). See the card APIs in the REST table and [assistant-views.md](../assistant/assistant-views.md).
   - `preview_origin` only when `preview.domain` is validly configured in `hub.json` (an extension's report cannot add it; #17857): `POST /api/v1/machines/{mid}/preview/grant` issues a short-lived one-time redemption URL on an isolated wildcard preview origin `https://<label>.<preview.domain>[:port]` that proxies HTTP and WebSocket (HMR) over the existing `port.dial` + `streams.Mux` tunnel ([preview.md](../web/preview.md) "Isolated preview origin"). Without it web clients use the headless browser stream (`GET …/preview/connect`).
   - `sandbox_origin` only when `sandbox.origin` is validly configured in `hub.json` (cross-origin HTTPS with no credentials, path, query, or fragment; an extension's report cannot add it): advertises the optional isolated sandbox origin (`hello.sandbox_origin`) for Lane 2C non-sensitive HTML/MCP views ([assistant-views.md](../assistant/assistant-views.md) "Context sensitivity, sandbox origin, and MCP `ui://`"). Zero-config single-domain hubs omit both the feature and `hello.sandbox_origin`.
-- Reported by the manager for the extensions (its `extensions.report`, [extensions.md](../extensions/extensions.md) "Who owns what"): `extension_ui_stream_v1` (whenever the manager runs extensions: extension pages streamed on the app WebSocket once a client negotiates `context.stream`, [extensions.md](../extensions/extensions.md) "Source runtime"), `messaging` (while an extension has a message source, [extension-messaging.md](../extensions/extension-messaging.md)), `error_reports` (while an extension takes error reports, see "Error reports"), `source_subscriptions` (source subscriptions deliver to the Inbox and the knowledge base, #2039: the apps show their entry rows only with it; a manager from before that answers `/api/v1/subscriptions…` and sends `subscription` events without it, [subscriptions.md](../extensions/subscriptions.md) "API"), `subscription_push` (beside it: a device can hand in its own items with `POST /api/v1/subscriptions/-/push`, #3848; the iOS Shortcuts action tells an older hub apart by it, [subscriptions.md](../extensions/subscriptions.md) "Push sources"), `inbox_sources` (beside them: the pages are Inbox Sources, with the built-in sources, recommended subscriptions, Set Up with the assistant and the preview, #5278; the apps show Settings' Inbox Sources row only with it, [subscriptions.md](../extensions/subscriptions.md) "Pages"), `inbox_sources_graph` (beside them: `GET /api/v1/subscriptions/-/graph` answers with Inbox Sources as relations, #5741; the apps offer the relationship view only with it, the same "Pages"), `lark_docs` (while the manager's machine has lark-cli and the lark module is on: `GET /api/v1/lark/raw/documents/read` reads a Feishu document through that lark-cli, whether or not it is signed in, see "Lark API (Lark gateway)"; iOS and Android open Feishu docx and wiki links in their native readers with it, #22873), `lark_meeting_join` (while the Feishu bot is paired with Join online meetings turned on, on the owner's own hub: the apps offer to send the meeting bot into a meeting the owner picks, see "Joining a Feishu meeting the owner picks"; a hub without it shows no such option, #32149), and the `features` that the `api` contributions of enabled, running extensions declare ([extensions.md](../extensions/extensions.md) "App endpoints"). The report's features never carry `modules` or a `module.<id>` flag (the manager and the hub both drop them); an approved installed extension supplies its module's flag only through the report's `modules` ([core-and-modules.md](../architecture/core-and-modules.md) "Modules from extensions"). The report cannot add `agent_session_archives`, `agent_session_archive_close`, `agent_session_idle_archive`, `meeting_attendance`, `meeting_conversation`, `meeting_photos`, `meeting_live_view`, `meeting_highlights`, `meeting_notes`, `meeting_echo`, `meeting_transcription` or `meeting_speakers` or add `assistant_start_service_tier`, `direction_sessions`, `quiet_external_messages`, `todo_view`, `todo_revision`, `todo_places`, `todo_asks`, `todo_timeline` or `todo_images`: only the managers' hellos decide those.
+- Reported by the manager for the extensions (its `extensions.report`, [extensions.md](../extensions/extensions.md) "Who owns what"): `extension_ui_stream_v1` (whenever the manager runs extensions: extension pages streamed on the app WebSocket once a client negotiates `context.stream`, [extensions.md](../extensions/extensions.md) "Source runtime"), `messaging` (while an extension has a message source, [extension-messaging.md](../extensions/extension-messaging.md)), `error_reports` (while an extension takes error reports, see "Error reports"), `source_subscriptions` (source subscriptions deliver to the Inbox and the knowledge base, #2039: the apps show their entry rows only with it; a manager from before that answers `/api/v1/subscriptions…` and sends `subscription` events without it, [subscriptions.md](../extensions/subscriptions.md) "API"), `subscription_push` (beside it: a device can hand in its own items with `POST /api/v1/subscriptions/-/push`, #3848; the iOS Shortcuts action tells an older hub apart by it, [subscriptions.md](../extensions/subscriptions.md) "Push sources"), `inbox_sources` (beside them: the pages are Inbox Sources, with the built-in sources, recommended subscriptions, Set Up with the assistant and the preview, #5278; the apps show Settings' Inbox Sources row only with it, [subscriptions.md](../extensions/subscriptions.md) "Pages"), `inbox_sources_graph` (beside them: `GET /api/v1/subscriptions/-/graph` answers with Inbox Sources as relations, #5741; the apps offer the relationship view only with it, the same "Pages"), `lark_docs` (while the manager's machine has lark-cli and the lark module is on: `GET /api/v1/lark/raw/documents/read` reads a Feishu document through that lark-cli, whether or not it is signed in, see "Lark API (Lark gateway)"; iOS and Android open Feishu docx and wiki links in their native readers with it, #22873), `lark_meeting_join` (while the Feishu bot is paired with Join online meetings turned on, on the owner's own hub: the apps offer to send the meeting bot into a meeting the owner picks, see "Joining a Feishu meeting the owner picks"; a hub without it shows no such option, #32149), `meetings_join` (while some meeting provider can join meetings here, on the owner's own hub: the apps offer the upcoming meetings, joining now and booking ahead, see "Meetings: joining and booking ahead", #33037), and the `features` that the `api` contributions of enabled, running extensions declare ([extensions.md](../extensions/extensions.md) "App endpoints"). The report's features never carry `modules` or a `module.<id>` flag (the manager and the hub both drop them); an approved installed extension supplies its module's flag only through the report's `modules` ([core-and-modules.md](../architecture/core-and-modules.md) "Modules from extensions"). The report cannot add `agent_session_archives`, `agent_session_archive_close`, `agent_session_idle_archive`, `meeting_attendance`, `meeting_conversation`, `meeting_photos`, `meeting_live_view`, `meeting_highlights`, `meeting_notes`, `meeting_echo`, `meeting_transcription` or `meeting_speakers` or add `assistant_start_service_tier`, `direction_sessions`, `quiet_external_messages`, `todo_view`, `todo_revision`, `todo_places`, `todo_asks`, `todo_timeline` or `todo_images`: only the managers' hellos decide those.
 
 A feature flag means the implementation supports it; `tls` does not mean the listener is on, so also check `tls_port` / `fp`. A new client talking to an old hub falls back to the old behavior based on the flags. `node_version` / `node_mismatch` in the machine list flag whether the hub offers to redeploy the node: it runs another build than the one its platform gets (the hub's, or, with no build of the hub's version for that platform, the newest release its manager drives: `docs/operations/node-update.md` ("Node packages")) (the personad on that computer was not deployed by this hub deployment, i.e. `deploy.sh` deployed only part of it, or it was installed on its own; the hub also logs a line when it connects), or its manager cannot drive it. Optional `node_pinned` is `true` while an online node's resolved target comes from a manually pinned local `.version` sidecar differing from the hub's version (without a matching `package-manifest.json`), and is omitted for hub builds, release fallbacks, downgrade-protected newer nodes, and offline machines; a node already running that pinned build keeps `node_mismatch` false while resource health checks leave its outdated status unknown rather than asserting it is up to date. Another build alone is an upgrade offer, not a fault: whether a node can be used is decided by the node handshake (`node_protocol`, `node_incompatible`; see "Node handshake"). New fields are all optional, and the App currently checks whether a field is present. When a future request would be "misunderstood by an old hub", check here first.
 
@@ -8193,6 +8193,187 @@ An `aged_out` entry has `now: "done_aged_out"` and can be reopened through the u
 
 When the list changes, WebSocket pushes `{"type":"inbox"}` (no content; the App fetches it).
 
+## Meetings: joining and booking ahead
+
+The assistant joins online meetings for the owner at any meeting provider the hub has (#33037): now, from the owner's
+calendar or a pasted link or number, or booked ahead, one meeting or every occurrence of a repeating one. It joins only
+a meeting the owner asked for or booked: never one because the owner is in it. The apps offer it while hello's
+features carry `meetings_join` (above): while some provider can join, or cannot tell yet.
+
+**Layers.** The manager answers the routes (`server/internal/extmgr/meetings_api.go`). The provider-neutral meetings
+layer (`server/internal/meetings`) keeps the bookings and hands them over. Providers sit behind the core's seam,
+`meetingwire.Provider` (`server/internal/meetingwire/provider.go`): their binding, calendar reads (the view, one event by
+its id, a series' occurrences), the calendar authorization, reading a link or number, joining, a join's state and hold,
+stopping a wait, and telling the owner on the provider's own channel. The Feishu meeting bot is the first provider
+(`server/internal/modules/lark/meetingbot/meeting_provider.go`, through `botport.MeetingService.MeetingProvider`). A build
+without the lark module lists no provider and the routes answer `meetings_off`. Its join refusals and their words, its
+calendar authorization, the shape of its meeting numbers and links, and what a passcode may be stay inside the provider.
+The Feishu-only routes below ("Joining a Feishu meeting the owner picks") stay for older clients, their answers
+unchanged; both share the provider's joins and waits, and a join through them holds the assistant as a join now does.
+The Feishu provider cannot tell (binding and holds unknown) until the bot has read the waits it kept before a restart
+and listed the meetings it was in: a read that fails is made again, at once when a join waits for it, and is never
+taken for nothing kept.
+
+**Contract.** `schema/wire/meetings.schema.json` (samples in `spec/fixtures/meetings`), generated for Go
+(`meetingwire`) and Swift. Kotlin, TypeScript and ArkTS are not generated yet: the change that adds an Android, web or
+HarmonyOS reader adds its language to the schema's `x-out` (dropping it from `x-guard`) and runs
+`scripts/gen/extension_schema.py`.
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| GET | `/api/v1/meetings/upcoming?days=&from=` | 200 `MeetingsUpcoming {providers, events, until}` |
+| POST | `/api/v1/meetings/calendar-grant` | `MeetingCalendarGrantRequest {provider}` → 200 `MeetingCalendarGrant {link}` |
+| POST | `/api/v1/meetings/join` | `MeetingJoinRequest {provider?, event_id?, input?, passcode?}` → 200 `MeetingJoin` |
+| GET | `/api/v1/meetings/joins/{id}` | 200 `MeetingJoin` |
+| DELETE | `/api/v1/meetings/joins/{id}` | 200 `MeetingJoin`: where the join is then (`cancelled`, or `joined` when the meeting began first) |
+| GET | `/api/v1/meetings/bookings` | 200 `MeetingBookings {bookings}` |
+| POST | `/api/v1/meetings/bookings` | `MeetingBookingRequest {provider?, event_id?, repeat?, input?, start?, passcode?}` → 200 `MeetingBooking` |
+| DELETE | `/api/v1/meetings/bookings/{id}?repeat=once\|series` | 200 `MeetingBookings`: what is left |
+| POST | `/api/v1/meetings/bookings/{id}/skip` | `MeetingBookingSkip {event_id?}` → 200 `MeetingBooking` |
+
+**Refusals.** `MeetingsError {error, code}`:
+- `forbidden` (403): not one of the owner's own signed-in devices.
+- `meetings_off` (409): no provider can join meetings here now.
+- `invalid_request` (400), and `not_found` (404): no such join, booking or calendar event.
+- `calendar_failed` (502), `calendar_grant_unavailable` (503).
+- `unavailable` (503): the bookings cannot be read or kept now, or a provider cannot tell yet or its account is
+  changing. Nothing was changed; try again.
+- `booking_changed` (409): a cancel's `repeat` is not what the booking covers.
+- `limit_reached` (409): 100 bookings, or 200 skipped occurrences ahead of one series, are kept.
+
+A client hides the option on `forbidden` and `meetings_off`, and shows `unavailable` as a failure with a retry, never
+as an empty list. A join's `reason` is the provider's own code (`busy` is the layer's: the assistant waits for or is in
+another meeting): a client shows `message` (in the request's `Accept-Language`) and offers what `retryable` and `action`
+(`passcode`, `provider_settings`, `none`) say.
+
+**Upcoming.** Every online meeting of each provider whose calendar is `ready` that overlaps `from`..`from + days`
+(`days` 1 to 38, default 14; `from` default now, with the meetings going on then included), by start, at most 300.
+`until` is the end of the window read; ask again with `from=until` for more. Each meeting carries:
+- `repeating`;
+- the `booking_id` that covers it and what that booking covers (`booking_repeat`: a client cancels exactly that);
+- the other bookings it `overlaps`, and `overlap_first` (this one is joined over them);
+- `join_state`, where the assistant's join of it is (waiting, joined). A client says where the assistant is from
+  `join_state`, never from `in_progress`.
+
+`providers` gives each provider's calendar state. On `needs_grant` the owner allows it in one tap (`calendar-grant`, a
+link the owner taps), and `grant_link` is given while `grant_pending`.
+
+**Booking.** A booking is `once` (a calendar occurrence, or `input` with its `start`) or `series` (every occurrence of
+the picked occurrence's repeating event). Booking what the same account booked already answers that booking (a typed
+meeting by its number and start as booked, even after its hand-over), with the passcode given now. A series booking
+folds in the once bookings of its occurrences; one whose meeting holds the assistant goes on, and the series goes on
+from the occurrence after that one (the same meeting is never an overlap with itself). Each booking has a `source`:
+`owner` from these routes; the assistant's chat tool (`chat`) and the owner's auto-join rules (`rule`) book through the
+same layer (`meetings.Booking`).
+
+- **The account and the generation.** Everything is for one account of a provider, under one joining generation:
+  the booking, the calendar read for it, its hand-over and its notices carry the account and the generation, and the
+  provider refuses one meant for another (`ErrAccountChanged`). A provider's binding is `ready` (with its account),
+  `off`, or `unknown`: its settings cannot be read, it restores its waits and meetings after a start, or its bot is not
+  connected yet. Unknown pauses everything of that provider, and is never taken as off. The binding's generation
+  (`meetingwire.Binding.Gen`) changes every time joining there is turned on or off or its account changes, and the
+  provider keeps it in the same write as that change (Feishu: in the bot's settings, `meeting_join_gen`). Only the
+  bookings of the account and generation bound now are listed, ranked and joined; a hold another account or
+  generation left is let go.
+- **Checked at the moment of every action.** The binding is read when something is done, never once for a whole
+  sweep or request. Asking a provider to join, telling the owner and stopping the hold's wait each check it right
+  then, and do nothing for another account or generation, or while the provider cannot tell. Every change to the
+  bookings, the hold or the notices, and every view of them, sees only what the bindings allow when it is made:
+  anything of another generation or account, of a provider that is off, or of one left out of the build is never
+  decided on, changed or shown, and is written back as it was. What a provider that cannot tell yet holds is kept as
+  it is, and nothing of it acts or is shown until it can. Only a revocation, and keeping track of the waits to stop
+  and the notices told, see the rest. A sweep whose write fails stops there, also in the middle of a step, and starts
+  over next time, so nothing is decided on what was not kept.
+- **Revocation.** Turning joining off (Feishu: Join online meetings, or the bot), the owner leaving (unpairing) or
+  changing moves the provider's generation, and that revokes its bookings, its hold and its notices at once and for
+  good: whatever carries an older generation is never handed over, joined, told or shown. The manager drops them at
+  once (`Revoke`), and every sweep drops whatever that could not (a failed write, or a restart in between): the
+  generation, kept by the provider, is what revokes, never a write here or a clock. Their waits are stopped, a provider
+  that is off now is still asked to stop them, and turning joining on again revives none. A meeting the assistant is
+  in goes on. A revocation not written yet stays pending: nothing of that provider is booked, handed over, joined now
+  or told until it is, and what it revokes (the hold, the notices) only it drops: a join now that finds such a hold
+  holding the assistant answers `busy` and writes nothing. A sweep tries it again after 30
+  seconds and writes nothing else of that provider meanwhile, so a store that cannot be written is not written to over
+  and over. Of two revocations of one provider at once, only the last one begun ends its pending. A provider
+  left out of the build keeps its bookings untouched until it returns.
+- **What is kept.** The manager's settings key `meetings.bookings` holds one list of records, each with its `kind`:
+  - `meta`: the format and the bookings' order;
+  - `booking`: one booking, its generation, its `passcode_enc` sealed with the manager's key, which a key rotation
+    re-seals in place;
+  - `hold`: the one meeting that holds the assistant, with the generation it was asked under;
+  - `stop`: a join to stop, with when its wait gives up by itself;
+  - `notice`: something to tell the owner, with its booking's generation.
+
+  Every change is made on a copy, sealed and written whole, and becomes the state, and the route's answer, only once
+  the write succeeded. A seal or a write that fails changes nothing and is refused (`unavailable`). Nothing is decided
+  before the first read of the list succeeded (or found none). Fields and records a newer build added are written back
+  as they were, and a list written by a newer format is never written over.
+- **Hand-over.** Nothing happens until 5 minutes before a meeting starts. Then the calendar is asked about that meeting
+  again (by its id, wherever it moved) unless it said it in the last 2 minutes. A moved meeting is joined at its new
+  time with the number the calendar gives then. One moved into the past, declined or cancelled is not joined: a
+  cancelled once meeting ends its booking, and the owner is told. The hold is kept first, with the join's id, and only
+  then is the provider's join asked: joined at once, or waiting until the meeting ends (2 hours for a typed meeting). An
+  answer a restart cut off is asked again with the same id, which finds the same join. A booking's `next.join_id` and
+  `join_state` are that join; a failure in the background is told to the owner on the provider's channel, and so is
+  a booked meeting whose link or number is not one the provider can join, or whose join got no answer before it
+  ended. A join that got no answer is given up when its meeting ends, never held past it waiting for its next try, so
+  the meeting after it is joined on time.
+- **Letting the hold go.** Every release of the hold (its join ended or failed, its meeting changed or was taken over,
+  it was revoked, or the owner's join now found its provider off) keeps its join to stop in the same write: the
+  provider is asked to stop it, and the stop is kept until the provider says the join let go (a meeting the assistant
+  is in goes on), across a restart. One whose provider still cannot tell an hour past the join's own give-up is no
+  longer asked. The owner's join now is never let go while its provider is still being asked (it may not know that
+  join before it answers): a second join now is told the assistant is busy, and nothing is handed over meanwhile. One
+  whose provider failed, or whose answer a restart cut off, is asked where its join is at once, by the next join now
+  or sweep, so a retry is never refused as busy behind a join that holds nothing.
+- **The calendar.** It is read every 15 minutes while calendar bookings are kept. A once meeting missing from the
+  38-day view is asked by its id: moved anywhere, it is followed; gone, its booking ends and the owner is told; a read
+  that fails is asked again later.
+- **Series.** A series booking joins every occurrence not handed over or skipped. A moved occurrence keeps its id and
+  is joined at its new time; a cancelled or declined one is passed (declining one is not leaving the series). While a
+  wait for an occurrence goes on, a move, a new number, a decline or a cancel of it stops that wait, and a moved one is
+  joined at its new time once the provider says the wait let go (nothing else is handed over until then, and it stays
+  the booking's next whatever the calendar reads meanwhile). An old wait that got into its meeting before it let go
+  stays in it, and that occurrence counts as handed over. With none in the view, the series' own occurrences (up to
+  two years ahead, read page after page to one ahead or to the last page) say whether one is further ahead. None
+  left, or the series deleted or no longer the owner's (they left it), ends the booking and tells the owner. Skipped
+  occurrences ahead are never forgotten; past 200, a skip is refused.
+- **One meeting at a time.** The assistant is in one meeting at a time, at any provider: one hold. Its order is the
+  meeting's start, then the order bookings were made (kept, so a restart keeps it; a booking of the first format, which
+  has none, takes its place by when it was made):
+  - Of overlapping booked meetings, the first in that order is joined. A later one whose turn comes while the first
+    holds the assistant is skipped.
+  - An earlier one booked later takes over a wait that has not started: the wait is stopped first, and must have let
+    go. When the two overlap, the later one is skipped; when they do not, the later one goes back to wait its turn
+    and is joined once the earlier one lets the assistant go. A meeting the assistant is in is never taken over.
+  - A meeting right after another (they touch, not overlap) waits until the first lets the assistant go, and is then
+    joined late rather than skipped. When the first goes on past its end, it is skipped, and the owner is told why.
+  - The hold lasts as long as the provider says the join waits or is in its meeting, never an estimated length.
+  - Each skip is told to the owner once, on the provider's channel. So is every meeting that went by while another
+    held the assistant: each one whose turn came behind it, also while the hold's provider could not tell where it
+    was or its wait would not stop, and also when that is noticed only after a restart or the calendar says it ended,
+    at its new time when it was moved (one moved earlier that is over already went by too). A moved or renumbered
+    meeting is never told as missed behind its own wait. The owner's join now is refused
+    (`busy`) while another holds the assistant, unless that hold's provider is off.
+- **Cancel and skip.** Cancelling names what the client showed the booking covers (`repeat`): a booking that is not
+  that is refused (`booking_changed`), never cancelled wider than asked. Cancelling or skipping keeps the wait to stop
+  before stopping it, so a restart stops it too. A meeting the assistant is in goes on until its recording is stopped.
+- **Pace.** A provider that fails is asked again after a minute, then later and later, up to 15 minutes. A calendar the
+  owner has not allowed is asked again after 15 minutes. One sweep makes at most 8 calendar, event and series reads,
+  and holds no lock while it asks a provider, so a cancel never waits for a slow read. The loop looks at the clock at
+  least every minute, and asks a provider nothing unless something is due.
+- **Privacy.** A private event's title may name its recording, never a notice: the owner is told of it by the
+  meeting's number, as for a typed one. The logs name a booking by its id and never carry a title, a meeting number, a
+  link or a passcode.
+- **Keys during a rollback.** A build older than this layer does not know `meetings.bookings`, so its key rotation
+  leaves the passcodes there sealed with the old key. Do not rotate the manager's key while such a build may still run
+  against the same database, or keep the old key until the newer build has run again and re-sealed them. A passcode
+  that can no longer be opened is never silently dropped: the booking says so (`passcode_unreadable`), its meeting is
+  not joined without it (the owner is told), and booking it again with its passcode mends it.
+
+**Polling.** No event pushes these states: a client reads `joins/{id}` every 15 seconds while a join is on screen, and
+`upcoming` and `bookings` when the page shows and again when it comes back to the foreground.
+
 ## Lark bot
 
 `/api/v1/bots/feishu` (read status / change credentials, toggles and features), `…/identity` (the paired bot's public identity, scope `bots.feishu.identity`), `…/handoffs` (hand a group question to the bot, scope `bots.feishu.handoff`), `…/group-access` (GET/PUT the group-access policy, full credentials only), `…/pair` (pairing code), `…/owner` (DELETE unpairs), `…/test` (test message); fields in `docs/extensions/bots.md` ("Configuration and endpoints").
@@ -8204,6 +8385,13 @@ Persona (#32149): by its number, typed or pasted, or from their Feishu calendar.
 joins a meeting because the owner is in it. The apps offer it while hello's features carry `lark_meeting_join` (above).
 The extension manager answers the routes (`server/internal/extmgr/bots_meeting_join.go`, the bot's side in
 `server/internal/modules/lark/meetingbot/meeting_join.go`).
+
+This Feishu-only API stays for older clients. New clients use the provider-neutral routes ("Meetings: joining and
+booking ahead" above), whose first provider is this same meeting bot: both share its joins and waits. The assistant
+is in one meeting at a time across both and the bookings: a join here holds it as a join now does (its wait too),
+until the bot lets that meeting go. While another meeting holds it, the join answers `failed`, reason `bot_busy`
+(`retryable`), and Feishu is not asked. A join asked while the bot still restores what it kept before a restart waits
+for that.
 
 **Contract.** The shapes are `schema/wire/lark-meeting-join.schema.json` (samples in `spec/fixtures/lark-meeting-join`),
 generated for Go (`larkmeetingwire`) and the web (`web/src/lib/lark-meeting-join-wire.ts`). Swift, Kotlin and ArkTS are
@@ -8298,8 +8486,42 @@ password sealed with the manager's key, which a key rotation re-seals), with the
 restart. It is dropped without a word to anyone:
 
 - when the owner unpairs, or another account pairs;
-- when a restart finds Join online meetings off;
+- when Join online meetings is turned off, or a restart finds it off (a meeting the bot is in goes on). A pick still
+  being asked of Feishu then keeps nothing, and the waits kept in the manager's settings go too;
 - when its give-up passed more than an hour before a restart found it.
+
+Every pick and wait carries the bot's joining generation (`meeting_join_gen` in the bot's settings), which changes in
+the same write that turns Join online meetings on or off or pairs another owner (a write that fails leaves it as it
+was). Every action of a pick or a wait checks that joining is on, for its owner, under its generation, at the moment
+it acts: before asking Feishu, once Feishu lets the bot in, again right before its recording begins, before the
+owner's card is posted and before its line in the meeting chat, when a wait or a password is kept, when a restart
+restores a wait, and before the owner is told anything. One of an older generation does nothing, leaves a meeting it
+got into at once (a recording it began is completed as it is, with no card) and tells nobody. So a switch-off holds even when
+dropping the kept waits fails, the request that asked for it is cut off, a restart comes in between, or the clock is
+set back. Dropping waits takes only what the joining at that moment revokes: a wait asked for after joining was
+turned on again, or the owner paired again, is never ended or dropped, however late a switch-off's clean-up runs. A
+restart that cannot read the bot's settings yet neither drops nor revives the waits: it restores them once it can,
+none of them if Join online meetings was turned off meanwhile. So does a restart that finds the bot paired, with Join
+online meetings on, but not connected yet (its app secret cannot be opened): whose the waits are cannot be told, so
+none is read, dropped or resumed until it connects. The meetings the bot was in before a restart are joined again
+only once the kept waits are read, as a meeting's password is kept with them. The kept waits are read once, one read
+at a time: a pick made while they are read waits for that read, and one that fails is made again the next time they
+are needed.
+Nothing is written over them until a read succeeded. While Feishu is still asked to let the bot in, its join counts
+as waiting, so the meetings layer never takes the bot for free meanwhile.
+
+A meeting the bot records is for one owner: the one paired when the bot joined it. The recording's capture keeps them
+(`capture.owner`, never changed after) once the meeting is theirs for good: an invite's at once, a pick's once Feishu
+let the bot in for it. A meeting the bot joins again after a restart, or a recording a later join goes on with, stays
+that owner's: every upload's answer and the live snapshot say whose it is, and a session going on with a recording
+begun for another owner becomes theirs. A join that cannot list the recordings going on leaves the meeting rather than
+take one for new. Everything the bot tells about the meeting (its card, the minutes card, an answer to a caption, the
+card asking to authorize its audio, the card a press on its attendance buttons answers with) and every use of the
+owner's authorization for it (its live audio, a document shared in it, one a meeting room reads with `meeting_read_doc`)
+goes to that owner only while they are the one paired, Join online meetings is on and the pick that joined it still
+holds, asked right before each. The owner's token and authorization page are given only for that owner. While Join
+online meetings is off, or on a member hub, a meeting room reads no document through the bot. A recording whose owner
+is not known (kept by a version before this one, or a pick revoked before the bot was let in) is told to nobody.
 
 A wait that ends `failed` in the background is also told to the owner in the bot's chat.
 
@@ -8351,7 +8573,8 @@ iOS, so render it as a link or button.
 The calendar is read with the owner's user access token for the bot's app (`POST
 /open-apis/calendar/v4/calendars/primary`, then `GET …/calendars/{id}/events/instance_view`, repeating events
 expanded). This is the grant the daily sync uses, under its one refresh lock (`larksync` `OwnerToken`), never
-lark-cli's. A grant holding `calendar:calendar:readonly`, or `calendar:calendar:read` with
+lark-cli's. A token Feishu refused is refreshed only for the owner the read began for, while they are still the one
+paired with Join online meetings on; otherwise the read fails and nobody's token is used. A grant holding `calendar:calendar:readonly`, or `calendar:calendar:read` with
 `calendar:calendar.event:read` or `calendar:calendar`, reads it. An authorization under way is shared only by callers
 whose scope it asks for. A newer one that covers an older one replaces it: the older one's callers wait for the newer
 one, and its page no longer completes anything.
@@ -9694,6 +9917,11 @@ original ID and epoch. Repeat the POST to read the current phase of an operation
   Pending questions and approvals block clearing. The other turn refusals above are relayed to the client.
   `segment_clear_unsupported` means the active node needs an update. `segment_clear_ineligible` means this action
   is unavailable for that conversation. `segment_clear_epoch_changed` means the client should refresh the conversation.
+  `segment_clear_not_logged_in` means Claude Code is not signed in for new conversations on the connection named in
+  `launcher` on the conversation's computer; the localized `message` says to sign in there or pick another connection.
+- When the conversation was moved in place to a Claude Code connection it never ran on (a pick saved before such a move
+  needed a handoff) and the node says that connection's new-conversation profile is signed out (`claude.auth_status`),
+  the new segment starts on the connection the conversation last ran on instead, and a notice in the conversation says so.
 
 The transcript generation changes when a clear commits. HTTP item pages, user-input indexes, and WebSocket `items`
 frames then include `clear_floor_seq`. The boundary is an exclusive lower bound for default item reads. A cleared,

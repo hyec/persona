@@ -156,8 +156,14 @@ func closedRun(s proto.Session, items []proto.Item) bool {
 
 func runOutput(items []proto.Item) bool {
 	return slices.ContainsFunc(items, func(it proto.Item) bool {
-		return it.Role == "assistant" && !it.Narration && (it.Kind == proto.KindToolUse || it.Kind == proto.KindImage ||
-			it.Kind == proto.KindText && strings.TrimSpace(it.Text) != "")
+		if it.Role != "assistant" || it.Narration {
+			return false
+		}
+		if it.Kind == proto.KindToolUse || it.Kind == proto.KindImage {
+			return true
+		}
+		return it.Kind == proto.KindText && !it.IsError && it.ModelRefusal == nil &&
+			strings.TrimSpace(it.Text) != "" && !(it.FullSize == 0 && transcript.ReplyPlaceholder(it.Text))
 	})
 }
 

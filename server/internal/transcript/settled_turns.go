@@ -52,13 +52,16 @@ func (g *settledInputGroup) matches(userItemID string) bool {
 // Tool results, mid-turn queued interjections (Queued==true), and mid-turn non-wake background
 // task notices remain inside the open turn and do not settle prior assistant output.
 func isSettledTurnInput(it proto.Item) bool {
-	if it.Role != "user" || it.Queued || it.ToolUseID != "" {
+	if it.Queued {
 		return false
 	}
-	if it.Task != nil && !it.Wake {
+	if it.Wake {
+		return true
+	}
+	if it.Role != "user" || it.ToolUseID != "" || it.Task != nil {
 		return false
 	}
-	return it.Kind == proto.KindText || it.Kind == proto.KindImage || it.Wake
+	return it.Kind == proto.KindText || it.Kind == proto.KindImage
 }
 
 // isSettledTurnClose reports whether it explicitly closes the turn ending at or before it.

@@ -113,6 +113,7 @@ func (s *Service) NodeConnected(ctx context.Context, machine string) {
 	if machine != "" {
 		s.models().InvalidateLauncherListCache(machine)
 		s.startNodeReachable(ctx, machine)
+		s.checkSpaceDocs(ctx, machine)
 		go s.reconcileCodexGoalsForMachine(ctx, machine)
 		go s.schedule().ReconcileMachineRuns(ctx, machine)
 		if at := s.models().DeviceConnectedAt(machine); !at.IsZero() && s.todosLoaded() {

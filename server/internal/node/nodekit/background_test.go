@@ -41,6 +41,22 @@ func TestAgyBackgroundHelpers(t *testing.T) {
 			t.Fatalf("AgyTerminalStatus(%q) = (%q, %v), want (%q, %v)", tc.raw, got, ok, tc.want, tc.ok)
 		}
 	}
+	for _, tc := range []struct {
+		raw, errText string
+		want         proto.BackgroundTaskStatus
+		ok           bool
+	}{
+		{"CORTEX_STEP_STATUS_DONE", "", proto.BackgroundTaskStatusCompleted, true},
+		{"CORTEX_STEP_STATUS_DONE", "exit status 1", proto.BackgroundTaskStatusFailed, true},
+		{"FINISHED", "boom", proto.BackgroundTaskStatusFailed, true},
+		{"CORTEX_STEP_STATUS_CANCELED", "aborted", proto.BackgroundTaskStatusKilled, true},
+		{"CORTEX_STEP_STATUS_RUNNING", "partial", "", false},
+	} {
+		got, ok := AgyStepTerminalStatus(tc.raw, tc.errText)
+		if got != tc.want || ok != tc.ok {
+			t.Fatalf("AgyStepTerminalStatus(%q, %q) = (%q, %v), want (%q, %v)", tc.raw, tc.errText, got, ok, tc.want, tc.ok)
+		}
+	}
 	if AgyPlannerFailed("", "") || AgyPlannerFailed("DONE", "") || AgyPlannerFailed("CORTEX_STEP_STATUS_DONE", "") || AgyPlannerFailed("CORTEX_STEP_STATUS_RUNNING", "") {
 		t.Fatal("AgyPlannerFailed falsely flagged non-failed planner")
 	}

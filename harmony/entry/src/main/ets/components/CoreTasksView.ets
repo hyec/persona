@@ -38,6 +38,7 @@ import {
   criterionObservedStateLabelKey,
   filterBlockerTaskCandidates,
   filterCoreTaskSummaries,
+  findPRAuthReadFailure,
   formatCoreTaskStatusLabelKey,
   formatCoreTaskWaitSummary,
   formatPullRequestBlockerName,
@@ -63,6 +64,7 @@ import {
 } from '../core/TasksKernel';
 import type {
   CoreTasksTabFilter,
+  PRAuthReadFailure,
   RolePipelineDocument,
   TasksKernelAgentRef,
   TasksKernelAskOption,
@@ -90,6 +92,7 @@ import { tr, trError } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
+import { settingsV2StateStore } from '../models/SettingsV2State';
 import { taskManagerEntries, TodoWorkspaceItem } from '../models/TodoWorkspace';
 import { toastCenter } from '../models/ToastCenter';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -101,6 +104,7 @@ import { PersonaSkeleton } from './PersonaSkeleton';
 import { displayView, viewPhase, viewReason, viewStatusKey } from '../models/AgentViews';
 import { AgentCommunicationScopesCard } from './AgentCommunicationScopesCard';
 import { CardLinksView } from './CardLinksView';
+import { TaskPRAuthFailureNotice } from './DeliveryGateAuthNotice';
 import { SecondOpinionPanel } from './SecondOpinionPanel';
 import { TodoDecisionsSection } from './TodoDecisionsSection';
 import { RolePipelineWorkflowCard } from './RolePipelineWorkflowCard';
@@ -176,6 +180,20 @@ export struct CoreTasksView {
       return;
     }
     this.onLink(address);
+  }
+
+  private taskPRAuthFailure(d: TasksKernelDetailResponse): PRAuthReadFailure | null {
+    const assistantGate = Wire.text(settingsV2StateStore.assistantRaw, 'delivery_gate');
+    return findPRAuthReadFailure(
+      {
+        done_at: d.task.done_at,
+        cancelled_at: d.task.cancelled_at,
+        phase: d.task.phase,
+        delivery_gate: d.task.delivery_gate,
+        delivery_verification: d.task.delivery_verification
+      },
+      assistantGate
+    );
   }
 
   @Local private env: NativeEnvironment = nativeEnvironment;
@@ -2071,6 +2089,13 @@ export struct CoreTasksView {
           onLink: (address: string) => { this.openTaskLink(address, d.task.manager); }
         })
 
+        if (this.taskPRAuthFailure(d)) {
+          TaskPRAuthFailureNotice({
+            failure: this.taskPRAuthFailure(d)!,
+            compact: this.isCompact
+          })
+        }
+
         if (this.rolePipeline) {
           RolePipelineWorkflowCard({
             pipeline: this.rolePipeline,
@@ -2210,7 +2235,7 @@ export struct CoreTasksView {
         }
       }
       .width('100%')
-      .padding(Tokens.page)
+      .padding({ left: Tokens.page, right: Tokens.page, top: Tokens.page, bottom: Tokens.section + Tokens.spaceL })
     }
     .width('100%')
     .layoutWeight(1)

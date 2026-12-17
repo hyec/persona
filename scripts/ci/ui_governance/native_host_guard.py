@@ -61,7 +61,14 @@ def literal_end(text, match, language):
     offset = match.end()
     while marker := pattern.search(text, offset):
         if marker[0] == quote + raw:
-            return marker.end()
+            end = marker.end()
+            if raw == '' and quote == '"""':
+                # A raw string that ends with a literal quote joins that quote to the
+                # closing delimiter (e.g. Kotlin's """" ): the whole quote run is the
+                # end, with its last three quotes closing the literal.
+                while end < len(text) and text[end] == '"':
+                    end += 1
+            return end
         offset = marker.end()
         if marker[0] == interpolation and (language in ('swift', 'loom', 'kt') or quote == '`'):
             _, offset = scan(text, language, offset, interpolated=True)

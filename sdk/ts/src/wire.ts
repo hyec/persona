@@ -7304,6 +7304,8 @@ export interface ConnectorInboxThing {
    * sender mutes only; chat mutes and an already handled state still apply.
    */
   owner_assigned?: boolean;
+  oncall?: ConnectorOncallSignal;
+  oncall_candidate?: ConnectorOncallSourceCandidate;
   /** The user's own triage rules for this source or account; when set the model gets them instead of the hub's. */
   rules?: string;
   /** ConnectorDone: ends the open item. */
@@ -7471,6 +7473,66 @@ export type ConnectorLarkMessageID = string & { readonly __brand: "ConnectorLark
 /** A ConnectorLarkMessageID from its raw string. */
 export function connectorLarkMessageID(raw: string): ConnectorLarkMessageID {
   return raw as ConnectorLarkMessageID;
+}
+
+/**
+ * Structured severity of an oncall notice extracted from a verified built-in Feishu card.
+ */
+export type ConnectorOncallSeverity = "P0" | "P1";
+export const CONNECTOR_ONCALL_SEVERITIES: readonly ConnectorOncallSeverity[] = ["P0", "P1"];
+
+/** A ConnectorOncallSeverity this app does not know, kept as it came. */
+export interface UnknownConnectorOncallSeverity {
+  unknown: string;
+}
+
+/** A raw ConnectorOncallSeverity: one this app knows, or UnknownConnectorOncallSeverity with the raw value. */
+export function parseConnectorOncallSeverity(raw: string): ConnectorOncallSeverity | UnknownConnectorOncallSeverity {
+  const known = CONNECTOR_ONCALL_SEVERITIES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownConnectorOncallSeverity = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Structured oncall alert attributes extracted from a verified built-in Feishu card. Only the built-in lark-cli
+ * source sends it; the hub ignores it from third-party extensions.
+ */
+export interface ConnectorOncallSignal {
+  severity: ConnectorOncallSeverity;
+  /** App identifier of the bot that sent the card. */
+  sender_app?: string;
+  /** Display name of the bot that sent the card. */
+  sender_name?: string;
+  /** The group chat the card was posted in. */
+  chat_id?: ConnectorLarkChatID;
+  /** Display name of the group chat. */
+  chat_name?: string;
+  /** Ticket or incident reference extracted from the card, when present. */
+  ticket_ref?: string;
+  /** Whether the card explicitly assigns the owner in a responsibility role. */
+  assigned?: boolean;
+  /** Whether the card directly mentions the owner. */
+  mentioned?: boolean;
+  /** When the alert card was sent, when known. */
+  sent_at?: string;
+}
+
+/**
+ * A Feishu bot that recently sent the owner a structured P0/P1 card, used only to pre-fill trusted source options in
+ * Settings without enabling calls automatically.
+ */
+export interface ConnectorOncallSourceCandidate {
+  /** App identifier of the candidate bot. */
+  sender_app: string;
+  /** Display name of the candidate bot. */
+  sender_name?: string;
+  /** The group chat where the candidate card was seen. */
+  chat_id?: ConnectorLarkChatID;
+  /** Display name of the group chat. */
+  chat_name?: string;
 }
 
 export interface ConnectorTag {

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/agentexec/termhost"
 )
 
 // orcaProc is an agent process in front in one of Orca's terminals.
@@ -363,17 +365,7 @@ func ptyOwnerLinux(pid int) int {
 }
 
 // procInFront reads /proc/<pid>/stat: not stopped, and its process group is the terminal's foreground group.
-func procInFront(stat string) bool {
-	i := strings.LastIndexByte(stat, ')')
-	if i < 0 {
-		return false
-	}
-	f := strings.Fields(stat[i+1:]) // state ppid pgrp session tty_nr tpgid …
-	if len(f) < 6 || f[0] == "T" || f[0] == "t" {
-		return false
-	}
-	return f[2] == f[5]
-}
+func procInFront(stat string) bool { return termhost.OrcaProcInFront(stat) }
 
 func sortOrcaProcs(m map[string][]orcaProc) {
 	for _, ps := range m {

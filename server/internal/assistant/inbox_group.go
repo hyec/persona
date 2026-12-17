@@ -189,7 +189,7 @@ func (s *Service) relateBatch(ctx context.Context, c assistantwire.InboxSource, 
 		}
 	}
 	s.noteGroupWhy(c.ID, why)
-	s.writeGroup(ctx, c, t, plan)
+	s.inbox.pace.Related(c.ID, t.Thread, t.Last, !s.writeGroup(ctx, c, t, plan) && why == "") // the model read t once its events are written
 }
 
 // errNoFallback: the connector has no group.fallback (it answered an unknown method).
@@ -498,8 +498,8 @@ func (s *Service) fallbackGroup(ctx context.Context, c assistantwire.InboxSource
 // writeGroup writes each event of the plan and keeps it: through the connector when it keeps the events' meta (w; an
 // event that failed is tried again, alone), else composed here from the batch, without meta. An existing event takes
 // the append with its current meta whether it is open or done; only one that no longer exists gets a new event that
-// continues it instead.
-func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t connector.InboxThing, plan *groupPlan) {
+// continues it instead. It says whether an event could not be written (the model's word on it is lost).
+func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t connector.InboxThing, plan *groupPlan) (failed bool) {
 	twinDisabled := !s.inboxConfig(ctx).Agent.Enabled // read before taking b.mu below
 	b := &s.inbox
 	b.mu.Lock()
@@ -527,6 +527,7 @@ func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t
 		}
 		if err != nil {
 			s.logf("inbox: %s: batch %s: writing %s: %v", c.ID, t.Group.Batch, inboxreconcile.OrNewEvent(a.Event), err)
+			failed = true
 			continue
 		}
 		e.continues = a.Continues // a done event's follow-up continues it (above)
@@ -576,6 +577,7 @@ func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t
 	if len(saved) > 0 {
 		s.handInbox(ctx) // a new "Needs you" may be the AI twin's
 	}
+	return failed
 }
 
 // appendEvent is one group.append (at the hub), tried groupAttempts times; an answer without an id is a failure. The

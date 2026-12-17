@@ -471,39 +471,79 @@ func TestConversationNavigationSameGenerationFullTailRewriteConsistency(t *testi
 		}
 	})
 
-	t.Run("retraction including earliest item", func(t *testing.T) {
-		items := []proto.Item{
+	t.Run("partial suffix replay at same stored tail preserves omitted older items", func(t *testing.T) {
+		initial := []proto.Item{
+			historyItem("a", 1, "one"), historyItem("b", 2, "two"),
+			historyItem("c", 3, "three"), historyItem("d", 4, "four"),
+		}
+		if err := d.PutConversationPage(ctx, ConversationPage{
+			MachineID: "box", SessionID: "tail-replay", History: "h1", Revision: 1, ThroughSeq: 4, Tail: true, Items: initial,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// A runtime can answer every probe with only its last items while still reporting
+		// from_seq 0 and the stored tail end; that replay must not retract omitted rows.
+		if err := d.PutConversationPage(ctx, ConversationPage{
+			MachineID: "box", SessionID: "tail-replay", History: "h1", ExpectedHistory: "h1", Revision: 2,
+			FromSeq: 0, ThroughSeq: 4, Tail: true,
+			Items: []proto.Item{historyItem("c", 3, "three"), historyItem("d", 4, "four")},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"a", "b", "c", "d"}
+		if got := storedIDs("tail-replay"); !slices.Equal(got, want) {
+			t.Fatalf("stored items after same-tail replay = %v, want %v", got, want)
+		}
+		if got := projectedIDs("tail-replay"); !slices.Equal(got, want) {
+			t.Fatalf("projection after same-tail replay = %v, want %v", got, want)
+		}
+		if got := fullReadIDs("tail-replay", 4); !slices.Equal(got, want) {
+			t.Fatalf("full read after same-tail replay = %v, want %v", got, want)
+		}
+		if got := navIndexIDs("tail-replay", 4); !slices.Equal(got, want) {
+			t.Fatalf("navigation index after same-tail replay = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("generation change retracts prior rows including earliest item", func(t *testing.T) {
+		prior := []proto.Item{
 			historyItem("e1", 1, "one"), historyItem("e2", 2, "two"), historyItem("e3", 3, "three"),
 			historyItem("e4", 4, "four"), historyItem("e5", 5, "five"),
 		}
 		if err := d.PutConversationPage(ctx, ConversationPage{
-			MachineID: "box", SessionID: "tail-first", History: "h1", Revision: 1, ThroughSeq: 5, Tail: true, Items: items,
+			MachineID: "box", SessionID: "tail-first", History: "h0", Revision: 1, ThroughSeq: 5, Tail: true, Items: prior,
 		}); err != nil {
 			t.Fatal(err)
 		}
-		kept := items[1:3]
+		kept := prior[1:3]
 		if err := d.PutConversationPage(ctx, ConversationPage{
-			MachineID: "box", SessionID: "tail-first", History: "h1", ExpectedHistory: "h1", Revision: 2,
+			MachineID: "box", SessionID: "tail-first", History: "h1", ExpectedHistory: "h0", Revision: 2,
 			FromSeq: 0, ThroughSeq: 5, Tail: true, Items: kept,
 		}); err != nil {
 			t.Fatal(err)
 		}
 		want := ids(kept)
 		if got := storedIDs("tail-first"); !slices.Equal(got, want) {
-			t.Fatalf("stored items after first-item retraction = %v, want %v", got, want)
+			t.Fatalf("stored items after generation change = %v, want %v", got, want)
 		}
 		if got := projectedIDs("tail-first"); !slices.Equal(got, want) {
-			t.Fatalf("projection after first-item retraction = %v, want %v", got, want)
+			t.Fatalf("projection after generation change = %v, want %v", got, want)
 		}
 		if got := fullReadIDs("tail-first", 5); !slices.Equal(got, want) {
-			t.Fatalf("full read after first-item retraction = %v, want %v", got, want)
+			t.Fatalf("full read after generation change = %v, want %v", got, want)
 		}
 		if got := navIndexIDs("tail-first", 5); !slices.Equal(got, want) {
-			t.Fatalf("navigation index after first-item retraction = %v, want %v", got, want)
+			t.Fatalf("navigation index after generation change = %v, want %v", got, want)
 		}
 		backfillAll("tail-first")
+		if got := storedIDs("tail-first"); !slices.Equal(got, want) {
+			t.Fatalf("stored items changed by backfill = %v, want %v", got, want)
+		}
 		if got := projectedIDs("tail-first"); !slices.Equal(got, want) {
-			t.Fatalf("backfill resurrected first-item retraction rows: projection = %v, want %v", got, want)
+			t.Fatalf("backfill resurrected prior-generation rows: projection = %v, want %v", got, want)
+		}
+		if got := navIndexIDs("tail-first", 5); !slices.Equal(got, want) {
+			t.Fatalf("navigation index after backfill = %v, want %v", got, want)
 		}
 	})
 

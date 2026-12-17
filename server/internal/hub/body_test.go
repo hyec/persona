@@ -44,7 +44,7 @@ func postEndless(t *testing.T, mux http.Handler, method, path, token string) (in
 	req.Body = body
 	req.ContentLength = -1
 	req.RemoteAddr = "127.0.0.1:12345"
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	var out struct {

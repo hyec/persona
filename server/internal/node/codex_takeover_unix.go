@@ -197,7 +197,7 @@ func (n *Node) codexQuitTmux(ctx context.Context, writer codexWriter, pane, sock
 		}
 		if th, ok := h.(*tmuxHost); ok {
 			sock, id := splitTmuxPane(ref.ID)
-			info, err := th.client(sock).PaneInfo(ctx, id)
+			info, err := th.ClientFor(sock).PaneInfo(ctx, id)
 			if err != nil || info.Dead || !checkTmuxWriterForeground(writer.PID, info.PID, info.TTY) {
 				if recheck {
 					return false, takeoverRefusal("changed")

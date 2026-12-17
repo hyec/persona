@@ -57,7 +57,7 @@ Paths are relative to `server/internal/modules/lark`. The prefixes `all/` and `e
 | B-L07 | Interaction receipts | ask_cards.go, asks.go, card_actions.go, answer.go, message.go, text_answer.go | Claim a message or interaction once, keep old card IDs answerable, reconcile reconnects and reject stale presses. |
 | B-L07 | Interaction receipts | read.go, read_held.go, screen_card.go, second_opinion_card.go | Preserve private review of held group answers, screen rendering and one in-flight review per target. |
 | B-L08 | Meeting sessions | meetingbot/service.go, meetingbot/session.go, meetingbot/voice.go, meetingbot/captions_ask.go, meetingbot/owner_identity.go, extmgr/larkmeeting_host.go | Reserve a single session per invite and meeting. Check consent, resume the existing capture, stop audio on exit and keep one voice session and caption responder. |
-| B-L08 | Meeting sessions | meetingbot/meeting_join.go, feishubot/meeting_join.go | Join only the meeting the owner picked. Share the invite path's session reservation, retain one wait per meeting number and resume with the same recording ID. |
+| B-L08 | Meeting sessions | meetingbot/meeting_join.go, feishubot/meeting_join.go, meetingbot/meeting_provider.go | Join only the meeting the owner picked. Share the invite path's session reservation, retain one wait per meeting number and resume with the same recording ID. Serve the meetings layer as its Feishu provider through the same joins and waits. |
 | B-L09 | Meeting records | meetingbot/artifacts.go, meetingbot/doc.go, meetingbot/id.go, meetingbot/time_align.go, meetingbot/audio_ext.go | Keep deterministic recording IDs, aligned audio and captions, and deduplicated material references. The live session alone opens the feed. |
 | B-L09 | Meeting records | meetingbot/card.go, feishubot/meeting_material.go, larksync/meeting_grant.go | Update one live-to-final card per recording and suppress the generic minutes push. Scope material access and share the primary binding's refresh lock. |
 | B-L10 | Thread bindings | route.go, thread.go, thread_open.go, thread_posts.go, elsewhere.go | Preserve chat, topic, source message, session and task bindings. Route each topic line through its existing delivery key. |
@@ -313,14 +313,16 @@ use. An extension cannot authorize itself or bypass the host's caller check.
 
 | Step | Site | Entries | Responsibility |
 | --- | --- | --- | --- |
-| B-L08 | meetingbot/meeting_join.go | Service.JoinByNumber, Service.JoinStatus, Service.SetJoinRetry | Track a typed number or calendar selection through one cancellable wait. Preserve its expiry and status across retries. |
-| B-L08 | meetingbot/meeting_join.go | Service.ForgetOwner | Cancel retained joins and clear the previous owner's calendar and identity cache on unpairing. |
+| B-L08 | meetingbot/meeting_join.go | Service.JoinByNumber, Service.JoinByNumberFor, Service.JoinStatus, Service.SetJoinRetry | Track a typed number or calendar selection through one cancellable wait. Preserve its expiry and status across retries. |
+| B-L08 | meetingbot/meeting_join.go | Service.ForgetOwner, Service.StopWaits | Cancel retained joins and clear the previous owner's calendar and identity cache on unpairing. End the waits when joining is switched off. |
 | B-L08 | feishubot/meeting_join.go | Client.BotJoinByNumber, Client.BotMessage | Keep number-based refusals distinct from invite retries. Key the in-meeting announcement by UUID. |
-| B-L08 | extmgr/larkmeeting_host.go | larkMeetingHost.Setting, larkMeetingHost.PutSetting, larkMeetingHost.SealSecret, larkMeetingHost.OpenSecret | The host persists pending joins and seals meeting passwords for recovery. |
+| B-L08 | extmgr/larkmeeting_host.go | larkMeetingHost.Setting, larkMeetingHost.PutSetting, larkMeetingHost.SealSecret, larkMeetingHost.OpenSecret, larkMeetingHost.MeetingJoinGen, larkMeetingHost.MeetingsSettingsKnown | The host persists pending joins and seals meeting passwords for recovery. It reports the joining generation its settings keep, and whether they could be read. |
 | B-L08 | meetingbot/meeting_join.go | Service.Upcoming | List current and upcoming meetings for the paired owner only. |
-| B-L08 | feishubot/meeting_join.go | Client.CalendarPrimaryAsUser, Client.CalendarMeetingsAsUser | Read the owner's primary calendar with the supplied user token. Leave refresh to the binding. |
+| B-L08 | feishubot/meeting_join.go | Client.CalendarPrimaryAsUser, Client.CalendarMeetingsAsUser, Client.CalendarSeriesAsUser, Client.CalendarEventAsUser | Read the owner's primary calendar, a series' occurrences and one event with the supplied user token. Leave refresh to the binding. |
+| B-L08 | meetingbot/meeting_provider.go | Service.MeetingProvider, feishuProvider.ID, feishuProvider.Binding, feishuProvider.Calendar, feishuProvider.Event, feishuProvider.Series, feishuProvider.ParseMeeting, feishuProvider.CheckPasscode, feishuProvider.Join, feishuProvider.JoinStatus, feishuProvider.StopJoin, feishuProvider.Holds, feishuProvider.TellOwner | Serve the meetings layer through the owner's picks and waits, under the joining generation read when each acts. |
 | B-L09 | meetingbot/meeting_join.go | Service.AskCalendarGrant | Join or start the owner's calendar authorization. |
-| B-L09 | extmgr/larkmeeting_host.go | ownerCalendarToken, larkMeetingHost.OwnerCalendarToken | Check the complete calendar scope set through the primary grant holder. |
+| B-L09 | meetingbot/meeting_provider.go | feishuProvider.AskCalendarGrant | Ask for the calendar authorization through the same grant. |
+| B-L09 | extmgr/larkmeeting_host.go | ownerCalendarToken, larkMeetingHost.pairedGrants, larkMeetingHost.OwnerCalendarToken | Check the complete calendar scope set through the primary grant holder. |
 | B-L09 | extmgr/larkmeeting_host.go | larkMeetingHost.OwnerCalendarGrantLink, larkMeetingHost.CanAskOwnerCalendar, larkMeetingHost.AskOwnerCalendarGrant | Keep a pending grant lookup read-only and delegate explicit requests to the shared poller. |
 | B-L09 | larksync/meeting_grant.go | Service.OwnerAskLink, Service.CanAskOwner | Check availability and return a pending link only for the matching owner and scope. |
 
@@ -330,7 +332,7 @@ use. An extension cannot authorize itself or bypass the host's caller check.
 | --- | --- | --- | --- |
 | B-L08 | meetingbot/service.go | NewService, Service.SetIntervals, Service.SetStatusPollInterval, Service.SetAutoLeaveTimeouts, Service.SetClock, Service.Wait | Create and drain one service with the configured polling and inactivity limits. |
 | B-L08 | meetingbot/service.go | Service.SetAudioRetryDelay, Service.SetRealtimeRefusal, Service.SetVoiceOutdatedDelays | Keep retry and refusal state on the owning service. |
-| B-L08 | meetingbot/service.go | Service.Start, Service.OnInvite, Service.OnEnded, Service.SetAttendance | Recover, join, change attendance or end the existing session. |
+| B-L08 | meetingbot/service.go | Service.Start, Service.WaitRestored, Service.OnInvite, Service.OnEnded, Service.SetAttendance | Recover, join, change attendance or end the existing session. |
 | B-L08 | meetingbot/session.go | session.SupportsSpeak | Report the live session speaking capability. |
 | B-L08 | meetingbot/voice.go | Service.SetVoiceTimings | Apply timings to the live voice loop. |
 | B-L09 | meetingbot/audio_ext.go | audioUplink.SupportsSpeak, audioUplink.UplinkSampleRate, audioUplink.SpeakStart, audioUplink.WriteAudio, audioUplink.UpdateText, audioUplink.SpeakEnd, audioUplink.Clear | Keep uplink audio, text and clearing bound to one utterance. |
@@ -342,8 +344,8 @@ use. An extension cannot authorize itself or bypass the host's caller check.
 | B-L08 | extmgr/larkmeeting_host.go | larkMeetingHost.BotClient, larkMeetingHost.MeetingsEnabled, larkMeetingHost.Capture, larkMeetingHost.HasMeetingAudio, larkMeetingHost.DialMeetingAudio, larkMeetingHost.DialVoice, larkMeetingHost.VoiceFeatures | Check enablement and use the manager capture and audio services. |
 | B-L08 | extmgr/larkmeeting_host.go | wsMeetingAudioConn.Read, wsMeetingAudioConn.WriteText, wsMeetingAudioConn.WriteBinary, wsMeetingAudioConn.Close | Close the session transport once. |
 | B-L08 | extmgr/larkmeeting_host.go | larkMeetingHost.MeetingPreferences, larkMeetingHost.RunContext, larkMeetingHost.Logf, larkMeetingHost.UserLang, larkMeetingHost.UserLocation, larkMeetingHost.WebBase, larkMeetingHost.DecorateOwnerCard, larkMeetingHost.Audit, larkMeetingHost.IsMember | Use host preferences, lifetime, localized cards, audit and membership checks. |
-| B-L09 | extmgr/larkmeeting_host.go | larkMeetingHost.grants, larkMeetingHost.OwnerMeetingToken, larkMeetingHost.AskOwnerMeetingGrant, larkMeetingHost.AwaitOwnerMeetingGrant | Delegate owner access to the existing grant service. |
-| B-L08 | extmgr/larkmeeting_host.go | Manager.meetingRunContextLocked, Manager.larkMeeting, Manager.larkMeetingStart | Start and recover through the one manager-owned service. |
+| B-L09 | extmgr/larkmeeting_host.go | larkMeetingHost.grants, larkMeetingHost.OwnerMeetingToken, larkMeetingHost.AskOwnerMeetingGrant, larkMeetingHost.AwaitOwnerMeetingGrant | Delegate owner access to the existing grant service, only for the owner paired now with joining on. |
+| B-L08 | extmgr/larkmeeting_host.go | Manager.meetingRunContextLocked, Manager.larkMeeting, Manager.larkMeetingStart, Manager.meetingProviders, Manager.revokeMeetings | Start and recover through the one manager-owned service. Hand the meetings layer its provider, and drop its bookings when joining is turned off or the owner changes. |
 
 ## Updating this inventory
 

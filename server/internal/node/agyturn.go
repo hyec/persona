@@ -5,9 +5,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/promptnotice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modelretry"
-	"github.com/nwverse/persona/server/internal/node/agypromptnotice"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -137,9 +138,9 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 			}
 		case "PLANNER_RESPONSE":
 			final, turnErrStep, turnErrAfterWork, cancelledSeq = nil, nil, false, 0
-			if failure := agypromptnotice.PlannerFailure(step.Status, step.Error, step.Content); failure.Kind() != "" {
+			if failure := promptnotice.PlannerFailure(step.Status, step.Error, step.Content); failure.Kind() != "" {
 				clearActivity()
-				if failure.Kind() == agypromptnotice.FailureError {
+				if failure.Kind() == promptnotice.FailureError {
 					turnErrStep, turnErrAfterWork = step, afterWork
 				} else {
 					cancelledSeq = step.seq
@@ -152,7 +153,7 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 				}
 				afterWork = true
 				clearActivity() // the reply's words came after the tool call
-				if !inCompactTurn && step.Status == "DONE" && len(step.ToolCalls) == 0 {
+				if !inCompactTurn && nodekit.AgyStepIsDone(step.Status) && len(step.ToolCalls) == 0 {
 					final = step
 				}
 			}
@@ -177,7 +178,7 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 			}
 			turnErrStep = step
 			turnErrAfterWork = afterWork
-		case "SYSTEM_MESSAGE":
+		case "SYSTEM_MESSAGE", "CORTEX_STEP_TYPE_SYSTEM_MESSAGE":
 			final = nil
 		case "CHECKPOINT":
 			if final != nil {

@@ -140,13 +140,13 @@ func (n *Node) codexGoalSync(ctx context.Context, p assistantwire.GoalSyncParams
 			Action: assistantwire.GoalSyncFailed,
 			Error:  assistantwire.GoalSyncError(err.Error()),
 			Code:   code,
-			Goal:   status,
+			Goal:   assistantwire.ParseGoalSyncStatus(status),
 		}, nil
 	}
 	if action == assistantwire.GoalSyncPaused || action == assistantwire.GoalSyncResumed {
 		n.logf("session %s: Codex goal %sd for task wait generation %s (live wake=%v)", id, action, generation, p.Live)
 	}
-	return assistantwire.GoalSyncReply{Action: action, Goal: status}, nil
+	return assistantwire.GoalSyncReply{Action: action, Goal: assistantwire.ParseGoalSyncStatus(status)}, nil
 }
 
 // checkCodexGoalWakeInput distinguishes "no goal needs resuming" from "the terminal cannot accept a wake". It never

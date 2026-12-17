@@ -525,17 +525,26 @@ async _recoverMcpPreload({ sessionId, params, originMethod, probe, seq, signal, 
   // A warm worker can keep agy's live MCP connection, so its proxy never rewrites the replacement receipt and the
   // pid stays unconfirmed after every bounded resume (#33248). Flag the worker; the runtime replaces it through the
   // same idle-worker path as a deleted start directory, which leaves busy/protected sessions alone. This send still
-  // refuses; a later send after the worker is idle gets a fresh process and discovery. A cold worker's first failed
-  // discovery is not flagged, so it never triggers repeated replacement.
-  if ((reason === "discovery_unconfirmed" || reason === "proxy_exited") && this._warmSessionWasLoaded(sessionId)) {
+  // refuses; a later send after the worker is idle gets a fresh process and discovery. A cold worker's failed
+  // discovery is flagged only when its agy skipped plugins while offline and allows them now, so a worker that can
+  // never start the tools does not trigger repeated replacement.
+  const pluginsSkipped = reason === "discovery_unconfirmed" && this._pluginsSkippedWhileOffline(child);
+  if ((reason === "discovery_unconfirmed" || reason === "proxy_exited") && (pluginsSkipped || this._warmSessionWasLoaded(sessionId))) {
     this.mcpStale = reason;
-    this.log(JSON.stringify({ event: "agy_mcp_preload", method: originMethod, outcome: "worker_marked_stale", reason }));
+    this.log(JSON.stringify({ event: "agy_mcp_preload", method: originMethod, outcome: "worker_marked_stale", reason, ...pluginsSkipped ? { cause: "plugins_skipped_offline" } : {} }));
   }
   throw this._mcpUnavailable(originMethod, reason);
 }
 _warmSessionWasLoaded(sessionId) {
   const previous = this.loadedSessions.get(sessionId);
   return !!previous && (previous.loadedAt || 0) > 0 && previous.inspectOnly !== true;
+}
+// agy that cannot reach Google takes plugins as disabled by admin controls and preloads a session's MCP servers without
+// starting any. It does not start them later in the same process, even once Google answers and the controls allow
+// plugins again (1.5.32): every resume then stays unconfirmed. Only a new process starts the tools.
+_pluginsSkippedWhileOffline(child) {
+  const log = this.nativeLog(child);
+  return log.lastIndexOf(PLUGINS_ALLOWED_MARKER) > log.lastIndexOf(PLUGINS_DISABLED_MARKER) && log.includes(PLUGINS_DISABLED_MARKER);
 }
 // Runtime staleReason hook: a warm worker whose receipt never confirms is replaced once idle.
 mcpDiscoveryStaleReason() {
@@ -696,6 +705,9 @@ function createReceipt(path) {
 function removeMcpReceipt(path) {
   if (path) try { rmSync(path, { force: true }); } catch {}
 }
+
+// agy logs its plugin admin controls at start and on every change.
+const PLUGINS_DISABLED_MARKER = "Plugins disabled by admin controls: true", PLUGINS_ALLOWED_MARKER = "Plugins disabled by admin controls: false";
 
 function mcpReceiptIssue(path) {
   let status;
