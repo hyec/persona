@@ -910,3 +910,62 @@ func TestNotDoneJudgmentClosesTheRoundAcrossARestart(t *testing.T) {
 		}
 	})
 }
+
+// TestParentEndStandsAcrossARestartMidRound: a reworked task's parent closes its round 2 turn cleanly and exits while
+// its sub-agent still works; the hub restarts; the sub-agent starts a later turn and ends interrupted. The parent's
+// end is still round 2's: where the round starts on it was read at the review and is kept with the task. Round 2 is
+// receipted on the parent's words with the sub-agent named and judged exactly once, also across a later restart.
+func TestParentEndStandsAcrossARestartMidRound(t *testing.T) {
+	restore := assistant.SetSuperviseTimings(10*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond)
+	t.Cleanup(restore)
+	s, hub, database, todoID, parentID := setupRRTaskWithDB(t, true)
+	ctx := t.Context()
+	childID := "01a27901-rb-restart-child"
+
+	runDoneCheck(t, s, todoID)
+	waitSettleUntil(t, "round 1 pending_review", 3*time.Second, func() bool {
+		return readStaleTodo(t, s, todoID).Supervision.State == "pending_review"
+	})
+	reworkTask(t, s, todoID, "Add verification in round 2")
+	linkSpawnedChild(t, s, todoID, "box", childID, "Spawned child", "box/"+parentID)
+	s.TurnStarted(ctx, assistant.SessionRef{MachineID: "box", SessionID: parentID})
+	waitSettleUntil(t, "round 2 resumed on the parent", 3*time.Second, func() bool {
+		return readStaleTodo(t, s, todoID).Supervision.ResumedAt != nil
+	})
+	t1 := *readStaleTodo(t, s, todoID).Supervision.ResumedAt
+	callsBefore := hub.judgeCalls.Load()
+
+	t2 := t1.Add(20 * time.Millisecond)
+	hub.setItems(parentID, closedCodexItems(t2, "rb-restart-p2", "Round 2 parent clean exit.")...)
+	parent := exitedRow("box", parentID, "Codex parent", "codex", "codex_history", false, "", proto.SessionCapabilities{Read: true}, t2, 31)
+	working := proto.Session{
+		SessionID: childID, MachineID: "box", Agent: "codex", SourceKind: "codex_app_server",
+		Title: "Spawned child", Status: proto.StatusWorking, State: proto.StateWorking, Cwd: "/code/app",
+		IsSubagent: true, ParentSessionID: parentID,
+		Capabilities: &proto.SessionCapabilities{Read: true, Send: true}, UpdatedAt: t2, Rev: 7,
+	}
+	hub.setSessions("box", working, parent)
+	rr5NodeSessions(s, "box", working, parent)
+	s.TurnEnded(ctx, assistant.SessionRef{MachineID: "box", SessionID: parentID})
+
+	s.Close()
+	s = rr5Restart(t, hub, database, true)
+	waitSettleUntil(t, "the hub's clock past the parent's end", 3*time.Second, func() bool {
+		return time.Now().UTC().After(t2.Add(10 * time.Millisecond))
+	})
+	s.TurnStarted(ctx, assistant.SessionRef{MachineID: "box", SessionID: childID})
+	waitSettleUntil(t, "resumed_at past the parent's end", 3*time.Second, func() bool {
+		r := readStaleTodo(t, s, todoID).Supervision.ResumedAt
+		return r != nil && r.After(t2)
+	})
+	t4 := time.Now().UTC().Add(time.Second)
+	hub.setItems(childID, abortedCodexItems(t4, "rb-restart-c2-abort", "Child aborted after the restart")...)
+	child := exitedRow("box", childID, "Spawned child", "codex", "codex_history", true, parentID, proto.SessionCapabilities{Read: true}, t4, 8)
+	hub.setSessions("box", child, parent)
+	rr5NodeSessions(s, "box", child, parent)
+
+	judgedOnce(t, s, hub, database, todoID, callsBefore, "Round 2 parent clean exit")
+	if !receiptNames(t, database, todoID, "Round 2 parent clean exit", "Spawned child") {
+		t.Fatalf("done receipt does not carry the parent's reply and name the aborted sub-agent: %+v", readTodoReceipts(t, database, todoID))
+	}
+}
