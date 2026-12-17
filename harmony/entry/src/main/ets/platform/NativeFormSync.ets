@@ -485,7 +485,7 @@ export async function drainPendingWidgetTodoToggles(
     const resolvedKeys = new Set<string>();
     for (let i = 0; i < partitioned.toApply.length; i++) {
       const entry = partitioned.toApply[i];
-      const status = await model.applyWidgetTodoToggle(entry.todoId, entry.done);
+      const status = await model.applyWidgetTodoToggle(entry.todoId, entry.done, entry.managerId);
       const entryKey = `${entry.profileId}\0${entry.managerId}\0${entry.demoMode ? '1' : '0'}\0${entry.todoId}`;
       if (status === 'applied') {
         appliedCount++;

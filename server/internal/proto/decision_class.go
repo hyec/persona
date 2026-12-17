@@ -136,6 +136,7 @@ func SettingDecisionClass(key, action string, hasFields bool) DecisionClass {
 		key == "assistant.urgent_call_rules",
 		key == "assistant.main_tasks_quiet",
 		key == "assistant.approval_mirror_main",
+		key == "appearance.ui_placements",
 		key == "assistant.main_background_folded",
 		key == "assistant.fold_routine_relay_replies",
 		key == "assistant.recent_task_chats",

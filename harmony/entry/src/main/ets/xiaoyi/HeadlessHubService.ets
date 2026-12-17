@@ -44,6 +44,8 @@ import { XiaoYiRoute, buildXiaoYiRouteUri, createXiaoYiRoute } from '../core/Xia
 import { loadAgentSetups, RecentAgentSetup } from '../models/AgentLaunchChoices';
 import { intakeAmount, intakeRoute } from '../models/HealthIntake';
 import { HubProfile, Wire } from '../models/Wire';
+import { taskAckRow, isRouteAbsenceFailure } from '../models/TaskRouteCompat';
+import type { RouteAbsenceEvidence } from '../models/TaskRouteCompat';
 import { CredentialVault } from '../platform/CredentialVault';
 import { Pairing } from '../platform/Pairing';
 import { EndpointConfig, HttpFailure, HubTransport } from '../platform/HubTransport';
@@ -59,12 +61,18 @@ export class HeadlessHubFailure extends Error {
   readonly code: string;
   readonly host: string;
   readonly target: string;
-  constructor(code: string, host: string = '', target: string = '') {
+  /** Original HTTP status when the failure came from an HttpFailure (route-absence classification). */
+  readonly status: number;
+  /** Original error body, retained so callers can distinguish router 404/405 from handler refusals. */
+  readonly rawBody: string;
+  constructor(code: string, host: string = '', target: string = '', status: number = 0, rawBody: string = '') {
     super(code);
     this.name = 'HeadlessHubFailure';
     this.code = code;
     this.host = host;
     this.target = target;
+    this.status = status;
+    this.rawBody = rawBody;
   }
 }
 
@@ -195,18 +203,18 @@ function extractHostLabel(baseUrl: string): string {
 function mapHttpError(error: Error, host: string, target: string = ''): HeadlessHubFailure {
   if (error instanceof HeadlessHubFailure) return error;
   if (error instanceof HttpFailure) {
-    if (error.status === 401 || error.status === 403) return new HeadlessHubFailure('xiaoyi_auth_expired', host, target);
-    if (error.status === 410) return new HeadlessHubFailure('xiaoyi_already_handled', host, target);
-    if (error.status === 404) return new HeadlessHubFailure('xiaoyi_hub_update_required', host, target);
-    if (error.status === 429) return new HeadlessHubFailure('xiaoyi_rate_limited', host, target);
+    if (error.status === 401 || error.status === 403) return new HeadlessHubFailure('xiaoyi_auth_expired', host, target, error.status, error.rawBody);
+    if (error.status === 410) return new HeadlessHubFailure('xiaoyi_already_handled', host, target, error.status, error.rawBody);
+    if (error.status === 404) return new HeadlessHubFailure('xiaoyi_hub_update_required', host, target, error.status, error.rawBody);
+    if (error.status === 429) return new HeadlessHubFailure('xiaoyi_rate_limited', host, target, error.status, error.rawBody);
     if (error.status === 502 || error.status === 503 || error.status === 504) {
-      return new HeadlessHubFailure('xiaoyi_offline', host, target);
+      return new HeadlessHubFailure('xiaoyi_offline', host, target, error.status, error.rawBody);
     }
     if (error.code === 'timeout' || error.message === 'timeout') {
-      return new HeadlessHubFailure('xiaoyi_timeout', host, target);
+      return new HeadlessHubFailure('xiaoyi_timeout', host, target, error.status, error.rawBody);
     }
-    if (error.status === 0) return new HeadlessHubFailure('xiaoyi_offline', host, target);
-    return new HeadlessHubFailure(error.code || 'xiaoyi_failed', host, target);
+    if (error.status === 0) return new HeadlessHubFailure('xiaoyi_offline', host, target, error.status, error.rawBody);
+    return new HeadlessHubFailure(error.code || 'xiaoyi_failed', host, target, error.status, error.rawBody);
   }
   const msg = error.message || '';
   if (msg.includes('timeout')) return new HeadlessHubFailure('xiaoyi_timeout', host, target);
@@ -221,6 +229,18 @@ function isTransientPushError(error: Error): boolean {
     return error.status === 0 || error.status === 502 || error.status === 503 || error.status === 504;
   }
   return error instanceof HeadlessHubFailure && (error.code === 'xiaoyi_offline' || error.code === 'xiaoyi_timeout');
+}
+
+/**
+ * Build the route-absence evidence from either an HttpFailure or the HeadlessHubFailure that
+ * requestJson/mapHttpError produces (the latter preserves status/rawBody). Duck-typed via Wire so
+ * Node test doubles work too.
+ */
+function routeAbsenceEvidence(error: Error): RouteAbsenceEvidence | undefined {
+  const rec = error as Object as Record<string, Object>;
+  const status = Wire.number(rec, 'status');
+  if (!status) return undefined;
+  return { status: status, code: Wire.text(rec, 'code'), rawBody: Wire.text(rec, 'rawBody') };
 }
 
 function sleepMs(ms: number): Promise<void> {
@@ -1061,8 +1081,21 @@ export class HeadlessHubService {
       const cleanNotes = notes.trim();
       if (cleanNotes) body['notes'] = cleanNotes;
       const opId = util.generateRandomUUID().toLowerCase();
-      const res = await this.requestJson(conn, '/api/v1/todos', 'POST', body, opId);
-      const todoObj = Wire.object(res, 'todo');
+      // Wave 1 (#34278): POST /tasks is the canonical Core create twin. It answers {"task":…}
+      // instead of the wide {"todo":…}; accept both. On an N-1 Hub whose /tasks route is absent,
+      // retry the legacy /todos create once, but never after a handler business refusal.
+      let res: Record<string, Object>;
+      try {
+        res = await this.requestJson(conn, '/api/v1/tasks', 'POST', body, opId);
+      } catch (error) {
+        // requestJson normally maps HttpFailure to HeadlessHubFailure but preserves status/rawBody;
+        // accept either shape (and duck-typed test doubles) for the strict absence classification.
+        if (!isRouteAbsenceFailure(routeAbsenceEvidence(error))) throw error;
+        res = await this.requestJson(conn, '/api/v1/todos', 'POST', body, opId);
+      }
+      // Wire.object(missingKey) returns {} which is truthy, so a `||` fallback would never reach
+      // the Core {"task":…} envelope. taskAckRow checks the actual key first.
+      const todoObj = taskAckRow(res) || {};
       const id = Wire.text(todoObj, 'id', Wire.text(res, 'id'));
       const savedTitle = Wire.text(todoObj, 'title', cleanTitle);
       return {

@@ -379,6 +379,7 @@ const SHARED_INDEX: SearchGroup[] = [
   { tab: "labs", group: path(t("settings-labs.area_agents"), t("settings-labs.terminal_local_output_title")), hint: t("settings-labs.terminal_local_output_hint"), anchor: "configuration-terminal-local-output-local_output" },
   { tab: "labs", group: path(t("settings-labs.area_sidebar"), t("settings-labs.sidebar_derived_nav_title")), hint: t("settings-labs.sidebar_derived_nav_hint"), anchor: "configuration-sidebar-derived-nav-derived_nav" },
   { tab: "labs", group: path(t("settings-labs.leader_timeline_area"), t("settings-labs.leader_timeline_title")), hint: t("settings-labs.leader_timeline_hint"), anchor: "leader-timeline-lab" },
+  { tab: "labs", group: path(t("settings-labs.meeting_auto_join_area"), t("settings-labs.meeting_auto_join_title")), hint: t("settings-labs.meeting_auto_join_hint"), anchor: "meeting-auto-join-lab" },
   // This hub
   { tab: "hub", group: t("settings-hubsettings.sharing_title"), hint: words(t("settings-hubsettings.sharing_address"), t("settings-hubsettings.sharing_address_hint")), anchor: "hub-sharing-site" },
   { tab: "hub", group: t("settings-recovery.title"), hint: t("settings-recovery.entry_hint"), anchor: "hub-recovery" },

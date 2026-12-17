@@ -69,6 +69,9 @@ func (n *Node) editCodexQueue(ctx context.Context, id string, keep []int, expect
 		remaining = append(remaining, expected[idx])
 	}
 	n.rememberCodexQueueTexts(thread.id, remaining)
+	if cid := entry.ClientMsgID(); cid != "" {
+		n.markCodexQueuedWithdrawn(id, cid)
+	}
 	n.refreshCodexQueueFromWire(c, thread.id)
 	n.notifyCodex()
 	n.notifySessionsSoon()

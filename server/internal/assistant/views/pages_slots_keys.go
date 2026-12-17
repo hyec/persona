@@ -223,8 +223,10 @@ func keyNewPageView(view, prior json.RawMessage) (json.RawMessage, map[string]st
 // FillPageKeys is the store's db.PageKeyFill for a stored page: its display components without a key get one
 // (keyPageView). A grant that names nothing (no readings, no field) on a page with no display field of the
 // assistant's own key is what Keep wrote on a page drawn without keys; it is rewritten to name exactly the fields just
-// keyed: what the owner's Keep meant, said once, so it never widens again. A NULL grant, a grant that names fields,
-// and a page with a display field of its own key (a chart page kept before charts could refresh) stay as they are.
+// keyed: what the owner's Keep meant, said once, so it never widens again. The store passes grant only while the page
+// shows the view the owner kept (db.FillAssistantPageKeys), so fields added after Keep are never named. A NULL grant,
+// a grant that names fields, and a page with a display field of its own key (a chart page kept before charts could
+// refresh) stay as they are.
 func FillPageKeys(view, grant json.RawMessage) (json.RawMessage, json.RawMessage, error) {
 	ownKeyed := false
 	for key := range declaredPageSlots(&db.AssistantPageRow{View: view}).Items {

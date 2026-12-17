@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	termherdr "github.com/nwverse/persona/server/internal/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -445,7 +446,8 @@ func (n *Node) plainBoxRefusal(ctx context.Context, pane, shown, clearDraft stri
 }
 
 // errTerminalFinished marks a terminal that has ended or disappeared. ErrNotDelivered separately marks that no input was typed.
-var errTerminalFinished = errors.New("terminal finished")
+// It is the same sentinel the moved herdr-core host marks, so errors.Is survives the package boundary.
+var errTerminalFinished = termherdr.ErrTerminalFinished
 
 // Refusals of a host that takes input on its own terms (herdr-core): it refused the text with nothing typed, or it
 // cannot type text without submitting it.
@@ -717,7 +719,7 @@ func (n *Node) resumeEngineRefusal(ctx context.Context, id string) error {
 
 func (n *Node) execution() *sessionexec.Directory { return n.assistantExec().Execution() }
 
-func (n *Node) assistantExec() *assistant.Sessions { return &n.switches().sessions }
+func (n *Node) assistantExec() *assistant.Sessions { return n.switches().sessions }
 
 // Wait outside the input reservation. A start supplies its own first prompt.
 func (n *Node) inputTurn(ctx context.Context, id string) (func(), error) {

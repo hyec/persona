@@ -404,7 +404,7 @@ model_catalog_url = "https://gateway.example.com/models"
 					t.Fatal(err)
 				}
 			}
-			if _, err := node.modelRunCodex(t.Context(), proto.ModelRunParams{Launcher: launcher}, t.TempDir(), context.DeadlineExceeded); err != nil {
+			if _, err := node.RunCodexModel(t.Context(), proto.ModelRunParams{Launcher: launcher}, t.TempDir(), context.DeadlineExceeded); err != nil {
 				t.Fatal(err)
 			}
 			args, _ := os.ReadFile(filepath.Join(out, "args"))
@@ -441,7 +441,7 @@ if [ "$*" = "debug models --bundled" ]; then echo '{"models":[]}'; else touch `+
 		t.Fatal(err)
 	}
 	node := &Node{dir: t.TempDir(), home: home}
-	_, err := node.modelRunCodex(t.Context(), proto.ModelRunParams{Launcher: "codex"}, t.TempDir(), context.DeadlineExceeded)
+	_, err := node.RunCodexModel(t.Context(), proto.ModelRunParams{Launcher: "codex"}, t.TempDir(), context.DeadlineExceeded)
 	if err == nil || !strings.Contains(err.Error(), "catalog") {
 		t.Fatalf("missing catalog: %v", err)
 	}

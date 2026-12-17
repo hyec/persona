@@ -3,7 +3,8 @@
 // ahead (one meeting, or every occurrence of a repeating one) that is joined when its time comes. It knows providers
 // only through meetingwire.Provider; a build without a provider module lists none.
 //
-//   - A join only happens because the owner asked for it or booked it: never because the owner is in a meeting.
+//   - A join only happens because the owner asked for it or booked it, or one of the owner's auto-join rules matched it
+//     (rules.go): never because the owner is in a meeting.
 //   - Everything is for one account of a provider, under one joining generation: a booking, the calendar read for it,
 //     its hand-over and its notices carry the account and generation they are for, and the provider refuses one meant
 //     for another. A provider whose joining is turned off (or off and on again), or whose account leaves or changes,
@@ -140,6 +141,10 @@ type calCache struct {
 	events map[meetingwire.MeetingEventID]seen
 	read   time.Time // the last view read that succeeded
 	pace   pace
+	// view is the last whole view read (calendarBack before to bookingWindow after, at viewRead): what the rules decide
+	// on (a page the owner looked at never replaces it).
+	view     []meetingwire.Occurrence
+	viewRead time.Time
 }
 
 type seen struct {
@@ -670,6 +675,7 @@ func (s *Service) joinNow(ctx context.Context, b bound, order meetingwire.JoinOr
 		inst := instance{Event: order.Event, Start: now, End: order.GiveUp, Meeting: order.Meeting, Title: order.Title, Private: order.Private}
 		next.holder = &hold{Kind: kindHold, Key: key, Provider: b.p.ID(), Account: b.b.Account, Gen: b.b.Gen, Inst: inst,
 			Join: order.JoinID, State: holdPending, Since: now}
+		next.passFor(b.p.ID(), b.b.Account, mark{Event: order.Event, Start: now}, now) // joined now: no rule books it again
 		return nil
 	})
 	if err != nil {

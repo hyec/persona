@@ -74,8 +74,7 @@ func extDo(t *testing.T, url, method, path, body string, header map[string]strin
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, method, url+path, strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+extTokenPrefix+"bx-token")
-	req.Header.Set("Content-Type", "application/json")
+	req.Header = http.Header{"Authorization": {"Bearer " + extTokenPrefix + "bx-token"}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
@@ -368,8 +367,7 @@ func TestExtensionSelfMarketRefreshStaysOnTokenManager(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, url+path, strings.NewReader(""))
-	req.Header.Set("Authorization", "Bearer "+extTokenPrefix+"bx-token")
-	req.Header.Set("Content-Type", "application/json")
+	req.Header = http.Header{"Authorization": {"Bearer " + extTokenPrefix + "bx-token"}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	answered := make(chan error, 1)
 	go func() {
 		resp, err := http.DefaultClient.Do(req)
@@ -437,10 +435,10 @@ func TestEveryExtensionRouteIsBounded(t *testing.T) {
 		"GET /api/v1/sessions/{mid}/{sid}/items/{iid}/full":          "path",
 		"GET /api/v1/sessions/{mid}/{sid}/items/{iid}/image":         "path",
 		"GET /api/v1/sessions/{mid}/{sid}/items/{iid}/visualization": "path",
-		"GET /api/v1/sessions/{mid}/{sid}/screen":                    "path",
-		"GET /api/v1/interactions":                                   "own",
-		"GET /api/v1/interactions/history":                           "manager",
-		"GET /api/v1/agents":                                         "manager", "GET /api/v1/agents/sessions": "manager",
+		"GET /api/v1/sessions/{mid}/{sid}/screen":                    "path", "GET /api/v1/sessions/{mid}/{sid}/swarm": "path",
+		"GET /api/v1/interactions":         "own",
+		"GET /api/v1/interactions/history": "manager",
+		"GET /api/v1/agents":               "manager", "GET /api/v1/agents/sessions": "manager",
 		"GET /api/v1/agents/accounts/{source}/{accountId}/avatar": "manager",
 		"GET /api/v1/agents/sessions/{id}":                        "manager", "GET /api/v1/agents/sessions/{id}/messages": "manager",
 		"GET /api/v1/agents/sessions/{id}/avatar": "manager",
@@ -485,13 +483,13 @@ func TestEveryExtensionRouteIsBounded(t *testing.T) {
 		"GET /api/v1/style/resolve":          "manager", // the token manager's tone cards, relayed like every assistant route
 		// The Health archive's reads (health.archive.read): the token manager's own archive, relayed like every
 		// assistant route; no selector reaches another manager's.
-		"GET /api/v1/assistant/health/archive/changes":             "manager",
-		"GET /api/v1/assistant/health/archive/samples":             "manager",
-		"GET /api/v1/assistant/health/archive/status":              "manager",
-		"GET /api/v1/assistant/health/archive/settings":            "manager",
-		"GET /api/v1/assistant/health/archive/batches/{id}":        "manager",
-		"POST /api/v1/assistant/conversations":                     "manager",
-		"GET /api/v1/assistant/conversations/{id}/feed":            "path",
+		"GET /api/v1/assistant/health/archive/changes":      "manager",
+		"GET /api/v1/assistant/health/archive/samples":      "manager",
+		"GET /api/v1/assistant/health/archive/status":       "manager",
+		"GET /api/v1/assistant/health/archive/settings":     "manager",
+		"GET /api/v1/assistant/health/archive/batches/{id}": "manager",
+		"POST /api/v1/assistant/conversations":              "manager",
+		"GET /api/v1/assistant/conversations/{id}/feed":     "path", assistantwire.RouteConversationSwarm: "path",
 		"POST /api/v1/assistant/conversations/{id}/stop":           "path",
 		"POST /api/v1/assistant/conversations/{id}/quiet-messages": "path",
 		// The token manager owns the Spaces routes; category routes additionally follow the conversation in their path.

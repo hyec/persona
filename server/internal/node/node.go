@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -36,6 +37,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/actionbatchgate"
 	"github.com/nwverse/persona/server/internal/node/claudediscovery"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
+	"github.com/nwverse/persona/server/internal/node/codexqueue"
 	"github.com/nwverse/persona/server/internal/node/compactbeforeinput"
 	"github.com/nwverse/persona/server/internal/node/hubwatch"
 	"github.com/nwverse/persona/server/internal/node/machdiag"
@@ -101,6 +103,7 @@ type Node struct {
 	skillImports       assistantskills.Importer
 	updater            *nodeupdate.Manager // resident-owned, shared across attach connections
 	reload             *ResidentReload     // admission/draining while the attach transport stays available
+	driverRegistry     *agentexec.Registry // process-level capability dispatch; injected by nodecmd, defaulted for direct construction
 	bundleOS           string
 	launchBundleUpdate func(context.Context, string, string) error
 
@@ -187,8 +190,7 @@ type Node struct {
 	// externalStarts contains cancelable initialization only, never the lifetime of an established conversation.
 	externalStarts externalStarts
 	// startOps tracks in-flight and completed op_ids for new-Agent starts (start_op.go, #10674).
-	startOps      startOpLog
-	startRequests startRequests
+	startOps startOpLog
 	// workspaceStarts serializes concurrent exclusive task starts per normalized workspace directory (#21106).
 	workspaceStarts workspaceStartGuard
 
@@ -287,7 +289,6 @@ type Node struct {
 	processes           assistant.Processes[*assistantProc]
 	exitErrors          map[string]assistantExitError     // unexpected mid-turn assistant exits (assistant_turn_failure.go)
 	assistantCategories map[string]sessionCategoriesState // session id -> last manager-attested categories (categories_env.go)
-	titles              map[string]string                 // session id -> title given before its transcript existed (rename.go retitle)
 	spare               *assistantProc                    // warm process waiting for the next new conversation
 
 	lastList         string                     // serialized last sessions.changed payload
@@ -344,14 +345,15 @@ type Node struct {
 	// for folded meta-tool cards (#23568); see fold_grants.go.
 	foldGrants nodekit.FoldGrantTable
 	// profileSeedMu orders a new/empty assistant profile's hook seed across concurrent starts of one launcher.
-	profileSeedMu  sync.Mutex
-	hooks          *hooks.Turns // per-session turn counters from Persona's hooks (hookturn.go)
-	live           liveReplies  // the replies Claude is showing, from its MessageDisplay hook (livereply.go)
-	bgWait         bgWatch      // whether background commands only wait (bgwait.go)
-	codices        *codexRegistry
-	codexQueues    codexQueueCache           // short-TTL app-server queue text projection (#21867)
-	codexHooks     map[string]codexHookState // session -> last observation, under mu
-	codexHookPanes map[string]string         // pane -> observed Codex session, under mu
+	profileSeedMu    sync.Mutex
+	hooks            *hooks.Turns // per-session turn counters from Persona's hooks (hookturn.go)
+	live             liveReplies  // the replies Claude is showing, from its MessageDisplay hook (livereply.go)
+	bgWait           bgWatch      // whether background commands only wait (bgwait.go)
+	codices          *codexRegistry
+	codexQueues      codexqueue.WireCache[*codexRemote] // short-TTL app-server queue text projection (#21867)
+	codexWithdrawals codexqueue.Withdrawals             // Codex queued messages removed before entering the transcript (#32509)
+	codexHooks       map[string]codexHookState          // session -> last observation, under mu
+	codexHookPanes   map[string]string                  // pane -> observed Codex session, under mu
 
 	foregroundStall foregroundStallWatch
 
@@ -3548,7 +3550,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 						if h, _, aerr := n.agyRead(root, filepath.Join(dir, conv), conv, nil); aerr == nil {
 							var ap agyPageParams
 							_ = json.Unmarshal(params, &ap)
-							return h.pageWith(ap, p.SessionID, &n.toolViews), nil
+							return agyHistoryPageWith(h, ap, p.SessionID, &n.toolViews), nil
 						}
 					}
 				}
@@ -4111,6 +4113,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return map[string]any{"cwd": dir, "plugin_skills_need": need}, nil
 	case "session.info":
 		return n.sessionInfo(ctx, p.SessionID)
+	case proto.MethodSessionSwarm:
+		return n.sessionSwarm(ctx, p.SessionID, params)
 	case "session.queue.edit":
 		var a struct {
 			Keep []int `json:"keep"`

@@ -429,6 +429,7 @@ carry their round and outcome information.
 | `POST /api/v1/tasks/{id}/decision-dismiss`, `/decision-undo-dismiss`, `/asks/{ask}/answer` | Use the corresponding to-do action bodies. Encode an ask ID as one path segment, including a slash inside a step ask. |
 | `GET` or `POST /api/v1/tasks/{id}/decisions`, `PATCH /api/v1/tasks/{id}/decisions/{did}` | List, record or supersede decisions using the existing decision bodies. `?all=1` includes superseded records on the list. |
 | `PUT` or `DELETE /api/v1/tasks/{id}/seen` | Mark seen or undo the mark. The task's `updated_at` stays at its previous value. |
+| `PUT` or `DELETE /api/v1/tasks/{id}/thread` | Bind or unbind the task's chat thread with the same body, validation, status codes and `{"todo": Todo}` reply as the legacy `/api/v1/todos/{id}/thread` routes; the legacy paths stay registered (Wave 0 twin, #34278). |
 | `PUT /api/v1/tasks/{id}/quiet` | Set `{"quiet":true}` to suppress task attention, or `{"quiet":false}` to undo it. The ordinary edit timestamp applies. |
 | `PUT` or `DELETE /api/v1/tasks/{id}/agents/{mid}/{sid}` | Attach or detach an existing Agent. |
 | `GET` or `POST /api/v1/tasks/{id}/handoffs` | Read saved handoffs or use the legacy handoff body to continue on another launcher. |

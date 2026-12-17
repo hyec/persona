@@ -126,6 +126,12 @@ func (s *Service) prepareSpace(ctx context.Context, machine, space string) (stri
 // build. A new build may embed different built-in skills. Plugin skill files always go through because
 // plugins.assistant hands them out once.
 func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onlyChanged bool) (string, bool, error) {
+	return s.prepareSpaceOnce(ctx, machine, space, onlyChanged, false)
+}
+
+var errSegmentSkillsMissing = errors.New("the node still needs plugin skill files")
+
+func (s *Service) prepareSpaceOnce(ctx context.Context, machine, space string, onlyChanged, requireSkills bool) (string, bool, error) {
 	if requestDevicesMemo(ctx) == nil {
 		ctx = withRequestDeviceMemo(ctx)
 	}
@@ -322,6 +328,9 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 	if len(prep.Need) > 0 {
 		if err := s.appCall(ctx, AppPlugins, PluginsSkillsNeed, map[string]any{"machine_id": machine, "names": prep.Need}, nil); err != nil {
 			s.logf("assistant: plugin skills %v: %v", prep.Need, err)
+		}
+		if requireSkills {
+			return "", false, errSegmentSkillsMissing
 		}
 	}
 	return prep.Cwd, true, nil
@@ -784,6 +793,8 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 	// Keep the manager's authorization and in-flight start space until origin and space are recorded.
 	finishStart := s.beginAssistantStartSpace(machine, p.Space, p.NewSessionID)
 	defer finishStart()
+	pendingPageStart := s.beginPageRoutineStart(ctx, machine, p, main)
+	defer func() { s.finishPageRoutineStart(ctx, pendingPageStart, err) }()
 	if p.Origin == OriginAside { // a runtime side picks its id before originSet can hold it (aside_policy.go)
 		defer s.startingAssistants.BeginAside(s.canonical(machine), p.OriginRef)()
 	}
@@ -846,6 +857,9 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 		guestAdopted = true
 	}
 	sess.Origin, sess.OriginRef, sess.OpenedBy = firstNonEmpty(p.Origin, OriginUser), p.OriginRef, p.OpenedBy
+	if err = s.bindPageRoutineStart(ctx, pendingPageStart, sess.MachineID, sess.SessionID); err != nil {
+		return sess, err
+	}
 	s.originSet(ctx, sess.MachineID, sess.SessionID, sess.Origin, sess.OriginRef, sess.OpenedBy)
 	// Its space, for when no computer lists it (conversation_space.go).
 	s.noteConversationSpaces(ctx, []db.ConversationSpace{{MachineID: sess.MachineID, SessionID: sess.SessionID, Space: p.Space}})

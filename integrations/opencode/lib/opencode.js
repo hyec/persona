@@ -20,6 +20,7 @@
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, resolve } from 'node:path'
+import { DB_MISSING, DB_READ_ERROR, isDbNotFoundError } from './db.js'
 import { createRuntime, interactionId, light, page, RpcError, snippet } from '../../runtime-sdk/index.js'
 import { isAssistantDir } from '../../runtime-sdk/lib/identity.js'
 import { contextTokens, fromRow, hydrateSessionParts, imageOf, isProcessAlive, lastText, liveText, loadBackgroundShells, loadBlobImage, messageItems, permissionCard, probeOpencodePtyPipes, promptWithContext, visibleUserText } from './map.js'
@@ -99,6 +100,7 @@ export function createOpencodeHost(deps, options = {}) {
   let stopped = false
   let db
   let dbFailedAt = 0
+  let dbMissing = false
   let listCache = { at: 0, rows: [] }
   let modelsAt = 0
 
@@ -212,8 +214,10 @@ export function createOpencodeHost(deps, options = {}) {
     try {
       db = await deps.openDb()
       dbFailedAt = 0
+      dbMissing = false
     } catch (err) {
       dbFailedAt = now()
+      dbMissing = isDbNotFoundError(err)
       log(`persona: opencode database: ${err.message}`)
     }
     return db ?? null
@@ -268,10 +272,10 @@ export function createOpencodeHost(deps, options = {}) {
     return jobsPresent
   }
 
-  /** Rows of a query; [] when the database is not there or the query failed (logged). */
-  async function rows(sql, ...params) {
+  /** Rows of a query; throws DB_MISSING when there is no database, DB_READ_ERROR when it could not be read (logged). */
+  async function rowsStrict(sql, ...params) {
     const d = await database()
-    if (!d) return []
+    if (!d) throw dbMissing ? DB_MISSING : DB_READ_ERROR
     try {
       return d.all(sql, ...params)
     } catch (err) {
@@ -283,9 +287,12 @@ export function createOpencodeHost(deps, options = {}) {
         jobsFor = undefined
         jobsPresent = false
       }
-      return []
+      throw DB_READ_ERROR
     }
   }
+
+  /** Rows of a query; [] when the database is not there or the query failed. */
+  const rows = (sql, ...params) => rowsStrict(sql, ...params).catch(() => [])
 
   /** The root of a session: a subagent's session answers for the session that started it. */
   async function rootOf(id) {
@@ -359,11 +366,20 @@ export function createOpencodeHost(deps, options = {}) {
     return out
   }
 
-  /** The newest root sessions in the database, kept for LIST_CACHE ms. */
+  /**
+   * The newest root sessions in the database, read at most every LIST_CACHE ms unless the cache was invalidated
+   * (at = 0). A failed read keeps the last rows that were read and waits as long as a good one; a missing database has none.
+   */
   async function recentRoots() {
     if (now() - listCache.at < LIST_CACHE) return listCache.rows
-    const list = await rows(
-      `select id, title, directory, time_updated, time_idle, ${await busyColumn()} model from session_v2 where parent_id is null and time_archived is null order by time_updated desc limit ?`, ROOTS)
+    let list = []
+    try {
+      list = await rowsStrict(
+        `select id, title, directory, time_updated, time_idle, ${await busyColumn()} model from session_v2 where parent_id is null and time_archived is null order by time_updated desc limit ?`, ROOTS)
+    } catch (err) {
+      if (err === DB_READ_ERROR) list = listCache.rows
+      else if (err !== DB_MISSING) throw err
+    }
     listCache = { at: now(), rows: list }
     return list
   }
@@ -378,7 +394,7 @@ export function createOpencodeHost(deps, options = {}) {
 
   async function sessionRow(r, bgMap) {
     const [m] = await rows('select max(seq) as seq from session_message where session_id = ?', r.id)
-    const rev = m?.seq ?? 0
+    const rev = m ? m.seq ?? 0 : derived.get(r.id)?.rev ?? 0 // max() always gives a row: none is a failed read
     const d = await derive(r.id, rev)
     const s = sessions.get(r.id)
     const created = createdSessions.get(r.id)
@@ -559,7 +575,7 @@ export function createOpencodeHost(deps, options = {}) {
         jobsPresent = false
       }
       complete = false
-      for (const r of listCache.rows) {
+      for (const r of dbMissing ? [] : listCache.rows) {
         if (!r?.id || seenIds.has(r.id)) continue
         seenIds.add(r.id)
         out.push(historyRowFromRoot(r))
@@ -1373,7 +1389,7 @@ export function createOpencodeHost(deps, options = {}) {
     }
     roots.delete(id)
     derived.delete(id)
-    listCache.at = 0
+    listCache = { at: 0, rows: listCache.rows.filter((r) => r.id !== id) } // a failed read keeps the rows: not this one
     rt.streamEnd(id)
     rt.sessionsChanged()
   }

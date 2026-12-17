@@ -377,9 +377,9 @@ async function fixture(t, options = {}) {
   const node = await startFakeNode(t)
   const runtimeOptions = { home, agyDir: config, agyBin: binary, personadBin: binary, socketPath: node.path, log: () => {},
     transient401RetryDelayMs: options.retryDelay ?? 10, exportPollMs: options.exportPollMs ?? 20, nativeErrorRetryMs: options.nativeErrorRetryMs,
-    // These tests check what the fake native response contains. Allow for its
-    // process startup. The latency suite separately sets a short wait budget.
-    nativeErrorWaitMs: options.nativeErrorWaitMs ?? 1_500 }
+    // Functional assertions need the fake ACP process to start and return its
+    // native result. The foreground latency tests set their own short budgets.
+    nativeErrorWaitMs: options.nativeErrorWaitMs ?? 10_000 }
   let runtime = createAgyRuntime(runtimeOptions)
   t.after(async () => { await runtime.stop(); db.close(); rmSync(home, { recursive: true, force: true }) })
   runtime.start()

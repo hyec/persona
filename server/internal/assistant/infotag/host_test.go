@@ -31,13 +31,20 @@ type fakeHost struct {
 	focus   map[string][]string // registered track → its tag_focus
 	store   *fakeStore
 	mc      *models.Component // optional real model component (terminal-cooldown tests)
+	// noCatalogue makes Categories answer none.
+	noCatalogue bool
 }
 
 var _ Host = (*fakeHost)(nil)
 
 func (h *fakeHost) Answers() *infotagcap.Cache { return &h.answers }
 
-func (h *fakeHost) Categories() ([]string, int) { return fakeCategories, 1 }
+func (h *fakeHost) Categories() ([]string, int) {
+	if h.noCatalogue {
+		return nil, 1
+	}
+	return fakeCategories, 1
+}
 
 func (h *fakeHost) ConversationSpace(_ context.Context, sid string) (string, bool) {
 	space, ok := h.spaces[sid]

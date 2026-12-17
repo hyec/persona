@@ -4,12 +4,12 @@ import (
 	"cmp"
 	"context"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
@@ -660,73 +660,42 @@ func snapshotCalendar(live []connector.SnapshotData, now time.Time) *prompts.Sna
 	return livesnapshot.Calendar(live, now)
 }
 
-// followingInboxItems returns listed copies of the open matters waiting on the other side or back with the user for a
-// follow-up. The normal readiness path loads persisted items first, so a cold start is not mistaken for an empty inbox;
-// an unavailable store leaves the section out instead. It deliberately does not use inboxList or inboxListAt: those
-// stamp arrival times on the items they read. The lock covers both the copy and the state computation; the selection
-// itself writes no item, database or chain.
+// followingInboxItems returns deep copies of the open matters waiting on the other
+// side or back with the user for a follow-up. The normal readiness path loads
+// persisted items first, so a cold start is not mistaken for an empty inbox; an
+// unavailable store leaves the section out instead. It deliberately does not use
+// inboxList or inboxListAt: those stamp arrival times on the items they read. The
+// read owner takes the lock and returns caller-owned snapshots; the selection and
+// copies write no item, database or chain.
 func (s *Service) followingInboxItems(ctx context.Context) []InboxItem {
 	if s.inboxReady(ctx) != nil {
 		return nil
 	}
-	s.inbox.mu.Lock()
-	defer s.inbox.mu.Unlock()
-	var out []InboxItem
-	for _, it := range s.inbox.items {
-		if !it.open() {
-			continue
+	b := &s.inbox
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.followingItemsLocked()
+}
+
+// followingViews maps listed following copies to the read package's pure view.
+func followingViews(items []InboxItem) []inboxread.FollowView {
+	views := make([]inboxread.FollowView, 0, len(items))
+	for _, it := range items {
+		var since *time.Time
+		if it.Handling != nil && it.Handling.Since != nil {
+			t := *it.Handling.Since
+			since = &t
 		}
-		listed := it.listed()
-		switch listed.Now {
-		case NowWaiting, NowFollowUpAsk, NowCheckDue:
-			out = append(out, listed)
-		}
+		views = append(views, inboxread.NewFollowView(it.ID, it.Title, it.Where, it.Now, it.open(),
+			it.Now == NowFollowUpAsk, it.Now == NowCheckDue, it.Follow, since))
 	}
-	return out
+	return views
 }
 
 // snapshotFollowing is the main conversation's short view of the matters being followed, earliest check first and
 // those without a check time last. The total counts every selected matter, not only the five lines the snapshot shows.
 func (s *Service) snapshotFollowing(ctx context.Context, loc *time.Location) ([]prompts.SnapshotFollowing, int) {
-	items := s.followingInboxItems(ctx)
-	checkAt := func(it InboxItem) *time.Time {
-		if it.Follow == nil {
-			return nil
-		}
-		return it.Follow.CheckAt
-	}
-	sort.Slice(items, func(i, j int) bool {
-		a, b := checkAt(items[i]), checkAt(items[j])
-		switch {
-		case a == nil && b != nil:
-			return false
-		case a != nil && b == nil:
-			return true
-		case a != nil && b != nil && !a.Equal(*b):
-			return a.Before(*b)
-		default:
-			return items[i].ID < items[j].ID
-		}
-	})
-	total := len(items)
-	if len(items) > 5 {
-		items = items[:5]
-	}
-	out := make([]prompts.SnapshotFollowing, 0, len(items))
-	for _, it := range items {
-		row := prompts.SnapshotFollowing{
-			Title: clip(oneLine(it.Title), 60), Where: clip(oneLine(it.Where), 40),
-			FollowUpAsk: it.Now == NowFollowUpAsk, CheckDue: it.Now == NowCheckDue,
-		}
-		if f := it.Follow; f != nil {
-			row.Who, row.Next = clip(oneLine(f.Who), 40), clip(oneLine(f.Next), 80)
-			if f.CheckAt != nil {
-				row.CheckAt = f.CheckAt.In(loc)
-			}
-		}
-		out = append(out, row)
-	}
-	return out, total
+	return inboxread.SnapshotFollowing(followingViews(s.followingInboxItems(ctx)), loc)
 }
 
 // snapshotPlans are the plan cards in the main conversation still waiting for the user's "Start" (#4453), newest first:

@@ -1149,7 +1149,7 @@ whole. `SYSTEM_MESSAGE` steps without that header, such as agy's injected "Remin
 notices never carry `wake`: when one wakes the agent after its reply, the generic `wake` notice described below still
 opens the new exchange with the resumed step, because a client may already hold the earlier notice. `invoke_subagent`
 cards take their description from `toolSummary`, else `Role`, else `TypeName`, and their prompt from `Subagents`,
-else `Prompt`. Panes read by the node (`server/internal/node/agytranscript.go`) do not map these yet.
+else `Prompt`. Panes read by the node (`server/internal/agentexec/agy/transcript/transcript.go`) do not map these yet.
 
 The companion can release the foreground while agy holds a native ACP prompt open. It can verify a streamed reply
 against the export after five seconds when the worker has background work, or use the verified export after ten

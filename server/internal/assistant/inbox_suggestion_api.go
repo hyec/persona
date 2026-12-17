@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -163,7 +164,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 			}
 			checkVisLocked := func(live *InboxItem, vis *assistantwire.InboxVisibilityConfig) (InboxItem, bool) {
 				if live != nil && inboxVisibilityWithMembersExcludedLocked(b, live, vis) {
-					return live.listed(), true
+					return inboxread.Clone(live.listed()), true
 				}
 				return InboxItem{}, false
 			}

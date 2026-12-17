@@ -285,6 +285,29 @@ func TestRunOutputRejectsPlaceholdersAndErrors(t *testing.T) {
 	}
 }
 
+func TestCurrentRunSuccessOutputRejectsWeakTerminalText(t *testing.T) {
+	task := Task{ID: "job", Prompt: "Check", Repeat: RepeatInterval}
+	prompt := settlementPrompt(task, "state-key", time.Now())
+	queued := proto.Item{ID: "queued", Role: "user", Kind: proto.KindText, Text: "also check this", Queued: true}
+	for _, tc := range []struct {
+		name   string
+		answer proto.Item
+		want   bool
+	}{
+		{name: "real answer", answer: proto.Item{ID: "answer", Role: "assistant", Kind: proto.KindText, Text: "Done"}, want: true},
+		{name: "placeholder", answer: proto.Item{ID: "answer", Role: "assistant", Kind: proto.KindText, Text: "No response requested."}},
+		{name: "refusal", answer: proto.Item{ID: "answer", Role: "assistant", Kind: proto.KindText, Text: "Refused", ModelRefusal: &proto.ModelRefusal{Subtype: "refusal"}}},
+		{name: "narration", answer: proto.Item{ID: "answer", Role: "assistant", Kind: proto.KindText, Text: "Working", Narration: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			items := []proto.Item{prompt, queued, tc.answer, turnDurationItem()}
+			if got := currentRunSuccessOutput(items, "state-key"); got != tc.want {
+				t.Fatalf("currentRunSuccessOutput = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestReconcileRunDoesNotConfirmPlaceholderOnlyReply(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())

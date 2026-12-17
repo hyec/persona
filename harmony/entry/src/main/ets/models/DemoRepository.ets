@@ -7353,7 +7353,49 @@ export class DemoRepository extends HubRepository {
     return 'idle';
   }
 
+  /**
+   * Wave 1 (#34278): demo parity for the migrated /tasks action twins. The real Hub serves one
+   * shared handler at both prefixes, so the demo delegates the same shapes to its /todos route.
+   * Returns undefined when the shape is not part of this migration slice; tasksRoute keeps its
+   * existing Core Task behavior for the rest.
+   */
+  private delegateTaskTwinToTodos(parts: string[], query: Record<string, string>, method: string, body: DemoRecord): DemoRecord | undefined {
+    if (parts.length === 2 && parts[1] === 'accept-verifications' && method === 'POST') {
+      return this.todosRoute(['todos', 'accept-verifications'], query, method, body);
+    }
+    if (parts.length < 2) return undefined;
+    const id = parts[1];
+    const rest = parts.slice(2);
+    const mapped: string[] = ['todos', id];
+    let supported = false;
+    if (rest.length === 1 && ['accept', 'retry', 'seen', 'pipeline'].includes(rest[0])) {
+      mapped.push(rest[0]); supported = true;
+    } else if (rest[0] === 'decisions' && rest.length <= 2) {
+      mapped.push('decisions'); if (rest.length === 2) mapped.push(rest[1]); supported = true;
+    } else if (rest[0] === 'asks' && rest.length === 3 && rest[2] === 'answer') {
+      mapped.push('asks', rest[1], 'answer'); supported = true;
+    } else if (rest[0] === 'start' && rest.length === 2 && rest[1] === 'answer') {
+      mapped.push('start', 'answer'); supported = true;
+    } else if (rest[0] === 'agents' && rest.length === 3) {
+      mapped.push('agents', rest[1], rest[2]); supported = true;
+    } else if (rest[0] === 'spaces' && rest.length >= 3) {
+      mapped.push('spaces');
+      for (const spacePart of rest.slice(1)) { mapped.push(spacePart); }
+      supported = true;
+    } else if (rest[0] === 'handoffs' && rest.length === 1) {
+      // GET stays plural; POST's legacy twin is singular /handoff.
+      mapped.push(method === 'POST' ? 'handoff' : 'handoffs'); supported = true;
+    }
+    if (!supported) return undefined;
+    return this.todosRoute(mapped, query, method, body);
+  }
+
   private tasksRoute(parts: string[], query: Record<string, string>, method: string, body: DemoRecord): DemoRecord {
+    // Wave 1 (#34278): the migrated action families share the same demo handler as the legacy
+    // /todos twins. Delegate the exact sub-resource shapes this PR switches; the plural handoffs
+    // GET stays on the plural demo branch while POST maps back to singular /handoff.
+    const delegated = this.delegateTaskTwinToTodos(parts, query, method, body);
+    if (delegated !== undefined) return delegated;
     if (parts.length === 2 && parts[1] === 'revision' && method === 'GET') {
       return demoRecord(['revision'], ['demo-tasks-rev-' + String(this.todosData.length) + '-' + String(this.counter)]);
     }
@@ -7405,7 +7447,13 @@ export class DemoRepository extends HubRepository {
       return demoRecord(['task'], [cloneRecord(created)]);
     }
     const id = parts[1];
-    const todo = this.todosData.find((item: DemoRecord) => Wire.text(item, 'id') === id && Wire.text(item, 'item_type') !== 'personal');
+    // The Core GET detail/list projection excludes personal rows, but bare PATCH/DELETE
+    // /api/v1/tasks/{id} share the legacy edit/delete handler and must operate on personal todos
+    // too: the Widget toggle, Tray done and ResourcePage save/remove now use these /tasks writes.
+    // Keep the personal filter for reads and every sub-resource branch below.
+    const bareTaskWrite = parts.length === 2 && (method === 'PATCH' || method === 'PUT' || method === 'DELETE');
+    const todo = this.todosData.find((item: DemoRecord) =>
+      Wire.text(item, 'id') === id && (bareTaskWrite || Wire.text(item, 'item_type') !== 'personal'));
     if (!todo) throw new HttpFailure(404, 'task_not_found');
     if (parts.length === 2 && method === 'GET') {
       const detailTask = cloneRecord(todo);

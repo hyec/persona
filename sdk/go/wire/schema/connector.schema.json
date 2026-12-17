@@ -970,6 +970,7 @@
         "preview_media": {"type": "array", "items": {"$ref": "#/$defs/ConnectorThreadMedia"}},
         "preview": {"type": "string"},
         "last_text": {"type": "string", "maxLength": 4000, "description": "The newest message's full text, at most 4000 characters, for matching watch-rule keywords; preview stays the short display line. Without it the hub matches against preview."},
+        "mentioned": {"type": "boolean", "description": "The thing's new messages @-mention the owner by the owner's own identity, which watch rules and source pre-filters match with the mention term \"me\". An @all alone, a mention of a bot, or a mention of someone with the owner's display name is not one. Optional: an older hub ignores it."},
         "context": {"type": "string", "description": "The thread as text, for triage, drafting and the AI twin."},
         "at": {"type": "string", "format": "date-time"},
         "last": {"type": "string", "description": "Marks the newest move: a different last adds to the open item."},

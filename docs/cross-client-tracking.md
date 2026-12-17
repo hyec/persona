@@ -80,7 +80,9 @@
 | [new-conversation-call](#new-conversation-call) | `P2` | `feature` | `shipped` | `experiment` | `shipped` | `gap` | `experiment` |
 | [lark-bot-token-source](#lark-bot-token-source) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [meetings-booking](#meetings-booking) | `P2` | `feature` | `experiment` | `gap` | `gap` | `gap` | `gap` |
+| [meetings-auto-join-rules](#meetings-auto-join-rules) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [lark-meeting-join](#lark-meeting-join) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `experiment` |
+| [live-swarm-board](#live-swarm-board) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
 
 ## Item profiles
 
@@ -1341,6 +1343,26 @@
    - Issues: [#33037](https://github.com/nwverse/persona/issues/33037), [#33038](https://github.com/nwverse/persona/issues/33038), [#33039](https://github.com/nwverse/persona/issues/33039)
    - Paths: `schema/wire/meetings.schema.json`, `server/internal/meetings/bookings.go`, `server/internal/meetingwire/provider.go`, `server/internal/modules/lark/meetingbot/meeting_provider.go`, `harmony/entry/src/main/ets/models/MeetingsWire.ets`, `harmony/entry/src/main/ets/core/MeetingsBooking.ts`, `harmony/entry/src/main/ets/models/MeetingsBookingModel.ets`, `harmony/entry/src/main/ets/components/MeetingsBookingSection.ets`
 
+### meetings-auto-join-rules
+
+**Title:** Owner rules that make the assistant join meetings automatically · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Under the Feishu bot's Join online meetings, show the owner's auto-join rules from GET /api/v1/meetings/rules (organizer, title words, accepted; every rule off until turned on) with the exclusions (title words, skip private, skip not answered) and send the whole set with PUT /api/v1/meetings/rules; inactive with the reason while joining is off.
+   - List the meetings the rules booked (source rule) with when and why, each with Skip; say when none matches yet or the calendar cannot be read.
+2. **Impact**: The owner stops picking the meetings they always want the assistant in (the ones they organize, a recurring review), and still skips any one of them.
+3. **Rollout**: Additive routes and wire fields on the meetings layer; every rule is off by default, so nothing joins unless the owner turns a rule on. Not deployed; the Feishu answer status (self_rsvp_status) is to be confirmed on a live calendar.
+4. **Client status**:
+   - **Server** (`experiment`): Rule sets per provider account in the bookings store, evaluated by the meetings sweep into rule bookings; owner bookings win overlaps; skips and cancels stick (#34154).
+   - **Web** (`experiment`): Rules, exclusions and the coming-up list with Skip in the Feishu bot's Advanced tuning, behind the optional placement module/lark/meeting-auto-join (hidden by default, turned on in Settings › Labs); en, zh-Hans and ja strings (#34154).
+   - **iOS** (`gap`): Not started.
+   - **Android** (`gap`): Not started (#34164).
+   - **Harmony** (`gap`): Not started (#34165).
+5. **Exit bar**: Every client sets the rules and skips a match against the generic API.
+6. **Evidence**:
+   - Issues: [#34154](https://github.com/nwverse/persona/issues/34154), [#34164](https://github.com/nwverse/persona/issues/34164), [#34165](https://github.com/nwverse/persona/issues/34165)
+   - Paths: `schema/wire/meetings.schema.json`, `server/internal/meetings/rules.go`, `web/src/views/settings/integrations/MeetingRules.tsx`
+
 ### lark-meeting-join
 
 **Title:** Send the Feishu meeting bot into a meeting the owner picks · **Priority:** `P2` · **Kind:** `feature`
@@ -1360,3 +1382,23 @@
 6. **Evidence**:
    - Issues: [#32149](https://github.com/nwverse/persona/issues/32149), [#32151](https://github.com/nwverse/persona/issues/32151), [#32152](https://github.com/nwverse/persona/issues/32152)
    - Paths: `server/internal/modules/lark/meetingbot/meeting_join.go`, `server/internal/extmgr/bots_meeting_join.go`, `schema/wire/lark-meeting-join.schema.json`, `apple/Packages/PersonaWire/Sources/PersonaWire/LarkMeetingJoinWire.swift`, `apple/Persona/Recording/LarkMeetingJoinModel.swift`, `apple/Persona/Recording/LarkMeetingJoinViews.swift`, `docs/protocol/protocol.md`, `harmony/entry/src/main/ets/core/LarkMeetingJoin.ts`, `harmony/entry/src/main/ets/models/LarkMeetingJoinModel.ets`
+
+### live-swarm-board
+
+**Title:** Read-only Live Swarm Board for Antigravity Swarms · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Show a compact native top-bar Swarm entry (with live status dot and worker count) only when a Coding Agent session or Persona Assistant conversation has Swarm state; render zero chrome when absent.
+   - Open a read-only Live Swarm Board view showing goal/threads, member roster (with jump-to-worker session navigation), and incremental board.jsonl message feed via GET /api/v1/sessions/{machine_id}/{session_id}/swarm and GET /api/v1/assistant/conversations/{id}/swarm.
+2. **Impact**: People running multi-agent Antigravity Swarms can follow goals, worker progress, and live board messages directly from Persona without switching to a terminal TUI.
+3. **Rollout**: Additive read-only endpoints and optional SessionInfo.swarm summary alongside existing swarm_workers; older hubs omit Swarm endpoints and clients gracefully hide the entry.
+4. **Client status**:
+   - **Server** (`shipped`): Typed proto Swarm Board contracts, multi-account Antigravity discovery in server/internal/node/agyswarm, and read-only session & assistant Swarm routes (#34448).
+   - **Web** (`shipped`): Lazy-loaded Live Swarm Board dialog and native header entry across ChatView, SplitStage, TaskPanel, SubagentPanel, and Messages; en, zh-Hans, and ja catalogs (#34448).
+   - **iOS** (`gap`): Not yet implemented on Apple clients; planned as a follow-up using the same read-only Swarm Board routes.
+   - **Android** (`shipped`): Native Compose Live Swarm Board sheet, multi-hub GroupTranslation routing, and top-bar entry across :feature:chat and :feature:assistant; en, zh, and ja resources (#34448).
+   - **Harmony** (`gap`): Not yet implemented on HarmonyOS.
+5. **Exit bar**: Every client supporting Coding Agent sessions and Assistant conversations exposes the read-only Live Swarm Board with consistent member states and incremental message sync.
+6. **Evidence**:
+   - Issues: [#34448](https://github.com/nwverse/persona/issues/34448)
+   - Paths: `server/internal/proto/swarm.go`, `server/internal/node/agyswarm/swarm.go`, `server/internal/hub/swarmhttp/swarmhttp.go`, `server/internal/assistant/swarmboard/routes.go`, `web/src/lib/swarm-board.ts`, `web/src/views/chat/SwarmBoardDialog.tsx`, `android/core/contracts/src/main/kotlin/persona/core/contracts/SwarmBoard.kt`, `android/feature/chat/src/main/kotlin/persona/feature/chat/SwarmBoardSheet.kt`

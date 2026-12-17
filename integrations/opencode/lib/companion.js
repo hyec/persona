@@ -23,7 +23,7 @@ import { OpencodeAcpClient, opencodeCliMajorOf, privateAcpArgs } from './acp.js'
 import { createAssistantWorkers } from './assistant-workers.js'
 import { isMemoryWritePath } from './memory-write.js'
 import { createSupervisionStore, policyEnvironment, policyFingerprint, supportsSystemPrompt } from './supervision.js'
-import { defaultDbPath, defaultPtyDir, openReadOnly } from './db.js'
+import { DB_MISSING, DB_READ_ERROR, defaultDbPath, defaultPtyDir, isDbNotFoundError, openReadOnly } from './db.js'
 import {
   COMPACT_NOTICE,
   acpPermissionCard,
@@ -706,13 +706,6 @@ export function createOpencodeCompanion(options = {}) {
   let jobsFor
   let jobsPresent = false
 
-  const DB_READ_ERROR = Symbol('db_read_error')
-  const DB_MISSING = Symbol('db_missing')
-
-  function isDbNotFoundError(err) {
-    return err?.code === 'ENOENT' || /^opencode database not found:/i.test(String(err?.message))
-  }
-
   function dbUnavailableError() {
     return new RpcError('OpenCode database is temporarily unavailable; try again shortly', 'busy', { delivered: 'none', retryable: true })
   }
@@ -1333,14 +1326,23 @@ export function createOpencodeCompanion(options = {}) {
     return row
   }
 
+  /**
+   * The newest root sessions on disk, read at most every LIST_CACHE ms unless the cache was invalidated (at = 0). A
+   * failed read keeps the last rows that were read and waits as long as a good one; a missing database has none.
+   */
   async function dbRows() {
     if (now() - listCache.at < LIST_CACHE) return listCache.rows
-    const kind = await detectSchema()
     let rows = []
-    if (kind === 'v2') {
-      rows = await queryRows('select id, title, directory, time_updated, model from session_v2 where parent_id is null and time_archived is null order by time_updated desc limit ?', ROOTS)
-    } else if (kind === 'v1') {
-      rows = await queryRows('select id, title, directory, time_updated, model from session where parent_id is null and time_archived is null order by time_updated desc limit ?', ROOTS)
+    try {
+      const kind = await detectSchema(true)
+      if (kind === 'v2') {
+        rows = await queryRowsStrict('select id, title, directory, time_updated, model from session_v2 where parent_id is null and time_archived is null order by time_updated desc limit ?', ROOTS)
+      } else if (kind === 'v1') {
+        rows = await queryRowsStrict('select id, title, directory, time_updated, model from session where parent_id is null and time_archived is null order by time_updated desc limit ?', ROOTS)
+      }
+    } catch (err) {
+      if (err === DB_READ_ERROR) rows = listCache.rows
+      else if (err !== DB_MISSING) throw err
     }
     listCache = { at: now(), rows }
     return rows
@@ -1481,15 +1483,16 @@ export function createOpencodeCompanion(options = {}) {
   async function listHistory(params) {
     const rows = []
     const seenIds = new Set()
+    const absorbed = policyStore.absorbed()
     let complete = true
     try {
       const d = await database()
       if (!d) {
-        // No readable opencode.db (missing file, no sqlite binding or a repeated open failure): the only history this
-        // companion can know is the ACP sessions it drives in memory. The disk catalog is not proven complete.
+        if (!dbMissing) throw new Error('opencode database unavailable')
+        // No opencode.db: the only history this companion can know is the ACP sessions it drives in memory. The disk
+        // catalog is not proven complete.
         complete = false
       } else {
-        const absorbed = policyStore.absorbed()
         for (const r of historyDbRows(d)) {
           if (!r?.id || seenIds.has(r.id) || absorbed.has(r.id) || checkSessions.has(r.id)) continue
           seenIds.add(r.id)
@@ -1502,7 +1505,7 @@ export function createOpencodeCompanion(options = {}) {
       complete = false
       // Degrade to the last capped live catalog rather than answering an empty source.
       for (const r of listCache.rows) {
-        if (!r?.id || seenIds.has(r.id) || checkSessions.has(r.id)) continue
+        if (!r?.id || seenIds.has(r.id) || absorbed.has(r.id) || checkSessions.has(r.id)) continue
         seenIds.add(r.id)
         rows.push(historyRowFromDb(r))
       }

@@ -35,6 +35,12 @@ func (c *Component) HandleWave0S1(pattern string, fn http.HandlerFunc) {
 	c.handleWave0(assistantwire.Wave0S1TaskTwin, pattern, fn)
 }
 
+// HandleWave0Thread registers fn at the legacy /todos thread pattern and, when the Wave 0 C-class thread map names
+// it, at the /tasks/{id}/thread twin. The root thread registration stays an equal-line replacement (#34278).
+func (c *Component) HandleWave0Thread(pattern string, fn http.HandlerFunc) {
+	c.handleWave0(assistantwire.Wave0ThreadTaskTwin, pattern, fn)
+}
+
 // HandleWave0 consults both Wave 0 twin maps. The shared reconcile registrar emits S2 condition routes and S1
 // reconcile action routes, so one callback covers both batches.
 func (c *Component) HandleWave0(pattern string, fn http.HandlerFunc) {
@@ -70,8 +76,8 @@ func (c *Component) HandleWorkspaceWave0(pattern string, fn http.HandlerFunc) {
 
 // workspaceAliasGate applies the module switch, owner-role and manager-target contract the task-workspace module's
 // own ownerRoute/addWorkspaceRoutes enforce, so the Wave 0 aliases are indistinguishable from module routes. The
-// target check mirrors the default assistant manager scope; the hub routes each manager's requests to its own
-// Service before they reach this gate.
+// target check uses this Service's own manager identity (the hub routes each manager's requests to its own Service
+// before they reach this gate), so a named non-default manager is not compared against the default assistant id.
 func (c *Component) workspaceAliasGate(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		kernel := modruntime.KernelFromContext(r.Context())
@@ -84,7 +90,7 @@ func (c *Component) workspaceAliasGate(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		write := r.Method != http.MethodGet && r.Method != http.MethodHead
-		if !settings.RequireManager(w, r, assistantwire.AssistantID, write) {
+		if !settings.RequireManager(w, r, c.managerID, write) {
 			return
 		}
 		next(w, r)

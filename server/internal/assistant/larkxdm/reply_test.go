@@ -63,6 +63,7 @@ type testHost struct {
 	startReqs     []testStartCall
 	researchTools [][]string
 	backgrounds   []string
+	titles        []string
 	reviewSystems []string
 	nextSessionID func() string
 	startReturnID func(testStartCall) string
@@ -139,6 +140,7 @@ func (h *testHost) RaiseDecision(ctx context.Context, req assistantwire.OutsideD
 	}
 	h.decisions++
 	h.backgrounds = append(h.backgrounds, req.Background)
+	h.titles = append(h.titles, req.Title)
 	return "decision_1", nil
 }
 func (h *testHost) WithdrawDecision(_ context.Context, id string) error {

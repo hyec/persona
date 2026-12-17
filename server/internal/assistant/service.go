@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/autopull"
 	"github.com/nwverse/persona/server/internal/assistant/bgjob"
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
+	"github.com/nwverse/persona/server/internal/assistant/captures"
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
 	"github.com/nwverse/persona/server/internal/assistant/clubagentread"
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
@@ -67,12 +68,14 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/saved"
+	"github.com/nwverse/persona/server/internal/assistant/savedplaces"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/setuproutes"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/swarmboard"
 	"github.com/nwverse/persona/server/internal/assistant/todo/categories"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
@@ -671,7 +674,7 @@ func New(o Options) *Service {
 	if s.logf == nil {
 		s.logf = func(string, ...any) {}
 	}
-	s.fleet.telemetry = tooltelemetry.New(s.id, func() tooltelemetry.Database { return tooltelemetry.DatabaseOf(s.store()) }, s.logf)
+	s.fleet.telemetry = tooltelemetry.New(s.id, func() tooltelemetry.Database { return tooltelemetry.DatabaseOf(s.store()) }, s.logf).WithToolBudgets(func(ctx context.Context) assistantwire.ToolBudgets { return s.settings(ctx).ToolBudgets })
 	s.prefs.mcpLanguage = s.toolLanguage(context.Background())
 	s.commandGate = commandgate.New(commandGateHost{s}, s.mcpChanges.Notify)
 	s.expireSupervisionHolds(context.Background(), time.Now())
@@ -725,6 +728,7 @@ func New(o Options) *Service {
 	s.models().StartPresetRoutes()
 	s.startDefaultsRoutes() // start_defaults_routes.go
 	machineresources.RegisterRoutes(s.handle, s)
+	swarmboard.RegisterRoutes(s.handle, swarmBoardHost{s})
 	s.placementRoutes() // placement_queue.go
 	s.directionTreeRoutes()
 	s.organizationSnapshotRoutes()
@@ -762,6 +766,8 @@ func New(o Options) *Service {
 	s.capabilityCatalogRoutes()
 	reg.Register(source.NewModule(ownerWordsHost{s, s}))                                   // owner_messages (ownerwords/source; its host: owner_agent_words.go)
 	reg.Register(hometerm.NewModule(ownerWordsHost{s, s}))                                 // home_terminal_read (#24424; listed: homeTerminalTools)
+	reg.Register(savedplaces.NewModule(s.savedPlaces()))                                   // list_places (savedplaces/module.go)
+	reg.Register(captures.NewModule(s.quickCaptures()))                                    // capture-sort loop (captures/module.go)
 	reg.Register(turnchanges.NewModule(s))                                                 // the Changed files card's switch (#23287)
 	reg.Register(promisecheck.NewModule(s, promiseCheckHost{s, s}, promisecheckadapt.IDs)) // untracked follow-up promises
 	registerAiSearch(reg, s)
@@ -785,9 +791,7 @@ func New(o Options) *Service {
 	s.sessionReviewComp().Routes()
 	s.workspaceBoardRoutes()
 	s.navigationRoutes()
-	uiplacementshttp.Routes(s.handle, s.managerIdentity(), s.uiPlacementsStore, func(ctx context.Context, event assistantwire.UIPlacementInvalidation) {
-		s.broadcastEvent(ctx, assistantwire.UIPlacementChangedEvent{Type: assistantwire.UIPlacementChangedType, UIPlacementInvalidation: event})
-	}, upgradePlacementBaseline)
+	uiplacementshttp.Routes(s.handle, s.managerIdentity(), s.uiPlacementsStore, s.publishPlacements, uiplacementshttp.UpgradeBaseline)
 	webfonts.Routes(s.handle, func() webfonts.Store { return s.store() })
 	s.channelRoutes()
 	// The recording module's layer, before its routes (kbRoutes) and its hello capabilities (recording.go).
@@ -871,6 +875,10 @@ func (s *Service) store() Store {
 		return (*fn)()
 	}
 	return nil
+}
+
+func (s *Service) publishPlacements(ctx context.Context, event assistantwire.UIPlacementInvalidation) {
+	s.broadcastEvent(ctx, assistantwire.UIPlacementChangedEvent{Type: assistantwire.UIPlacementChangedType, UIPlacementInvalidation: event})
 }
 
 func (s *Service) uiPlacementsStore() uiplacementshttp.Store {
@@ -961,7 +969,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		}
 	}
 	if method == DeviceSessionItems || method == DeviceAssistantHandoff || method == "session.item" || method == "session.image" ||
-		method == proto.MethodSessionInputPreviews || method == proto.MethodSessionItemsWindow {
+		method == proto.MethodSessionInputPreviews || method == proto.MethodSessionItemsWindow || method == proto.MethodSessionSwarm {
 		raw, err := json.Marshal(params)
 		if err != nil {
 			return err

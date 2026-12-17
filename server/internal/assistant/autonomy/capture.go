@@ -256,7 +256,7 @@ func ExecutePreparedCard(
 
 	switch gate.ActionKind() {
 	case assistantwire.AutonomousActionPersonaSettings, assistantwire.AutonomousActionPersonaSettingsBatch:
-		if hooks.snapshotSettings != nil {
+		if (op.LayoutRestore == nil || gate.ActionKind() == assistantwire.AutonomousActionPersonaSettingsBatch) && hooks.snapshotSettings != nil {
 			if raw, tr, err := hooks.snapshotSettings(ctx); err == nil {
 				beforeSettings, beforeTrust, haveSettings = raw, tr, true
 			}
@@ -322,11 +322,21 @@ func ExecutePreparedCard(
 
 	switch gate.ActionKind() {
 	case assistantwire.AutonomousActionPersonaSettings, assistantwire.AutonomousActionPersonaSettingsBatch:
-		if haveSettings && hooks.snapshotSettings != nil {
+		if haveSettings {
 			if afterSettings, afterTrust, err := hooks.snapshotSettings(ctx); err == nil {
 				if rb, bs, as, diffErr := NewSettingsRollbackSpec(beforeSettings, afterSettings, beforeTrust, afterTrust); diffErr == nil {
 					spec, beforeSum, afterSum = rb, bs, as
 				}
+			}
+		}
+		if op.LayoutRestore != nil {
+			// A one-item batch uses the single-setting card. Never offer partial
+			// undo when a mixed batch lacks a safe settings snapshot.
+			if gate.ActionKind() == assistantwire.AutonomousActionPersonaSettings {
+				spec = &RollbackSpec{payload: rollbackPayload{TargetKind: rollbackTargetLayout, BeforeRaw: op.LayoutRestore}}
+			} else if spec != nil {
+				spec.payload.TargetKind = rollbackTargetLayoutBatch
+				spec.payload.BeforeRaw = op.LayoutRestore
 			}
 		}
 		if beforeSum == "" && afterSum == "" {

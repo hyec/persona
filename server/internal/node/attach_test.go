@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -26,9 +25,7 @@ func TestRelay(t *testing.T) {
 		t.Fatal("relayed with no resident node listening")
 	}
 
-	if err := os.MkdirAll(filepath.Join(home, ".persona"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, personaDir(home))
 	ln, err := net.Listen("unix", AttachSocketPath())
 	if err != nil {
 		t.Fatal(err)
@@ -62,9 +59,7 @@ func TestRelay(t *testing.T) {
 // A second resident node refuses to start while one is listening: it would steal relays from the first.
 func TestAttachIsSingle(t *testing.T) {
 	home := shortHome(t)
-	if err := os.MkdirAll(filepath.Join(home, ".persona"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, personaDir(home))
 	ln, err := net.Listen("unix", AttachSocketPath())
 	if err != nil {
 		t.Fatal(err)
@@ -92,9 +87,7 @@ func TestAttachIsSingle(t *testing.T) {
 // given back, the socket is stale and a new resident node takes over.
 func TestAttachRefusesWhileLocked(t *testing.T) {
 	home := shortHome(t)
-	if err := os.MkdirAll(filepath.Join(home, ".persona"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, personaDir(home))
 	release, err := link.LockFile(AttachSocketPath()+".run", false)
 	if err != nil {
 		t.Fatal(err)
@@ -143,9 +136,7 @@ func TestAttachRefusesWhileLocked(t *testing.T) {
 // A stale socket file (the last resident node died without cleaning up) doesn't stop a new one.
 func TestAttachReplacesStaleSocket(t *testing.T) {
 	home := shortHome(t)
-	if err := os.MkdirAll(filepath.Join(home, ".persona"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, personaDir(home))
 	stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: AttachSocketPath(), Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
@@ -175,9 +166,7 @@ func TestAttachReplacesStaleSocket(t *testing.T) {
 // A resident node set up for tailcat serves the hub's connections from there too, alongside relays over ssh.
 func TestAttachServesExtraConnections(t *testing.T) {
 	home := shortHome(t)
-	if err := os.MkdirAll(filepath.Join(home, ".persona"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mkdir(t, personaDir(home))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	served := make(chan struct{}, 4)

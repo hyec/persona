@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/localpath"
+	"github.com/nwverse/persona/server/internal/node/codexqueue"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -1347,6 +1348,8 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 	var adopted []adoption
 	desktopAsks := map[string]codexSource{}
 	nativeQueues := map[string]map[string][]string{}
+	nativeQueueIDs := map[string]map[string][]string{}
+	nativeQueueHasDB := map[string]bool{}
 	nativeQueueRead := map[string]bool{}
 	emitUnavailable := func(id string, src codexSource) {
 		last, ok := previous[id]
@@ -1636,15 +1639,25 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 		}
 		if !nativeQueueRead[src.home] {
 			if !pass.refreshingRollouts(src.home) {
-				nativeQueues[src.home], _ = codexNativeQueueIn(src.home, pass)
+				if texts, cids, hasDB, err := codexNativeQueueItemsIn(src.home, pass); err == nil {
+					nativeQueues[src.home] = texts
+					nativeQueueIDs[src.home] = cids
+					nativeQueueHasDB[src.home] = hasDB
+				}
 			}
 			nativeQueueRead[src.home] = true
 		}
 		if queues := nativeQueues[src.home]; queues != nil {
 			s.Queued = queues[src.thread]
+			if nativeQueueHasDB[src.home] {
+				n.observeCodexQueueSnapshot(id, src.home, src.thread, nativeQueueIDs[src.home][src.thread], codexqueue.SourceSQLite, true)
+			}
 		} else if last, ok := previous[id]; ok {
 			// A transient database failure is not evidence that Codex consumed input.
 			s.Queued = last.Queued
+		}
+		if withdrawn := n.withdrawnQueuedIDs(id); len(withdrawn) > 0 {
+			s.SetWithdrawnQueuedIDs(withdrawn)
 		}
 		if claim.session != "" {
 			if !elsewhere {

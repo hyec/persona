@@ -238,7 +238,7 @@ func calendarMeetings(items []calendarInstance, calendarID string) []larkmeeting
 			OrganizerName: strings.TrimSpace(it.EventOrganizer.DisplayName),
 			Private:       strings.EqualFold(strings.TrimSpace(it.Visibility), "private"),
 			Series:        seriesOf(it.EventID, it.RecurringEventID),
-			Declined:      strings.EqualFold(strings.TrimSpace(it.SelfRSVPStatus), "decline"),
+			RSVP:          it.SelfRSVPStatus,
 		})
 	}
 	return meetings

@@ -1739,7 +1739,8 @@ A recurring check-in sent back to a direction's lead conversation includes up to
 **Watching for updates (#21459, #21594).** Requests like "tell me when Alice emails me" or "let me know if someone
 mentions billing in this chat" create deterministic server watch rules (`watch_source`, `assistant_external_watches`)
 instead of polling on a timer. Each rule specifies what to match (source plus optional senders, keywords, or
-`@mentions`), what to do on match (`notify` for a zero-model direct push or `wake` to ask Persona to read and follow
+`@mentions`; the mention `dm` matches a direct chat with a person, so `["me", "dm"]` means "@me or a direct message"),
+what to do on match (`notify` for a zero-model direct push or `wake` to ask Persona to read and follow
 up), and whether it stays active until turned off (`one_shot: false`, the default) or triggers once (`one_shot: true`).
 Everyday app UIs list, pause, resume, and delete watches through the plain-language `/api/v1/assistant/watches` routes
 and reload live on `assistant_watches` events (`server/internal/assistant/externalsources/external_watches_routes.go`,

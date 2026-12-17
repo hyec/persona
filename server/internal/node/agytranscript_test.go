@@ -86,11 +86,11 @@ func TestAgyPaneTranscriptMapping(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if history.seq != tc.toSeq || len(history.items) != len(tc.want) {
-				t.Fatalf("to_seq %d, items %+v", history.seq, history.items)
+			if history.Seq() != tc.toSeq || len(history.Items()) != len(tc.want) {
+				t.Fatalf("to_seq %d, items %+v", history.Seq(), history.Items())
 			}
 			calls := map[string]int{}
-			for i, it := range history.items {
+			for i, it := range history.Items() {
 				if it.Kind == "tool_use" {
 					if it.ToolUseID == "" || calls[it.ToolUseID] != 0 {
 						t.Fatalf("missing or duplicate tool-use ID: %+v", it)
@@ -159,8 +159,8 @@ func TestAgyContextResourceHistory(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(history.items) != 1 || history.items[0].Role != "user" || history.items[0].Text != tc.want {
-				t.Fatalf("history = %+v, want user text %q", history.items, tc.want)
+			if len(history.Items()) != 1 || history.Items()[0].Role != "user" || history.Items()[0].Text != tc.want {
+				t.Fatalf("history = %+v, want user text %q", history.Items(), tc.want)
 			}
 		})
 	}
@@ -185,28 +185,28 @@ func TestAgyParallelResultsOutOfOrderPairWithTheirOwnCalls(t *testing.T) {
 	steps, after := parseAgySteps([]byte(early+late), agyTestID)
 	var order []int
 	for _, s := range steps {
-		order = append(order, s.seq)
+		order = append(order, s.Seq())
 	}
 	if want := []int{1, 2, 3, 4, 5, 6}; !slices.Equal(order, want) {
 		t.Fatalf("step order = %v, want %v: a late step keeps its place and nothing is dropped", order, want)
 	}
-	if after.branch != before.branch {
-		t.Errorf("a late arrival is not a rewind, but the branch went from %q to %q", before.branch, after.branch)
+	if after.Branch() != before.Branch() {
+		t.Errorf("a late arrival is not a rewind, but the branch went from %q to %q", before.Branch(), after.Branch())
 	}
-	if after.native == before.native {
-		t.Errorf("watchers must learn that earlier items changed: native stayed %q", after.native)
+	if after.Native() == before.Native() {
+		t.Errorf("watchers must learn that earlier items changed: native stayed %q", after.Native())
 	}
 	history := mapAgySteps(steps, time.Time{}, nil)
 	results := map[string]string{}
 	failed := map[string]bool{}
-	for _, it := range history.items {
+	for _, it := range history.Items() {
 		if it.Kind == "tool_result" {
 			results[it.ToolUseID], failed[it.ToolUseID] = it.Text, it.IsError
 		}
 	}
 	var got []string
 	var uses []string
-	for _, it := range history.items {
+	for _, it := range history.Items() {
 		if it.Kind == "tool_use" {
 			uses = append(uses, it.ToolUseID)
 			got = append(got, results[it.ToolUseID])
@@ -244,13 +244,13 @@ func TestAgyCallWithoutResultDoesNotShiftLaterResults(t *testing.T) {
 	steps, _ := parseAgySteps([]byte(fixture), agyTestID)
 	history := mapAgySteps(steps, time.Time{}, nil)
 	results := map[string]string{}
-	for _, it := range history.items {
+	for _, it := range history.Items() {
 		if it.Kind == "tool_result" {
 			results[it.ToolUseID] = it.Text
 		}
 	}
 	var got []string
-	for _, it := range history.items {
+	for _, it := range history.Items() {
 		if it.Kind == "tool_use" {
 			got = append(got, results[it.ToolUseID])
 		}
@@ -267,7 +267,7 @@ func TestAgyParallelEarlyResultPairsByStepIndex(t *testing.T) {
 		results := map[string]string{}
 		failed = map[string]bool{}
 		mediaCallIDs = map[string]string{}
-		for _, it := range history.items {
+		for _, it := range history.Items() {
 			switch it.Kind {
 			case "tool_result":
 				results[it.ToolUseID], failed[it.ToolUseID] = it.Text, it.IsError
@@ -275,7 +275,7 @@ func TestAgyParallelEarlyResultPairsByStepIndex(t *testing.T) {
 				mediaCallIDs[it.ID] = it.ToolUseID
 			}
 		}
-		for _, it := range history.items {
+		for _, it := range history.Items() {
 			if it.Kind == "tool_use" {
 				uses = append(uses, it.ToolUseID)
 				got = append(got, results[it.ToolUseID])
@@ -385,20 +385,20 @@ func TestAgyAssistantTextNormalizesLocalFileLinks(t *testing.T) {
 `
 	steps, _ := parseAgySteps([]byte(fixture), agyTestID)
 	history := mapAgySteps(steps, time.Time{}, nil)
-	if len(history.items) != 5 {
-		t.Fatalf("items = %+v", history.items)
+	if len(history.Items()) != 5 {
+		t.Fatalf("items = %+v", history.Items())
 	}
-	if history.items[0].Text != "Open [u](file:///work/u.md)" {
-		t.Errorf("user text = %q", history.items[0].Text)
+	if history.Items()[0].Text != "Open [u](file:///work/u.md)" {
+		t.Errorf("user text = %q", history.Items()[0].Text)
 	}
-	if history.items[1].Text != "Check [t](file:///work/t.md)" {
-		t.Errorf("thinking text = %q", history.items[1].Text)
+	if history.Items()[1].Text != "Check [t](file:///work/t.md)" {
+		t.Errorf("thinking text = %q", history.Items()[1].Text)
 	}
-	if history.items[2].Text != "Opened [notes.md](/work/notes.md#L12) and ![img](/work/img.png)." {
-		t.Errorf("assistant text = %q", history.items[2].Text)
+	if history.Items()[2].Text != "Opened [notes.md](/work/notes.md#L12) and ![img](/work/img.png)." {
+		t.Errorf("assistant text = %q", history.Items()[2].Text)
 	}
-	if history.items[4].Text != "[out](file:///work/out.md)" {
-		t.Errorf("tool output = %q", history.items[4].Text)
+	if history.Items()[4].Text != "[out](file:///work/out.md)" {
+		t.Errorf("tool output = %q", history.Items()[4].Text)
 	}
 }
 
@@ -410,11 +410,11 @@ func TestAgyInterruptedErrorNoteIsDropped(t *testing.T) {
 `
 	steps, _ := parseAgySteps([]byte(afterSystem), agyTestID)
 	stopped := mapAgySteps(steps, time.Time{}, nil)
-	if stopped.seq != 4 {
-		t.Fatalf("stopped seq = %d, want 4", stopped.seq)
+	if stopped.Seq() != 4 {
+		t.Fatalf("stopped seq = %d, want 4", stopped.Seq())
 	}
 	var stoppedTexts []string
-	for _, it := range stopped.items {
+	for _, it := range stopped.Items() {
 		if it.Wake {
 			t.Fatalf("interrupted stop note must not trigger a wake notice: %+v", it)
 		}
@@ -434,13 +434,13 @@ func TestAgyInterruptedErrorNoteIsDropped(t *testing.T) {
 `
 	steps, _ = parseAgySteps([]byte(fixture), agyTestID)
 	history := mapAgySteps(steps, time.Time{}, nil)
-	if history.seq != 7 {
-		t.Fatalf("seq = %d, want 7", history.seq)
+	if history.Seq() != 7 {
+		t.Fatalf("seq = %d, want 7", history.Seq())
 	}
 	var texts []string
 	var uses []string
 	results := map[string]string{}
-	for _, it := range history.items {
+	for _, it := range history.Items() {
 		if it.Kind == "tool_use" {
 			uses = append(uses, it.ToolUseID)
 		}
@@ -520,7 +520,7 @@ func TestAgyToolOutputStripFeedsTranscript(t *testing.T) {
 `
 	steps, _ := parseAgySteps([]byte(fixture), agyTestID)
 	history := mapAgySteps(steps, time.Time{}, nil)
-	if len(history.items) != 4 || history.items[2].Kind != "tool_result" || history.items[2].Text != receipt {
-		t.Fatalf("mapped items = %+v, want stripped receipt %q", history.items, receipt)
+	if len(history.Items()) != 4 || history.Items()[2].Kind != "tool_result" || history.Items()[2].Text != receipt {
+		t.Fatalf("mapped items = %+v, want stripped receipt %q", history.Items(), receipt)
 	}
 }

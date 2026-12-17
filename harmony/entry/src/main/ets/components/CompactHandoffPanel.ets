@@ -337,7 +337,7 @@ export struct CompactHandoffPanel {
     this.failure = '';
     this.loading = true;
     try {
-      const data = await model.repo().call(todoHandoffPath(sw.todoId) + 's', 'GET', {}, '', valid);
+      const data = await model.repo().call(todoHandoffPath(sw.todoId, 'GET'), 'GET', {}, '', valid);
       if (!valid()) return;
       this.handoff = findTodoHandoff(data as Object as JsonObject, sw.handoffId);
       if (!this.handoff && !sw.text) this.failure = tr('collab_handoff_unavailable');

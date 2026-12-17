@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/larkmeetingwire"
+	"github.com/nwverse/persona/server/internal/meetingwire"
 )
 
 func TestBotJoinByNumberAsksOnceWithThePassword(t *testing.T) {
@@ -206,7 +207,7 @@ func TestCalendarSeriesAndOccurrenceIDs(t *testing.T) {
 	if err != nil || len(got) != 2 || next != "" {
 		t.Fatalf("CalendarSeriesAsUser = %+v, %q, %v", got, next, err)
 	}
-	if got[0].Series != "uid-1_0" || got[0].Declined || got[1].Series != "uid-1_0" || !got[1].Declined {
+	if got[0].Series != "uid-1_0" || got[0].Declined() || got[0].Answer() != meetingwire.AnswerAccepted || got[1].Series != "uid-1_0" || !got[1].Declined() || got[1].Answer() == meetingwire.AnswerAccepted {
 		t.Fatalf("series and RSVP = %+v", got)
 	}
 	if want := "/open-apis/calendar/v4/calendars/cal_owner/events/uid-1_0/instances"; !strings.HasPrefix(paths[0], want+"?") ||
@@ -248,7 +249,7 @@ func TestCalendarEventByID(t *testing.T) {
 			"vchat": map[string]any{"vc_type": "vc", "meeting_url": "https://vc.feishu.cn/j/555666777"}, "self_rsvp_status": "decline"}}})
 	})
 	m, found, err := c.CalendarEventAsUser(t.Context(), "u-owner", "cal_owner", "uid-5_0")
-	if err != nil || !found || !m.Start.Equal(now.Add(40*24*time.Hour)) || !m.Private || !m.Declined || m.MeetingURL == "" {
+	if err != nil || !found || !m.Start.Equal(now.Add(40*24*time.Hour)) || !m.Private || !m.Declined() || m.MeetingURL == "" {
 		t.Fatalf("CalendarEventAsUser = %+v, %v, %v", m, found, err)
 	}
 	if paths[0] != "/open-apis/calendar/v4/calendars/cal_owner/events/uid-5_0" {

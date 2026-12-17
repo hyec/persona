@@ -2377,7 +2377,7 @@ func TestModelRunAgyRealBench(t *testing.T) {
 	for idx, wc := range warmCases {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		start := time.Now()
-		ans, err := n.modelRunAgy(ctx, proto.ModelRunParams{
+		ans, err := n.RunAgyModel(ctx, proto.ModelRunParams{
 			Launcher: "agy",
 			Model:    model,
 			System:   wc.system,

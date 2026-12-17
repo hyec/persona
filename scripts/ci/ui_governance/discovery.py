@@ -101,6 +101,21 @@ def atomic(target):
     return bool(REQUIRED.fullmatch(re.split(r"[.:]", target)[-1]))
 
 
+# Managed core shell hosts do not get the broad callback-name exemption. A verb-shaped name is
+# trivially renamed to launder a real business action inside a shell (`val expand = onOpen`, a
+# renamed `onConfirm`/`onStop` prop), so matching the broad REQUIRED family cannot prove a
+# harmless operation there. Only the two operations whose sole effect is dismissing the immediate
+# surface stay name-atomic. Everything else in a registered shell must come from a managed slot,
+# placement or protected essential control instead of relying on its callback name.
+SHELL_REQUIRED = re.compile(r"(?:on|handle)?(?:close|dismiss)(?:Button)?", re.I)
+
+
+def shell_atomic(target):
+    if not re.fullmatch(r"[\w.:]+", target):
+        return False
+    return bool(SHELL_REQUIRED.fullmatch(re.split(r"[.:]", target)[-1]))
+
+
 class Markup(HTMLParser):
     def __init__(self, path):
         super().__init__()

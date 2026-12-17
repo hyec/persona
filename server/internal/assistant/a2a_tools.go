@@ -14,7 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/a2ahop"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
-	"github.com/nwverse/persona/server/internal/assistant/dispatchlimit"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
@@ -118,9 +117,9 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 		}
 		peers := s.a2aDiscover(ctx, cfg, c.Ref, a.Machine)
 		kept, total, truncated := a2adirectory.Select(peers, callerSpace, scope, a.SessionLimit, a2adirectory.MaxPeerJSONBytes)
+		limit, basis := s.dispatchLimit(ctx)
 		return a2adirectory.SessionsResponse(a.CatalogOnly, a.Presets, scope, kept, total, len(kept), truncated,
-			s.models().A2AComputers(ctx, cfg, a.Machine, s.a2aMachineAllowed),
-			dispatchlimit.Advertised(s.hello(ctx).Agents.Dispatch.Limit())), nil
+			s.models().A2AComputers(ctx, cfg, a.Machine, s.a2aMachineAllowed), limit, basis), nil
 	case "a2a_read":
 		return s.a2aRead(ctx, cfg, c.Ref, a.a2aRef, a.Turns, a.transcriptReadOptions)
 	case "a2a_get":

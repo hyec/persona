@@ -494,7 +494,8 @@ func formatProjectMemorySnippet(rec kb.ProjectMemoryRecord) string {
 			return rec.Question + " -> " + rec.Decision
 		}
 		return strings.TrimSpace(rec.Decision)
-	case kb.ProjectMemoryLessonRetired:
+	case kb.ProjectMemoryLessonRetired, kb.ProjectMemoryRetired:
+		// Tombstones keep the retired text only for audit; it must not reach outbound composition as a snippet.
 		return ""
 	default:
 		return strings.TrimSpace(rec.Conclusion)

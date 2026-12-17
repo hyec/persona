@@ -149,6 +149,9 @@ func (c *Component) reconcileReceiptHistory(ctx context.Context, runs []Schedule
 			}
 		}
 		original := r
+		if text == "" && !c.recoveredRunSuccess(ctx, r, turn) {
+			continue
+		}
 		r.Phase = assistantwire.ScheduleSucceeded
 		status := RunOK
 		if text != "" {

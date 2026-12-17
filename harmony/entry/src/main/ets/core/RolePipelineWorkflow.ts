@@ -220,7 +220,9 @@ function asRecArray(obj: Record<string, Object> | undefined, key: string): Recor
 }
 
 export function rolePipelinePath(todoId: string): string {
-  return '/api/v1/todos/' + encodeURIComponent(todoId.trim()) + '/pipeline';
+  // Wave 1 (#34278): the role pipeline is dual-registered at /api/v1/tasks/{id}/pipeline by S2;
+  // HubRepository retries the legacy /todos twin on a pre-handler route absence for N-1 hubs.
+  return '/api/v1/tasks/' + encodeURIComponent(todoId.trim()) + '/pipeline';
 }
 
 export function shortCommitHead(head: string | undefined): string {

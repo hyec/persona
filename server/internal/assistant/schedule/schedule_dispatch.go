@@ -672,9 +672,11 @@ func (s *Component) recoverScheduledDispatchWatch(ctx context.Context, w Delayed
 	// Restore the in-memory live round with an empty grant basis so schedule_run_quiet and owner-subscribed
 	// notify_user recognize the surviving turn across a restart while task_plan still asks for approval.
 	s.noteRunRound(run.MachineID, run.SessionID, task.ID, "", run.ID, openedAt)
+	// Keep the run key as prompt/terminal identity even when an externally advanced revision makes its old draft
+	// ineligible. ToolScheduleStateSet still refuses the absent draft; FinishTaskState recognizes the advanced revision.
+	task.StateRunKey = d.StateRunKey
 	if d.StateRunKey != "" && task.Repeat != RepeatOnce && task.StateNote.Rev() == d.StateRevision {
 		s.restoreTaskStateDraft(d.StateRunKey, capAt)
-		task.StateRunKey = d.StateRunKey
 	}
 	go s.WatchScheduledRun(run, task, dev, ScheduledRunWatch{
 		waitID:   w.ID,

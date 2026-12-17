@@ -73,8 +73,8 @@ func (h slotHost) PageRoutineOf(context.Context, string, string) (string, string
 	return "routine", h.id, true, nil
 }
 
-func (h slotHost) PageRoutineGrant(context.Context, string, string, string, string, string, string, bool) (*db.AssistantPageRow, string, string, error) {
-	return nil, "server", "slot-run", nil
+func (h slotHost) PageRoutineGrant(context.Context, string, string, string, string, string, string, bool) (*db.AssistantPageRow, string, string, string, error) {
+	return nil, "server", "slot-run", "run-1", nil
 }
 
 type refreshSlotHost struct {

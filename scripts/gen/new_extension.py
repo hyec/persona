@@ -264,10 +264,11 @@ go build ./...
 ```
 
 The `go.mod` replaces the SDK with `@@SDK_REPLACE@@`. In a marketplace checkout the shared SDK
-lives at the repository root (`../../sdk/go`); copy it once from the Persona repository with:
+lives at the marketplace repository root (`../../sdk/go`); copy it once from the Persona repository
+with the shell script below, run from this extension directory so `../..` is the marketplace root:
 
 ```sh
-python3 /path/to/persona/scripts/gen/sync-sdk.sh . go
+sh /path/to/persona/scripts/gen/sync-sdk.sh ../.. go
 ```
 
 ## Run and debug against personad
@@ -330,7 +331,10 @@ def readme_text(ext_id, name, summary, sdk_replace):
 
 def resolve_sdk_replace(out, inside_bundled, sdk_path, root=ROOT):
     if sdk_path:
-        return sdk_path
+        # Go resolves a relative replace target from the module (go.mod) directory, not the caller's
+        # cwd. Resolve a caller-relative path here so `--sdk-path sdk/go` does not become
+        # `<out>/sdk/go` from the generated module's perspective.
+        return str(Path(sdk_path).resolve())
     if inside_bundled:
         return os.path.relpath(Path(root) / "sdk" / "go", Path(out).resolve())
     return "../../sdk/go"
@@ -377,7 +381,7 @@ def generate(ext_id, out, name=None, summary=None, sdk_path=None, module=None,
         path = target / relative
         if path.exists() and not force:
             raise Refused("refusing to overwrite existing file %s (pass --force)" % path)
-        path.write_text(content, encoding="utf-8")
+        path.write_text(content, encoding="utf-8", newline="\n")
         written.append(path)
     return written
 

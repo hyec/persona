@@ -105,7 +105,7 @@ func TestModelRunCodexWindowsNative(t *testing.T) {
 	}
 	n := &Node{}
 	params := proto.ModelRunParams{Launcher: "codex", Prompt: "prompt bytes\r\n\u4e2d\u6587", System: "system bytes\n\u4e2d\u6587"}
-	answer, err := n.modelRunCodex(t.Context(), params, dir, context.DeadlineExceeded)
+	answer, err := n.RunCodexModel(t.Context(), params, dir, context.DeadlineExceeded)
 	if err != nil || answer.Text != "ok" || answer.Usage.OutputTokens != 1 {
 		t.Fatalf("answer=%+v err=%v", answer, err)
 	}
@@ -141,7 +141,7 @@ func TestModelRunCodexWindowsNative(t *testing.T) {
 	}
 	for _, tc := range []struct{ mode, want string }{{"quiet", "exit status 17"}, {"error", "native CLI refused the request"}} {
 		t.Setenv("PERSONA_TEST_MODEL_NATIVE", tc.mode)
-		_, err := n.modelRunCodex(t.Context(), params, dir, context.DeadlineExceeded)
+		_, err := n.RunCodexModel(t.Context(), params, dir, context.DeadlineExceeded)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("mode=%s err=%v", tc.mode, err)
 		}
@@ -149,7 +149,7 @@ func TestModelRunCodexWindowsNative(t *testing.T) {
 	t.Setenv("PERSONA_TEST_MODEL_NATIVE", "wait")
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
-	_, err = n.modelRunCodex(ctx, params, dir, context.DeadlineExceeded)
+	_, err = n.RunCodexModel(ctx, params, dir, context.DeadlineExceeded)
 	if err != context.DeadlineExceeded {
 		t.Fatalf("cancel=%v", err)
 	}

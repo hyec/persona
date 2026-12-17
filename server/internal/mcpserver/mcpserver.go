@@ -854,6 +854,9 @@ func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (toolSnapsho
 	}
 	if res.Folding && (len(tools) > 0 || len(foldEntries) > 0) {
 		if compact {
+			if state := sotaState(ctx); state != nil {
+				state.setBudgets(res.SOTABudgets)
+			}
 			return sotaCatalog(ctx, toolSnapshot{Revision: res.Revision, Session: res.Session.String(),
 				OpIDDedup: res.OpIDDedup, ToolLanguage: res.ToolLanguage}, scene, tools, res.SOTALoading), nil
 		}

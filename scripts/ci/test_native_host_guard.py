@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ui_governance import discovery, native_host_guard as guard, parity, slots
+from ui_governance import discovery, loom, native_host_guard as guard, parity, slots
 
 
 CATALOG = slots.local()
@@ -120,6 +120,35 @@ class NativeHosts(unittest.TestCase):
         reformatted = 'HStack { Button("New title") { app.openWeb("/settings") }.padding(8) }'
         atomic = 'Button("Send") { emit("send") } Button(title) { app.copy(value) }'
         self.assertEqual(guard.compare({path: button}, {path: reformatted + atomic}), [])
+
+    def test_registered_loom_shell_uses_shell_only_atomic_rule(self):
+        # sidebar.loom is a registered core Loom shell host (catalog.native_paths). A new retry
+        # button/tap must be reported under the narrow rule instead of the broad callback-name
+        # exemption; only close/dismiss stay name-atomic there.
+        sidebar = LOOM + 'sidebar.loom'
+        retry_button = 'Button("Retry") { emit("retry") }'
+        failures = guard.compare({}, {sidebar: retry_button})
+        self.assertTrue(any('retry' in f and sidebar in f for f in failures), failures)
+
+        retry_tap = 'Row(title: title).onTap { emit("retry") }'
+        failures = guard.compare({}, {sidebar: retry_tap})
+        self.assertTrue(any('retry' in f for f in failures), failures)
+
+        for dismiss in ('Button("Close") { emit("close") }', 'Button("Dismiss") { emit("dismiss") }'):
+            self.assertEqual(guard.compare({}, {sidebar: dismiss}), [], dismiss)
+
+        # An unregistered Loom screen keeps the historical broad verb exemption (retry omitted).
+        unregistered = LOOM + 'UnregisteredProbe.loom'
+        self.assertNotIn(unregistered, CATALOG.native_paths)
+        self.assertEqual(guard.compare({}, {unregistered: retry_button}), [])
+        self.assertEqual(guard.compare({}, {LOOM + 'settings.loom': retry_button}), [])
+
+        # The predicate is injectable and defaults to the broad matcher for backward compatibility.
+        source = guard.Source(retry_button, 'loom')
+        self.assertEqual(list(loom.actions(source)), [])
+        self.assertEqual(list(loom.actions(source, is_atomic=discovery.shell_atomic)), [('Button', 'retry')])
+        close_source = guard.Source('Button("Close") { emit("close") }', 'loom')
+        self.assertEqual(list(loom.actions(close_source, is_atomic=discovery.shell_atomic)), [])
 
     def test_all_native_slot_declarations_are_live(self):
         for path, scopes in CATALOG.builders.items():
@@ -599,17 +628,22 @@ class NativeHosts(unittest.TestCase):
         self.blocked(path, filtered, filtered.replace('this.messageMenuIds(message, entry === undefined)', 'ids'),
                      'messageMenuIds')
 
-    def test_secondary_menu_keeps_existing_null_actions_and_accepts_atomic_operations(self):
+    def test_secondary_menu_keeps_existing_null_actions_and_accepts_dismiss_only(self):
         path = TASKS + 'CoreTaskDetailScreen.kt'
         source = read(path)
         anchor = 'val actions = placement.menu(buildList {'
         self.assertIn(anchor, source)
-        for action in ('JAction(label, onClick = onRetry)', 'JAction(title, icon) { onCopy() }',
-                       'JAction(label, onClick = ::cancel)', 'JAction(label, onClick = { sheet.dismiss() })'):
+        # Managed shell hosts keep only the dismiss-only name exemption; a dismiss call that closes
+        # the sheet is still a harmless surface operation.
+        for action in ('JAction(label, onClick = { sheet.dismiss() })',
+                       'JAction(label, onClick = ::close)'):
             after = source.replace(anchor, anchor + ' add(null to ' + action + ')')
             self.assertEqual(guard.compare({path: source}, {path: after}), [])
-        for action in ('JAction(title, icon) { openTerminal() }', 'JAction(label, onClick = onExport)',
-                       'JAction(title, onClick = { export() })', 'JAction(label, onClick = onCopyReport)'):
+        # The broader verb family is rename-washable in a shell and must now be counted as a real action.
+        for action in ('JAction(label, onClick = onRetry)', 'JAction(title, icon) { onCopy() }',
+                       'JAction(label, onClick = ::cancel)', 'JAction(title, icon) { openTerminal() }',
+                       'JAction(label, onClick = onExport)', 'JAction(title, onClick = { export() })',
+                       'JAction(label, onClick = onCopyReport)'):
             self.mutate(path, anchor, ' add(null to ' + action + ')', 'null to JAction')
         before = 'add(null to JAction(label, icon) { openTerminal() })'
         self.blocked(path, before, before.replace('openTerminal', 'openFiles'), 'openFiles')
@@ -664,11 +698,47 @@ class NativeHosts(unittest.TestCase):
         self.blocked(path, new, new.replace('!choice.placed(layout)', 'false'), 'choice.placed')
 
     def test_body_controls_and_essential_paths(self):
-        for operation in ('onConfirm', 'cancel', 'dismiss', 'onRetry', 'onCopy', 'sendMessage', 'onApprove', 'pairDevice'):
+        # Registered shell app bars keep only the dismiss-only name exemption.
+        for operation in ('close', 'dismiss', 'onClose', 'handleDismiss'):
             self.assertFalse(guard.compare({}, {SCREEN: app_bar('Button(onClick = ' + operation + ') {}')}))
+        # The broad verb family used to be exempt; a shell callback named onConfirm/onStop/... is a
+        # rename-washed business action and must be counted as a new controlled entry.
+        for operation in ('onConfirm', 'cancel', 'onCancel', 'onRetry', 'onCopy', 'sendMessage',
+                           'onApprove', 'pairDevice', 'expand', 'onStop'):
+            failures = guard.compare({}, {SCREEN: app_bar('Button(onClick = ' + operation + ') {}')})
+            self.assertTrue(any(operation in failure for failure in failures),
+                            f"{operation} should be blocked in a shell: {failures}")
         self.blocked(CHAT, toolbar('Button { open() }'), toolbar('Button { export() }'), 'export')
         self.blocked(SCREEN, 'if (enabled) { Switch(checked, onCheckedChange = setMode) }',
                      'Switch(checked, onCheckedChange = setMode)', 'Switch')
+
+    def test_shell_rename_alias_cannot_wash_a_business_action(self):
+        # `val expand = onOpen` then `IconButton(onClick = expand)` is the SpacePro-style alias
+        # laundering: the guard must key on the shell-only rule and count `expand` as a real target.
+        alias = ('val expand = onOpen\n'
+                 'TopAppBar(title = { Text(name) }, actions = { '
+                 'IconButton(onClick = expand) { Icon(image) } })')
+        failures = guard.compare({}, {SCREEN: alias})
+        self.assertTrue(any('expand' in f for f in failures), failures)
+        # The same alias inside the registered SpacePro host path is strict too.
+        spacepro = 'android/spacepro/src/main/kotlin/persona/spacepro/ui/SpatialQuickSwitcher.kt'
+        spacepro_snippet = (
+            'fun Probe(onOpen: () -> Unit) {\n'
+            '    val expand = onOpen\n'
+            '    Row { IconButton(onClick = expand) { Icon(image) } }\n'
+            '}')
+        failures = guard.compare({}, {spacepro: spacepro_snippet})
+        self.assertTrue(any('expand' in f for f in failures), failures)
+        # Even a dismiss-shaped alias is not name-atomic unless its final segment is exactly
+        # close/dismiss: `val dismissSheet = ::dismiss` renames the target and is counted as a real
+        # action so the alias cannot launder it either. Only a direct close/dismiss target stays clean.
+        dismiss = ('val dismissSheet = ::dismiss\n'
+                   'TopAppBar(title = { Text(name) }, actions = { '
+                   'IconButton(onClick = dismissSheet) { Icon(image) } })')
+        self.assertTrue(any('dismissSheet' in f for f in guard.compare({}, {SCREEN: dismiss})))
+        direct_dismiss = ('TopAppBar(title = { Text(name) }, actions = { '
+                          'IconButton(onClick = { sheet.dismiss() }) { Icon(image) } })')
+        self.assertEqual(guard.compare({}, {SCREEN: direct_dismiss}), [])
 
     def test_extra_control_camel_case_regex(self):
         # An extra control is an uppercase-leading class name ending in a known

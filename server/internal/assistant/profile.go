@@ -271,9 +271,10 @@ type Settings struct {
 	// profile, and guided ignores it (directPromptOn).
 	PromptDirect *bool `json:"prompt_direct,omitempty"`
 	// AgentNotesDispatch, AgentNotesDispatchBytes and AgentBackgroundSearch are unset by default: off, 8 KiB, off.
-	AgentNotesDispatch      *bool `json:"agent_notes_dispatch,omitempty"`
-	AgentNotesDispatchBytes *int  `json:"agent_notes_dispatch_bytes,omitempty"`
-	AgentBackgroundSearch   *bool `json:"agent_background_search,omitempty"`
+	AgentNotesDispatch        *bool `json:"agent_notes_dispatch,omitempty"`
+	AgentNotesDispatchBytes   *int  `json:"agent_notes_dispatch_bytes,omitempty"`
+	AgentBackgroundSearch     *bool `json:"agent_background_search,omitempty"`
+	assistantwire.ToolBudgets       // tool and pinned skill budget keys stay flat in the profile JSON
 	// ConversationTopicsContext adds the conversation's open topics to <persona-context> and to compaction recovery
 	// (#24589). The topic board itself does not depend on it. An unset preference is off.
 	ConversationTopicsContext *bool `json:"conversation_topics_context,omitempty"`
@@ -689,7 +690,7 @@ func (s *Service) updateProfile(ctx context.Context, fn func(*Settings, settings
 		v = s.effective(ctx, v)
 		return settings.NewMCPToolSettings(v.ToolFolding, v.LoadAllTools, v.WorkGuide, v.Dashboards, v.OwnerReplyApproval,
 			v.WaitUntil != nil && *v.WaitUntil, v.MachineID, v.Main, v.mainRouteMachine(),
-			v.BackgroundSupervisor, cmp.Or(v.BackgroundSupervisorMachineID, v.MachineID), v.Leaders)
+			v.BackgroundSupervisor, cmp.Or(v.BackgroundSupervisorMachineID, v.MachineID), v.Leaders).WithBudgets(settings.EffectiveToolBudgets(v.ToolBudgets))
 	}
 	before, floor := settings.MCPToolSettings{}, ""
 	var previous Settings
@@ -1406,6 +1407,7 @@ type assistantView struct {
 	PromptRuntimeSlim             bool     `json:"prompt_runtime_slim"`
 	AgentNotesDispatch            bool     `json:"agent_notes_dispatch"`
 	AgentNotesDispatchBytes       int      `json:"agent_notes_dispatch_bytes"`
+	assistantwire.ToolBudgetsView          // effective tool and pinned skill budgets
 	AgentBackgroundSearch         bool     `json:"agent_background_search"`
 	ConversationTopicsContext     bool     `json:"conversation_topics_context"`
 	ConversationTopicsAuto        bool     `json:"conversation_topics_auto"`
@@ -1622,6 +1624,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		PromptRuntimeSlim:               v.promptRuntimeSlimOn(),
 		AgentNotesDispatch:              v.NotesEnabled(),
 		AgentNotesDispatchBytes:         v.NotesBudget(),
+		ToolBudgetsView:                 settings.ToolBudgetsView(v.ToolBudgets),
 		AgentBackgroundSearch:           settings.BoolOn(v.AgentBackgroundSearch),
 		ConversationTopicsContext:       settings.BoolOn(v.ConversationTopicsContext),
 		ConversationTopicsAuto:          settings.BoolOn(v.ConversationTopicsAuto),

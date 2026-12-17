@@ -26,8 +26,9 @@ function makeFakeAgyScript(dir) {
     scriptPath,
     `#!/usr/bin/env node
 import { spawn } from 'node:child_process'
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
+import { dirname, join } from 'node:path'
 
 const args = process.argv.slice(2)
 const logIdx = args.indexOf('--log-file')
@@ -116,6 +117,19 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('close', () =>
         if (logFile && c.reachedAfterMs !== undefined && n === Number(c.unreachableResumes)) {
           setTimeout(() => appendFileSync(logFile, ${JSON.stringify(GOOGLE_REACHED)}), Number(c.reachedAfterMs))
         }
+      } else if (c.lateReceiptMs !== undefined && n === 1) {
+        // Simulate a loaded box where the resume RPC returns before mcp-proxy finishes tools/list and writes its pid.
+        // The receipt is the empty file the companion created; write this live fake pid after the delay.
+        const server = msg.params?.mcpServers?.find(({ name }) => name === 'persona')
+        const receiptName = server?.args?.[server.args.indexOf('--receipt') + 1]
+        const receiptPath = receiptName ? join(dirname(logFile), receiptName) : ''
+        send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: { models: { availableModels: [{ id: 'm-resume-' + resumeCount }] } },
+        })
+        if (receiptPath) setTimeout(() => writeFileSync(receiptPath, process.pid + '\\n'), Number(c.lateReceiptMs))
+        return
       } else await preload(msg, msg.params.sessionId, c)
       if (logFile && resumeCount <= warnCount) appendFileSync(logFile, ${JSON.stringify(PRELOAD_WARN)})
       send({
@@ -146,6 +160,10 @@ function makeHarness(t, cfg, clientOpts = {}, dir = mkdtempSync(join(tmpdir(), '
     args: [scriptPath, 'acp'],
     env: { FAKE_AGY_CFG: cfgPath, FAKE_AGY_CALLS: callsPath },
     log: (m) => logs.push(m),
+    // Keep the default recovery timing fast and deterministic for the broad suite; the timing-specific cases
+    // override these with the production windows/backoff table.
+    mcpReceiptWaitMs: 0,
+    mcpDiscoveryBackoffMs: [0, 0, 0],
     ...clientOpts,
   })
   const calls = () =>
@@ -637,6 +655,163 @@ describe('warm reconnect with an unreadable or missing proxy pid (#33248)', () =
     await client.ensureSessionLoaded('s-warm-ok', dir, servers)
     assert.equal(client.mcpDiscoveryStaleReason(), '')
     assert.equal(client.mcpPromptIssue('s-warm-ok'), undefined)
+  })
+
+  it('waits for the current receipt to be written and confirms the first resume without reconnecting', TIMEOUT, async (t) => {
+    // The resume RPC answers at once while a loaded proxy still needs ~150 ms to finish tools/list. The old 50 ms
+    // backoff reconnect ripped the starting proxy away; the receipt poll now catches the late pid and succeeds.
+    const { dir, client, calls, logs } = makeHarness(
+      t,
+      { lateReceiptMs: 150 },
+      { verifyPersonaMcp: true, mcpPreloadRetryLimit: 2, mcpReceiptWaitMs: 1_000, mcpReceiptPollMs: 25 },
+    )
+    const servers = proxiedMcp(dir, [{ name: 'agents_list', inputSchema: { type: 'object' } }])
+    const started = Date.now()
+    const res = await client.ensureSessionLoaded('s-late-receipt', dir, servers)
+    const elapsed = Date.now() - started
+    const resumes = calls().filter((call) => call.method === 'session/resume')
+    assert.equal(resumes.length, 1, 'the delayed receipt is confirmed before any retry resume')
+    assert.equal(res?.models?.availableModels?.[0]?.id, 'm-resume-1')
+    assert.equal(client.mcpPromptIssue('s-late-receipt'), undefined)
+    assert.equal(client.mcpStale, null)
+    assert.ok(elapsed >= 120 && elapsed < 1_500, `waited for the receipt, got ${elapsed} ms`)
+    assert.deepEqual(preloadLogs(logs).map(({ outcome, waitedReceipt }) => [outcome, waitedReceipt === true]), [
+      ['recovered', true],
+    ])
+  })
+
+  it('spaces discovery_unconfirmed retries with the configured 250/500/1000 ms backoff', TIMEOUT, async (t) => {
+    const { dir, client, calls } = makeHarness(
+      t,
+      {},
+      {
+        verifyPersonaMcp: true, mcpPreloadRetryLimit: 3, mcpPreloadRecoveryBudgetMs: 60_000,
+        mcpReceiptWaitMs: 0, mcpDiscoveryBackoffMs: [250, 500, 1000],
+      },
+    )
+    const servers = proxiedMcp(dir, [{ name: 'agents_list', inputSchema: { type: 'object' } }])
+    await assert.rejects(client.ensureSessionLoaded('s-backoff', dir, servers), { code: 'agy_mcp_unavailable' })
+    const resumes = calls().filter((call) => call.method === 'session/resume')
+    assert.equal(resumes.length, 4, 'the triggering resume plus three retries')
+    const gaps = resumes.slice(1).map((call, index) => call.at - resumes[index].at)
+    assert.ok(gaps[0] >= 240 && gaps[0] < 400, `first backoff ~250 ms, got ${gaps[0]}`)
+    assert.ok(gaps[1] >= 490 && gaps[1] < 700, `second backoff ~500 ms, got ${gaps[1]}`)
+    assert.ok(gaps[2] >= 990 && gaps[2] < 1_300, `third backoff ~1000 ms, got ${gaps[2]}`)
+  })
+
+  it('caps the discovery backoff at the remaining recovery budget and repeats the last table entry', () => {
+    const client = new AgyAcpClient({ mcpDiscoveryBackoffMs: [250, 500, 1000] })
+    const now = Date.now()
+    assert.equal(client._discoveryBackoffMs(1, now + 60_000), 250)
+    assert.equal(client._discoveryBackoffMs(2, now + 60_000), 500)
+    assert.equal(client._discoveryBackoffMs(9, now + 60_000), 1000)
+    assert.ok(client._discoveryBackoffMs(1, now + 120) <= 120)
+    assert.equal(client._discoveryBackoffMs(1, now), 0)
+  })
+
+  it('does not spend the budget on a Google marker wait after the final retry (ma-review P2)', TIMEOUT, async () => {
+    const client = new AgyAcpClient({ mcpPreloadRetryLimit: 1, mcpPreloadRecoveryBudgetMs: 5_000 })
+    // No native log ever contains the reached marker, so every wait would run to its slice. Count waits and make
+    // _awaitNativeLog record the requested window; the final iteration must not call it at all.
+    let waits = 0
+    const waitWindows = []
+    client._awaitNativeLog = async (_child, _marker, ms) => { waits++; waitWindows.push(ms) }
+    client._sessionSeqValid = () => true
+    client.call = async () => ({ models: {} })
+    client._mcpPreloadIssue = () => 'google_unreachable'
+    const started = Date.now()
+    await assert.rejects(
+      client._recoverMcpPreload({
+        sessionId: 's-google-final', params: { cwd: process.cwd() }, originMethod: 'session/resume',
+        probe: { child: {}, receipt: undefined }, seq: 1, signal: undefined, timeoutMs: 100, reason: 'google_unreachable',
+      }),
+      { code: 'agy_mcp_unavailable' },
+    )
+    const elapsed = Date.now() - started
+    assert.equal(waits, 1, 'only the wait before the one retry resume runs; the discarded final wait is skipped')
+    assert.ok(elapsed < 1_500, `the refusal must not wait the full budget, took ${elapsed} ms`)
+  })
+
+  it('polls the current receipt within its window and stops once the window expires', TIMEOUT, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agy-receipt-wait-'))
+    try {
+      const receipt = join(dir, 'mcp-receipt')
+      writeFileSync(receipt, '')
+      const client = new AgyAcpClient({ mcpReceiptWaitMs: 200, mcpReceiptPollMs: 20 })
+      const probe = { receipt }
+      assert.equal(await client._awaitMcpReceiptConfirmation(probe, Date.now() + 60_000), false, 'empty receipt never confirms')
+
+      const delayed = join(dir, 'mcp-receipt-late')
+      writeFileSync(delayed, '')
+      const lateProbe = { receipt: delayed }
+      setTimeout(() => writeFileSync(delayed, `${process.pid}\n`), 120)
+      const started = Date.now()
+      assert.equal(await client._awaitMcpReceiptConfirmation(lateProbe, Date.now() + 60_000), true)
+      assert.ok(Date.now() - started >= 100, 'waited for the delayed pid')
+
+      const shortClient = new AgyAcpClient({ mcpReceiptWaitMs: 60, mcpReceiptPollMs: 15 })
+      const shortProbe = { receipt: delayed }
+      writeFileSync(delayed, '')
+      const t0 = Date.now()
+      assert.equal(await shortClient._awaitMcpReceiptConfirmation(shortProbe, Date.now() + 60_000), false)
+      assert.ok(Date.now() - t0 < 400, 'the configured window bounds the wait')
+
+      const immediate = new AgyAcpClient({ mcpReceiptWaitMs: 0 })
+      assert.equal(await immediate._awaitMcpReceiptConfirmation({ receipt: delayed }, Date.now() + 60_000), false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('stale worker replacement before a newly arriving session (#12-17 incident)', () => {
+  it('replaces a flagged idle worker inside newSession before the new session is dispatched', TIMEOUT, async (t) => {
+    const { dir, client } = makeHarness(t, { preload: true }, { verifyPersonaMcp: true })
+    const servers = proxiedMcp(dir, [{ name: 'agents_list', inputSchema: { type: 'object' } }])
+    const first = await client.newSession({ cwd: dir, mcpServers: servers })
+    const firstPid = client.proc.pid
+    assert.ok(first.sessionId)
+    // Simulate the marker a failed preload recovery leaves on this exact worker.
+    client.mcpStale = 'discovery_unconfirmed'
+    let guardSawWorker = false
+    client.replaceStaleWorker = async (worker) => {
+      guardSawWorker = worker === client
+      await worker.recycle('idle stale replacement before new session')
+      return true
+    }
+    const second = await client.newSession({ cwd: dir, mcpServers: servers })
+    assert.equal(guardSawWorker, true)
+    assert.ok(second.sessionId)
+    assert.notEqual(client.proc.pid, firstPid, 'the new session must run on a replacement process')
+    assert.equal(client.mcpStale, null, 'a successful discovery on the replacement clears the marker')
+  })
+
+  it('does not replace when the runtime guard refuses (busy/protected worker), and reuses the process', TIMEOUT, async (t) => {
+    const { dir, client } = makeHarness(t, { preload: true }, { verifyPersonaMcp: true })
+    const servers = proxiedMcp(dir, [{ name: 'agents_list', inputSchema: { type: 'object' } }])
+    await client.newSession({ cwd: dir, mcpServers: servers })
+    const firstPid = client.proc.pid
+    client.mcpStale = 'discovery_unconfirmed'
+    let calls = 0
+    client.replaceStaleWorker = async () => { calls++; return false }
+    await client.ensureSessionLoaded('s-busy-guard', dir, servers)
+    assert.equal(calls, 1)
+    assert.equal(client.proc.pid, firstPid, 'a guard refusal keeps the busy/protected worker untouched')
+  })
+
+  it('does not invoke the guard when the worker is not flagged or when only an inspect-only load runs', TIMEOUT, async (t) => {
+    const { dir, client } = makeHarness(t, { preload: true }, { verifyPersonaMcp: true })
+    const servers = proxiedMcp(dir, [{ name: 'agents_list', inputSchema: { type: 'object' } }])
+    await client.ensureSessionLoaded('s-clean', dir, servers)
+    let calls = 0
+    client.replaceStaleWorker = async () => { calls++; return true }
+    await client.ensureSessionLoaded('s-clean', dir, servers)
+    assert.equal(calls, 0, 'a healthy cached load never asks for replacement')
+
+    client.mcpStale = 'discovery_unconfirmed'
+    // Force a cache miss while inspect-only: history inspection must not recycle the worker.
+    await client.ensureSessionLoaded('s-inspect', dir, servers, [], { inspectOnly: true })
+    assert.equal(calls, 0, 'inspect-only loads never trigger the stale replacement')
   })
 })
 

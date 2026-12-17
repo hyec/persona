@@ -292,15 +292,15 @@ func TestHistoryRunLastDoesNotIdle(t *testing.T) {
 		{chat: planChat{ID: "b"}},
 	}
 	last := func(w historyWork) bool { return runsLast([]string{"big"}, w) }
-	if i, d := nextHistoryWork(work, 0, now, last); i != 2 || d != 0 {
+	if i, d := nextHistoryWork(work, 0, now, last, nil, ""); i != 2 || d != 0 {
 		t.Fatalf("picked %d %v, want b", i, d)
 	}
 	work[2].retryAt = now.Add(time.Hour)
-	if i, d := nextHistoryWork(work, 0, now, last); i != 1 || d != 0 {
+	if i, d := nextHistoryWork(work, 0, now, last, nil, ""); i != 1 || d != 0 {
 		t.Fatalf("picked %d %v, want big", i, d)
 	}
 	work[1].retryAt = now.Add(time.Minute)
-	if i, d := nextHistoryWork(work, 0, now, last); d != time.Minute {
+	if i, d := nextHistoryWork(work, 0, now, last, nil, ""); d != time.Minute {
 		t.Fatalf("picked %d %v, want a one-minute wait", i, d)
 	}
 }

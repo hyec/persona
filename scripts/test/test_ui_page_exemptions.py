@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import changed_ratchets  # noqa: E402
@@ -405,6 +406,144 @@ class PageTests(CommandCase):
         failures, exempt = self.ui_pages()
         self.assertEqual(failures, [])
         self.assertNotIn(vanished, exempt)
+
+    def test_unrelated_pr_never_reads_trusted_root_blobs(self):
+        # The emergency #34281 regression: with a root already trusted in the base and many files,
+        # an unrelated PR must decide survival tree-level and never cat-file the trusted blobs.
+        root_files = {
+            "web/src/pages/ReportsPage.tsx": "export function ReportsPage() { return <section>reports</section> }",
+            "web/src/pages/mail/InboxPage.tsx": "export function InboxPage() { return <section>inbox</section> }",
+            self.ROOT_PAGE: self.ROOT_SOURCE,
+        }
+
+        def seed():
+            for path, source in root_files.items():
+                self.write(path, source)
+            self.register_roots(root_record())
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        unrelated = "web/src/lib/unrelated-helper.ts"
+        self.write(unrelated, "export const unrelatedHelper = 1;")
+        self.commit("Touch an unrelated helper")
+
+        change = changed_ratchets.Change(changed_ratchets.Repository(self.repo), "main", "change")
+        inputs = change.repo.blobs(change.base, [slots.PATH, pages.PATH])
+        catalogs = [slots.Catalog(inputs[slots.PATH])]
+        requested, cat_oids = [], []
+        real_blobs, real_cat = change.repo.blobs, change.repo._cat
+
+        def recording_blobs(rev, paths):
+            requested.extend(paths)
+            return real_blobs(rev, paths)
+
+        def recording_cat(oids):
+            cat_oids.extend(oids)
+            return real_cat(oids)
+
+        failures = []
+        with mock.patch.object(change.repo, "blobs", side_effect=recording_blobs), \
+                mock.patch.object(change.repo, "_cat", side_effect=recording_cat):
+            exempt = changed_ratchets.ui_pages(change, inputs, catalogs, failures)
+
+        self.assertEqual(failures, [])
+        for path in root_files:
+            self.assertIn(path, exempt)
+        read_paths = set(requested)
+        self.assertFalse(set(root_files) & read_paths,
+                         f"trusted root files were passed to blobs(): {sorted(set(root_files) & read_paths)}")
+        root_oids = set()
+        for rev in (change.base, change.head):
+            root_oids.update(entry[1] for entry in change.repo.tree_states(rev, root_files).values())
+        self.assertFalse(root_oids & set(cat_oids), "git cat-file fetched a trusted root blob")
+
+    def test_touched_trusted_root_file_still_runs_shared_symbol_check(self):
+        bad = "web/src/pages/BillingBody.tsx"
+        self.on_main(lambda: (
+            self.write(self.ROOT_PAGE, self.ROOT_SOURCE),
+            self.write(bad, "export function ConversationContent() { return <section /> }"),
+            self.register_roots(root_record())))
+        self.git("merge", "-q", "main")
+        self.write(bad, "export function ConversationContent() { return <section>x</section> }")
+        self.commit("Edit a trusted root page that is actually a shared body")
+        change = changed_ratchets.Change(changed_ratchets.Repository(self.repo), "main", "change")
+        inputs = change.repo.blobs(change.base, [slots.PATH, pages.PATH])
+        catalogs = [slots.Catalog(inputs[slots.PATH])]
+        with self.assertRaises(ValueError) as caught:
+            changed_ratchets.ui_pages(change, inputs, catalogs, [])
+        self.assertIn("protected UI content", str(caught.exception))
+        self.assertIn(bad, str(caught.exception))
+
+    def test_new_root_audits_preexisting_newly_covered_clean_file(self):
+        covered = "web/src/pages/PreExistingPage.tsx"
+        self.on_main(lambda: self.write(
+            covered, "export function PreExistingPage() { return <section>old</section> }"))
+        self.git("merge", "-q", "main")
+        self.register_roots(root_record())
+        self.commit("Add a root over an already existing page")
+        failures, exempt = self.ui_pages()
+        self.assertEqual(failures, [])
+        # Newly covered in this PR is content-audited but not yet in the trusted intersection.
+        self.assertNotIn(covered, exempt)
+
+    def test_new_root_audits_preexisting_newly_covered_shared_symbol(self):
+        covered = "web/src/pages/PreExistingBody.tsx"
+        self.on_main(lambda: self.write(
+            covered, "export function ConversationContent() { return <section /> }"))
+        self.git("merge", "-q", "main")
+        self.register_roots(root_record())
+        self.commit("Add a root over an already existing shared body")
+        change = changed_ratchets.Change(changed_ratchets.Repository(self.repo), "main", "change")
+        inputs = change.repo.blobs(change.base, [slots.PATH, pages.PATH])
+        catalogs = [slots.Catalog(inputs[slots.PATH])]
+        with self.assertRaises(ValueError) as caught:
+            changed_ratchets.ui_pages(change, inputs, catalogs, [])
+        self.assertIn("protected UI content", str(caught.exception))
+        self.assertIn(covered, str(caught.exception))
+
+    def test_broadening_root_exclude_audits_newly_covered_untouched_file(self):
+        special = "web/src/pages/Special.tsx"
+        root_with_exclude = root_record(exclude=["web/src/pages/Special.tsx"])
+        root_broadened = root_record()
+        self.on_main(lambda: (
+            self.write(self.ROOT_PAGE, self.ROOT_SOURCE),
+            self.write(special, "export function ConversationContent() { return <section>special</section> }"),
+            self.register_roots(root_with_exclude)))
+        self.git("merge", "-q", "main")
+        # The PR only drops the exclude; Special.tsx itself is untouched and must still be audited.
+        self.register_roots(root_broadened)
+        self.commit("Drop the exclude without touching the page")
+        change = changed_ratchets.Change(changed_ratchets.Repository(self.repo), "main", "change")
+        inputs = change.repo.blobs(change.base, [slots.PATH, pages.PATH])
+        catalogs = [slots.Catalog(inputs[slots.PATH])]
+        with self.assertRaises(ValueError) as caught:
+            changed_ratchets.ui_pages(change, inputs, catalogs, [])
+        self.assertIn("protected UI content", str(caught.exception))
+        self.assertIn(special, str(caught.exception))
+
+    def test_main_side_deleted_exact_page_still_reports_missing_without_blob_read(self):
+        # An exact pages record is a hard existence assertion even when the source disappears on
+        # main while the PR never touches it: tree-level loss must still produce the missing error.
+        self.on_main(lambda: (self.write(PAGE, SOURCE), self.register(record(PAGE))))
+        self.git("merge", "-q", "main")
+        self.on_main(lambda: self.git("rm", "--", PAGE))
+        change = changed_ratchets.Change(changed_ratchets.Repository(self.repo), "main", "change")
+        inputs = change.repo.blobs(change.base, [slots.PATH, pages.PATH])
+        catalogs = [slots.Catalog(inputs[slots.PATH])]
+        cat_oids = []
+        real_cat = change.repo._cat
+
+        def recording_cat(oids):
+            cat_oids.extend(oids)
+            return real_cat(oids)
+
+        with mock.patch.object(change.repo, "_cat", side_effect=recording_cat):
+            with self.assertRaises(ValueError) as caught:
+                changed_ratchets.ui_pages(change, inputs, catalogs, [])
+        self.assertIn("missing or empty page", str(caught.exception))
+        self.assertIn(PAGE, str(caught.exception))
+        head_oid = change.repo.tree_states(change.head, [PAGE])[PAGE][1]
+        self.assertNotIn(head_oid, cat_oids)
 
     def test_invalid_page_root_fails_closed(self):
         self.register_roots(root_record(root="web/src/chat/"))

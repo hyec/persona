@@ -130,6 +130,7 @@ This is a public open-source repository; everyone and every Agent maintains it t
 Before changing any UI or interaction, read `docs/design/AGENT_CHECKLIST.md` and the parts of `docs/design/PRINCIPLES.md` and
 `docs/design/DESIGN_SYSTEM.md` your change touches. Read `docs/apple/performance.md` before changing `apple/` code.
 The checklist holds the cross-client interaction rules and the iOS design-system token, component, style and check rules.
+- **New standalone business and secondary settings pages land in an audited `page_roots` directory** (the canonical Web home is `web/src/pages/`, registered in `spec/ui-governance/page-exemptions.json`): they skip per-page control guessing but are locked to the public `core/ui-contracts` import boundary. Entries into the conversation or root shell must use the unified slot contract in `spec/ui-governance/slots.json` and start hidden; see [Core UI governance](docs/architecture/core-ui-governance.md#directory-level-roots-page_roots).
 
 ## Development workflow
 

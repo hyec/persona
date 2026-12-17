@@ -12,9 +12,10 @@ import (
 var ErrPageSlotDenied = errors.New("no_grant: refresh permission denied")
 
 // PageKeyFill gives the display components of a stored page view that have no key a key of their own and says what to
-// do with the page routine's grant (grant: its slots, nil when the routine has no grant or a NULL one). It returns the
-// view to store, nil when it stays, and the grant's slots to store, nil when they stay. The assistant's views decide
-// both (views.FillPageKeys); the store only holds the page and the grant locked while they do.
+// do with the page routine's grant (grant: its slots while the page shows the view the owner kept, see keptViewGrant;
+// nil otherwise). It returns the view to store, nil when it stays, and the grant's slots to store, nil when they
+// stay. The assistant's views decide both (views.FillPageKeys); the store only holds the page and the grant locked
+// while they do.
 type PageKeyFill func(view, grant json.RawMessage) (json.RawMessage, json.RawMessage, error)
 
 type pageSlotTxKey struct{}
@@ -114,6 +115,11 @@ func (d *DB) FillAssistantPageKeys(ctx context.Context, pageID string, fill Page
 				held = true
 			}
 		}
+		if held && grant != nil {
+			if grant, err = keptViewGrant(ctx, tx, page, grant); err != nil {
+				return err
+			}
+		}
 		rewritten, err := fillPageKeys(ctx, tx, page, grant, fill)
 		if err != nil || !held || rewritten == nil {
 			return err
@@ -125,6 +131,30 @@ func (d *DB) FillAssistantPageKeys(ctx context.Context, pageID string, fill Page
 		return err
 	})
 	return rewrote && err == nil, err
+}
+
+// keptViewGrant is grant, the routine's slots, while page still shows the view the owner kept: the page was kept and
+// its current version's history row is dated no later than kept_at. Otherwise, or when that row is missing, it is nil.
+// Keyless components added after Keep cannot be told from the kept ones, so a fill must not read a grant that names
+// nothing as one for every field it keys now; the owner chooses again in the page's menu. Both times come from the
+// callers' clocks (the write's and the Keep's), not from commit order; the check only guards pages kept without
+// keys, before the hub keyed drafts, and errs toward leaving the grant empty.
+func keptViewGrant(ctx context.Context, tx pgx.Tx, page *AssistantPageRow, grant json.RawMessage) (json.RawMessage, error) {
+	if page.KeptAt == nil {
+		return nil, nil
+	}
+	var written time.Time
+	err := tx.QueryRow(ctx, `SELECT at FROM assistant_page_versions WHERE page_id=$1 AND version=$2`,
+		page.ID, page.Version).Scan(&written)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case written.After(*page.KeptAt):
+		return nil, nil
+	}
+	return grant, nil
 }
 
 // fillPageKeys stores the keys fill gives page's view (page.View is updated in place), in the page and in its current

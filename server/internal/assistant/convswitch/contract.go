@@ -266,6 +266,21 @@ func (k OperationKey) CancelLost() Receipt {
 	return Receipt{id: k.id, epoch: k.epoch, phase: "rejected"}
 }
 
+// ReplayNewSegment compares only the original rotation intent. The store
+// scopes the operation to the public machine and conversation. The target
+// execution was selected by the manager and can change after activation.
+func (p LogicalSwitchRequest) ReplayNewSegment(old *db.ConversationSwitch) (*Receipt, error) {
+	var saved LogicalSwitchRequest
+	if json.Unmarshal(old.Request, &saved) != nil || !saved.FreshSegment || !saved.Carry.Valid() {
+		return nil, db.ErrConversationEpoch
+	}
+	intent := LogicalSwitchRequest{OperationID: saved.OperationID, ExpectedEpoch: saved.ExpectedEpoch, FreshSegment: true, Carry: saved.Carry}
+	if p != intent {
+		return nil, db.ErrConversationEpoch
+	}
+	return Started(old.OperationID, old.Phase, 0), nil
+}
+
 // Replay compares the exact durable request. Older clients omit the manager-resolved profile.
 // As on the original API, a replay returns the operation phase without a new epoch.
 func (p LogicalSwitchRequest) Replay(old *db.ConversationSwitch) (*Receipt, error) {

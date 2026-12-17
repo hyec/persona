@@ -17,8 +17,8 @@ func (c catalog) Models(context.Context, agentexec.LaunchPlan) (proto.LauncherMo
 
 type invoker struct{}
 
-func (invoker) Invoke(_ context.Context, _ agentexec.LaunchPlan, p proto.ModelRunParams) (proto.ModelRunAnswer, error) {
-	return proto.ModelRunAnswer{Model: p.Model, Text: p.Prompt}, nil
+func (invoker) Invoke(_ context.Context, req agentexec.ModelInvokeRequest) (proto.ModelRunAnswer, error) {
+	return proto.ModelRunAnswer{Model: req.Params.Model, Text: req.Params.Prompt}, nil
 }
 
 func TestRegistryComposesCapabilitiesWithoutReplacingThem(t *testing.T) {
@@ -54,7 +54,10 @@ func TestRegistryComposesCapabilitiesWithoutReplacingThem(t *testing.T) {
 		t.Fatalf("original catalog = %+v, %v", models, err)
 	}
 	plan.Purpose = agentexec.ModelInvocation
-	answer, err := m.Invoke(t.Context(), plan, proto.ModelRunParams{Model: models.Models[0].ID, Prompt: "hello"})
+	answer, err := m.Invoke(t.Context(), agentexec.ModelInvokeRequest{
+		Plan:   plan,
+		Params: proto.ModelRunParams{Model: models.Models[0].ID, Prompt: "hello"},
+	})
 	if err != nil || answer.Model != "first" || answer.Text != "hello" {
 		t.Fatalf("invocation = %+v, %v", answer, err)
 	}

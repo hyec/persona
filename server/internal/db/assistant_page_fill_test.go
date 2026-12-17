@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // keyFill is a PageKeyFill that keys a page's one text component as key n (the next of a counter) unless it has a key,
@@ -151,5 +152,83 @@ func TestFillAssistantPageKeys(t *testing.T) {
 	}
 	if removed, _ := database.AssistantPage(ctx, third.ID); removed != nil && bytes.Contains(removed.View, []byte(`"key"`)) {
 		t.Fatalf("a removed page was keyed: %s", removed.View)
+	}
+}
+
+// TestFillAssistantPageKeysAfterKeptViewChanged: the fill reads the routine's grant only while the page is the view it
+// was granted on. After a version written past Keep and the grant, the fill gets no grant, keys the page, and the
+// empty grant stays.
+func TestFillAssistantPageKeysAfterKeptViewChanged(t *testing.T) {
+	database, ctx := pagesDB(t)
+	page := mustKeep(t, database, mustCreate(t, database, draft(1, "session", "Tracker", pagesBase)), pagesBase)
+	if _, _, err := database.BindAssistantPageRoutine(ctx, page.ID, "routine", pagesBase); err != nil {
+		t.Fatal(err)
+	}
+	empty := json.RawMessage(`{"items":{},"reading":false}`)
+	if _, err := database.GrantAssistantPageData(ctx, AssistantPageGrantRow{PageID: page.ID, GranteeKind: AssistantPageGrantRoutine,
+		GranteeRef: "routine", GrantedBy: "owner", CreatedAt: pagesBase, Slots: empty}); err != nil {
+		t.Fatal(err)
+	}
+	seen := func(got *json.RawMessage, n *atomic.Int64) PageKeyFill {
+		return func(view, grant json.RawMessage) (json.RawMessage, json.RawMessage, error) {
+			*got = grant
+			return keyFill(n)(view, grant)
+		}
+	}
+	var n atomic.Int64
+	var got json.RawMessage
+	// The kept view: the fill reads the empty grant.
+	if _, err := database.FillAssistantPageKeys(ctx, page.ID, seen(&got, &n)); err != nil || got == nil {
+		t.Fatalf("the kept view: grant %s, %v", got, err)
+	}
+
+	second := mustKeep(t, database, mustCreate(t, database, draft(2, "session", "Other", pagesBase)), pagesBase)
+	if _, _, err := database.BindAssistantPageRoutine(ctx, second.ID, "routine-2", pagesBase); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.GrantAssistantPageData(ctx, AssistantPageGrantRow{PageID: second.ID, GranteeKind: AssistantPageGrantRoutine,
+		GranteeRef: "routine-2", GrantedBy: "owner", CreatedAt: pagesBase, Slots: empty}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := database.AssistantPage(ctx, second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.UpdateAssistantPage(ctx, AssistantPageUpdate{ID: second.ID, Expected: stored.Version, View: pageView("v2"),
+		By: AssistantPageWriter{Kind: AssistantPageByAgent, Machine: "m1", Session: "session"}, At: pagesBase.Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	got = json.RawMessage(`"unset"`)
+	if rewrote, err := database.FillAssistantPageKeys(ctx, second.ID, seen(&got, &n)); rewrote || err != nil || got != nil {
+		t.Fatalf("a view written after Keep: rewrote %v, grant %s, %v", rewrote, got, err)
+	}
+	if keyed, _ := database.AssistantPage(ctx, second.ID); !bytes.Contains(keyed.View, []byte(`"key"`)) {
+		t.Fatalf("not keyed: %s", keyed.View)
+	}
+	if grants, _ := database.AssistantPageGrants(ctx, second.ID); len(grants) != 1 || !strings.Contains(string(grants[0].Slots), `"items": {}`) {
+		t.Fatalf("the empty grant changed: %+v", grants)
+	}
+
+	// Without the current version's history row nothing dates the view: the fill gets no grant, and it stays empty.
+	third := mustKeep(t, database, mustCreate(t, database, draft(3, "session", "Third", pagesBase)), pagesBase)
+	if _, _, err := database.BindAssistantPageRoutine(ctx, third.ID, "routine-3", pagesBase); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.GrantAssistantPageData(ctx, AssistantPageGrantRow{PageID: third.ID, GranteeKind: AssistantPageGrantRoutine,
+		GranteeRef: "routine-3", GrantedBy: "owner", CreatedAt: pagesBase, Slots: empty}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.pool.Exec(ctx, `DELETE FROM assistant_page_versions WHERE page_id = $1`, third.ID); err != nil {
+		t.Fatal(err)
+	}
+	got = json.RawMessage(`"unset"`)
+	if rewrote, err := database.FillAssistantPageKeys(ctx, third.ID, seen(&got, &n)); rewrote || err != nil || got != nil {
+		t.Fatalf("no history row: rewrote %v, grant %s, %v", rewrote, got, err)
+	}
+	if keyed, _ := database.AssistantPage(ctx, third.ID); !bytes.Contains(keyed.View, []byte(`"key"`)) {
+		t.Fatalf("not keyed: %s", keyed.View)
+	}
+	if grants, _ := database.AssistantPageGrants(ctx, third.ID); len(grants) != 1 || !strings.Contains(string(grants[0].Slots), `"items": {}`) {
+		t.Fatalf("the empty grant changed: %+v", grants)
 	}
 }

@@ -6,7 +6,7 @@ import { SidesPanel } from "./side-panel-chunks";
 import { ComposerSurfaceContext } from "../lib/composer-collapse";
 import { activeComposer } from "../lib/links";
 import { returnFocus } from "../ui/overlay";
-import { CHAT_MIN, PANEL_MIN, useLayout } from "../lib/layout";
+import { CHAT_MIN, PANEL_MIN, useLayout, type Layout } from "../lib/layout";
 import { navigate } from "../lib/router";
 import { sameValue } from "../lib/stable-lines";
 import { cx, IconButton, Loading } from "../ui/atoms";
@@ -281,8 +281,8 @@ function DefaultCanGoBackBridge({ render }: { render: (canGoBack: boolean) => Re
   return <>{render(usePanelCanGoBack())}</>;
 }
 
-function DefaultMaximizedBridge({ render }: { render: (maximized: boolean) => ReactNode }) {
-  return <>{render(useLayout().maximized)}</>;
+function DefaultLayoutBridge({ render }: { render: (layout: Layout) => ReactNode }) {
+  return <>{render(useLayout())}</>;
 }
 
 function DefaultNarrowBridge({ render }: { render: (narrow: boolean) => ReactNode }) {
@@ -484,7 +484,7 @@ function KeptPanel({ kind, shown, releaseAfter, children }: { kind: string; show
 interface SidePanelBodyProps {
   panel: Panel | null;
   canGoBack: boolean;
-  maximized: boolean;
+  layout: Layout;
   narrow: boolean;
   deps?: SidePanelDeps;
   scopeEpoch: number;
@@ -496,7 +496,7 @@ interface SidePanelBodyProps {
 function SidePanelBody({
   panel,
   canGoBack,
-  maximized,
+  layout,
   narrow,
   deps,
   scopeEpoch,
@@ -504,6 +504,7 @@ function SidePanelBody({
   readOuterScopeToken,
   hasScope,
 }: SidePanelBodyProps) {
+  const { maximized } = layout;
   const controlledWidth = deps?.width;
   const controlledRoom = deps?.room;
   const hasWidthReader = deps?.readStoredWidth !== undefined;
@@ -808,7 +809,7 @@ function SidePanelBody({
   };
 
   // the workspace's tabs (#30419): only for the store's panel (not a controlled one), while the Labs trial is on
-  const workspace = useWorkspaceRow(deps?.panel !== undefined ? null : drawn, narrow);
+  const workspace = useWorkspaceRow(deps?.panel !== undefined ? null : drawn, narrow, !narrow && !maximized && !layout.sidebarCollapsed);
   const target = drawn?.kind === "extension-conversation" ? drawn.conversation.key : drawn;
   const pageKey = target ? (hasScope ? JSON.stringify([scopeEpoch, target]) : JSON.stringify(target)) : undefined;
   const viewProps: SidePanelViewProps = {
@@ -860,11 +861,11 @@ export function SidePanel({ deps }: SidePanelProps = {}) {
   const needDefaultNarrow = deps?.narrow === undefined;
   const hasScope = deps?.scopeKey !== undefined;
 
-  const renderBody = (panel: Panel | null, canGoBack: boolean, maximized: boolean, narrow: boolean) => (
+  const renderBody = (panel: Panel | null, canGoBack: boolean, layout: Layout, narrow: boolean) => (
     <SidePanelBody
       panel={panel}
       canGoBack={canGoBack}
-      maximized={maximized}
+      layout={layout}
       narrow={narrow}
       deps={deps}
       scopeEpoch={effectiveEpoch}
@@ -874,18 +875,18 @@ export function SidePanel({ deps }: SidePanelProps = {}) {
     />
   );
 
-  const renderWithNarrow = (panel: Panel | null, canGoBack: boolean, maximized: boolean) => {
+  const renderWithNarrow = (panel: Panel | null, canGoBack: boolean, layout: Layout) => {
     if (needDefaultNarrow) {
-      return <DefaultNarrowBridge render={(narrow) => renderBody(panel, canGoBack, maximized, narrow)} />;
+      return <DefaultNarrowBridge render={(narrow) => renderBody(panel, canGoBack, layout, narrow)} />;
     }
-    return renderBody(panel, canGoBack, maximized, Boolean(controlledNarrow));
+    return renderBody(panel, canGoBack, layout, Boolean(controlledNarrow));
   };
 
   const renderWithMaximized = (panel: Panel | null, canGoBack: boolean) => {
     if (needDefaultMaximized) {
-      return <DefaultMaximizedBridge render={(maximized) => renderWithNarrow(panel, canGoBack, maximized)} />;
+      return <DefaultLayoutBridge render={(layout) => renderWithNarrow(panel, canGoBack, layout)} />;
     }
-    return renderWithNarrow(panel, canGoBack, Boolean(controlledMaximized));
+    return renderWithNarrow(panel, canGoBack, { maximized: Boolean(controlledMaximized), sidebarCollapsed: true });
   };
 
   const renderWithCanGoBack = (panel: Panel | null) => {

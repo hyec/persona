@@ -163,6 +163,7 @@ todos.write          DELETE /api/v1/tasks/{id}/external-run
 -                    DELETE /api/v1/tasks/{id}/seen
 todos.write          DELETE /api/v1/tasks/{id}/spaces/{mid}/{space...}
 -                    DELETE /api/v1/tasks/{id}/terminal-cleanup
+-                    DELETE /api/v1/tasks/{id}/thread
 -                    DELETE /api/v1/text-lookup/words/{word}
 -                    DELETE /api/v1/todos/{id}
 todos.write          DELETE /api/v1/todos/{id}/agents/{mid}/{sid}
@@ -265,6 +266,7 @@ assistant.ask        GET /api/v1/assistant/conversations/{id}/feed
 -                    GET /api/v1/assistant/conversations/{id}/model/last-good
 -                    GET /api/v1/assistant/conversations/{id}/project
 -                    GET /api/v1/assistant/conversations/{id}/segments
+assistant.ask        GET /api/v1/assistant/conversations/{id}/swarm
 -                    GET /api/v1/assistant/conversations/{id}/switch/{operation}
 -                    GET /api/v1/assistant/conversations/{id}/topics
 -                    GET /api/v1/assistant/conversations/{mid}/{sid}/branches/{branch_id}
@@ -568,6 +570,7 @@ machines.read        GET /api/v1/machines/{mid}/stat
 -                    GET /api/v1/meetings/joins/{id}
 -                    GET /api/v1/meetings/lark/join/{id}
 -                    GET /api/v1/meetings/lark/upcoming
+-                    GET /api/v1/meetings/rules
 -                    GET /api/v1/meetings/upcoming
 -                    GET /api/v1/messaging
 -                    GET /api/v1/messaging/{source}/conversations/{id}/senders
@@ -659,6 +662,7 @@ agents.read          GET /api/v1/sessions/{mid}/{sid}/screen
 -                    GET /api/v1/sessions/{mid}/{sid}/share-catalog
 -                    GET /api/v1/sessions/{mid}/{sid}/share-preview/{preview_id}
 -                    GET /api/v1/sessions/{mid}/{sid}/skills
+agents.read          GET /api/v1/sessions/{mid}/{sid}/swarm
 -                    GET /api/v1/settings/account-language
 -                    GET /api/v1/settings/collab
 -                    GET /api/v1/settings/collab/lark
@@ -848,6 +852,7 @@ assistant.ask        POST /api/v1/assistant/conversations
 -                    POST /api/v1/assistant/conversations/{id}/compact
 -                    POST /api/v1/assistant/conversations/{id}/inputs/resolve
 -                    POST /api/v1/assistant/conversations/{id}/model/restore
+-                    POST /api/v1/assistant/conversations/{id}/new-segment
 -                    POST /api/v1/assistant/conversations/{id}/pin
 conversations.quiet_write POST /api/v1/assistant/conversations/{id}/quiet-messages
 -                    POST /api/v1/assistant/conversations/{id}/relays/deliver
@@ -1475,6 +1480,7 @@ kb.write             PUT /api/v1/kb/{kind}/{id}
 -                    PUT /api/v1/machines/{mid}/omp-settings
 -                    PUT /api/v1/machines/{mid}/orca-chat-starts
 -                    PUT /api/v1/machines/{mid}/persona-session-filter
+-                    PUT /api/v1/meetings/rules
 -                    PUT /api/v1/model-config/direction-pins/{direction}
 -                    PUT /api/v1/model-config/purpose-fallbacks
 -                    PUT /api/v1/model-config/purposes/{id}
@@ -1525,6 +1531,7 @@ todos.write          PUT /api/v1/tasks/{id}/external-run
 -                    PUT /api/v1/tasks/{id}/quiet
 -                    PUT /api/v1/tasks/{id}/seen
 todos.write          PUT /api/v1/tasks/{id}/spaces/{mid}/{space...}
+-                    PUT /api/v1/tasks/{id}/thread
 -                    PUT /api/v1/tasks/{id}/visual
 -                    PUT /api/v1/todos/categories
 todos.write          PUT /api/v1/todos/{id}/agents/{mid}/{sid}

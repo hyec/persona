@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
@@ -22,6 +23,7 @@ type catalogGuardHub struct {
 	*visualAnswersTestHub
 	mu    sync.Mutex
 	calls []string
+	owner w.UIPlacementOwnerRef
 }
 
 func newCatalogGuardHub() *catalogGuardHub {
@@ -29,7 +31,7 @@ func newCatalogGuardHub() *catalogGuardHub {
 }
 
 func (h *catalogGuardHub) Hello(context.Context) (assistant.Hello, error) {
-	return assistant.Hello{Owner: "owner", Locale: "en", Assistant: assistant.Placement{MachineID: "server"}}, nil
+	return assistant.Hello{UIPlacementsOwner: h.owner, Owner: "owner", Locale: "en", Assistant: assistant.Placement{MachineID: "server"}}, nil
 }
 
 func (h *catalogGuardHub) AppCall(_ context.Context, p assistant.AppCall) (json.RawMessage, error) {
@@ -74,6 +76,7 @@ var catalogListExemptWhenModulesOff = map[string]string{
 // gated behind a module are listed with a reason in catalogListExemptWhenModulesOff.
 func TestManagerCatalogKeysAreBoundToPersonaSettings(t *testing.T) {
 	hub := newCatalogGuardHub()
+	hub.owner = w.UIPlacementOwnerRef{Kind: w.UIPlacementOwnerKindHubPublic, HubScope: "example", ManagerID: w.AssistantID}
 	store := &platformtest.MemStore{}
 	s := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}, Logf: t.Logf})
 	ctx := context.Background()

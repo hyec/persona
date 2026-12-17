@@ -95,6 +95,7 @@ type InboxItem struct {
 	// lastText is the newest message's full text (InboxThing.LastText, cleaned) for that message's external Inbox event,
 	// lastTextOf the Last it belongs to; noteReceived drops both, so they are never stored or listed.
 	lastText, lastTextOf string
+	lastMentioned        bool
 	// Agent is the AI twin's work on the item: judged by model 2, handled and drafted by the agent (inbox_agent.go).
 	Agent *InboxAgent `json:"agent,omitempty"`
 	// TodoForward records deterministic PR/Issue auto-forwarding of this item to a bound open to-do (#12492, inbox_forward.go).

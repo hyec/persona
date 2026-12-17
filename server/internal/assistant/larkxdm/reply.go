@@ -204,16 +204,21 @@ func (s *Service) holdDraft(ctx context.Context, k, draft, reason string) proto.
 	reversible := true
 	allowDefault := false
 	lang := h.Lang(ctx)
+	// The hub clips the decision Background to 500 runes in normalizeOutsideDecision, while the approved draft is
+	// delivered in full from this record. The review reason therefore must not spend that shared budget: carry it on
+	// the decision Title, which the hub splits into the verdict headline and an overflow detail panel (up to 2000
+	// runes) without clipping the draft. The generic title remains the fallback for an empty code.
+	title := i18n.T(lang, "assistant-feishu.larkx_dm_decision_title")
+	if line := reasonLine(lang, reason); line != "" {
+		title = line
+	}
 	background := i18n.T(lang, "assistant-feishu.larkx_dm_decision_background", i18n.Args{
 		"question": clipRunes(question, 500), "draft": draft})
-	if line := reasonLine(lang, reason); line != "" {
-		background = line + "\n\n" + background
-	}
 	if noLiveEvidence {
 		background = i18n.T(lang, "assistant-feishu.larkx_dm_decision_no_live_evidence") + "\n\n" + background
 	}
 	decisionID, err := h.RaiseDecision(ctx, assistantwire.OutsideDecisionRequest{
-		Ref: "larkx_dm:" + requestID, Title: i18n.T(lang, "assistant-feishu.larkx_dm_decision_title"),
+		Ref: "larkx_dm:" + requestID, Title: title,
 		Background: background,
 		WhyOwner:   i18n.T(lang, "assistant-feishu.larkx_dm_decision_why"),
 		Options: []assistantwire.OutsideDecisionOption{

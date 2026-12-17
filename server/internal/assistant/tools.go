@@ -14,12 +14,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/actionbatch"
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/assistant/actionbatchhost"
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/agentwait"
+	"github.com/nwverse/persona/server/internal/assistant/askvalidation"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/assistant/checkpointfork"
@@ -35,7 +35,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
-	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
@@ -367,8 +366,6 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		return s.toolSecretRun(ctx, machine, self, args) // secret_run.go
 	case "skill_import":
 		return s.toolSkillImport(ctx, machine, self, args)
-	case "list_places":
-		return s.toolListPlaces(ctx) // savedplaces_wire.go
 	case "save_place":
 		return s.toolSavePlace(ctx, args)
 	case "inbox_draft":
@@ -1917,29 +1914,36 @@ type questions struct {
 
 func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, args json.RawMessage) (string, error) {
 	now := time.Now()
-	a, da, deadline, err := parseAskUserArgs(args, now)
-	if err != nil {
-		return "", err
+	a, da, deadline, report := parseAskUserArgsReport(args, now)
+	// When argument parsing already rejects the call, merge the independent decision-brief findings into the same
+	// report so the model gets every missing/conflicting item in one retry. A single finding stays its original error.
+	if report.Len() > 0 {
+		return "", askvalidation.Combine(report, decisionbrief.ForAsk(ctx).CheckAskUserFindings(args, a.DecisionScope, a.OwnerAction))
 	}
+	// A syntactically complete call keeps the #30819 order: the task-acceptance redirect runs before the brief gate,
+	// so an acceptance ask is redirected to task_review with its skeleton instead of being told to add brief fields.
 	if err := s.maybeRedirectTaskAcceptanceAsk(ctx, sessionID, args); err != nil {
 		return "", err
 	}
-	if err := decisionbrief.ForAsk(ctx).CheckAskUser(args, a.DecisionScope, a.OwnerAction); err != nil {
-		return "", err
+	briefErrs := decisionbrief.ForAsk(ctx).CheckAskUserFindings(args, a.DecisionScope, a.OwnerAction)
+	if len(briefErrs) > 0 {
+		// The brief gate is the only failure left: attach the mode's required-combination list so one retry is enough,
+		// while preserving every brief leaf for stale-schema classification.
+		return "", askvalidation.CombineBrief(askvalidation.ModeHint(a), briefErrs)
 	}
 	if a.DecisionScope == "internal" && s.justMeNow(machine, sessionID) {
 		return "", errors.New("cannot route an internal ask_user during a private (Just me) turn: decide execution details yourself or supply why_owner/owner_action for an owner decision")
 	}
 	expires := now.Add(askUserWait)
-	if len(a.ContextView) > 0 || a.hasPreview || !deadline.At.IsZero() {
+	if len(a.ContextView) > 0 || a.HasPreview || !deadline.At.IsZero() {
 		var m map[string]json.RawMessage
 		if err := json.Unmarshal(args, &m); err != nil {
 			return "", fmt.Errorf("arguments: %v", err)
 		}
 		maps.DeleteFunc(m, func(key string, _ json.RawMessage) bool {
-			return strings.EqualFold(key, "context_view") || a.hasPreview && strings.EqualFold(key, "questions")
+			return strings.EqualFold(key, "context_view") || a.HasPreview && strings.EqualFold(key, "questions")
 		})
-		if a.hasPreview {
+		if a.HasPreview {
 			// The display preview lives in ix.Questions. Keep the rest of the arguments, including recommendations.
 			var raw struct {
 				Questions []map[string]json.RawMessage `json:"questions"`
@@ -1960,8 +1964,10 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 				expires = deadline.At
 			}
 		}
-		if args, err = json.Marshal(m); err != nil {
+		if out, err := json.Marshal(m); err != nil {
 			return "", err
+		} else {
+			args = out
 		}
 	}
 	ix := proto.Interaction{
@@ -1971,7 +1977,7 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 	}
 	// An explicit todo_id is validated, not silently dropped: it must name an open task this session may act on.
 	// When omitted, askround falls back to the session's active task. A rejected id errors before any card is sent.
-	if explicit := strings.TrimSpace(a.TodoID); explicit != "" {
+	if explicit := strings.TrimSpace(string(a.TodoID)); explicit != "" {
 		todoID, ok := s.bindExplicitAskTodo(ctx, machine, sessionID, explicit)
 		if !ok {
 			return "", fmt.Errorf("ask_user todo_id %q does not name an open task this session can bind to", explicit)
@@ -2962,93 +2968,19 @@ func (s *Service) healthTools(ctx context.Context, machine, session string) []pr
 	return localizedMCPTools(toolsNamed(healthToolNames), s.toolLanguage(ctx))
 }
 
-type askUserCall struct {
-	// TodoID optionally links an owner-facing acceptance/verification question to its task.
-	// It never grants task access; an unauthorized or unknown id keeps ordinary ask_user behavior.
-	TodoID    string `json:"todo_id,omitempty"`
-	Questions []struct {
-		Question    string                 `json:"question"`
-		Body        string                 `json:"body,omitempty"`
-		BodyFormat  string                 `json:"body_format,omitempty"`
-		Header      string                 `json:"header"`
-		MultiSelect bool                   `json:"multiSelect"`
-		Options     []proto.QuestionOption `json:"options"`
-	} `json:"questions"`
-	Wait          *bool                `json:"wait"` // Unset waits for an answer.
-	DecisionScope string               `json:"decision_scope"`
-	WhyOwner      string               `json:"why_owner"`
-	OwnerAction   string               `json:"owner_action"`
-	ContextView   wire.ContextViewJSON `json:"context_view,omitempty"`
-	hasPreview    bool
+// askUserCall is the parsed ask_user arguments; the aggregated validator lives in the askvalidation component so the
+// assistant root package does not grow.
+type askUserCall = askvalidation.Call
+
+// parseAskUserArgs validates question tool calls for the manager and notify judgment evaluation. It returns every
+// independent argument problem in one aggregated error (a single problem keeps its original error verbatim).
+func parseAskUserArgs(args json.RawMessage, now time.Time) (a askUserCall, da askDeadlineArgs, deadline askDeadline, err error) {
+	a, da, deadline, report := parseAskUserArgsReport(args, now)
+	return a, da, deadline, report.Err()
 }
 
-// parseAskUserArgs validates question tool calls for the manager and notify judgment evaluation.
-func parseAskUserArgs(args json.RawMessage, now time.Time) (a askUserCall, da askDeadlineArgs, deadline askDeadline, err error) {
-	if err := json.Unmarshal(args, &a); err != nil {
-		return a, da, deadline, fmt.Errorf("ask_user arguments: %w", err)
-	}
-	if len(a.Questions) == 0 {
-		return a, da, deadline, fmt.Errorf("questions are required")
-	}
-	if a.WhyOwner != "" && !slices.Contains(whyOwners, a.WhyOwner) {
-		return a, da, deadline, fmt.Errorf("why_owner is one of %s", strings.Join(whyOwners, ", "))
-	}
-	if a.OwnerAction != "" && !slices.Contains([]string{"personal_unlock", "login", "second_factor", "experience_check", "spending"}, a.OwnerAction) {
-		return a, da, deadline, errors.New("owner_action must name a personal unlock, login, second factor, experience check or spending")
-	}
-	if err := json.Unmarshal(args, &da); err != nil {
-		return a, da, deadline, fmt.Errorf("arguments: %v", err) // a deadline or reversible of the wrong type is no deadline to ignore
-	}
-	deadline, err = readAskDeadline(da, now)
-	if err != nil {
-		return a, da, deadline, err
-	}
-	if a.DecisionScope != "" && a.DecisionScope != "internal" && a.DecisionScope != "owner" {
-		return a, da, deadline, errors.New("decision_scope must be internal or owner")
-	}
-	if a.WhyOwner == "" && a.OwnerAction == "" && a.DecisionScope != "internal" {
-		return a, da, deadline, errors.New("say decision_scope=internal for execution questions, or supply why_owner/owner_action for an owner decision; personal unlocks must use owner_action=personal_unlock, never provide a private key")
-	}
-	if a.DecisionScope == "internal" && (a.WhyOwner != "" || a.OwnerAction != "") {
-		return a, da, deadline, errors.New("an owner reason or personal action cannot be labelled internal")
-	}
-	// grants_execute only unlocks a read-only task's writable continuation; the component owns the safety rule that it
-	// must not launder a spending/personal/outward/irreversible or internal owner gate.
-	for qi := range a.Questions {
-		for _, o := range a.Questions[qi].Options {
-			if o.GrantsExecute {
-				if reason := ownerwait.GrantRejection(a.OwnerAction, a.WhyOwner, a.DecisionScope); reason != "" {
-					return a, da, deadline, errors.New(reason)
-				}
-			}
-		}
-	}
-	if !deadline.At.IsZero() && deadline.Reversible && (a.OwnerAction != "" || a.WhyOwner == whyVisible || a.WhyOwner == whyIrreversible) {
-		return a, da, deadline, errors.New("personal actions, outward writes, spending and irreversible decisions cannot take a default")
-	}
-	// Answers come back keyed by question text: two questions with the same text would lose one answer.
-	asked := make([]proto.Question, len(a.Questions))
-	for i, q := range a.Questions {
-		if len(q.Body) > proto.QuestionBodyMaxBytes {
-			return a, da, deadline, fmt.Errorf("questions[%d].body: at most %d UTF-8 bytes", i, proto.QuestionBodyMaxBytes)
-		}
-		a.hasPreview = a.hasPreview || q.Body != "" || q.BodyFormat != ""
-		a.Questions[i].BodyFormat = proto.NormalizeQuestionBodyFormat(q.BodyFormat)
-		asked[i].Question = q.Question
-	}
-	if proto.HasDuplicateQuestionText(asked) {
-		return a, da, deadline, i18n.Err("hub-hub.duplicate_question")
-	}
-	if string(a.ContextView) == "null" {
-		a.ContextView = nil
-	} else if len(a.ContextView) != 0 {
-		if _, a.ContextView, err = wire.ParseContextView(a.ContextView); err != nil {
-			return a, da, deadline, fmt.Errorf("context_view: %w", err)
-		}
-	}
-	// The original arguments go to JSONB. Go's decoder replaces malformed UTF-8 and unpaired surrogates.
-	if err := wire.CheckJSONBStringEncoding(args); err != nil {
-		return a, da, deadline, fmt.Errorf("ask_user arguments: %w", err)
-	}
-	return a, da, deadline, nil
+// parseAskUserArgsReport is parseAskUserArgs with the structured findings, used by toolAskUser to merge the
+// decision-brief gate into the same one-retry report.
+func parseAskUserArgsReport(args json.RawMessage, now time.Time) (a askUserCall, da askDeadlineArgs, deadline askDeadline, report *askvalidation.Report) {
+	return askvalidation.Parse(args, now)
 }

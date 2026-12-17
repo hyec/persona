@@ -17,11 +17,25 @@ import (
 // extension skills, precedence and opt-ins (a built-in the Selection leaves out is unavailable). It reads only SKILL.md
 // inside those shared skill roots or the embedded built-ins, and does not import the skill body's instructions or
 // frontmatter permissions.
-func PinnedSection(selection assistantwire.PinnedSkillSelection, provisioned Selection) (string, *assistantwire.PinnedSkillSummaries) {
+// Optional budgets override the selection's own limit_bytes / item_limit_bytes; zero keeps today's 8 KiB and 2 KiB.
+func PinnedSection(selection assistantwire.PinnedSkillSelection, provisioned Selection, budgets ...int) (string, *assistantwire.PinnedSkillSummaries) {
 	if len(selection.Names) == 0 {
 		return "", nil
 	}
-	report := &assistantwire.PinnedSkillSummaries{Limit: 8 << 10, ItemLimit: 2 << 10,
+	limit, itemLimit := 8<<10, 2<<10
+	if selection.LimitBytes > 0 {
+		limit = selection.LimitBytes
+	}
+	if selection.ItemLimitBytes > 0 {
+		itemLimit = selection.ItemLimitBytes
+	}
+	if len(budgets) > 0 && budgets[0] > 0 {
+		limit = budgets[0]
+	}
+	if len(budgets) > 1 && budgets[1] > 0 {
+		itemLimit = budgets[1]
+	}
+	report := &assistantwire.PinnedSkillSummaries{Limit: limit, ItemLimit: itemLimit,
 		Items: make([]assistantwire.PinnedSkillSummary, 0, len(selection.Names))}
 	var skills []prompts.AssistantPinnedSkill
 	user := UserDir()

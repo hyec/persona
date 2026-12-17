@@ -67,11 +67,7 @@ func (s *Service) workbenchItem(id string) (InboxItem, bool) {
 	b := &s.inbox
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	it, ok := b.items[id]
-	if !ok || it.DoneAt != nil && it.DoneAt.Before(time.Now().Add(-inboxKeepDone)) {
-		return InboxItem{}, false
-	}
-	return it.listed(), true
+	return b.snapshotListedLocked(id, time.Now())
 }
 
 // draftWorkbenchReply is the Inbox action exposed through the registered Lark host. Generation, the test hook,

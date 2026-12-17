@@ -100,7 +100,7 @@ func (n *Node) startOrInstallHerdr(ctx context.Context, h *herdrHost, why string
 // errHerdrInstalling when it still runs then, the install's error when it failed. The install itself goes on
 // with the node (not the asking call) and starts herdr's server for h when it is done.
 func (n *Node) installHerdrFor(ctx context.Context, h *herdrHost) error {
-	if findHerdr(ctx, h.c.Bin) != "" {
+	if findHerdr(ctx, h.Client().Bin) != "" {
 		return nil
 	}
 	n.hinstall.mu.Lock()
@@ -137,7 +137,7 @@ func (n *Node) runHerdrInstall(h *herdrHost, done chan struct{}) {
 	start := time.Now()
 	n.logf("herdr: not installed, installing herdr %s", herdrRelease.Version)
 	path, err := installHerdr(ctx)
-	if err == nil && findHerdr(ctx, h.c.Bin) == "" {
+	if err == nil && findHerdr(ctx, h.Client().Bin) == "" {
 		err = fmt.Errorf("装好了 %s，可这台电脑上的 Persona 还是找不到 herdr 命令", path)
 	}
 	if err != nil {

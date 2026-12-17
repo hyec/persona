@@ -81,6 +81,51 @@ private const val TODO_CLOSED_LIMIT = "50"
 private const val MAX_TODO_IMAGE_DOWNLOAD_BYTES = 8L * 1024L * 1024L
 private const val OP_ID_HEADER = "X-Persona-Op-Id"
 
+/**
+ * The hub router's generic code for a pattern it does not match (`jsonRouteErrors` in `server/internal/hub/errors.go`
+ * replaces the ServeMux fallback with `apierr.StatusCode`): a missing pattern is 404 `not_found`.
+ *
+ * The code alone is NOT a proof of a router miss: handlers answer a business miss with the same bare code
+ * (`apierr.Write(404, err)` derives `not_found`) but a domain sentence such as "todo not found". The router instead
+ * writes the exact standard status text, localized to the request's `Accept-Language`; `apierr` only translates that
+ * exact standard text, so a domain sentence is never rewritten. Android sends `en` / `zh-Hans` / `ja`, hence the
+ * pinned catalog strings below (identical in the N-1 v0.20.0 and current hubs; pinned server-side by
+ * `TestFallbackRouteLanguage`). The unlocalized "Not Found" covers a missing/unknown language and direct callers.
+ *
+ * A bare 404 with no JSON code is the older plain ServeMux fallback, which also ran no handler. Domain handlers always
+ * emit a code. These are the only write-replay triggers (#34278 ARK P2; docs/protocol/rolling-upgrade-compatibility.md:
+ * a side-effecting request must not be retried under the other name after a failure).
+ *
+ * A 405 is replayable only with the same pre-handler proof. On an N-1 hub the literal route `POST /tasks/accept-verifications`
+ * collides with the method-specific wildcard `GET/PATCH/DELETE /tasks/{id}`: ServeMux rejects it before any handler runs.
+ * The raw fallback is the exact plain text "Method Not Allowed"; the JSON router wrapper instead emits code
+ * `method_not_allowed` with the standard status text localized by `apierr` (pinned by the hub's
+ * `TestFallbackRouteLanguage`, identical in v0.20.0 and main). A handler 405 carries a business code or a domain
+ * sentence and is never replayed. 501 stays non-replayable.
+ */
+private const val ROUTER_NOT_FOUND_CODE = "not_found"
+private const val ROUTER_METHOD_NOT_ALLOWED_CODE = "method_not_allowed"
+
+private val ROUTER_STANDARD_NOT_FOUND_MESSAGES = setOf(
+    "Not Found",
+    "The requested resource was not found.",
+    "找不到请求的内容。", // i18n-ignore: hub router zh-Hans standard status body
+    "要求された内容が見つかりません。", // i18n-ignore: hub router ja standard status body
+)
+
+/** ServeMux's raw `http.StatusText(405)` body, which the unwrapped fallback writes verbatim before any handler. */
+private const val ROUTER_PLAIN_METHOD_NOT_ALLOWED = "Method Not Allowed"
+
+private val ROUTER_STANDARD_METHOD_NOT_ALLOWED_MESSAGES = setOf(
+    ROUTER_PLAIN_METHOD_NOT_ALLOWED,
+    "This operation is not supported.",
+    "当前操作不受支持。", // i18n-ignore: hub router zh-Hans standard 405 body
+    "この操作はサポートされていません。", // i18n-ignore: hub router ja standard 405 body
+)
+
+/** Pre-business-handler gates that refuse before the write executes, so the legacy twin may be tried once. */
+private val PRE_HANDLER_WRITE_CODES = setOf("tasks_contracts_unavailable")
+
 /** The feature a feed read declares: the app clips the feed itself, so a read without since gets all of it (#23048). */
 internal const val FeedFullFeature = "feed_full"
 
@@ -141,6 +186,101 @@ class HttpTasksApi internal constructor(
             val text = it.body?.string().orEmpty()
             if (text.isBlank()) JsonObject(emptyMap()) else JsonCodec.parseToJsonElement(text).jsonObject
         }
+
+    /**
+     * Wave 1/2 of the `/api/v1/todos` retirement (#34278): call the Core `/tasks` twin first and, on an N-1 hub that only
+     * knows the legacy `/todos` prefix, retry the identical call once at [legacySegments]. Wave 0 mounts the very same
+     * handler at both patterns, so the request and response contract is unchanged.
+     *
+     * This is a WRITE-safe twin call. A side-effecting request may cross prefixes only when the first answer is provably
+     * from the router before any handler ran ([HubFailure.isRouterRouteMissing] / [HubFailure.isRouterMethodNotAllowed])
+     * or from a pre-handler capability gate ([PRE_HANDLER_WRITE_CODES]); a handler business 404/405/501 is rethrown
+     * without a second execution. When [manager] names the recorded owner, the selector is sent both as
+     * `X-Persona-Manager` and as the coroutine `RequestManager` so the connection's `?manager=` agrees with the header
+     * (mirrors `ManagerTaskHttp`); it is applied to both attempts.
+     * The last failure (the legacy call when the twin is absent) is what callers map to their unsupported error.
+     */
+    private suspend fun callTasksTwin(
+        newSegments: List<String>,
+        legacySegments: List<String>,
+        method: String = "POST",
+        body: JsonElement? = null,
+        slow: Boolean = false,
+        headers: Map<String, String> = emptyMap(),
+        manager: String? = null,
+    ): JsonObject {
+        val scopedHeaders = if (manager.isNullOrBlank()) headers else headers + managerHeaders(manager)
+        val execute: suspend () -> JsonObject = {
+            try {
+                call(path(*newSegments.toTypedArray()), method, body, slow, scopedHeaders)
+            } catch (failure: HubFailure) {
+                if (!failure.allowsLegacyTwinRetry()) throw failure
+                call(path(*legacySegments.toTypedArray()), method, body, slow, scopedHeaders)
+            }
+        }
+        return if (manager.isNullOrBlank()) execute() else withContext(RequestManager(manager)) { execute() }
+    }
+
+    /**
+     * Whether a 404 is provably from the router before any handler ran. A missing JSON code is the pre-`jsonRouteErrors`
+     * plain ServeMux fallback. With the generic [ROUTER_NOT_FOUND_CODE], the message must be the router's localized
+     * standard status text; a handler's bare `not_found` carries a domain sentence and is excluded, so it never replays.
+     */
+    private fun HubFailure.isRouterRouteMissing(): Boolean {
+        if (status != 404) return false
+        if (code.isNullOrEmpty()) return true
+        return code == ROUTER_NOT_FOUND_CODE && message.trim() in ROUTER_STANDARD_NOT_FOUND_MESSAGES
+    }
+
+    /**
+     * Whether a 405 is provably from ServeMux's method mismatch before any handler ran. Two wire shapes qualify:
+     * the unwrapped plain-text fallback (no JSON code and the exact standard "Method Not Allowed" body) and the
+     * `jsonRouteErrors` JSON answer (generic [ROUTER_METHOD_NOT_ALLOWED_CODE] plus the exact standard status text or
+     * its `Accept-Language` translation). A handler 405 — a business code, or `method_not_allowed` with a domain
+     * sentence such as "accept verifications are disabled" — matches neither and is never replayed.
+     */
+    private fun HubFailure.isRouterMethodNotAllowed(): Boolean {
+        if (status != 405) return false
+        if (code.isNullOrEmpty()) {
+            return body?.trim() == ROUTER_PLAIN_METHOD_NOT_ALLOWED
+        }
+        return code == ROUTER_METHOD_NOT_ALLOWED_CODE &&
+            message.trim() in ROUTER_STANDARD_METHOD_NOT_ALLOWED_MESSAGES
+    }
+
+    /**
+     * Whether a failed `/tasks` write may be safely re-issued once at `/todos`: the router's pre-handler 404 or 405
+     * signature, or a pre-handler capability gate. A handler business refusal (including a bare `not_found`/
+     * `method_not_allowed` with a domain message) and 501 are thrown without a second execution.
+     */
+    private fun HubFailure.allowsLegacyTwinRetry(): Boolean =
+        isRouterRouteMissing() || isRouterMethodNotAllowed() || code in PRE_HANDLER_WRITE_CODES
+
+    /**
+     * Whether a final failure means this Hub/Manager simply does not implement the route (feature detection for the
+     * `*UnsupportedException` mappings). A handler business miss — a domain code or a generic code with a domain
+     * message — is not route absence and propagates with its real words. 501 is the older "not implemented" answer.
+     * The replay gate [allowsLegacyTwinRetry] is stricter: a router 405 is first retried at `/todos`; this mapping
+     * only sees the failure left after that attempt (or a non-replayable structured 405).
+     */
+    private fun HubFailure.isUnsupportedTaskRoute(): Boolean = when (status) {
+        404 -> isRouterRouteMissing()
+        405 -> code.isNullOrEmpty() || code == ROUTER_METHOD_NOT_ALLOWED_CODE
+        501 -> true
+        else -> false
+    }
+
+    /**
+     * The recorded owner of a task under its stable `todos/<id>` stamp (every merged list/detail notes it), suppressed
+     * for the default manager or when unknown: then no selector is sent and the hub routes to its default. Core `/tasks`
+     * writes require this explicit selector because the new write relay routes by manager (#34278 ARK P2).
+     */
+    private fun taskOwnerSelector(todoId: String): String? =
+        AssistantManagerChoice.itemHeader(listOf("todos", todoId))
+
+    /** The recorded owner of a conversation's card actions, under the feed's `assistant/conversations/<id>` stamp. */
+    private fun conversationOwnerSelector(conversation: String): String? =
+        AssistantManagerChoice.itemHeader(listOf("assistant", "conversations", conversation))
 
     @OptIn(ExperimentalSerializationApi::class)
     private fun <T> decodeStream(response: Response, deserializer: DeserializationStrategy<T>, empty: () -> T): T {
@@ -738,11 +878,22 @@ class HttpTasksApi internal constructor(
     }
 
     override suspend fun linkTodoSpace(todoId: String, machineId: String, space: String) {
-        call(path("todos", todoId, "spaces", machineId, space), "PUT", JsonObject(emptyMap()))
+        callTasksTwin(
+            listOf("tasks", todoId, "spaces", machineId, space),
+            listOf("todos", todoId, "spaces", machineId, space),
+            method = "PUT",
+            body = JsonObject(emptyMap()),
+            manager = taskOwnerSelector(todoId),
+        )
     }
 
     override suspend fun unlinkTodoSpace(todoId: String, machineId: String, space: String) {
-        call(path("todos", todoId, "spaces", machineId, space), "DELETE")
+        callTasksTwin(
+            listOf("tasks", todoId, "spaces", machineId, space),
+            listOf("todos", todoId, "spaces", machineId, space),
+            method = "DELETE",
+            manager = taskOwnerSelector(todoId),
+        )
     }
 
     private val feedOwners = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -814,18 +965,33 @@ class HttpTasksApi internal constructor(
     override suspend fun dismissPlan(id: String): TaskPlan = plan(call(path("task-plans", id, "dismiss"), "POST", JsonObject(emptyMap())))
 
     override suspend fun retryTask(todoId: String): Todo =
-        stamped(JsonCodec.decodeFromJsonElement(call(path("todos", todoId, "retry"), "POST", JsonObject(emptyMap()))["todo"]
-            ?: error("no todo in the answer")))
+        stamped(JsonCodec.decodeFromJsonElement(callTasksTwin(
+            listOf("tasks", todoId, "retry"),
+            listOf("todos", todoId, "retry"),
+            body = JsonObject(emptyMap()),
+            manager = taskOwnerSelector(todoId),
+        )["todo"] ?: error("no todo in the answer")))
 
     override suspend fun retryTaskOnLauncher(todoId: String, launcher: String): Todo =
-        stamped(JsonCodec.decodeFromJsonElement(call(path("todos", todoId, "retry"), "POST", buildJsonObject {
-            put("launcher", launcher)
-        })["todo"] ?: error("no todo in the answer")))
+        stamped(JsonCodec.decodeFromJsonElement(callTasksTwin(
+            listOf("tasks", todoId, "retry"),
+            listOf("todos", todoId, "retry"),
+            body = buildJsonObject {
+                put("launcher", launcher)
+            },
+            manager = taskOwnerSelector(todoId),
+        )["todo"] ?: error("no todo in the answer")))
 
     override suspend fun answerTaskStart(todoId: String, choice: String): Todo =
-        stamped(JsonCodec.decodeFromJsonElement(call(path("todos", todoId, "start", "answer"), "POST", buildJsonObject {
-            put("choice", choice)
-        }, slow = true)["todo"] ?: error("no todo in the answer")))
+        stamped(JsonCodec.decodeFromJsonElement(callTasksTwin(
+            listOf("tasks", todoId, "start", "answer"),
+            listOf("todos", todoId, "start", "answer"),
+            body = buildJsonObject {
+                put("choice", choice)
+            },
+            slow = true,
+            manager = taskOwnerSelector(todoId),
+        )["todo"] ?: error("no todo in the answer")))
 
     override suspend fun checkTaskWatch(todoId: String, parkAt: String) {
         controlTaskWatch(todoId, "check", parkAt)
@@ -837,11 +1003,17 @@ class HttpTasksApi internal constructor(
 
     private suspend fun controlTaskWatch(todoId: String, action: String, parkAt: String) {
         try {
-            call(path("todos", todoId, "watch", action), "POST", buildJsonObject {
-                put("park_at", parkAt)
-            })
+            callTasksTwin(
+                listOf("tasks", todoId, "watch", action),
+                listOf("todos", todoId, "watch", action),
+                method = "POST",
+                body = buildJsonObject {
+                    put("park_at", parkAt)
+                },
+                manager = taskOwnerSelector(todoId),
+            )
         } catch (failure: HubFailure) {
-            if (failure.status == 404 || failure.status == 405 || failure.status == 501) {
+            if (failure.isUnsupportedTaskRoute()) {
                 throw persona.core.contracts.api.TaskWatchUnsupportedException()
             }
             throw failure
@@ -856,7 +1028,12 @@ class HttpTasksApi internal constructor(
         todoId: String,
         askedAt: String,
     ): persona.core.contracts.api.TaskAnswerOutcome {
-        val response = call(path("todos", todoId, "accept"), "POST", buildJsonObject { put("asked_at", askedAt) })
+        val response = callTasksTwin(
+            listOf("tasks", todoId, "accept"),
+            listOf("todos", todoId, "accept"),
+            body = buildJsonObject { put("asked_at", askedAt) },
+            manager = taskOwnerSelector(todoId),
+        )
         return parseAnswerOutcome(response)
     }
 
@@ -880,10 +1057,17 @@ class HttpTasksApi internal constructor(
         return try {
             JsonCodec.decodeFromJsonElement(
                 persona.core.contracts.api.AcceptVerificationsResponse.serializer(),
-                call(path("todos", "accept-verifications"), "POST", body, slow = true),
+                callTasksTwin(
+                    listOf("tasks", "accept-verifications"),
+                    listOf("todos", "accept-verifications"),
+                    method = "POST",
+                    body = body,
+                    slow = true,
+                    manager = conversationOwnerSelector(conversation),
+                ),
             )
         } catch (failure: HubFailure) {
-            if (failure.status == 404 || failure.status == 405 || failure.status == 501) {
+            if (failure.isUnsupportedTaskRoute()) {
                 throw persona.core.contracts.api.AcceptVerificationsUnsupportedException()
             }
             throw failure
@@ -906,13 +1090,18 @@ class HttpTasksApi internal constructor(
         askedAt: String,
         answer: persona.core.contracts.api.AskAnswer,
     ): persona.core.contracts.api.TaskAnswerOutcome {
-        val response = call(path("todos", todoId, "accept"), "POST", buildJsonObject {
-            put("asked_at", askedAt)
-            when (answer) {
-                is persona.core.contracts.api.AskAnswer.Option -> put("option", answer.label)
-                is persona.core.contracts.api.AskAnswer.Response -> put("response", answer.code)
-            }
-        })
+        val response = callTasksTwin(
+            listOf("tasks", todoId, "accept"),
+            listOf("todos", todoId, "accept"),
+            body = buildJsonObject {
+                put("asked_at", askedAt)
+                when (answer) {
+                    is persona.core.contracts.api.AskAnswer.Option -> put("option", answer.label)
+                    is persona.core.contracts.api.AskAnswer.Response -> put("response", answer.code)
+                }
+            },
+            manager = taskOwnerSelector(todoId),
+        )
         return parseAnswerOutcome(response)
     }
 
@@ -938,7 +1127,14 @@ class HttpTasksApi internal constructor(
         val body = JsonCodec.encodeToJsonElement(persona.core.contracts.generated.TodoAskAnswer.serializer(), answer)
         return JsonCodec.decodeFromJsonElement(
             persona.core.contracts.generated.TodoAskAnswered.serializer(),
-            call(path("todos", todoId, "asks", askId, "answer"), "POST", body, slow = true, headers = headers),
+            callTasksTwin(
+                listOf("tasks", todoId, "asks", askId, "answer"),
+                listOf("todos", todoId, "asks", askId, "answer"),
+                body = body,
+                slow = true,
+                headers = headers,
+                manager = taskOwnerSelector(todoId),
+            ),
         )
     }
 

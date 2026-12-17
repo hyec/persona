@@ -392,6 +392,7 @@ export function MessageActions({
   return (
     <div
       ref={rootRef}
+      data-message-overlay={interactive && (menu || selecting) ? "" : undefined}
       className={cx("group/msg", (side || corner || PickRow || (interactive && (starAvailable || Boolean(pinSource)))) && "relative", PickRow && (side ? "isolate" : "isolate pl-7"), className)}
       onPointerEnter={interactive && side ? (e) => e.pointerType !== "touch" && placeBar(e.currentTarget) : undefined}
       onFocus={interactive && side ? (e) => placeBar(e.currentTarget) : undefined}

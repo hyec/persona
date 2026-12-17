@@ -11,9 +11,10 @@ package assistantwire
 // stay identical to the legacy routes ({id}, {repo_id}, {operation_id}) so the shared handlers keep reading
 // r.PathValue unchanged.
 //
-// In Wave 0 the module aliases share the legacy routes' lifecycle (the assistant Service serves them directly); they
-// are not gated by module enablement. A later wave moves the logic into the task-workspace module and clients
-// negotiate the module capability before switching.
+// In Wave 0 the module aliases share the legacy routes' lifecycle (the assistant Service serves them directly), but
+// they are gated like the module's own routes: the Wave 0 alias gate reads the request's captured module kernel via
+// modruntime.KernelFromContext and answers 404 when task-workspace is switched off or trimmed from the build. A later
+// wave moves the handlers into the task-workspace module and clients negotiate the module capability before switching.
 
 const (
 	TaskWorkspaceWave0Places = "GET " + TaskWorkspacePath + "/places"

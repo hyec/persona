@@ -106,7 +106,17 @@ func (s *Service) Book(ctx context.Context, in BookingInput) (meetingwire.Meetin
 		}
 		if same := sameIn(next, b); same != nil {
 			kept = same.ID
+			taken := same.byRule() && !b.byRule()
+			if taken {
+				same.Source, same.Rule = b.Source, "" // the owner (or the chat) asked for it now: theirs, never a rule's to drop
+				if h := next.holder; h != nil && h.Booking == same.ID {
+					h.ByRule = false // its wait is the owner's now too: it never gives way as a rule's
+				}
+			}
 			if b.passcode == "" {
+				if taken {
+					return nil
+				}
 				return errUnchanged
 			}
 			same.passcode, same.passcodeLost = b.passcode, false // used from its next hand-over
@@ -122,6 +132,12 @@ func (s *Service) Book(ctx context.Context, in BookingInput) (meetingwire.Meetin
 					continue
 				}
 				if h != nil && h.Booking == id {
+					if o.byRule() && !b.byRule() {
+						// The owner asked for its series: the occurrence a rule's wait holds is theirs now too, never a
+						// rule's to give way or be dropped.
+						o.Source, o.Rule = b.Source, ""
+						h.ByRule = false
+					}
 					continue // the one that holds the assistant goes on as it is: the series takes over after it
 				}
 				delete(next.bookings, id)
@@ -200,6 +216,7 @@ func (s *Service) Cancel(ctx context.Context, id meetingwire.MeetingBookingID, e
 			return meetingwire.ErrChanged
 		}
 		delete(next.bookings, id)
+		passed(next, b, now) // what the owner cancelled no rule books again
 		if h := next.holder; h != nil && h.Booking == id && h.State != holdJoined {
 			next.addStop(h.Provider, h.Account, h.Join, h.givesUp(), now)
 		}
@@ -227,10 +244,23 @@ func (s *Service) Skip(ctx context.Context, id meetingwire.MeetingBookingID, eve
 	now := s.clock()
 	event = meetingwire.MeetingEventID(strings.TrimSpace(string(event)))
 	s.learn(ctx, id, event) // its start, when it was never read: kept with the skip
+	var skipped *meetingwire.MeetingBooking
 	err := s.commit(ctx, func(next *state) error {
 		b := next.bookings[id]
 		if b == nil {
 			return meetingwire.ErrNotFound
+		}
+		if !b.series() && b.byRule() {
+			// A rule's booking is one meeting: skipping it ends it, and no rule books that meeting again.
+			v := viewIn(next, b, now)
+			v.Next, v.Overlaps, v.OverlapFirst = nil, nil, false
+			skipped = &v
+			delete(next.bookings, id)
+			passed(next, b, now)
+			if h := next.holder; h != nil && h.Booking == id && h.State != holdJoined {
+				next.addStop(h.Provider, h.Account, h.Join, h.givesUp(), now)
+			}
+			return nil
 		}
 		if !b.series() {
 			return meetingwire.ErrBadInput
@@ -274,6 +304,10 @@ func (s *Service) Skip(ctx context.Context, id meetingwire.MeetingBookingID, eve
 	s.logf("the owner skipped one meeting of booking %s", id)
 	if err := s.stopNow(ctx); err != nil {
 		s.logf("keeping the waits stopped: %v (asked again by the next sweep)", err)
+	}
+	if skipped != nil {
+		s.Kick()
+		return *skipped, nil
 	}
 	s.fillNext(ctx, id)
 	s.Kick()
@@ -383,7 +417,25 @@ func revokeIn(next *state, provider meetingwire.MeetingProviderID, bd bound, pre
 	next.outbox = slices.DeleteFunc(next.outbox, func(n *notice) bool {
 		return n.Provider == provider && revoked(bd, present, n.Account, n.Gen)
 	})
+	next.rules = slices.DeleteFunc(next.rules, func(rs *ruleSet) bool { // another account's rules never apply
+		return rs.Provider == provider && rulesRevoked(bd, present, rs.Owner)
+	})
 	return dropped
+}
+
+// passed keeps what booking b (cancelled or skipped by the owner) was for as passed by its account's rules: its meeting,
+// or its whole series, so no rule books it again.
+func passed(next *state, b *booking, now time.Time) {
+	switch {
+	case b.series():
+		next.rulesFor(b.Provider, b.Owner).passSeries(b.Series)
+	case b.Event != "":
+		m := shownOf(next, b)
+		if !m.known() {
+			m = b.First
+		}
+		next.rulesFor(b.Provider, b.Owner).pass(mark{Event: b.Event, Start: m.Start}, now)
+	}
 }
 
 // ---- views ----
@@ -460,6 +512,15 @@ type rank struct {
 // rankOf is booking b's meeting m in the overlap rule.
 func rankOf(b *booking, m instance) rank { return rank{m.Start, b.Seq, b.ID} }
 
+// over reports whether a meeting (ranked ra; aRule: a rule booked it) is joined over an overlapping one (rb, bRule):
+// what the owner (or the chat) booked over what a rule booked, else by rank.
+func over(aRule bool, ra rank, bRule bool, rb rank) bool {
+	if aRule != bRule {
+		return bRule
+	}
+	return ra.before(rb)
+}
+
 // before reports whether a is joined over b: it starts first; at the same start, it was booked first.
 func (a rank) before(b rank) bool {
 	if !a.start.Equal(b.start) {
@@ -479,7 +540,7 @@ func viewIn(st *state, b *booking, now time.Time) meetingwire.MeetingBooking {
 	if !names.known() {
 		names = b.First
 	}
-	v := meetingwire.MeetingBooking{ID: b.ID, Provider: b.Provider, Repeat: b.Repeat, Source: b.Source, Title: names.Title,
+	v := meetingwire.MeetingBooking{ID: b.ID, Provider: b.Provider, Repeat: b.Repeat, Source: b.Source, Rule: b.Rule, Title: names.Title,
 		Private: names.Private, MeetingDisplay: names.Display, CreatedAt: b.Created, PasscodeUnreadable: b.passcodeLost}
 	if !m.known() {
 		return v
@@ -501,7 +562,7 @@ func viewIn(st *state, b *booking, now time.Time) meetingwire.MeetingBooking {
 			continue
 		}
 		v.Overlaps = append(v.Overlaps, o.ID)
-		if !rankOf(b, m).before(rankOf(o, om)) {
+		if !over(b.byRule(), rankOf(b, m), o.byRule(), rankOf(o, om)) {
 			win = false
 		}
 	}
@@ -555,9 +616,10 @@ func (s *Service) markBooked(events []meetingwire.MeetingOccurrence, listed []me
 	for i, o := range listed {
 		own := covering(events[i].Provider, o)
 		me := instanceOf(o, time.Time{})
-		mine := rank{me.Start, snap.meta.Seq + 1, "~"} // an unbooked one is ranked as if booked now
+		mine := rank{me.Start, snap.meta.Seq + 1, "~"} // an unbooked one is ranked as if the owner booked it now
+		mineRule := false
 		if own != nil {
-			events[i].BookingID, events[i].BookingRepeat, mine = own.ID, own.Repeat, rankOf(own, me)
+			events[i].BookingID, events[i].BookingRepeat, mine, mineRule = own.ID, own.Repeat, rankOf(own, me), own.byRule()
 		}
 		if h := snap.holder; h != nil && h.Provider == events[i].Provider && covers(snap.binds, h.Provider, h.Account, h.Gen) &&
 			h.Inst.Event == o.Event && o.Event != "" {
@@ -575,7 +637,7 @@ func (s *Service) markBooked(events []meetingwire.MeetingOccurrence, listed []me
 				continue
 			}
 			events[i].Overlaps = append(events[i].Overlaps, t.by.ID)
-			if !mine.before(rankOf(t.by, t.inst)) {
+			if !over(mineRule, mine, t.by.byRule(), rankOf(t.by, t.inst)) {
 				win = false
 			}
 		}
@@ -610,6 +672,7 @@ func (s *Service) fillNext(ctx context.Context, id meetingwire.MeetingBookingID)
 		}
 		at := s.clock()
 		s.cache(k, cal.Occurrences, at, false)
+		s.keepView(k, cal.Occurrences, at)
 		s.mu.Lock()
 		if c := s.cals[k]; c != nil {
 			c.read = at

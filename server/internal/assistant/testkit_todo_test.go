@@ -4280,3 +4280,10 @@ func ryokanDecision() map[string]any {
 		},
 		"cost_of_waiting": "Rooms for that weekend sell out", "prior_decision": fixturePriorDecision, "new_context": fixtureNewContext}
 }
+
+func ptrBool(b bool) *bool { return &b }
+
+func useAdmissionSettings(s *Service, cfg AdmissionSettings) {
+	s.admission.cached = &cfg
+	s.admission.at = time.Now()
+}

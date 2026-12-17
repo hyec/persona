@@ -6,14 +6,15 @@ import (
 	"errors"
 
 	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdesktop"
+	"github.com/nwverse/persona/server/internal/node/codexqueue"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 type codexQueueListPage struct {
-	Data       []codexdesktop.QueueEntry `json:"data"`
-	NextCursor string                    `json:"nextCursor"`
+	Data       []codexqueue.Entry `json:"data"`
+	NextCursor string             `json:"nextCursor"`
 }
 
 const codexQueueMaxPages = 32
@@ -51,7 +52,7 @@ func (n *Node) sendCodexQueuedNow(ctx context.Context, id string) error {
 	turnID, interrupted := n.codexTurnStateForSendNow(ctx, c, t)
 	if turnID == "" {
 		if interrupted {
-			return n.startPausedCodexQueued(ctx, c, t, want)
+			return n.startPausedCodexQueued(ctx, id, c, t, want)
 		}
 		return refusal("send_now_unsupported", "The Codex turn just ended, so Send now cannot steer into it without starting a new turn.", nil)
 	}
@@ -75,6 +76,9 @@ func (n *Node) sendCodexQueuedNow(ctx context.Context, id string) error {
 	}, nil); err != nil {
 		return err
 	}
+	if cid := entry.ClientMsgID(); cid != "" {
+		n.markCodexQueuedConsumed(id, cid)
+	}
 
 	if err := c.wire.call(ctx, "thread/queue/delete", map[string]any{
 		"threadId":           t.id,
@@ -91,13 +95,14 @@ func (n *Node) sendCodexQueuedNow(ctx context.Context, id string) error {
 			return codexQueueRemovalUncertain(entry.ID(), nil)
 		}
 	}
-	n.rememberCodexQueueTexts(t.id, codexdesktop.QueueEntryTexts(after))
+	afterTexts, _ := codexqueue.ExtractSnapshot(after)
+	n.rememberCodexQueueTexts(t.id, afterTexts)
 	n.notifyCodex()
 	n.notifySessionsSoon()
 	return nil
 }
 
-func (n *Node) startPausedCodexQueued(ctx context.Context, c *codexRemote, t remoteThread, want string) error {
+func (n *Node) startPausedCodexQueued(ctx context.Context, id string, c *codexRemote, t remoteThread, want string) error {
 	entries, err := codexQueueListAll(ctx, c, t.id)
 	if err != nil {
 		return refusal("codex_read_only", "Persona could not read Codex's queue: "+err.Error(), nil)
@@ -124,6 +129,9 @@ func (n *Node) startPausedCodexQueued(ctx context.Context, c *codexRemote, t rem
 		}
 		return err
 	}
+	if cid := entry.ClientMsgID(); cid != "" {
+		n.markCodexQueuedConsumed(id, cid)
+	}
 	c.mu.Lock()
 	if live, ok := c.threads[t.id]; ok {
 		live.interrupted = false
@@ -139,14 +147,15 @@ func (n *Node) startPausedCodexQueued(ctx context.Context, c *codexRemote, t rem
 	c.mu.Unlock()
 	after, lerr := codexQueueListAll(ctx, c, t.id)
 	if lerr != nil {
-		after = make([]codexdesktop.QueueEntry, 0, len(entries))
+		after = make([]codexqueue.Entry, 0, len(entries))
 		for _, e := range entries {
 			if e.ID() != entry.ID() {
 				after = append(after, e)
 			}
 		}
 	}
-	n.rememberCodexQueueTexts(t.id, codexdesktop.QueueEntryTexts(after))
+	afterTexts, _ := codexqueue.ExtractSnapshot(after)
+	n.rememberCodexQueueTexts(t.id, afterTexts)
 	n.notifyCodex()
 	n.notifySessionsSoon()
 	return nil
@@ -181,8 +190,8 @@ func codexQueueList(ctx context.Context, c *codexRemote, threadID, cursor string
 	return page, err
 }
 
-func codexQueueListAll(ctx context.Context, c *codexRemote, threadID string) ([]codexdesktop.QueueEntry, error) {
-	var all []codexdesktop.QueueEntry
+func codexQueueListAll(ctx context.Context, c *codexRemote, threadID string) ([]codexqueue.Entry, error) {
+	var all []codexqueue.Entry
 	cursor := ""
 	for range codexQueueMaxPages {
 		page, err := codexQueueList(ctx, c, threadID, cursor)

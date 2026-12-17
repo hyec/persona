@@ -18,6 +18,7 @@ vi.mock("../core/module-host", async (importOriginal) => ({
 }));
 
 import { t } from "../i18n";
+import { setSidebarCollapsed } from "../lib/layout";
 import { closePanel, getPanel, openPanel, type Panel } from "../lib/panel";
 import { currentPlatform } from "../lib/platform";
 import { getState } from "../lib/store";
@@ -38,7 +39,8 @@ let root: Root;
 
 const render = (narrow?: boolean) => act(async () => {
   root.render(
-    <SidePanel deps={{ narrow, renderPanel: (p, { onClose }) => <div data-kind={p.kind}><PanelHeader icon="folder" title={p.kind} onClose={onClose} /></div> }} />,
+    // The stack suite covers browser Back. A pending jsdom history traversal can change the next test's route.
+    <SidePanel deps={{ narrow, closeOnBack: false, renderPanel: (p, { onClose }) => <div data-kind={p.kind}><PanelHeader icon="folder" title={p.kind} onClose={onClose} /></div> }} />,
   );
   // the tab row loads apart from the panel (views/WorkspaceRow.tsx)
   await import("./WorkspaceRow");
@@ -61,6 +63,7 @@ afterEach(() => {
   act(() => closePanel());
   localStorage.removeItem(WORKSPACE_LAB_KEY);
   resetWorkspace();
+  setSidebarCollapsed(false, { persist: false });
   history.replaceState(null, "", "/");
 });
 
@@ -210,6 +213,59 @@ it("keeps the Screen tab's screen connected for 30 seconds after another tab is 
   }
 });
 
+it.each(["main", "trip", "other"])("opens the right workspace for %s and keeps explicit Tasks available", async (sid) => {
+  localStorage.setItem(WORKSPACE_LAB_KEY, "1");
+  history.replaceState(null, "", sid === "main" ? "/persona" : "/persona/" + sid);
+  const tasks = { kind: "conversation-tasks", mid: "hub", sid, manager: "home" } as const;
+  const start = { ...tasks, workspaceDefault: true };
+  const agent = { machine_id: "m1", session_id: "s1" };
+  const todo = { id: "t1", title: "Trip", origin: sid, manager: "home", agents: [agent] };
+  try {
+    Object.assign(getState(), { assistant: { machine_id: "hub", main: "main", manager: "home", conversations: [], leaders: ["trip"] }, todos: [] });
+    act(() => openPanel(start));
+    await render(false);
+    expect(tab("tasks").getAttribute("aria-selected")).toBe("true");
+    Object.assign(getState(), { todos: [todo] });
+    await render(false);
+    if (sid === "other") {
+      expect(getPanel()).toEqual(start);
+      expect(tab("tasks").getAttribute("aria-selected")).toBe("true");
+      return;
+    }
+    expect(getPanel()).toMatchObject({ kind: "task", todo: "t1", agent: { mid: "m1", sid: "s1" } });
+    expect(tabs().map((b) => b.dataset.tab)).toEqual(["chat", "files"]);
+    expect(tab("chat").getAttribute("aria-selected")).toBe("true");
+    act(() => tab("files").click());
+    act(() => setSidebarCollapsed(true, { persist: false }));
+    expect(tab("tasks")).toBeDefined();
+    expect(getPanel()).toEqual(files);
+    act(() => setSidebarCollapsed(false, { persist: false }));
+    expect(tab("tasks")).toBeUndefined();
+    expect(getPanel()).toEqual(files);
+    act(() => closePanel());
+    act(() => openPanel(start));
+    expect(getPanel()).toEqual(files);
+    await render(true);
+    expect(host.querySelector('[data-workspace-segment="tasks"]')).not.toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('[data-workspace-segment="tasks"]')!.click());
+    await render(false);
+    expect(tab("tasks").getAttribute("aria-selected")).toBe("true");
+    act(() => tab("chat").click());
+    expect(tab("tasks")).toBeUndefined();
+    act(() => openPanel(tasks));
+    expect(getPanel()).toEqual(tasks);
+    expect(tab("tasks").getAttribute("aria-selected")).toBe("true");
+    act(() => tab("files").click());
+    act(() => closePanel());
+    Object.assign(getState(), { todos: [{ ...todo, id: "t2", agents: [{ ...agent, session_id: "s2" }] }] });
+    act(() => openPanel(start));
+    expect(getPanel()).toMatchObject({ kind: "task", todo: "t2", agent: { mid: "m1", sid: "s2" } });
+    expect(tab("files")).toBeUndefined();
+  } finally {
+    Object.assign(getState(), { assistant: null, todos: [] });
+  }
+});
+
 it("beside a Persona chat: Files follows the picker and Terminal appears on demand", async () => {
   localStorage.setItem(WORKSPACE_LAB_KEY, "1");
   history.replaceState(null, "", "/persona");
@@ -226,10 +282,13 @@ it("beside a Persona chat: Files follows the picker and Terminal appears on dema
     });
     act(() => openPanel({ kind: "task", todo: "t1", manager: "home", agent: { mid: "m2", sid: "a1" } }));
     await render();
+    expect(tab("tasks")).toBeUndefined();
+    act(() => setSidebarCollapsed(true, { persist: false }));
     expect(tabs().map((b) => b.dataset.tab)).toEqual(["tasks", "chat", "files"]);
     expect(tabs()[1]!.getAttribute("aria-selected")).toBe("true");
     // the other Agent waits for you: the Tasks tab says so
     expect(tabs()[0]!.querySelector('[data-needs-dot="tasks"]')).not.toBeNull();
+    act(() => setSidebarCollapsed(false, { persist: false }));
     const picker = () => host.querySelector<HTMLButtonElement>("[data-workspace-subject]")!;
     expect(picker().dataset.workspaceSubject).toBe("m2/a1");
     expect(picker().textContent).toContain("Kyoto plan");
@@ -264,7 +323,8 @@ it("beside a Persona chat: Files follows the picker and Terminal appears on dema
     expect(picker().dataset.workspaceSubject).toBe("m2/a2");
     act(() => tab("files").click());
     expect(tab("terminal").getAttribute("aria-selected")).toBe("false");
-    act(() => tabs()[0]!.click());
+    act(() => setSidebarCollapsed(true, { persist: false }));
+    act(() => tab("tasks").click());
     expect(getPanel()).toEqual({ kind: "conversation-tasks", mid: "hub", sid: "main", manager: "home" });
     // Tasks opens a row by its todo ID alone. Resolve the worker before reusing any tab.
     act(() => openPanel({ kind: "task", todo: "t1" }, { push: true }));

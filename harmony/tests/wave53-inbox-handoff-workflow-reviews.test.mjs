@@ -282,8 +282,8 @@ test('Wave 53 Pillar A: per-assistant source memory (limit 200), failed restore 
 // ---------------------------------------------------------------------------
 
 test('Wave 53 Pillar B: workflow stages, parallel seat evidence, rework matching & TasksKernel wire', () => {
-  assert.equal(rolePipelinePath('todo 1'), '/api/v1/todos/todo%201/pipeline');
-  assert.equal(buildCoreTaskPipelineRequest('todo-1', 'mgr-a').path, '/api/v1/todos/todo-1/pipeline');
+  assert.equal(rolePipelinePath('todo 1'), '/api/v1/tasks/todo%201/pipeline');
+  assert.equal(buildCoreTaskPipelineRequest('todo-1', 'mgr-a').path, '/api/v1/tasks/todo-1/pipeline');
 
   const rawPipeline = {
     pipeline: {

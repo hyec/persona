@@ -71,8 +71,7 @@ func TestSettingsCopyThroughHub(t *testing.T) {
 		requireNoError(t, err)
 		r, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, bytes.NewReader(raw))
 		requireNoError(t, err)
-		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
-		r.Header.Set("Content-Type", "application/json")
+		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		if manager != "" {
 			r.Header.Set(assistantwire.ManagerHeader, manager)
 		}

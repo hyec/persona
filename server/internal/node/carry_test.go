@@ -45,9 +45,7 @@ func TestCarriedScanRevalidated(t *testing.T) {
 	more := fmt.Sprintf(background, now.UTC().Format(time.RFC3339), now.UTC().Format(time.RFC3339))
 	replace := func(t *testing.T, path string, b []byte) { // another file (inode) at the path
 		t.Helper()
-		if err := os.WriteFile(path+".new", b, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeFile(t, path+".new", string(b))
 		if err := os.Rename(path+".new", path); err != nil {
 			t.Fatal(err)
 		}
@@ -71,9 +69,7 @@ func TestCarriedScanRevalidated(t *testing.T) {
 			if err := os.Rename(path, path+".old"); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(path, append(carryTranscript(now, 'b'), more...), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			writeFile(t, path, string(append(carryTranscript(now, 'b'), more...)))
 		}, false},
 		{"truncated", func(t *testing.T, path string) {
 			if err := os.Truncate(path, int64(len(src)/2)); err != nil {
@@ -81,17 +77,13 @@ func TestCarriedScanRevalidated(t *testing.T) {
 			}
 		}, false},
 		{"rewritten in place, same size", func(t *testing.T, path string) {
-			if err := os.WriteFile(path, carryTranscript(now, 'b'), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			writeFile(t, path, string(carryTranscript(now, 'b')))
 		}, false},
 		{"same bytes, another inode", func(t *testing.T, path string) { replace(t, path, append(bytes.Clone(src), more...)) }, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "s.jsonl")
-			if err := os.WriteFile(path, src, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			writeFile(t, path, string(src))
 			n1 := &Node{bgScans: map[string]*bgScan{}}
 			if tasks, _, _, _ := n1.backgroundTasks(path); len(tasks) != 1 {
 				t.Fatalf("first connection: %d background tasks, want 1", len(tasks))
@@ -128,9 +120,7 @@ func TestCarriedScanRevalidated(t *testing.T) {
 
 	t.Run("deleted", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "s.jsonl")
-		if err := os.WriteFile(path, src, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeFile(t, path, string(src))
 		n1 := &Node{bgScans: map[string]*bgScan{}, metas: map[string]quickMeta{}}
 		n1.backgroundTasks(path)
 		carry := &bgCarry{}
@@ -161,14 +151,8 @@ func TestAttachCarriesBackgroundScans(t *testing.T) {
 	defer func(v int64) { bgSyncLimit = v }(bgSyncLimit)
 	bgSyncLimit = 1 << 10
 	const id = "c0ffee00-0000-4000-8000-000000000001"
-	dir := filepath.Join(home, ".claude", "projects", "-work-carry")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, id+".jsonl")
-	if err := os.WriteFile(path, carryTranscript(time.Now(), 'a'), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	path := filepath.Join(home, ".claude", "projects", "-work-carry", id+".jsonl")
+	writeFile(t, path, string(carryTranscript(time.Now(), 'a')))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -276,4 +260,23 @@ func TestAttachCarriesBackgroundScans(t *testing.T) {
 	if sc := scanOf(1); sc != first {
 		t.Fatal("second connection: not the first connection's scan")
 	}
+}
+
+// Concurrent reconnects handing carry maps across one resident bundle must stay race-free.
+func TestCarryConcurrentReconnects(t *testing.T) {
+	c := &connectionCarry{bg: &bgCarry{}, finished: &finishedCarry{}}
+	var wg sync.WaitGroup
+	for range 32 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				old := &Node{finishedSince: map[string]finishedClock{"p": {since: time.Now()}}, blockedAt: map[string]time.Time{"b": time.Now()}, agentTerms: map[string]string{"t": "s"}}
+				c.handOver(old)
+				next := &Node{}
+				c.adopt(next)
+			}
+		}()
+	}
+	wg.Wait()
 }

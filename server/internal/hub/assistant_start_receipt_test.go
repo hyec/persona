@@ -86,8 +86,7 @@ func TestAssistantStartReceipt(t *testing.T) {
 		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "https://hub.example.com/api/v1/assistant/conversations",
 			strings.NewReader(`{"prompt":"Plan a weekend trip.","main":true}`))
 		r.RemoteAddr = "127.0.0.1:12345"
-		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
-		r.Header.Set("X-Persona-Op-Id", op)
+		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "X-Persona-Op-Id": {op}}
 		mux.ServeHTTP(httptest.NewRecorder(), r)
 	}()
 	<-arrived

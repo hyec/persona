@@ -184,6 +184,12 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		}
 		id, err := e.ApplyUser(a.Kind, a.ID, a.UserUpdate)
 		if err != nil {
+			// The tombstones are already durable. The root turns a non-nil tool error into the model-visible failure
+			// text from err.Error(), so carry the retire receipt on the error instead of dropping it (S4): the model
+			// still learns exactly which records were retired and can retry only the field update.
+			if retireReport != "" {
+				return retireReport, &mixedRetireFieldError{retireReport: retireReport, fieldErr: err}
+			}
 			return "", err
 		}
 		if a.Unmerge {
@@ -247,30 +253,53 @@ func (c *Component) retireMemory(ctx context.Context, e *kb.Engine, kind, id str
 		return "", err
 	}
 	now := time.Now().UTC()
-	var retired, notRetired []string
+	var retired, already, notRetired []string
 	for _, item := range u.RetireMemory {
 		id := strings.TrimSpace(item.ID)
 		if id == "" {
 			notRetired = append(notRetired, "(empty id): no record named")
 			continue
 		}
-		tomb, err := e.RetireProjectMemory(project.Slug, id, item.Reason, by, now)
+		tomb, status, err := e.RetireProjectMemoryDetailed(project.Slug, id, item.Reason, by, now)
 		if err != nil {
 			notRetired = append(notRetired, fmt.Sprintf("- %s: %v", id, err))
 			continue
 		}
-		line := fmt.Sprintf("- %s -> tombstone %s", id, tomb.ID)
-		if text := clipRetireReceiptText(tomb.Conclusion); text != "" {
-			line += ": " + text
+		switch status {
+		case "created":
+			line := fmt.Sprintf("- %s -> tombstone %s", id, tomb.ID)
+			if text := clipRetireReceiptText(tomb.Conclusion); text != "" {
+				line += ": " + text
+			}
+			retired = append(retired, line)
+		case "already":
+			already = append(already, fmt.Sprintf("- %s: already retired by %s", id, tomb.ID))
+		case "tombstone":
+			already = append(already, fmt.Sprintf("- %s: that id is itself a retirement tombstone", id))
+		case "hidden":
+			already = append(already, fmt.Sprintf("- %s: already hidden by a newer record", id))
 		}
-		retired = append(retired, line)
 	}
+	return buildRetireReport(project.Slug, retired, already, notRetired), nil
+}
+
+// buildRetireReport renders the per-item retire receipt. The headline counts only tombstones this call newly wrote;
+// idempotent no-ops (repeat retire, tombstone id, already-superseded target) are listed separately so they do not
+// inflate the retired count.
+func buildRetireReport(slug string, retired, already, notRetired []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Retired %d project memory record(s) in project %q; they no longer reach snapshots or dispatches.",
-		len(retired), project.Slug)
+		len(retired), slug)
 	for _, line := range retired {
 		b.WriteByte('\n')
 		b.WriteString(line)
+	}
+	if len(already) > 0 {
+		b.WriteString("\nAlready retired or hidden (no new tombstone):")
+		for _, line := range already {
+			b.WriteByte('\n')
+			b.WriteString(line)
+		}
 	}
 	if len(notRetired) > 0 {
 		b.WriteString("\nNot retired:")
@@ -284,8 +313,22 @@ func (c *Component) retireMemory(ctx context.Context, e *kb.Engine, kind, id str
 			}
 		}
 	}
-	return b.String(), nil
+	return b.String()
 }
+
+// mixedRetireFieldError reports that retire tombstones were written but the ordinary entity-field update failed. Its
+// message leads with the itemized retire receipt so the model sees the partial success through the error result;
+// Unwrap preserves the field error for errors.Is/classification.
+type mixedRetireFieldError struct {
+	retireReport string
+	fieldErr     error
+}
+
+func (e *mixedRetireFieldError) Error() string {
+	return e.retireReport + "\n\nThe other update was not saved: " + e.fieldErr.Error()
+}
+
+func (e *mixedRetireFieldError) Unwrap() error { return e.fieldErr }
 
 func clipRetireReceiptText(text string) string {
 	text = strings.Join(strings.Fields(text), " ")

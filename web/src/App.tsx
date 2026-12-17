@@ -77,7 +77,7 @@ import { SidebarResize } from "./views/SidebarResize";
 import { SidebarRowHoverHost } from "./views/SidebarRowHover";
 import { closePanel, registerSidePanelPreloader, usePanel, useSidePanelHost } from "./lib/panel";
 import { registerTodoTriageLoader } from "./lib/todo-triage-loader";
-import { registerPhoneTabBarView, type PhoneTabBarPreviewProps } from "./core/ui-contracts";
+import { registerPhoneTabBarView, type PhoneTabBarPreviewProps } from "./ui/phone-preview";
 import { ExtensionNavPage } from "./views/extensions/ExtensionSlots";
 import { useExtensionPlace } from "./lib/extension-slots";
 import { AttentionSignals } from "./lib/attention-signals";

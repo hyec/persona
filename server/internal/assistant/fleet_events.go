@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -476,6 +477,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 			return nil, true, err
 		}
 		session := p.SessionID.String()
+		ctx = sessionauth.WithPageRoutineAttestation(ctx, p.ModelSourceKnown, p.ModelSourceRoutine)
 		ctx = withNodeCallerCwd(ctx, machine, session, p.CallerCwd)
 		if p.VisibilityOnly {
 			decision := s.toolVisibilityDecision(ctx, machine, session, false)

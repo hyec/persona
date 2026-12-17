@@ -7267,6 +7267,12 @@ export interface ConnectorInboxThing {
    * short display line. Without it the hub matches against preview.
    */
   last_text?: string;
+  /**
+   * The thing's new messages @-mention the owner by the owner's own identity, which watch rules and source
+   * pre-filters match with the mention term "me". An @all alone, a mention of a bot, or a mention of someone with the
+   * owner's display name is not one. Optional: an older hub ignores it.
+   */
+  mentioned?: boolean;
   /** The thread as text, for triage, drafting and the AI twin. */
   context?: string;
   at?: string;

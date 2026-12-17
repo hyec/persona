@@ -35,3 +35,24 @@ func TestParseEligible(t *testing.T) {
 		})
 	}
 }
+
+func TestOversizedNotificationRecordType(t *testing.T) {
+	for _, size := range []int{96 << 10, 600 << 10} {
+		history := `"history":[{"type":"user","content":"<task-notification>` + strings.Repeat("x", size) + `</task-notification>"}]`
+		for _, kind := range []string{"api-request-blob", "api-request-shape", "api-request", "tools-used"} {
+			field := `"type" : "` + kind + `"`
+			for _, row := range []string{"{" + field + "," + history + "}", "{" + history + "," + field + "}"} {
+				if bgmatch.ParseEligible([]byte(row), true, true) {
+					t.Errorf("admitted %s with %d bytes of history", kind, size)
+				}
+			}
+		}
+		for _, kind := range []string{"user", "attachment", "queue-operation"} {
+			row := `{"nested":{"type":"api-request-blob"},"content":"<task-notification><result>\"api-request-blob\"` +
+				strings.Repeat("x", size) + `</result></task-notification>","type":"` + kind + `"}`
+			if !bgmatch.ParseEligible([]byte(row), true, false) {
+				t.Errorf("rejected %s with a %d-byte result", kind, size)
+			}
+		}
+	}
+}

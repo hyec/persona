@@ -15,12 +15,15 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchlimit"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
+	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
+	"github.com/nwverse/persona/server/internal/assistant/spacework"
 	"github.com/nwverse/persona/server/internal/assistant/toolscope"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/collabwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -405,15 +408,58 @@ func validateA2ALaunchTarget(s *Service, ctx context.Context, cfg assistantwire.
 		return Device{}, errA2AInvalid
 	}
 	dev, ok := s.machineByName(ctx, to.Machine)
+	callerSpace := s.a2aSpaceOf(ctx, caller)
+	autoSpaceWorkdir := false
+	if launch.CWD == "" && ok && callerSpace != "" && callerSpace != SpaceHealth && !s.trackPolicy(ctx, callerSpace).DenyMainRead {
+		if track, tracked := s.spaceTrack(ctx, callerSpace); tracked {
+			track.Config = spaceprofileadapt.WithDefaultWorkdirRoot(track.Config)
+			launch.CWD = spacework.SpaceWorkdir(spacework.SpaceDir(dev.DataDir, dev.Home, track.DirName), track.Config.WorkDirRoot, "")
+			autoSpaceWorkdir = launch.CWD != ""
+		}
+	}
 	cwd, perm, err := relaypriority.ValidateA2ALaunchParams(caller.Session, to.Machine, to.Session, contextID, launch.CWD, launch.PermissionMode, dev.ID, dev.Home, ok && s.a2aMachineAllowed(ctx, cfg, to.Machine), errA2AInvalid, errA2AUnavailable)
 	if err != nil {
 		return Device{}, err
 	}
-	launch.CWD, launch.PermissionMode, launch.Subagent = cwd, perm, true
+	launch.CWD, launch.PermissionMode, launch.Subagent = spacework.NormalizeCwd(cwd, dev.Home), perm, true
+	if callerSpace != "" {
+		cat := workdirCatalog(dev, s.tracks(ctx))
+		_, verdict := cat.JudgeWorkdirForCaller(launch.CWD, callerSpace)
+		if verdict.Rejected() {
+			return Device{}, errA2ATrackDir
+		}
+	}
 	if s.agentWorkdirBlocked(ctx, dev, launch.CWD) {
 		return Device{}, errA2ATrackDir
 	}
+	if autoSpaceWorkdir {
+		if err := s.ensureSpaceWorkdir(ctx, dev, callerSpace, launch.CWD); err != nil {
+			return Device{}, err
+		}
+	}
 	return dev, nil
+}
+
+// ensureSpaceWorkdir creates an omitted A2A target below the Space through the node's managed Space-workspace
+// operation, which makes it 0700 and rejects symbolic links. The isolated sibling cwd allocated by that operation is
+// not used by A2A; the launch continues in the returned Space target directory.
+func (s *Service) ensureSpaceWorkdir(ctx context.Context, dev Device, space, cwd string) error {
+	track, _ := s.spaceTrack(ctx, space)
+	if _, err := s.prepareSpace(ctx, dev.ID, space); err != nil {
+		return fmt.Errorf("%w: %v", errA2AUnavailable, err)
+	}
+	spaceDir := spacework.SpaceDir(dev.DataDir, dev.Home, track.DirName)
+	rel := strings.TrimPrefix(cwd, spaceDir+"/")
+	if spaceDir == "" || rel == cwd || rel == "" || strings.HasPrefix(rel, "../") {
+		return errA2ATrackDir
+	}
+	err := s.call(ctx, dev.ID, nodeproto.MethodWorkspaceSpacePrepare, nodeproto.SpaceWorkspaceRequest{
+		TodoID: nodeproto.ScratchID("a2a_" + randomHex(12)), Slug: space, SpaceDir: spaceDir, TargetSubpath: rel,
+	}, new(nodeproto.SpaceWorkspaceResult))
+	if err != nil {
+		return fmt.Errorf("%w: %v", errA2AUnavailable, err)
+	}
+	return nil
 }
 
 func (s *Service) a2aStart(ctx context.Context, st a2aStore, cfg assistantwire.A2AConfig, c a2aCaller, to a2aRef, id, contextID, text string, wake bool, launch *a2aLaunch, sendOpts ...a2aSendOpts) (*a2aTask, error) {

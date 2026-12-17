@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 func TestReviewPromptCarriesBoundaryAndCustomGuidance(t *testing.T) {
@@ -101,16 +102,17 @@ func TestHoldNoticeLanguageFollowsQuestionScript(t *testing.T) {
 	}
 }
 
-// all_confirm holds a clean draft with no finding: the built-in line must stay neutral and must not claim the
-// message contained sensitive information, in every shipped language.
+// all_confirm holds a clean draft with no finding: the built-in line must stay neutral, must not claim the message
+// contained sensitive information, and must not promise a later reply (the owner may drop the draft or it may
+// expire), in every shipped language.
 func TestHoldNoticeAllConfirmUsesNeutralCopy(t *testing.T) {
 	cases := []struct {
 		question string
 		want     string
 	}{
-		{"项目进展如何？", "已收到，本人确认后"},
-		{"プロジェクトの進捗は？", "本人の確認後"},
-		{"What is the project status?", "queued for the owner's confirmation"},
+		{"项目进展如何？", "正在等待本人确认"},
+		{"プロジェクトの進捗は？", "本人の確認を待っています"},
+		{"What is the project status?", "waiting for the owner's confirmation"},
 	}
 	for _, tc := range cases {
 		got := holdNoticeText(&testHost{}, context.Background(), tc.question, "", "manual_approval_required")
@@ -118,10 +120,13 @@ func TestHoldNoticeAllConfirmUsesNeutralCopy(t *testing.T) {
 			t.Fatalf("neutral notice for %q = %q, want substring %q", tc.question, got, tc.want)
 		}
 	}
-	for _, sensitive := range []string{"需要本人确认的信息", "needs the owner's confirmation, so", "確認が必要な情報を含む"} {
+	for _, forbidden := range []string{
+		"需要本人确认的信息", "会在这里回复", "will reply here", "they will reply",
+		"needs the owner's confirmation, so", "確認が必要な情報を含む", "こちらで返信します",
+	} {
 		got := holdNoticeText(&testHost{}, context.Background(), "project status", "", "manual_approval_required")
-		if strings.Contains(got, sensitive) {
-			t.Fatalf("neutral notice must not claim a sensitive finding, got %q", got)
+		if strings.Contains(got, forbidden) {
+			t.Fatalf("neutral notice must not claim a sensitive finding or promise a reply, got %q (forbidden %q)", got, forbidden)
 		}
 	}
 	// A custom notice still wins over the reason-specific built-in line.
@@ -142,7 +147,7 @@ func TestAllConfirmHoldSendsNeutralBuiltInNotice(t *testing.T) {
 		t.Fatalf("notices = %d, want 1: %+v", len(notices), h.sends)
 	}
 	text, _ := notices[0]["text"].(string)
-	if !strings.Contains(text, "已收到，本人确认后") {
+	if !strings.Contains(text, "正在等待本人确认") {
 		t.Fatalf("all_confirm notice must use the neutral built-in copy, got %q", text)
 	}
 }
@@ -175,7 +180,7 @@ func TestReasonTextKnownAndUnknownCodes(t *testing.T) {
 	}
 }
 
-func TestDecisionCardBackgroundShowsReason(t *testing.T) {
+func TestDecisionCardReasonRidesTitleNotClippedBackground(t *testing.T) {
 	s, h, rec := newTestService("auto")
 	rec.Review = "model_and_rules"
 	s.SetReviewForTest(func(context.Context, string, string) (reviewDecision, error) {
@@ -184,12 +189,44 @@ func TestDecisionCardBackgroundShowsReason(t *testing.T) {
 	if res := call(s, rec, "internal release detail draft"); res.IsError {
 		t.Fatal(res)
 	}
+	if h.decisions != 1 || len(h.titles) != 1 || len(h.backgrounds) != 1 {
+		t.Fatalf("decisions=%d titles=%d backgrounds=%d", h.decisions, len(h.titles), len(h.backgrounds))
+	}
+	// The reason + code must stay fully visible on the decision title/verdict channel (the hub splits and keeps
+	// overflow in the detail panel), and must not consume the 500-rune Background budget that carries the draft.
+	title := h.titles[0]
+	if !strings.Contains(title, "internal_release_details") || !strings.Contains(title, "未公开") {
+		t.Fatalf("decision title must show the reason code and explanation:\n%s", title)
+	}
+	if strings.Contains(h.backgrounds[0], "internal_release_details") {
+		t.Fatalf("the reason must not be prepended to the clipped background:\n%s", h.backgrounds[0])
+	}
+}
+
+// The hub clips the decision Background to 500 runes while approval sends the full stored draft. The review reason
+// used to be prepended to that same budget, so a draft that fit without the prefix lost its tail once the reason was
+// added (ma-review P1). The reason now rides the Title channel; this pins the exact budget boundary with the hub's
+// own OneLine + Clip semantics.
+func TestDecisionBackgroundKeepsDraftTailWithoutReasonPrefix(t *testing.T) {
+	s, h, rec := newTestService("auto")
+	rec.Review = "model_and_rules"
+	s.SetReviewForTest(func(context.Context, string, string) (reviewDecision, error) {
+		return reviewDecision{Action: "confirm", Reason: "internal_release_details"}, nil
+	})
+	const tail = "TAIL-MARKER-9F3A7C"
+	// 380 CJK runes plus the marker: with the reason off the Background budget the rendered background is ~448
+	// runes and the hub's 500-rune clip keeps the tail; prepending the reason line (the old behaviour) pushes it
+	// past 500 and the same clip loses the marker.
+	draft := strings.Repeat("草", 380) + tail
+	if res := call(s, rec, draft); res.IsError {
+		t.Fatal(res)
+	}
 	if len(h.backgrounds) != 1 {
 		t.Fatalf("backgrounds = %d", len(h.backgrounds))
 	}
-	bg := h.backgrounds[0]
-	if !strings.Contains(bg, "internal_release_details") || !strings.Contains(bg, "未公开") {
-		t.Fatalf("card background must show the reason code and explanation:\n%s", bg)
+	clipped := textfmt.Clip(textfmt.OneLine(h.backgrounds[0]), 500)
+	if !strings.Contains(clipped, tail) {
+		t.Fatalf("the draft tail must survive the hub's 500-rune background clip once the reason is off the budget:\n%s", clipped)
 	}
 }
 
@@ -211,13 +248,13 @@ func TestReviewUnavailableConfirmUsesNeutralNotice(t *testing.T) {
 		t.Fatalf("review_unavailable hold must send one notice: %+v", h.sends)
 	}
 	text, _ := notices[0]["text"].(string)
-	if !strings.Contains(text, "已收到，本人确认后") {
+	if !strings.Contains(text, "正在等待本人确认") {
 		t.Fatalf("review_unavailable notice must be neutral, got %q", text)
 	}
 	if strings.Contains(text, "需要本人确认的信息") {
 		t.Fatalf("review_unavailable notice must not imply a sensitive finding, got %q", text)
 	}
-	if got := holdNoticeText(&testHost{}, context.Background(), "project status", "", "review_unavailable"); !strings.Contains(got, "queued for the owner's confirmation") {
+	if got := holdNoticeText(&testHost{}, context.Background(), "project status", "", "review_unavailable"); !strings.Contains(got, "waiting for the owner's confirmation") {
 		t.Fatalf("en review_unavailable notice = %q", got)
 	}
 }

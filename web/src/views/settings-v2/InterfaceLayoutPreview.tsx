@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { lazyPage } from "../../lib/lazy-page";
 import type { UIPlacementFormFactor } from "../../lib/ui-placements-projection";
 import { cx } from "../../ui/atoms";
-import { getPhoneTabBarView } from "../../core/ui-contracts";
+import { getPhoneTabBarView } from "../../ui/phone-preview";
 import type { PageArrangement } from "../SidebarPageList";
 import type { WorkbenchScene } from "./interface-layout-catalog";
 import type { ResolvedWorkbenchRegion } from "./interface-layout-model";

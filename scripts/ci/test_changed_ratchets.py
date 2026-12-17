@@ -68,8 +68,13 @@ class RepositoryCase(unittest.TestCase):
         self.write(WEB, tsx(2))
         self.write(placement.BASELINE_REL, "{}")
         self.write(slots.PATH, (ROOT / slots.PATH).read_text(encoding="utf-8"))
-        for path in (discovery.CLASSIFICATION, web.LOCK, pages.PATH):
+        for path in (discovery.CLASSIFICATION, web.LOCK):
             self.write(path, (ROOT / path).read_text(encoding="utf-8"))
+        # The page policy is audited production data that grows real records and roots whose source
+        # files do not exist in this synthetic repository. Fixtures own their policy through
+        # register()/register_roots(), so seed the neutral empty contract rather than copying the
+        # production manifest and contaminating "new root in this change" scenarios.
+        self.write(pages.PATH, json.dumps({"pages": []}))
         self.baselines(sleeps={GO: 1}, fonts={WEB: 2})
         self.commit("main")
         self.git("checkout", "-q", "-b", "change")
@@ -2359,6 +2364,31 @@ class CoreUIGovernanceTests(CommandCase):
             for oid in unrelated:
                 self.assertIn("?" + oid, objects.splitlines(), "the gate downloaded an unrelated blob")
             return result
+
+
+class RenamesCommandTests(unittest.TestCase):
+    def repo(self):
+        return changed_ratchets.Repository(tempfile.mkdtemp(prefix="renames-"))
+
+    def test_every_rename_call_passes_l0_to_avoid_limit_truncation(self):
+        # #34353 left -l0 only on the under= branch; the global move-smuggling scan needs it too.
+        payload = b"R100\0old/page.tsx\0new/page.tsx\0D\0gone.tsx\0"
+        repo = self.repo()
+        with mock.patch.object(changed_ratchets.Repository, "run", return_value=payload) as run:
+            moved = repo.renames("base", "head")
+        self.assertEqual(moved, {"new/page.tsx": "old/page.tsx"})
+        args = run.call_args.args[0]
+        self.assertIn("-M", args)
+        self.assertIn("-l0", args)
+        self.assertNotIn("server", args)
+
+    def test_rename_call_with_a_directory_keeps_l0_and_pathspec(self):
+        repo = self.repo()
+        with mock.patch.object(changed_ratchets.Repository, "run", return_value=b"") as run:
+            self.assertEqual(repo.renames("base", "head", under="server"), {})
+        args = run.call_args.args[0]
+        self.assertIn("-l0", args)
+        self.assertEqual(args[-1], "server")
 
 
 class MainTests(CommandCase):

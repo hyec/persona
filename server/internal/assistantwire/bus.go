@@ -109,6 +109,8 @@ const (
 	CapabilityModelRoles = "model_roles"
 	// CapabilityAssistantSegments promises persistent logical routing and explicit switches.
 	CapabilityAssistantSegments = "assistant_segments"
+	// CapabilityAssistantNewSegment lets an owner rotate in place with or without a handoff.
+	CapabilityAssistantNewSegment = "assistant_new_segment"
 	// CapabilityAssistantDirectionClear promises the direction clear action and history boundary.
 	CapabilityAssistantDirectionClear = "assistant_direction_clear"
 	// CapabilityDirectionSessions: the manager files sessions under a direction and reads one direction

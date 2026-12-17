@@ -45,7 +45,7 @@ func TestDevicePrefThroughHub(t *testing.T) {
 	open := func(platform string, kind devicewire.DevicePrefClientKind) *websocket.Conn {
 		t.Helper()
 		conn, _, err := websocket.Dial(ctx, srv.URL+"/api/v1/ws", &websocket.DialOptions{
-			HTTPHeader: http.Header{"Authorization": {"Bearer " + h.cfg.Token}},
+			HTTPHeader: http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}},
 		})
 		requireNoError(t, err)
 		t.Cleanup(func() { _ = conn.CloseNow() })

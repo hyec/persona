@@ -23,6 +23,11 @@ type Directory struct {
 	order      Queue
 }
 
+// NewDirectory builds a resident execution directory. A resident process
+// constructs one and shares it across every logical connection; the zero value
+// is still usable for a standalone Node's own directory.
+func NewDirectory() *Directory { return &Directory{} }
+
 func (d *Directory) Connect(ctx context.Context) *Binding[context.Context] {
 	return d.connection.Bind(ctx)
 }

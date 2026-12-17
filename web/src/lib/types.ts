@@ -493,6 +493,8 @@ export interface Session {
   queued?: string[];
   /** Zero-based positions in queued that may already have been delivered. Review or withdraw only. */
   queued_unconfirmed?: number[];
+  /** Recent client_msg_ids removed from a session's native queue without entering the transcript (#32509). */
+  withdrawn_queued_ids?: string[];
   /** In a Persona chat, the last this many of `queued` came from other conversations: the assistant delivers them when
    *  the turn ends, and the strip's actions leave them alone (#4342). */
   queued_relayed?: number;

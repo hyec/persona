@@ -8,6 +8,7 @@
   "meeting_titled": "「{title}」",
   "meeting_number": "会議 {number}",
   "booking_skipped_overlap": "{meeting} はスキップしました。先に始まる {other} と時間が重なっていて、Persona は一度に 1 つの会議にしか参加できません。",
+  "booking_skipped_rule": "自動参加ルールで選ばれた{meeting}には参加しません。あなたが自分で予約した{other}と時間が重なっていて、Persona は一度に 1 つの会議にしか参加できません。",
   "booking_series_ended": "{meeting} はカレンダーで繰り返されなくなりました（終了、削除、または退出）。Persona はその予約を削除しました。",
   "booking_event_gone": "{meeting} はカレンダーにもうないため、Persona はその予約を削除しました。参加しません。",
   "err_unavailable": "Persona サーバーは今、予約を読み込めないか保存できません。または会議のアカウントが変わりつつあります。何も変更されていません。少ししてからもう一度お試しください。",

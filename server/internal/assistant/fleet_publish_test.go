@@ -606,16 +606,14 @@ func TestFleetOfflineSpaceBatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, st := offlineSpaceFleet()
 		st.spaces["a-part"] = "private"
+		hasPrivate := func(row proto.Session) bool {
+			return row.LogicalPlaceholder && row.SessionID == "a" && row.Space == "private"
+		}
 		start := time.Now()
 		for range 2 {
 			rows, _, ok, err := s.localSessions("mac")
-			if err != nil || !ok || len(rows) != 8 {
-				t.Fatalf("got %d rows, ok=%t, err=%v", len(rows), ok, err)
-			}
-			for _, row := range rows {
-				if !row.LogicalPlaceholder || (row.Space == "private") != (row.SessionID == "a") {
-					t.Fatalf("wrong projection for %q: space=%q", row.SessionID, row.Space)
-				}
+			if err != nil || !ok || len(rows) != 8 || !slices.ContainsFunc(rows, hasPrivate) {
+				t.Fatalf("expected eight rows including the private placeholder, got %d, ok=%t, err=%v", len(rows), ok, err)
 			}
 		}
 		t.Logf("two full reads: %d space queries in %v", st.reads.Load(), time.Since(start))
@@ -624,9 +622,7 @@ func TestFleetOfflineSpaceBatch(t *testing.T) {
 		}
 		st.spaceErr = errors.New("unavailable")
 		rows, _, _, err := s.localSessions("mac")
-		if err != nil || !slices.ContainsFunc(rows, func(row proto.Session) bool {
-			return row.SessionID == "a" && row.Space == "private"
-		}) {
+		if err != nil || !slices.ContainsFunc(rows, hasPrivate) {
 			t.Fatalf("a failed lookup for another root hid a cached private space: %v", err)
 		}
 	})

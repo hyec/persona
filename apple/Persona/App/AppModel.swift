@@ -1353,6 +1353,12 @@ final class AppModel {
         }
         agentsDisplay.onChange = { [weak self] in self?.syncHerdrTabNameGroups() }
         let link = HubLink(group: group, config: config, pins: pins, agentsDisplay: agentsDisplay)
+        // Task/module route gating uses each Manager's own roster capability once the roster is read; a kept roster
+        // from the last launch does not name requests yet (`rosterAsked`).
+        link.managerRoster = { [weak self] in
+            guard let self, self.rosterAsked, let roster = self.managerRosters[group] else { return nil }
+            return roster
+        }
         link.live.onEvent = { [weak self, weak link] ev in
             guard let self, let link, self.link(group) === link else { return }
             self.handle(ev.stamped(group), group: group)
@@ -4792,8 +4798,13 @@ final class AppModel {
         // WatchSync drops unchanged content; repeated calls still drive its freshness resend and the widget writer.
         summariesChanged()
         var effortSettled = false
+        var withdrawnSettled = false
         for (old, new) in olds {
             for session in new {
+                if let withdrawn = session.withdrawnQueuedIDs, !withdrawn.isEmpty,
+                   chats[session.key]?.settleWithdrawnQueued(withdrawn) == true {
+                    withdrawnSettled = true
+                }
                 if let effort = session.pendingEffort {
                     if effortRequests[session.key] == nil { updateOutboxEffort(session.key, to: effort) }
                     if session.effortChangeFailed == true, visibleSession == session.key,
@@ -4816,6 +4827,7 @@ final class AppModel {
             notifyTransitions(old: old, new: new)
             AgentSync.shared.sessions(new)
         }
+        if withdrawnSettled { saveOutbox() }
         if effortSettled { flushOutbox() }
         #if canImport(PersonaAgentSwitch)
         if observeAgentSwitch, !olds.isEmpty {

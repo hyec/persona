@@ -491,8 +491,8 @@ test('a pending free-text receipt yields to the refreshed blocked round and rese
     assert.equal(card.blockedChoiceFor(refreshed), chosen);
     assert.equal(await card.resendBlockedDecision(refreshed), true);
     assert.deepEqual(posts, [
-      ['/api/v1/todos/task-1/asks/' + encodeURIComponent(askId) + '/answer?manager=owner', {text:chosen}],
-      ['/api/v1/todos/task-1/accept?manager=owner', {asked_at:askedAt,option:chosen}]
+      ['/api/v1/tasks/task-1/asks/' + encodeURIComponent(askId) + '/answer?manager=owner', {text:chosen}],
+      ['/api/v1/tasks/task-1/accept?manager=owner', {asked_at:askedAt,option:chosen}]
     ]);
   } finally { feed.close(); }
   const body = between(source, '@Builder trayTodoDecisionBody(', '@Builder trayTodoVerifyBody(');

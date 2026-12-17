@@ -255,28 +255,31 @@ var (
 func (n *Node) retitle(id, title string) error {
 	n.titleMu.Lock()
 	defer n.titleMu.Unlock()
-	n.mu.Lock()
-	_, waiting := n.titles[id]
+	s := n.switches()
+	s.mu.Lock()
+	_, waiting := s.titles[id]
 	if waiting {
-		n.titles[id] = title
+		s.titles[id] = title
 	}
-	proc := n.processes.Session(id)
-	n.mu.Unlock()
+	s.mu.Unlock()
 	if waiting {
 		return nil
 	}
 	if p := n.transcriptPath(id); p != "" {
 		return appendCustomTitle(p, id, title)
 	}
+	n.mu.Lock()
+	proc := n.processes.Session(id)
+	n.mu.Unlock()
 	if proc == nil {
 		return fmt.Errorf("transcript for session %s not found", id)
 	}
-	n.mu.Lock()
-	if n.titles == nil {
-		n.titles = map[string]string{}
+	s.mu.Lock()
+	if s.titles == nil {
+		s.titles = map[string]string{}
 	}
-	n.titles[id] = title
-	n.mu.Unlock()
+	s.titles[id] = title
+	s.mu.Unlock()
 	go n.titleWhenWritten(id, proc.exited)
 	return nil
 }
@@ -288,13 +291,14 @@ func (n *Node) titleWhenWritten(id string, exited <-chan struct{}) {
 	defer tick.Stop()
 	giveUp := time.NewTimer(titleWait)
 	defer giveUp.Stop()
+	s := n.switches()
 	for last := false; ; {
 		if p := n.transcriptPath(id); p != "" {
 			n.titleMu.Lock()
-			n.mu.Lock()
-			title := n.titles[id]
-			delete(n.titles, id)
-			n.mu.Unlock()
+			s.mu.Lock()
+			title := s.titles[id]
+			delete(s.titles, id)
+			s.mu.Unlock()
 			if err := appendCustomTitle(p, id, title); err != nil {
 				n.logf("rename %s: %v", id, err)
 			}
@@ -302,9 +306,9 @@ func (n *Node) titleWhenWritten(id string, exited <-chan struct{}) {
 			return
 		}
 		if last {
-			n.mu.Lock()
-			delete(n.titles, id)
-			n.mu.Unlock()
+			s.mu.Lock()
+			delete(s.titles, id)
+			s.mu.Unlock()
 			n.logf("rename %s: no transcript appeared, the title is dropped", id)
 			return
 		}

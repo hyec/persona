@@ -165,7 +165,7 @@ echo "OK"
 			t.Fatalf("plain check should keep using runtime probe: %s (err=%v)", plainRaw, err)
 		}
 
-		// model_run check probes via isolated modelRunAgy and catches the $HOME wrapper failure.
+		// model_run check probes via isolated RunAgyModel and catches the $HOME wrapper failure.
 		bgRaw, err := nodeCall(t, n, "launchers.check", map[string]any{"name": "agy", "purpose": "model_run"})
 		if err != nil {
 			t.Fatal(err)

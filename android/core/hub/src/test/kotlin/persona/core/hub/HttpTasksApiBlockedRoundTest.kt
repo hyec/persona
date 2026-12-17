@@ -99,7 +99,7 @@ class HttpTasksApiBlockedRoundTest {
             val pending = api.answerTaskWithDelivery("todo-1", "2026-12-10T09:00:00Z", AskAnswer.Option("Ryokan Hanami"))
             assertEquals(TaskAnswerDelivery.Pending, pending)
             val firstReq = server.takeRequest()
-            assertEquals("/api/v1/todos/todo-1/accept", firstReq.path)
+            assertEquals("/api/v1/tasks/todo-1/accept", firstReq.path)
             assertEquals("""{"asked_at":"2026-12-10T09:00:00Z","option":"Ryokan Hanami"}""", firstReq.body.readUtf8())
 
             val supervisor = api.answerTaskWithDelivery("todo-1", "2026-12-10T09:00:00Z", AskAnswer.Option("Ryokan Hanami"))
@@ -130,7 +130,7 @@ class HttpTasksApiBlockedRoundTest {
 
             val req = server.takeRequest()
             assertEquals("POST", req.method)
-            assertEquals("/api/v1/todos/todo-1/asks/step:s1%2Ftodo:decision@2026-12-10T09:00:00Z/answer", req.path)
+            assertEquals("/api/v1/tasks/todo-1/asks/step:s1%2Ftodo:decision@2026-12-10T09:00:00Z/answer", req.path)
             assertEquals("op-decline-1", req.getHeader("X-Persona-Op-Id"))
             assertEquals("""{"outcome":"decline"}""", req.body.readUtf8())
         }

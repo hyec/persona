@@ -36,6 +36,12 @@ func ListKey(list []proto.Session, size int) string {
 		if h := s.Hierarchy; h != nil && len(h.QueuedUnconfirmed) > 0 {
 			fmt.Fprintf(&w.b, "unconfirmed:%v", h.QueuedUnconfirmed)
 		}
+		if h := s.Hierarchy; h != nil && len(h.WithdrawnQueuedIDs) > 0 {
+			w.b.WriteString("withdrawn-queued:")
+			for _, id := range h.WithdrawnQueuedIDs {
+				w.quote(string(id), ',')
+			}
+		}
 		w.b.WriteByte('|')
 		w.str(s.Suggestion, '|')
 		w.str(s.SpawnFrom, '\n')

@@ -70,10 +70,12 @@ does, because a name alone cannot prove the action is harmless.
 ### Auditing a standalone page
 
 Only the isolated body of a standalone business page can appear in
-[page-exemptions.json](../../spec/ui-governance/page-exemptions.json). The initial list is empty.
-Ask the Core owners to check the entire file and explain what keeps it separate from shared UI. An
-audit is a separate change to the manifest, after the production file exists. For example, an entry
-in the `pages` array would look like this.
+[page-exemptions.json](../../spec/ui-governance/page-exemptions.json). The first audited
+batch is the directory roots and transition records listed under
+[Directory-level roots](#directory-level-roots-page_roots). Ask the Core owners to check
+the entire file and explain what keeps it separate from shared UI. An audit is a separate
+change to the manifest, after the production file exists. For example, an entry in the
+`pages` array would look like this.
 
 ```json
 {"client": "web", "path": "web/src/modules/audio/Editor.tsx", "rationale": "Standalone audio editor body. The launch button lives in the library."}
@@ -133,6 +135,39 @@ message streams and their shells. Navigation, root shells and every host in eith
 also ineligible. A new page record or root takes effect only after merge. Removing one restores
 checking in the same change. Reviewers must verify that an edited page still serves only its
 audited purpose.
+
+### Where to put a new page
+
+When a developer or Agent builds an independent business page or a secondary settings page, it
+belongs in an audited `page_roots` directory rather than in a shell or conversation folder:
+
+- **Web:** new standalone pages go in [`web/src/pages/`](../../web/src/pages/README.md), the
+  canonical directory whose root is already trusted. Existing independent directories are also
+  registered as roots (for example `views/knowledge/`, `views/overview/`, the clean parts of
+  `views/machines/`, `views/settings/` and `views/settings-v2/`, and the business modules under
+  `modules/mail/`, `modules/office/`, `modules/personal-todos/`, `modules/task-workspace/`,
+  `modules/weekly-review/`, `modules/recording/` and `modules/health/`).
+- **Android:** the isolated Gradle feature and module roots such as `feature/files/`,
+  `feature/machines/`, `feature/settings/`, `feature/terminal/`, `module/knowledge-ui/`,
+  `module/task-workspace/` and `module/weekly-review/`.
+- **Apple:** the standalone `Modules/Health/`, `Modules/ScreenShare/` and `Modules/WeeklyReview/`
+  feature modules.
+- **HarmonyOS:** the main `pages/` directory contains the `Index` entry and registered hosts, so it
+  is not a root; the first independent pages are exact `pages` transition records under
+  `components/`, and a dedicated clean subdirectory can become a root later.
+
+The manifest is the source of truth for the exact roots, `exclude` lists and `rationale` text; do
+not duplicate the list here. A root releases its bodies from per-file control guessing, but the
+physical import boundary still locks them to the public contract: Web pages cannot import shell
+implementations or record a shell-import baseline debt edge, and the platform module guards enforce
+the same separation. Files that own a global mount, a `document.body` portal, an imperative root, a
+slot host, a protected shell/conversation name or a shared symbol are carved out with `exclude` and
+stay fully managed; a directory is narrowed rather than broadened when many members are coupled.
+
+An entry point that belongs to the core shell or the conversation main interface (a sidebar/nav
+action, a chat/composer control, a root overlay) is **not** a page exemption. It must join the
+unified slot contract in [`slots.json`](../../spec/ui-governance/slots.json), render through the
+registered host, and start hidden in every scope; enabling it is a separate, reviewed decision.
 
 ## Upgrade decisions
 

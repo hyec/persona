@@ -199,27 +199,27 @@ func TestAgyPaneSessionImage(t *testing.T) {
 		valid, omitted bool
 		setupErr       error
 	}{
-		{name: "file URI", media: agyMedia{Mime: "image/png", URI: uri}, valid: true},
-		{name: "plain path", media: agyMedia{Mime: "image/png", URI: file}, valid: true},
-		{name: "relative path", media: agyMedia{Mime: "image/png", URI: filepath.Base(file)}, valid: true},
-		{name: "inline", media: agyMedia{Mime: "image/png", Data: png}, valid: true},
-		{name: "missing", media: agyMedia{Mime: "image/png", URI: "missing.png"}},
-		{name: "over size", media: agyMedia{Mime: "image/png", URI: oversize}},
-		{name: "over size inline", media: agyMedia{Mime: "image/png", Data: strings.Repeat("A", base64.StdEncoding.EncodedLen(agyMaxImageBytes)+4)}},
-		{name: "invalid inline", media: agyMedia{Mime: "image/png", Data: "!invalid"}},
-		{name: "bad WebP signature", media: agyMedia{Mime: "image/webp", Data: base64.StdEncoding.EncodeToString([]byte("RIFF\x00\x00\x00\x00WEBPVP"))}},
-		{name: "unsupported network URI", media: agyMedia{Mime: "image/png", URI: "https://example.com/screenshot.png"}},
-		{name: "remote file URI", media: agyMedia{Mime: "image/png", URI: "file://example.com" + uriPath}},
-		{name: "parent traversal", media: agyMedia{Mime: "image/png", URI: "../somewhere.png"}},
-		{name: "symlink", media: agyMedia{Mime: "image/png", URI: link}, setupErr: linkErr},
-		{name: "parent symlink escape", media: agyMedia{Mime: "image/png", URI: "external/outside.png"}, setupErr: parentLinkErr},
-		{name: "FIFO", media: agyMedia{Mime: "image/png", URI: fifo}, setupErr: fifoErr},
-		{name: "directory", media: agyMedia{Mime: "image/png", URI: internal}},
-		{name: "MIME mismatch", media: agyMedia{Mime: "image/jpeg", URI: file}},
-		{name: "SVG disguised as PNG", media: agyMedia{Mime: "image/png", URI: svg}},
-		{name: "unknown bytes", media: agyMedia{Mime: "image/png", URI: unknown}},
-		{name: "SVG", media: agyMedia{Mime: "image/svg+xml", URI: svg}, omitted: true},
-		{name: "no source", media: agyMedia{Mime: "image/png"}, omitted: true},
+		{name: "file URI", media: *newAgyMedia().SetMime("image/png").SetURI(uri), valid: true},
+		{name: "plain path", media: *newAgyMedia().SetMime("image/png").SetURI(file), valid: true},
+		{name: "relative path", media: *newAgyMedia().SetMime("image/png").SetURI(filepath.Base(file)), valid: true},
+		{name: "inline", media: *newAgyMedia().SetMime("image/png").SetData(png), valid: true},
+		{name: "missing", media: *newAgyMedia().SetMime("image/png").SetURI("missing.png")},
+		{name: "over size", media: *newAgyMedia().SetMime("image/png").SetURI(oversize)},
+		{name: "over size inline", media: *newAgyMedia().SetMime("image/png").SetData(strings.Repeat("A", base64.StdEncoding.EncodedLen(agyMaxImageBytes)+4))},
+		{name: "invalid inline", media: *newAgyMedia().SetMime("image/png").SetData("!invalid")},
+		{name: "bad WebP signature", media: *newAgyMedia().SetMime("image/webp").SetData(base64.StdEncoding.EncodeToString([]byte("RIFF\x00\x00\x00\x00WEBPVP")))},
+		{name: "unsupported network URI", media: *newAgyMedia().SetMime("image/png").SetURI("https://example.com/screenshot.png")},
+		{name: "remote file URI", media: *newAgyMedia().SetMime("image/png").SetURI("file://example.com" + uriPath)},
+		{name: "parent traversal", media: *newAgyMedia().SetMime("image/png").SetURI("../somewhere.png")},
+		{name: "symlink", media: *newAgyMedia().SetMime("image/png").SetURI(link), setupErr: linkErr},
+		{name: "parent symlink escape", media: *newAgyMedia().SetMime("image/png").SetURI("external/outside.png"), setupErr: parentLinkErr},
+		{name: "FIFO", media: *newAgyMedia().SetMime("image/png").SetURI(fifo), setupErr: fifoErr},
+		{name: "directory", media: *newAgyMedia().SetMime("image/png").SetURI(internal)},
+		{name: "MIME mismatch", media: *newAgyMedia().SetMime("image/jpeg").SetURI(file)},
+		{name: "SVG disguised as PNG", media: *newAgyMedia().SetMime("image/png").SetURI(svg)},
+		{name: "unknown bytes", media: *newAgyMedia().SetMime("image/png").SetURI(unknown)},
+		{name: "SVG", media: *newAgyMedia().SetMime("image/svg+xml").SetURI(svg), omitted: true},
+		{name: "no source", media: *newAgyMedia().SetMime("image/png"), omitted: true},
 	}
 	var media []agyMedia
 	for _, entry := range entries {
@@ -272,7 +272,7 @@ func TestAgyPaneSessionImage(t *testing.T) {
 			id := fmt.Sprintf("%s#media%d", baseID, index)
 			item, found := imageItems[id]
 			if found == entry.omitted || found && (item.Role != "assistant" || item.Seq != result.Seq || item.ToolUseID != result.ToolUseID ||
-				item.Image == nil || *item.Image != (proto.Image{Mime: entry.media.Mime, Lazy: true})) {
+				item.Image == nil || *item.Image != (proto.Image{Mime: entry.media.Mime(), Lazy: true})) {
 				t.Fatalf("unexpected lazy image item: %+v", item)
 			}
 			if entry.valid {
@@ -820,7 +820,7 @@ func TestAgyPaneWatchConversationIsolation(t *testing.T) {
 		{"verified again", first, nil, "text", "first conversation", firstToken, pushed{n: 1, history: firstToken, fromSeq: 0, toSeq: 1}},
 		{"ID disappeared", agent(agyTestPane, ""), nil, "notice", noticeText, noticeToken, pushed{n: 0, history: noticeToken, fromSeq: 1, toSeq: 1}},
 		{"ID returned", first, nil, "text", "first conversation", firstToken, pushed{n: 1, history: firstToken, fromSeq: 0, toSeq: 1}},
-		{"switched conversation", agent(agyTestPane, agyOtherTestID), nil, "text", "second conversation", agyStepsHistory(agyOtherTestID).token, pushed{n: 0, history: agyStepsHistory(agyOtherTestID).token, fromSeq: 1, toSeq: 1}},
+		{"switched conversation", agent(agyTestPane, agyOtherTestID), nil, "text", "second conversation", agyStepsHistory(agyOtherTestID).Token(), pushed{n: 0, history: agyStepsHistory(agyOtherTestID).Token(), fromSeq: 1, toSeq: 1}},
 	} {
 		setSnapshot(tc.pane, tc.others...)
 		waitFor(t, tc.name, func() bool { return len(hub.spans()) >= i+1 })
@@ -1163,7 +1163,7 @@ func TestAgyPaneLegitimateConversationSwitches(t *testing.T) {
 	waitFor(t, "legitimate switch to new conversation", func() bool { return len(hub.spans()) >= 1 })
 	spans := hub.spans()
 	got, _ := agyTestItems(t, n, agyTestRow, nil)
-	wantNextHistory := agyStepsHistory(nextID).token
+	wantNextHistory := agyStepsHistory(nextID).Token()
 	if len(spans) != 1 || spans[0].n != 0 || spans[0].fromSeq != 1 || spans[0].toSeq != 1 || spans[0].history != wantNextHistory || len(got) != 1 || got[0].Text != "Fresh conversation" {
 		t.Fatalf("legitimate switch failed: spans=%+v items=%+v", spans, got)
 	}
@@ -1186,7 +1186,7 @@ func TestAgyPaneLegitimateConversationSwitches(t *testing.T) {
 	// First bind on an unbound pane (pane was cleared by ambiguity above).
 	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, wakeID))
 	items, wakePage := agyTestItems(t, n, agyTestRow, nil)
-	if len(items) != 1 || items[0].Text != "Handled background wake." || wakePage["history"] != agyStepsHistory(wakeID).token {
+	if len(items) != 1 || items[0].Text != "Handled background wake." || wakePage["history"] != agyStepsHistory(wakeID).Token() {
 		t.Fatalf("first bind to SYSTEM-sourced USER_INPUT conversation failed: page=%+v items=%+v", wakePage, items)
 	}
 	info := agyTestCall(t, n, "session.info", agyTestRow, nil).(map[string]any)
@@ -1213,7 +1213,7 @@ func TestAgyPaneLegitimateConversationSwitches(t *testing.T) {
 	waitFor(t, "switch from parent to SYSTEM-sourced USER_INPUT conversation", func() bool { return len(hub.spans()) > beforeSwitch })
 	lastSpan := hub.spans()[len(hub.spans())-1]
 	switchedItems, _ := agyTestItems(t, n, agyTestRow, nil)
-	if lastSpan.n != 0 || lastSpan.fromSeq != 2 || lastSpan.toSeq != 2 || lastSpan.history != agyStepsHistory(wakeID).token ||
+	if lastSpan.n != 0 || lastSpan.fromSeq != 2 || lastSpan.toSeq != 2 || lastSpan.history != agyStepsHistory(wakeID).Token() ||
 		len(switchedItems) != 1 || switchedItems[0].Text != "Handled background wake." {
 		t.Fatalf("switch to SYSTEM-sourced USER_INPUT conversation failed: span=%+v items=%+v", lastSpan, switchedItems)
 	}
@@ -1241,7 +1241,7 @@ func TestAgySubagentColdBindResolvesParent(t *testing.T) {
 	for _, id := range []string{childID, grandchildID} {
 		resetBound()
 		seedAgents(t, n, f, agyTestAgent(agyTestPane, home, id))
-		if items, page := agyTestItems(t, n, agyTestRow, nil); len(items) != 2 || items[0].Text != "Main task" || page["history"] != agyStepsHistory(parentID).token {
+		if items, page := agyTestItems(t, n, agyTestRow, nil); len(items) != 2 || items[0].Text != "Main task" || page["history"] != agyStepsHistory(parentID).Token() {
 			t.Fatalf("cold bind %s did not resolve parent: page=%+v items=%+v", id, page, items)
 		}
 	}
@@ -1777,7 +1777,7 @@ func TestAgyPerfOptimizationsPreserveSemantics(t *testing.T) {
 	}, "\n") + "\n")
 	fullSteps, _ := parseAgySteps(raw, conv)
 	uFull, uMeta := extractAgyUsage(fullSteps), extractAgyUsage(parseAgyStepsMeta(raw, conv))
-	if len(fullSteps) != len(parseAgyStepsMeta(raw, conv)) || uFull.model != uMeta.model || uFull.contextTokens != uMeta.contextTokens || uFull.outputTokens != uMeta.outputTokens || uFull.turns != uMeta.turns || uFull.compactions != uMeta.compactions || uFull.lastInput != uMeta.lastInput || len(uFull.checkpoints) != len(uMeta.checkpoints) || summarizeAgyTurn(fullSteps) != summarizeAgyTurn(parseAgyStepsMeta(raw, conv)) {
+	if len(fullSteps) != len(parseAgyStepsMeta(raw, conv)) || uFull.Model() != uMeta.Model() || uFull.ContextTokens() != uMeta.ContextTokens() || uFull.OutputTokens() != uMeta.OutputTokens() || uFull.Turns() != uMeta.Turns() || uFull.Compactions() != uMeta.Compactions() || uFull.LastInput() != uMeta.LastInput() || len(uFull.Checkpoints()) != len(uMeta.Checkpoints()) || summarizeAgyTurn(fullSteps) != summarizeAgyTurn(parseAgyStepsMeta(raw, conv)) {
 		t.Fatalf("meta/full mismatch: usage=%+v/%+v", uMeta, uFull)
 	}
 	dir := t.TempDir()
@@ -1791,10 +1791,10 @@ func TestAgyPerfOptimizationsPreserveSemantics(t *testing.T) {
 	defer root.Close()
 	h1, _, err1 := n.agyRead(root, key, conv, nil)
 	h2, _, err2 := n.agyRead(root, key, conv, nil)
-	if err1 != nil || err2 != nil || h1.token != h2.token || len(h1.items) != len(h2.items) {
-		t.Fatalf("unsettled unchanged agyRead mismatch: err1=%v err2=%v tok1=%q tok2=%q", err1, err2, h1.token, h2.token)
+	if err1 != nil || err2 != nil || h1.Token() != h2.Token() || len(h1.Items()) != len(h2.Items()) {
+		t.Fatalf("unsettled unchanged agyRead mismatch: err1=%v err2=%v tok1=%q tok2=%q", err1, err2, h1.Token(), h2.Token())
 	}
-	if metaSnap, ok := n.agyTranscriptMetaIn(dir, conv, recent.Add(100*time.Millisecond).UTC(), agyTranscriptPath); !ok || metaSnap.outputTokens != 200 || metaSnap.turn.activity == "" {
+	if metaSnap, ok := n.agyTranscriptMetaIn(dir, conv, recent.Add(100*time.Millisecond).UTC(), agyTranscriptPath); !ok || metaSnap.OutputTokens() != 200 || metaSnap.Turn().Activity() == "" {
 		t.Fatalf("meta from warm snapshot = (%+v, %v)", metaSnap, ok)
 	}
 	rewritten := strings.Replace(string(raw), "All checks passed cleanly.", "Different reply text here.", 1)
@@ -1803,11 +1803,11 @@ func TestAgyPerfOptimizationsPreserveSemantics(t *testing.T) {
 	}
 	agyTestWrite(t, logPath, rewritten)
 	_ = os.Chtimes(logPath, recent, recent)
-	if metaRewrite, ok := n.agyTranscriptMetaIn(dir, conv, recent.Add(200*time.Millisecond).UTC(), agyTranscriptPath); !ok || !strings.Contains(metaRewrite.turn.lastText, "Different reply text here.") {
+	if metaRewrite, ok := n.agyTranscriptMetaIn(dir, conv, recent.Add(200*time.Millisecond).UTC(), agyTranscriptPath); !ok || !strings.Contains(metaRewrite.Turn().LastText(), "Different reply text here.") {
 		t.Fatalf("same-second rewrite not detected by agyTranscriptMetaIn: (%+v, %v)", metaRewrite, ok)
 	}
-	if h3, _, err := n.agyRead(root, key, conv, nil); err != nil || h3.token == h1.token {
-		t.Fatalf("same-second rewrite not detected: err=%v tok1=%q tok3=%q", err, h1.token, h3.token)
+	if h3, _, err := n.agyRead(root, key, conv, nil); err != nil || h3.Token() == h1.Token() {
+		t.Fatalf("same-second rewrite not detected: err=%v tok1=%q tok3=%q", err, h1.Token(), h3.Token())
 	}
 	// Unsettled notices/steered/retries sidecars must bypass agyReadSnapshot's secondary fast path.
 	settled := time.Now().Add(-time.Minute).Truncate(time.Second)
@@ -1828,9 +1828,9 @@ func TestAgyPerfOptimizationsPreserveSemantics(t *testing.T) {
 		if snap.files.sameSettledSidecars(snap.files, time.Now()) || !snap.files.sameSettledSidecars(snap.files, time.Now().Add(time.Minute)) {
 			t.Fatalf("%s sameSettledSidecars settle check failed", sc.name)
 		}
-		snap.history.token = "stale-sidecar-cache"
-		if h, _, err := sn.agyRead(sRoot, sKey, conv, nil); err != nil || h.token == "stale-sidecar-cache" {
-			t.Fatalf("%s unsettled sidecar reused stale secondary fast path: err=%v tok=%q", sc.name, err, h.token)
+		snap.history.SetToken("stale-sidecar-cache")
+		if h, _, err := sn.agyRead(sRoot, sKey, conv, nil); err != nil || h.Token() == "stale-sidecar-cache" {
+			t.Fatalf("%s unsettled sidecar reused stale secondary fast path: err=%v tok=%q", sc.name, err, h.Token())
 		}
 	}
 }

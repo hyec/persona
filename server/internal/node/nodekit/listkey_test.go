@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func TestListKeyQueueDelivery(t *testing.T) {
@@ -15,6 +16,20 @@ func TestListKeyQueueDelivery(t *testing.T) {
 	row.Hierarchy.QueuedUnconfirmed = []int{1}
 	if listKey([]proto.Session{row}) == before {
 		t.Fatal("a change of delivery state must publish even when the text is unchanged")
+	}
+}
+
+func TestListKeyWithdrawnQueuedIDs(t *testing.T) {
+	row := proto.Session{SessionID: "s1", Status: proto.StatusWorking}
+	before := listKey([]proto.Session{row})
+	row.SetWithdrawnQueuedIDs([]wireids.ClientMsgID{"msg-1"})
+	after := listKey([]proto.Session{row})
+	if after == before {
+		t.Fatal("adding withdrawn_queued_ids must change ListKey so clients settle deleted queued bubbles")
+	}
+	row.SetWithdrawnQueuedIDs([]wireids.ClientMsgID{"msg-1", "msg-2"})
+	if listKey([]proto.Session{row}) == after {
+		t.Fatal("appending another withdrawn queued ID must change ListKey")
 	}
 }
 

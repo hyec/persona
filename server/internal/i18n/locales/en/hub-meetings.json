@@ -8,6 +8,7 @@
   "meeting_titled": "“{title}”",
   "meeting_number": "the meeting {number}",
   "booking_skipped_overlap": "Persona skipped {meeting}: it overlaps {other}, which starts first, and Persona can be in only one meeting at a time.",
+  "booking_skipped_rule": "Persona won’t join {meeting}, which one of your auto-join rules picked: it overlaps {other}, which you booked yourself, and Persona can be in only one meeting at a time.",
   "booking_series_ended": "{meeting} no longer repeats in your calendar (it ended, was deleted, or you left it), so Persona removed that booking.",
   "booking_event_gone": "{meeting} is no longer in your calendar, so Persona removed that booking and won't join it.",
   "err_unavailable": "The Persona server can’t read or keep your bookings right now, or the meeting account is changing. Nothing was changed. Try again in a moment.",

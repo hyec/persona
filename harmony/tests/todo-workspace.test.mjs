@@ -407,9 +407,9 @@ test('Got It files an eligible phone row immediately, preserves its list fields 
   const section=()=>workspace.sections().find(group=>group.rows.some(row=>row.lead.id==='report'))?.key;
   assert.equal(section(),'just_done');
   state.request=async({path,method})=>{
-    assert.equal(path,'/api/v1/todos/report/seen?manager=work');
-    if(method==='PUT'){await gate.promise;return {todo:{id:'report',seen_at:new Date().toISOString()}};}
-    assert.equal(method,'DELETE');return {todo:{id:'report'}};
+    assert.equal(path,'/api/v1/tasks/report/seen?manager=work');
+    if(method==='PUT'){await gate.promise;return {task:{id:'report',seen_at:new Date().toISOString()}};}
+    assert.equal(method,'DELETE');return {task:{id:'report'}};
   };
   const first=workspace.markSeen(workspace.items[0]);
   // #21726: Got It moves an unsupervised seen finished task to Check and close ('check'), still open.
@@ -785,19 +785,19 @@ test('create, edit, done, reopen, existing-Agent link, project link, and delete 
   assert.deepEqual(state.calls.at(-1), { path: '/api/v1/todos/t1?manager=work', method: 'PATCH', body: { done: false } });
 
   assert.equal(await workspace.linkAgent(workspace.selected, agent), true);
-  assert.deepEqual(state.calls.at(-1), { path: '/api/v1/todos/t1/agents/m1/s1?manager=work', method: 'PUT', body: {} });
+  assert.deepEqual(state.calls.at(-1), { path: '/api/v1/tasks/t1/agents/m1/s1?manager=work', method: 'PUT', body: {} });
   assert.equal(workspace.selected.activeAgents()[0].source, 'manual');
   assert.equal(state.calls.some((call) => pathOnly(call.path).includes('/messages')), false, 'linking never sends a message');
   assert.equal(await workspace.linkSpace(workspace.selected, new TodoWorkspaceSpaceChoice('m1', 'persona project', 'Computer m1 · persona project')), true);
   assert.deepEqual(state.calls.at(-1), {
-    path: '/api/v1/todos/t1/spaces/m1/persona%20project?manager=work', method: 'PUT', body: {}
+    path: '/api/v1/tasks/t1/spaces/m1/persona%20project?manager=work', method: 'PUT', body: {}
   });
   const active = workspace.selected.activeAgents()[0];
   assert.equal(await workspace.unlinkAgent(workspace.selected, active), true);
-  assert.deepEqual(state.calls.at(-1), { path: '/api/v1/todos/t1/agents/m1/s1?manager=work', method: 'DELETE', body: {} });
+  assert.deepEqual(state.calls.at(-1), { path: '/api/v1/tasks/t1/agents/m1/s1?manager=work', method: 'DELETE', body: {} });
   const space = new TodoWorkspaceSpace({ machine_id: 'm1', space: 'persona project', linked_at: '2026-11-11T09:00:00Z' });
   assert.equal(await workspace.unlinkSpace(workspace.selected, space), true);
-  assert.deepEqual(state.calls.at(-1), { path: '/api/v1/todos/t1/spaces/m1/persona%20project?manager=work', method: 'DELETE', body: {} });
+  assert.deepEqual(state.calls.at(-1), { path: '/api/v1/tasks/t1/spaces/m1/persona%20project?manager=work', method: 'DELETE', body: {} });
   assert.equal(await workspace.remove(workspace.selected), true);
   assert.deepEqual(state.calls.at(-1), { path: '/api/v1/todos/t1?manager=work', method: 'DELETE', body: {} });
   assert.equal(state.calls.filter((call) => call.method === 'POST' && pathOnly(call.path) === '/api/v1/todos').length, 0);

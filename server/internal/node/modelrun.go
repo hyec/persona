@@ -16,10 +16,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec"
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/agygeminidir"
+	"github.com/nwverse/persona/server/internal/node/modelrunreg"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -106,32 +108,27 @@ func (n *Node) modelRun(ctx context.Context, params json.RawMessage) (any, error
 			return nil, fmt.Errorf("model.run: %s runs on runtime %s, which can't answer these requests: choose a Claude Code, Codex, or Antigravity launcher", p.Launcher, rt.label())
 		}
 		builtinAgyBacked = true
-	} else if agent != "claude" && agent != "codex" && agent != agyAgent {
-		return nil, fmt.Errorf("model.run: %s runs %s, which can't answer these requests: choose a Claude Code, Codex, or Antigravity launcher", p.Launcher, agent)
+	}
+	key := modelrunreg.KeyForFamily(agentexec.Family(agent))
+	invoker, err := agentexec.LookupModelInvoker(n.modelRunRegistry(), key)
+	if err != nil {
+		return nil, fmt.Errorf("model.run: %s runs %s, which can't answer these requests: choose a Claude Code, Codex, or Antigravity launcher: %w", p.Launcher, agent, err)
 	}
 	if err := validModesFor(agent, "", p.Effort); err != nil {
 		return nil, err
 	}
-	switch agent {
-	case "claude":
-		dir, err := mkModelRunTempDir()
-		if err != nil {
-			return nil, err
-		}
-		defer os.RemoveAll(dir)
-		return n.modelRunClaude(ctx, p, dir, timedOut)
-	case "codex":
-		dir, err := mkModelRunTempDir()
-		if err != nil {
-			return nil, err
-		}
-		defer os.RemoveAll(dir)
-		return n.modelRunCodex(ctx, p, dir, timedOut)
-	case agyAgent:
-		return n.modelRunAgy(ctx, p, builtinAgyBacked, timedOut)
-	default:
-		return nil, fmt.Errorf("model.run: unsupported agent %q", agent)
+	return modelrunreg.Call(ctx, invoker, key, n, p, timedOut, builtinAgyBacked)
+}
+
+// SetDriverRegistry injects the process-level agentexec registry; direct
+// construction and tests use the built-in default.
+func (n *Node) SetDriverRegistry(registry *agentexec.Registry) { n.driverRegistry = registry }
+
+func (n *Node) modelRunRegistry() *agentexec.Registry {
+	if n.driverRegistry != nil {
+		return n.driverRegistry
 	}
+	return modelrunreg.Default()
 }
 
 func (n *Node) isBuiltinAgyRuntime(h *runtimeConn) bool {
@@ -182,8 +179,8 @@ func writeTempFile(dir, name, text string) (string, error) {
 	return path, os.WriteFile(path, []byte(text), 0o600)
 }
 
-// modelRunClaude executes a single isolated turn via `claude -p`.
-func (n *Node) modelRunClaude(ctx context.Context, p proto.ModelRunParams, dir string, timedOut error) (proto.ModelRunAnswer, error) {
+// RunClaudeModel executes a single isolated turn via `claude -p`.
+func (n *Node) RunClaudeModel(ctx context.Context, p proto.ModelRunParams, dir string, timedOut error) (proto.ModelRunAnswer, error) {
 	defer n.removeCheckProject(dir)
 	var b strings.Builder
 	// -p: headless non-interactive print mode (reads prompt from stdin, exits after completion).
@@ -387,8 +384,8 @@ func (n *Node) resolvedCodexCommand(ctx context.Context, bin string, argv, env [
 	return cmd, nil
 }
 
-// modelRunCodex executes a single isolated turn via `codex exec`.
-func (n *Node) modelRunCodex(ctx context.Context, p proto.ModelRunParams, dir string, timedOut error) (proto.ModelRunAnswer, error) {
+// RunCodexModel executes a single isolated turn via `codex exec`.
+func (n *Node) RunCodexModel(ctx context.Context, p proto.ModelRunParams, dir string, timedOut error) (proto.ModelRunAnswer, error) {
 	home, err := n.codexRunHome(dir)
 	if err != nil {
 		return proto.ModelRunAnswer{}, err
@@ -821,9 +818,9 @@ func (n *Node) agyDataRootForEnv(env []string) (dataRoot, sourceHome string) {
 	return dataRoot, sourceHome
 }
 
-// modelRunAgy answers an Antigravity model.run request, reusing the Node's on-demand warm `agy acp` worker when all
+// RunAgyModel answers an Antigravity model.run request, reusing the Node's on-demand warm `agy acp` worker when all
 // zero-side-effect guardrails hold and transparently falling back to modelRunAgyCold otherwise.
-func (n *Node) modelRunAgy(ctx context.Context, p proto.ModelRunParams, builtinAgyBacked bool, timedOut error) (proto.ModelRunAnswer, error) {
+func (n *Node) RunAgyModel(ctx context.Context, p proto.ModelRunParams, builtinAgyBacked bool, timedOut error) (proto.ModelRunAnswer, error) {
 	if id, profile := strings.CutPrefix(p.Launcher, agyProfilePrefix); profile {
 		var done func()
 		ctx, done = n.trackAgyProfileCall(ctx, id)

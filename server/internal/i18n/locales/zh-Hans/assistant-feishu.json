@@ -214,7 +214,7 @@
   "larkx_dm_decision_wait": "访客正在等待；草稿 24 小时后过期。",
   "larkx_dm_decision_no_live_evidence": "这版草稿没有取得任何实时工作区证据（只读查询被拒绝或失败），可能基于过时的参考资料；发送前请核实。",
   "larkx_dm_hold_notice": "问题已收到，涉及需要本人确认的信息，已转给本人确认后再回复你。",
-  "larkx_dm_hold_notice_neutral": "已收到，本人确认后会在这里回复你。",
+  "larkx_dm_hold_notice_neutral": "已收到，正在等待本人确认。",
   "larkx_dm_decision_reason_line": "未自动发出原因：{reason}",
   "larkx_dm_reason_format": "{label}（原因码：{code}）",
   "larkx_dm_reason_possible_credential": "回复中可能包含凭据、密钥或令牌",

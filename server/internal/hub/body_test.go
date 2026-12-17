@@ -240,7 +240,7 @@ func TestAppHandlersBodyLimitTooLarge(t *testing.T) {
 			req.Body = body
 			req.ContentLength = -1
 			req.RemoteAddr = "127.0.0.1:12345"
-			req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+			req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 			if c.opID != "" {
 				req.Header.Set("X-Persona-Op-Id", c.opID)
 			}

@@ -97,5 +97,47 @@ class AtomicRules(unittest.TestCase):
         self.assertTrue(discovery.atomic("any.owner.confirm"))
 
 
+# Managed shell hosts keep only the dismiss-only operations. The broad verb family is still
+# accepted by discovery.atomic for standalone pages and markup, but shell callbacks shaped like
+# the other verbs are rename-washable and must be treated as real actions there.
+SHELL_VERBS = ("close", "dismiss")
+SHELL_REJECTED = (
+    "confirm", "onConfirm", "handleConfirm", "stop", "onStop", "stopGeneration",
+    "expand", "onExpand", "collapse", "toggleExpanded", "cancel", "onCancel",
+    "retry", "onRetry", "send", "sendMessage", "onSend", "approve", "onApprove",
+    "pair", "pairDevice", "recover", "restore", "copy", "copyText", "writeText",
+    "back", "goBack", "openSettings", "showSettings",
+    # The exact alias-wash shapes from the slice brief.
+    "val.expand", "onOpen",
+)
+
+
+class ShellAtomicRules(unittest.TestCase):
+    def test_dismiss_only_verbs_remain_shell_atomic(self):
+        for verb in SHELL_VERBS:
+            for target in (verb, "on" + verb[:1].upper() + verb[1:],
+                           "handle" + verb[:1].upper() + verb[1:],
+                           verb + "Button", "sheet." + verb, "this." + verb):
+                with self.subTest(target=target):
+                    self.assertTrue(discovery.shell_atomic(target))
+
+    def test_broad_verbs_are_not_shell_atomic(self):
+        for target in SHELL_REJECTED:
+            with self.subTest(target=target):
+                self.assertFalse(discovery.shell_atomic(target))
+
+    def test_shell_and_broad_predicates_differ_on_wash_verbs(self):
+        # The shared page/markup predicate keeps the full family; only the shell predicate narrows it.
+        for target in ("expand", "onConfirm", "onStop", "cancel", "retry"):
+            with self.subTest(target=target):
+                self.assertTrue(discovery.atomic(target))
+                self.assertFalse(discovery.shell_atomic(target))
+
+    def test_shell_predicate_rejects_malformed_targets(self):
+        for target in ("", "a b", "foo(bar)", "a+b", "a/b", "space name"):
+            with self.subTest(target=target):
+                self.assertFalse(discovery.shell_atomic(target))
+
+
 if __name__ == "__main__":
     unittest.main()

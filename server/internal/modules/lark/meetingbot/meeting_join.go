@@ -19,9 +19,9 @@ import (
 )
 
 // Joining a meeting the owner picks (#32149, docs/protocol/protocol.md "Joining a Feishu meeting the owner picks"):
-// besides answering an invite from inside a meeting, the bot joins one meeting the owner picks in Persona, by its
-// number or from their Feishu calendar (JoinByNumber). It never joins a meeting because the owner is in it: only the
-// one picked.
+// besides answering an invite from inside a meeting, the bot joins a meeting the owner picks in Persona, by its number
+// or from their Feishu calendar (JoinByNumber), or that the meetings layer hands it: only one the owner picked or
+// booked, or one of their auto-join rules matched (protocol.md "Auto-join rules"), never because the owner is in it.
 //
 //   - The join is the invite's (Service.join) without a call_id, the paired owner as the one who asked, with the same
 //     per-meeting dedup; joined at once, the recording is the meeting's as for an invite (RecordingID).

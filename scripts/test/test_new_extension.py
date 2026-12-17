@@ -128,6 +128,41 @@ class ScaffoldFilesTests(unittest.TestCase):
                        "go test ./...", "capability-map.md"):
             self.assertIn(needle, readme, needle)
 
+    def test_readme_sync_command_is_shell_with_marketplace_root(self):
+        _, out = generate(self.tmp.name)
+        readme = (out / "README.md").read_text(encoding="utf-8")
+        # sync-sdk.sh is a shell script and, from extensions/<id>/, the marketplace
+        # root holding sdk/go is ../.. (matching go.mod's ../../sdk/go replace).
+        self.assertIn("sh /path/to/persona/scripts/gen/sync-sdk.sh ../.. go", readme)
+        self.assertNotIn("python3 /path/to/persona/scripts/gen/sync-sdk.sh", readme)
+
+    def test_readme_sync_command_actually_copies_sdk_to_replace_target(self):
+        market = Path(self.tmp.name) / "market"
+        out = market / "extensions" / ID
+        new_extension.generate(ID, out, name=NAME)  # default marketplace replace
+        proc = subprocess.run(
+            ["sh", str(ROOT / "scripts" / "gen" / "sync-sdk.sh"), "../..", "go"],
+            cwd=out, capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        # ../.. from the extension directory is the marketplace root; the copied SDK
+        # must land exactly where go.mod's ../../sdk/go replace points.
+        copied = market / "sdk" / "go" / "go.mod"
+        self.assertTrue(copied.is_file(), proc.stdout + proc.stderr)
+        self.assertEqual((out / "../../sdk/go/go.mod").resolve(), copied.resolve())
+
+    def test_relative_sdk_path_resolves_against_callers_cwd(self):
+        # A relative --sdk-path must resolve against the caller's cwd before it is
+        # written to go.mod; Go resolves a relative replace from the module dir.
+        out = Path(self.tmp.name) / "rel-sdk"
+        proc = subprocess.run(
+            [sys.executable, "-I", "-B", str(GEN), ID, "--out", str(out),
+             "--name", NAME, "--summary", SUMMARY, "--sdk-path", "sdk/go"],
+            capture_output=True, text=True, cwd=str(ROOT), timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        go_mod = (out / "go.mod").read_text(encoding="utf-8")
+        self.assertIn("replace %s => %s" % (new_extension.SDK_MODULE, SDK), go_mod)
+        self.assertNotIn("=> sdk/go", go_mod)
+
     def test_cli_refuses_bundled_destination_by_default(self):
         target = ROOT / "server" / "extensions" / "zz-new-extension-guard"
         self.assertFalse(target.exists())
@@ -181,6 +216,23 @@ class GeneratedGoBuildTests(unittest.TestCase):
                                   capture_output=True, text=True, timeout=30)
         self.assertEqual(manifest.returncode, 0, manifest.stderr)
         self.assertEqual(json.loads(manifest.stdout)["id"], ID)
+
+    def test_relative_sdk_path_generates_a_buildable_module(self):
+        # Reproduces the ma-review P2 scenario: --sdk-path is relative to the caller
+        # cwd, while Go reads the replace from the generated module directory.
+        out = Path(self.tmp.name) / "rel-sdk-build"
+        gen = subprocess.run(
+            [sys.executable, "-I", "-B", str(GEN), ID, "--out", str(out),
+             "--name", NAME, "--summary", SUMMARY, "--sdk-path", "sdk/go"],
+            capture_output=True, text=True, cwd=str(ROOT), timeout=60)
+        self.assertEqual(gen.returncode, 0, gen.stderr)
+        env = dict(os.environ)
+        env.update({"GOPROXY": "off", "GOTOOLCHAIN": "local", "CGO_ENABLED": "0"})
+        proc = subprocess.run(["go", "test", "-count=1", "./..."], cwd=out, env=env,
+                              capture_output=True, text=True, timeout=180)
+        self.assertEqual(proc.returncode, 0,
+                         "go test failed:\nSTDOUT:\n%s\nSTDERR:\n%s"
+                         % (proc.stdout, proc.stderr))
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/topicprogress"
 	"github.com/nwverse/persona/server/internal/assistant/filetransfer"
+	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/isolatedreview"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
@@ -297,28 +298,12 @@ func (p briefInboxPort) FollowingSignals(ctx context.Context) []modapi.BriefInbo
 	return toBriefInboxSignals(p.s.followingInboxItems(ctx))
 }
 
-func (p briefInboxPort) SourceSyncFacts(ctx context.Context, now time.Time, lang string) []string {
-	return p.s.sourceSyncFacts(ctx, now, i18n.Lang(lang), true)
+func toBriefInboxSignals(items []InboxItem) []modapi.BriefInboxSignal {
+	return inboxread.BriefSignals(followingViews(items))
 }
 
-func toBriefInboxSignals(items []InboxItem) []modapi.BriefInboxSignal {
-	out := make([]modapi.BriefInboxSignal, len(items))
-	for i, it := range items {
-		sig := modapi.BriefInboxSignal{ID: it.ID, Title: it.Title, Now: it.Now, Open: it.open()}
-		if it.Handling != nil && it.Handling.Since != nil {
-			t := *it.Handling.Since
-			sig.WaitingSince = &t
-		}
-		if it.Follow != nil {
-			sig.Who, sig.Next = it.Follow.Who, it.Follow.Next
-			if it.Follow.CheckAt != nil {
-				t := *it.Follow.CheckAt
-				sig.CheckAt = &t
-			}
-		}
-		out[i] = sig
-	}
-	return out
+func (p briefInboxPort) SourceSyncFacts(ctx context.Context, now time.Time, lang string) []string {
+	return p.s.sourceSyncFacts(ctx, now, i18n.Lang(lang), true)
 }
 
 // ---- Briefing deferred questions ----
@@ -767,7 +752,7 @@ func (h webPublishHost) RoutineConversation(ctx context.Context, machine, sessio
 			return true, nil
 		}
 	}
-	_, isTask := h.s.originTaskRef(ctx, "", session)
+	_, isTask, _ := h.s.originTaskRefChecked(ctx, "", session)
 	return isTask, nil
 }
 

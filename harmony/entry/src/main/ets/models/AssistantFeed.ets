@@ -755,7 +755,9 @@ export class AssistantFeedModel {
     this.acceptingVerifications = true;
     this.acceptAllError = '';
     try {
-      const path = this.ownerPath('/api/v1/todos/accept-verifications');
+      // Wave 1 (#34278): S1 dual-registers this batch route at /tasks/accept-verifications;
+      // HubRepository retries /todos on a verified pre-handler absence for N-1 Hubs.
+      const path = this.ownerPath('/api/v1/tasks/accept-verifications');
       const wireItems: Record<string, Object>[] = [];
       for (const item of items.slice(0, 50)) {
         const entry = Wire.payload(['todo_id'], [item.todo_id]);
@@ -1786,7 +1788,7 @@ export class AssistantFeedModel {
 
   canRetryReceipt(receiptId: string, todoId: string, allowBusy: boolean = false): boolean {
     const item = this.receiptForRecovery(receiptId, todoId), todo = this.todo(todoId);
-    const path = this.ownerPath('/api/v1/todos/' + segment(todoId) + '/retry');
+    const path = this.ownerPath('/api/v1/tasks/' + segment(todoId) + '/retry');
     return this.current(this.generation) && this.routeAdmitted() && this.planAllowsWrites() && !!todoId &&
       this.receiptRecoveryState(item) === 'failed' && Object.keys(todo).length > 0 &&
       Wire.text(todo, 'manager', this.owner) === this.owner && Wire.text(todo, 'origin') === this.conversationId &&
@@ -1796,7 +1798,7 @@ export class AssistantFeedModel {
 
   canContinueReceipt(receiptId: string, todoId: string, allowBusy: boolean = false): boolean {
     const item = this.receiptForRecovery(receiptId, todoId), resolution = this.receiptRecoveryResolution(item), todo = this.todo(todoId);
-    const path = this.ownerPath('/api/v1/todos/' + segment(todoId) + '/retry');
+    const path = this.ownerPath('/api/v1/tasks/' + segment(todoId) + '/retry');
     if (!this.current(this.generation) || !this.routeAdmitted() || !this.planAllowsWrites() || !todoId ||
       this.receiptRecoveryState(item) !== 'interrupted' || !['', 'pending'].includes(resolution) ||
       !Object.keys(todo).length || Wire.text(todo, 'manager', this.owner) !== this.owner ||
@@ -1844,7 +1846,7 @@ export class AssistantFeedModel {
       this.error = 'request_updated';
       return false;
     }
-    const path = this.ownerPath('/api/v1/todos/' + segment(todoId) + '/retry');
+    const path = this.ownerPath('/api/v1/tasks/' + segment(todoId) + '/retry');
     const todoSnapshot = JSON.stringify(this.todo(todoId));
     const receiptSnapshot = this.receiptRecoverySnapshot(freshReceipt);
     const resolution = this.receiptRecoveryResolution(freshReceipt);
@@ -2617,7 +2619,7 @@ export class AssistantFeedModel {
     const round = (askedAt || '').trim();
     if (!id || !round || !this.current(run) || !this.repository) return false;
     const key = this.decisionRoundKey(id, round);
-    const path = this.ownerPath('/api/v1/todos/' + segment(id) + '/accept');
+    const path = this.ownerPath('/api/v1/tasks/' + segment(id) + '/accept');
     if (this.decisionOutcomes[key] === 'busy' || this.blocked(path)) return false;
     const repository = this.repository;
     const route = this.routeSnapshot();
@@ -2708,7 +2710,7 @@ export class AssistantFeedModel {
         ? 'todo:decision@' + round
         : '';
     const path = effectiveAsk
-      ? this.ownerPath('/api/v1/todos/' + segment(id) + '/asks/' + segment(effectiveAsk) + '/answer')
+      ? this.ownerPath('/api/v1/tasks/' + segment(id) + '/asks/' + segment(effectiveAsk) + '/answer')
       : origin
         ? this.ownerPath('/api/v1/assistant/conversations/' + segment(origin) + '/route')
         : '';
@@ -2797,7 +2799,7 @@ export class AssistantFeedModel {
     if (!id || (!askId && !round) || !this.current(run) || !this.repository) return false;
     const targetAsk = (askId && !askId.startsWith('step:')) ? askId : ('todo:decision@' + round);
     const key = this.decisionRoundKey(id, round);
-    const path = this.ownerPath('/api/v1/todos/' + segment(id) + '/asks/' + segment(targetAsk) + '/answer');
+    const path = this.ownerPath('/api/v1/tasks/' + segment(id) + '/asks/' + segment(targetAsk) + '/answer');
     if (this.decisionOutcomes[key] === 'busy' || this.blocked(path)) return false;
     const repository = this.repository;
     const route = this.routeSnapshot();
@@ -2828,7 +2830,9 @@ export class AssistantFeedModel {
     const run = this.generation;
     const id = (todoId || '').trim();
     if (!id || !this.current(run) || !this.repository) return false;
-    const path = this.ownerPath('/api/v1/todos/' + segment(id));
+    // Wave 1 (#34278): this tray completion ignores the ack and re-reads the wide list, so the
+    // {task} vs {todo} envelope difference is irrelevant; ownerPath carries the owning manager.
+    const path = this.ownerPath('/api/v1/tasks/' + segment(id));
     if (hasId(this.busyKeys, 'todo:' + id) || this.blocked(path)) return false;
     const repository = this.repository;
     const route = this.routeSnapshot();

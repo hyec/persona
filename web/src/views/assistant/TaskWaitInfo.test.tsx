@@ -742,13 +742,24 @@ describe("watch controls", () => {
     await act(async () => { check.click(); check.click(); });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, options] = fetchMock.mock.calls[0];
-    expect(String(url)).toContain("/api/v1/todos/wait-1/watch/check");
+    // Wave 1 (#34278): the Core /tasks twin is tried first.
+    expect(String(url)).toContain("/api/v1/tasks/wait-1/watch/check");
     expect(JSON.parse(options.body)).toEqual({ park_at: watch.park_at });
     expect(check.disabled).toBe(true);
     expect(host.querySelector<HTMLButtonElement>('[data-testid="watch-stop"]')!.disabled).toBe(true);
     await act(async () => finish(new Response(null, { status: 202 })));
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Check requested");
     expect(check.disabled).toBe(false);
+  });
+  it("stamps a non-default owner manager on the /tasks watch write (#34278 P2 ownership)", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 202 }));
+    await render(makeTodo(undefined, { manager: "release-manager", wait: { kind: "external_event", watch } }));
+    const check = host.querySelector<HTMLButtonElement>('[data-testid="watch-check"]')!;
+    await act(async () => check.click());
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain("/api/v1/tasks/wait-1/watch/check");
+    const headers = new Headers(options.headers);
+    expect(headers.get("X-Persona-Manager")).toBe("release-manager");
   });
   it("restores a stopped watch from the hub after remount and keeps its condition and command", async () => {
     const todo = makeTodo(undefined, { wait: { kind: "external_event", wake_condition: "The build completes", watch } });

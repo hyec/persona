@@ -42,6 +42,7 @@ func (s *Service) readTaskListProjection(ctx context.Context, cfg Settings) ([]l
 	if err != nil {
 		return nil, todoProjection{}, err
 	}
+	s.populateTodoEffectiveDirections(rows, s.todoDirectionLabels(ctx, cfg))
 	p := s.projectTodoReads(ctx, rows, s.todoViewNow(), nil, cfg, false, false)
 	if p.err != nil {
 		return nil, todoProjection{}, p.err
@@ -84,7 +85,8 @@ func (s *Service) writeTaskList(w http.ResponseWriter, r *http.Request, page ass
 		return
 	}
 	var revision string
-	if r.Header.Get(RoleHeader) == roleExtension {
+	ext := r.Header.Get(RoleHeader) == roleExtension
+	if ext {
 		var partial bool
 		rows, partial, err = s.extensionRows(ctx, rows, p)
 		if err != nil {
@@ -110,6 +112,9 @@ func (s *Service) writeTaskList(w http.ResponseWriter, r *http.Request, page ass
 	counts := assistantwire.TaskListCounts{}
 	for _, row := range rows {
 		summary := *row.taskSummary
+		if ext {
+			summary = taskview.WithoutEffectiveDirections(summary)
+		}
 		taskview.Count(&counts, summary.Phase)
 		if page.Shows(summary.Phase, row.Title, row.Notes) {
 			tasks = append(tasks, summary)
@@ -117,19 +122,6 @@ func (s *Service) writeTaskList(w http.ResponseWriter, r *http.Request, page ass
 	}
 	tasks, next := page.Slice(tasks, false)
 	routes.List(w, r, assistantwire.TaskList{Tasks: tasks, Counts: counts, NextCursor: next}, revision)
-}
-
-// The revision shares the write counter and the existing live and clock-driven
-// view checks. Each row contributes a digest of its Core summary and its
-// contribution to the list counts.
-func taskFingerprint(task assistantwire.TaskSummary) [32]byte {
-	var counts assistantwire.TaskListCounts
-	taskview.Count(&counts, task.Phase)
-	raw, _ := json.Marshal(struct {
-		assistantwire.TaskSummary
-		assistantwire.TaskListCounts
-	}{task, counts})
-	return sha256.Sum256(raw)
 }
 
 func (s *Service) taskRevision(cfg Settings, writes uint64, views [][32]byte, stale bool) string {
@@ -175,7 +167,7 @@ func (s *Service) taskListRevision(cfg Settings, p todoProjection, writes uint64
 	views := make([][32]byte, 0, len(p.tasks))
 	for _, task := range p.tasks {
 		if task.listed {
-			views = append(views, taskFingerprint(task.summary))
+			views = append(views, taskview.Fingerprint(task.summary))
 		}
 	}
 	tag := s.taskRevision(cfg, writes, views, false)

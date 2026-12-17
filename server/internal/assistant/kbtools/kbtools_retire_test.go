@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -246,4 +247,112 @@ func latestRetireTombstone(t *testing.T, e *kb.Engine, slug string) kb.ProjectMe
 	}
 	t.Fatalf("no tombstone for %s", slug)
 	return kb.ProjectMemoryRecord{}
+}
+
+// S4: when retire tombstones are durable but the ordinary field update afterwards fails, the returned error still
+// carries the itemized retire receipt, because the root turns the tool error into the model-visible failure text.
+func TestKBUpdateMixedPayloadFieldFailureKeepsRetireReceipt(t *testing.T) {
+	h := retireHostWithMemory(t)
+	out, err := New(h).Tool(context.Background(), "kb_update", json.RawMessage(
+		`{"kind":"projects","id":"proj","merge_into":"no-such-project","retire_memory":[{"id":"pit-1"}]}`))
+	if err == nil {
+		t.Fatalf("expected the bad merge_into to fail, out=%q", out)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "Retired 1 project memory record(s)") || !strings.Contains(msg, "pit-1 -> tombstone memory-retired-") {
+		t.Fatalf("error lost the retire receipt: %q", msg)
+	}
+	if !strings.Contains(msg, "not saved") {
+		t.Fatalf("error should also name the field failure: %q", msg)
+	}
+	// The tombstone is on disk exactly once.
+	if n := strings.Count(rawMemory(t, h, "proj"), `"type":"memory_retired"`); n != 1 {
+		t.Fatalf("tombstone count = %d, want 1", n)
+	}
+	// The field error remains in the message and stays unwrappable for classification.
+	if !strings.Contains(msg, "not found") {
+		t.Fatalf("field error detail missing: %v", err)
+	}
+	var mixed *mixedRetireFieldError
+	if !errors.As(err, &mixed) || mixed.fieldErr == nil {
+		t.Fatalf("error should carry the wrapped field failure for classification: %T %v", err, err)
+	}
+}
+
+// S4 denied caller: a forbidden retire in a mixed payload writes nothing, including no ordinary field effect through
+// the retire path (authorization fails before any write).
+func TestKBUpdateMixedPayloadDeniedWritesNothing(t *testing.T) {
+	h := retireHostWithMemory(t)
+	h.retireFacts = CallerFacts{conversation: "worker"}
+	_, err := New(h).Tool(context.Background(), "kb_update", json.RawMessage(
+		`{"kind":"projects","id":"proj","goal":"SMUGGLED","retire_memory":[{"id":"pit-1"}]}`))
+	if !errors.Is(err, ErrRetireForbidden) {
+		t.Fatalf("err = %v, want ErrRetireForbidden", err)
+	}
+	if n := strings.Count(rawMemory(t, h, "proj"), `"type":"memory_retired"`); n != 0 {
+		t.Fatalf("denied mixed call wrote %d tombstones", n)
+	}
+}
+
+// S2: retiring a tombstone's own id is reported as an idempotent no-op and writes no second tombstone.
+func TestKBUpdateRetireTombstoneIDIsIdempotent(t *testing.T) {
+	h := retireHostWithMemory(t)
+	first, err := New(h).Tool(context.Background(), "kb_update", json.RawMessage(
+		`{"kind":"projects","id":"proj","retire_memory":[{"id":"pit-1"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tomb := latestRetireTombstone(t, h.e, "proj")
+	if !strings.Contains(first, "Retired 1") {
+		t.Fatalf("first receipt wrong: %s", first)
+	}
+	out, err := New(h).Tool(context.Background(), "kb_update", json.RawMessage(
+		`{"kind":"projects","id":"proj","retire_memory":[{"id":"`+tomb.ID+`"}]}`))
+	if err != nil {
+		t.Fatalf("retiring tombstone id: %v", err)
+	}
+	if !strings.Contains(out, "Retired 0") || !strings.Contains(out, "itself a retirement tombstone") {
+		t.Fatalf("tombstone-target receipt wrong: %s", out)
+	}
+	if n := strings.Count(rawMemory(t, h, "proj"), `"type":"memory_retired"`); n != 1 {
+		t.Fatalf("tombstone count = %d, want exactly 1", n)
+	}
+}
+
+// S3: retiring an already-superseded older version is an idempotent no-op and does not inflate the retired count.
+func TestKBUpdateRetireSupersededTargetIsIdempotent(t *testing.T) {
+	h := newHost(t)
+	if err := h.e.Store.PutProject(&kb.Project{Slug: "proj", Name: "Proj", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.AppendProjectMemoryBatch("proj", []kb.ProjectMemoryRecord{
+		{ID: "pit-old", Type: kb.ProjectMemoryPitfall, Conclusion: "V1"},
+		{ID: "pit-new", Type: kb.ProjectMemoryPitfall, Conclusion: "V2", SupersedesID: "pit-old"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := New(h).Tool(context.Background(), "kb_update", json.RawMessage(
+		`{"kind":"projects","id":"proj","retire_memory":[{"id":"pit-old"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Retired 0") || !strings.Contains(out, "already hidden by a newer record") {
+		t.Fatalf("superseded-target receipt wrong: %s", out)
+	}
+	if n := strings.Count(rawMemory(t, h, "proj"), `"type":"memory_retired"`); n != 0 {
+		t.Fatalf("superseded target wrote %d tombstones", n)
+	}
+	mem, _ := h.e.ProjectMemoryForDispatch("proj", 5, 5, 5)
+	if len(mem.Pitfalls) != 1 || mem.Pitfalls[0].ID != "pit-new" {
+		t.Fatalf("live version not preserved: %+v", mem.Pitfalls)
+	}
+}
+
+func rawMemory(t *testing.T, h *fakeHost, slug string) string {
+	t.Helper()
+	raw, err := os.ReadFile(h.e.Store.Path(kb.KindProject, slug, "memory.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }

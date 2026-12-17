@@ -19,6 +19,8 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/sessionexec"
+	"github.com/nwverse/persona/server/internal/sessionexec/assistant"
 )
 
 // A resident node (`personad node --attach`, run by launchd in the user's login session on a Mac) and a relay
@@ -165,14 +167,14 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 	}()
 
 	keeper := newAssistantKeeper()
-	scans := &bgCarry{}          // background-task scans go on from one connection's Node to the next (carry.go)
-	finished := &finishedCarry{} // finished-terminal grace clocks survive hub reconnects (carry.go)
-	// The report of the Agents' lines goes on from one connection's Node to the next: its readers' positions, the
-	// calls it keeps for candidates and the lines it holds (ownerlines.go).
-	ownerLines := newOwnerLineReport(filepath.Join(config.DataDir, ownerLinesFile), logf)
-	// Launcher switches too: one that outlives its connection is seen, waited for and written by the next Node
-	// (switch_share.go).
-	switches := &switchShare{}
+	// The directory and switch share are process-long singletons injected into every new Node.
+	directory := sessionexec.NewDirectory()
+	switches := &switchShare{sessions: assistant.NewSessions(directory)}
+	carry := &connectionCarry{
+		bg:         &bgCarry{},
+		finished:   &finishedCarry{},
+		ownerLines: newOwnerLineReport(filepath.Join(config.DataDir, ownerLinesFile), logf),
+	}
 	var filesOnce sync.Once  // generated local configuration belongs to the process
 	var mu sync.Mutex        // cur is published for resume and unread carry
 	var served chan struct{} // closed when the connection being served has ended
@@ -182,7 +184,7 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 	// Finish the last periodic snapshot before the keeper transfers ownership.
 	wg.Go(func() { recordRunners(ctx, keeper) })
 	defer keeper.stopAll() // after the last connection handed them over: this resident node is ending
-	defer ownerLines.stop()
+	defer carry.ownerLines.stop()
 	defer wg.Wait()
 	defer cancel() // cancel a served connection before waiting for it
 	// A new transport is served once its first line says what it is (attach_resume.go): read beside the loop, so one
@@ -309,22 +311,20 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 				return
 			}
 			filesOnce.Do(n.prepareAgentFiles)
-			n.adoptBgScans(scans)
-			n.adoptFinishedTerminals(finished)
-			n.ownerLines = ownerLines
+			cc := *carry // per-connection copy: unread is this replacement's one-shot DTO
+			cc.unread = unread
+			cc.adopt(n)
 			n.share.Store(switches)
 			n.keeper = keeper // conversations go on from one connection to the next (assistant_keep.go)
 			n.spool = sp      // what standby took goes to this connection first (spool.go)
 			// The connection outlives a transport that ends, for the manager to resume (attach_resume.go). It writes on c
 			// until a resume gives its frame writer the new transport (rpc.Peer.AcceptResume).
 			n.resumeWindow, n.onPeer = resumeWindow, a.setPeer
-			n.unread = unread
 			go func() { <-cctx.Done(); a.end(errReplaced) }() // a replaced connection stops at once, a waiting one too
 			if err := n.Serve(cctx, reader, c, services); err != nil && !errors.Is(err, io.EOF) && cctx.Err() == nil {
 				n.logger.Printf("connection ended: %v", err)
 			}
-			n.handOverBgScans(scans)
-			n.handOverFinishedTerminals(finished)
+			carry.handOver(n)
 		}()
 	}
 }

@@ -26,6 +26,8 @@ type fakeProvider struct {
 	series      []meetingwire.Occurrence // what a series' own occurrences, and a lookup by id, add (beyond the view)
 	calendarErr error
 	seriesErr   error
+	viewErr     error // only a calendar view read fails (a lookup by id still answers)
+	eventErr    error // only a lookup by id fails (a calendar view read still answers)
 	calendarAsk int
 	seriesAsk   int
 	eventAsk    int
@@ -116,6 +118,9 @@ func (p *fakeProvider) Calendar(_ context.Context, account string, from, to time
 	if p.calendarErr != nil {
 		return meetingwire.CalendarRead{}, p.calendarErr
 	}
+	if p.viewErr != nil {
+		return meetingwire.CalendarRead{}, p.viewErr
+	}
 	out := meetingwire.CalendarRead{Access: meetingwire.MeetingCalendarAccessReady}
 	for _, o := range p.calendar {
 		if o.End.After(from) && o.Start.Before(to) {
@@ -134,6 +139,9 @@ func (p *fakeProvider) Event(_ context.Context, account string, id meetingwire.M
 	}
 	if p.calendarErr != nil {
 		return meetingwire.Occurrence{}, "", p.calendarErr
+	}
+	if p.eventErr != nil {
+		return meetingwire.Occurrence{}, "", p.eventErr
 	}
 	for _, o := range append(slices.Clone(p.calendar), p.series...) {
 		if o.Event == id {
@@ -320,6 +328,7 @@ type fakeHost struct {
 	failSeal  bool
 	failReads int
 	readGate  chan struct{} // a read waits for it when set
+	puts      int           // the writes kept
 }
 
 func (h *fakeHost) Providers() []meetingwire.Provider {
@@ -361,7 +370,14 @@ func (h *fakeHost) PutSetting(_ context.Context, key string, v any) error {
 		return err
 	}
 	h.settings[key] = raw
+	h.puts++
 	return nil
+}
+
+func (h *fakeHost) writes() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.puts
 }
 
 func (h *fakeHost) SealSecret(plain string) (string, error) {

@@ -245,9 +245,7 @@ func TestResidentPendingNeedsTheSocketAndALook(t *testing.T) {
 	if slices.Contains(n.capabilities(), nodeproto.ResidentPending) {
 		t.Fatal("announced with no resident node's socket on the computer")
 	}
-	if err := os.WriteFile(n.ResidentSocket, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, n.ResidentSocket, "")
 	if !slices.Contains(n.capabilities(), nodeproto.ResidentPending) {
 		t.Fatal("not announced with a resident node's socket on the computer")
 	}

@@ -920,6 +920,13 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
         defaultVisibility: "more",
       },
       {
+        id: "core/conversation.new-segment",
+        titleKey: "settings-ui-layout.item_header_new_segment",
+        descKey: "settings-ui-layout.item_header_new_segment_desc",
+        icon: "retry",
+        defaultVisibility: "more",
+      },
+      {
         id: "core/conversation.clear",
         titleKey: "settings-ui-layout.item_header_clear",
         descKey: "settings-ui-layout.item_header_clear_desc",

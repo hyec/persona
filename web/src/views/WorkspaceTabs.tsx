@@ -21,7 +21,7 @@ import { chordOfEvent } from "../lib/shortcuts";
 import { getSession, getState, useStore, type State } from "../lib/store";
 import type { Todo } from "../lib/todos";
 import type { Session } from "../lib/types";
-import { chatTasks, chooseSubject, chooseTab, closeTempTab, homeTab, pageOfRoute, replacementSubject, subscribeWorkspace, useWorkspaceLab, watchWorkspace, workspaceOf, workspaceVersion, type WorkspacePage, type WorkspaceSubject, type WorkspaceTab } from "../lib/workspace";
+import { chatTasks, chooseSubject, chooseTab, closeTempTab, homeTab, openWorkerTab, pageOfRoute, replacementSubject, subscribeWorkspace, useWorkspaceLab, watchWorkspace, workspaceOf, workspaceVersion, type WorkspacePage, type WorkspaceSubject, type WorkspaceTab } from "../lib/workspace";
 import type { IconName } from "../ui/icons";
 import type { TabItem } from "../ui/Tabs";
 
@@ -149,7 +149,7 @@ function NeedsDot({ label, testId }: { label: string; testId?: string }) {
 }
 
 /** `narrow`: the panel covers the page (below lg), where the row is a segmented control (views/WorkspaceRow.tsx). */
-export function useWorkspaceRow(panel: Panel | null, narrow = false): WorkspaceView | undefined {
+export function useWorkspaceRow(panel: Panel | null, narrow: boolean, sidebarExpanded: boolean): WorkspaceView | undefined {
   const on = useWorkspaceLab();
   const route = useRoute();
   const page = on ? pageOfRoute(route) : null;
@@ -224,7 +224,22 @@ export function useWorkspaceRow(panel: Panel | null, narrow = false): WorkspaceV
     if (canShowTerminal(session)) own.terminal = { kind: "terminal", mid: session.machine_id, sid: session.session_id };
     if (screenOffered) own.screen = { kind: "screen", mid: screenMid };
   }
+  // Main Chat and Directions already list tasks in the full sidebar. Keep an explicitly opened list selected.
+  const sidebarTasks = sidebarExpanded && persona && (chatSid === assistant?.main || assistant?.leaders?.includes(chatSid));
+  const chat = own.chat;
+  useLayoutEffect(() => {
+    if (!sidebarTasks || !page || !first || panel?.kind !== "conversation-tasks" ||
+        !panel.workspaceDefault || panel.sid !== chatSid || panel !== getPanel()) return;
+    // The last worker may have left while the workspace was closed. Never resume its Files for a new worker.
+    if (!agents.some((a) => sameAgent(a, subject))) {
+      followWorker(page, { todo: first.todo.id, manager: first.todo.manager, mid: first.mid, sid: first.sid });
+      return;
+    }
+    if (chat && subject) openWorkerTab(page, subject, chat);
+  }, [sidebarTasks, page, first, agents, chat, subject, panel, chatSid]);
+
   const ids = (persona ? PERSONA_TABS : AGENT_TABS).filter((id) => {
+    if (id === "tasks" && sidebarTasks && subject?.sid && panel?.kind !== "conversation-tasks" && ws?.active !== "tasks") return false;
     if (ws?.active === id || ws?.held.includes(id)) return true;
     return own[id] && (!persona || id !== "terminal" || waits);
   });

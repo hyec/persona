@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,11 +13,15 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/uiplacements/uiplacementshttp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 const (
+	rollbackTargetLayout = "ui_placements"
+	// Older managers must reject a combined undo instead of applying half of it.
+	rollbackTargetLayoutBatch     = "settings_with_ui_placements"
 	rollbackTargetSettings        = "settings_fields"
 	rollbackTargetRepositoryAdd   = "repository_add"
 	rollbackTargetWatchSource     = "watch_source"
@@ -239,11 +244,13 @@ func (f ListFilter) WithReversible(v bool) ListFilter {
 
 // RollbackHooks binds target-specific dirty-write-checked rollback callbacks from the manager.
 type RollbackHooks struct {
+	layout        *uiplacementshttp.Setting
+	trustMu       *sync.Mutex
 	restoreSwitch interface {
 		RestoreScopedSwitch(context.Context, string, string, bool) error
 	}
 	restoreExtensionConfig extensionRestorer
-	restoreSettings        func(ctx context.Context, mutate func(currentJSON []byte) ([]byte, error)) error
+	restoreSettings        func(ctx context.Context, edit ProfileRollback) error
 	checkTrust             func(ctx context.Context, expectedAfter []string) error
 	restoreTrust           func(ctx context.Context, expectedAfter, restoreBefore []string) error
 	restoreRepoAdd         func(ctx context.Context, repoID, expectedAfterDigest string) error
@@ -252,9 +259,15 @@ type RollbackHooks struct {
 	restoreSchedule        func(ctx context.Context, action, taskID string, beforeRaw json.RawMessage, expectedAfterDigest string) error
 }
 
+// WithLayout binds the public layout's revision-checked rollback.
+func (h RollbackHooks) WithLayout(layout uiplacementshttp.Setting, trustMu *sync.Mutex) RollbackHooks {
+	h.layout, h.trustMu = &layout, trustMu
+	return h
+}
+
 // NewRollbackHooks creates a RollbackHooks set. Nil handlers return ErrRollbackUnavailable for their target kind.
 func NewRollbackHooks(
-	restoreSettings func(ctx context.Context, mutate func(currentJSON []byte) ([]byte, error)) error,
+	restoreSettings func(ctx context.Context, edit ProfileRollback) error,
 	checkTrust func(ctx context.Context, expectedAfter []string) error,
 	restoreTrust func(ctx context.Context, expectedAfter, restoreBefore []string) error,
 	restoreRepoAdd func(ctx context.Context, repoID, expectedAfterDigest string) error,
@@ -554,6 +567,29 @@ func executeRollback(ctx context.Context, p rollbackPayload, h RollbackHooks) (s
 			return "", err
 		}
 		return "Restored extension configuration", nil
+	case rollbackTargetLayout, rollbackTargetLayoutBatch:
+		if h.layout == nil {
+			return "", ErrRollbackUnavailable
+		}
+		edit, err := h.layout.PrepareRestore(ctx, p.BeforeRaw)
+		if err != nil {
+			return "", err
+		}
+		if p.TargetKind == rollbackTargetLayout {
+			return edit.Apply(ctx)
+		}
+		if h.restoreSettings == nil || p.TrustChange && h.trustMu == nil {
+			return "", ErrRollbackUnavailable
+		}
+		restore := ProfileRollback{payload: p, stage: edit.Stage, trustMu: h.trustMu}
+		if err := h.restoreSettings(ctx, restore); err != nil {
+			if errors.Is(err, settings.ErrProfileConflict) {
+				return "", ErrRollbackConflict
+			}
+			return "", err
+		}
+		edit.Publish(ctx)
+		return settingsRollbackSummary(p), nil
 	case rollbackTargetSettings:
 		return executeSettingsRollback(ctx, p, h)
 	case rollbackTargetRepositoryAdd:
@@ -593,6 +629,63 @@ func executeRollback(ctx context.Context, p rollbackPayload, h RollbackHooks) (s
 	}
 }
 
+// ProfileRollback checks field deltas under the profile lock. A mixed layout
+// batch also guards the side rows in the same database transaction.
+type ProfileRollback struct {
+	payload rollbackPayload
+	stage   func(context.Context, func(string, json.RawMessage, json.RawMessage) error) error
+	trustMu *sync.Mutex
+}
+
+// Mutate verifies that the fields being restored still match the audited values.
+func (r ProfileRollback) Mutate(current []byte) ([]byte, error) {
+	if len(r.payload.Fields) == 0 && r.payload.TrustChange {
+		return current, nil
+	}
+	return applySettingsDeltasRollback(current, r.payload.Fields)
+}
+
+// SaveProfileRollback keeps the manager's typed profile, including unknown fields.
+func SaveProfileRollback[T any](r ProfileRollback) func(context.Context, settings.ProfileEdit, T) error {
+	return func(ctx context.Context, write settings.ProfileEdit, profile T) error {
+		rows := map[string]any{settings.ProfileKey: profile}
+		if r.stage == nil {
+			return write.Put(ctx, rows)
+		}
+		if !settings.Conditional(write.Store()) {
+			return ErrRollbackUnavailable
+		}
+		err := r.stage(ctx, func(key string, expected, next json.RawMessage) error {
+			var current json.RawMessage
+			if err := write.ReadGuarded(ctx, key, &current); err != nil {
+				return err
+			}
+			if !slices.Equal(current, expected) {
+				return ErrRollbackConflict
+			}
+			rows[key] = next
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if r.payload.TrustChange {
+			r.trustMu.Lock()
+			defer r.trustMu.Unlock()
+			var current []string
+			if err := write.ReadGuarded(ctx, "tasks.trust", &current); err != nil {
+				return err
+			}
+			slices.Sort(current)
+			if !slices.Equal(slices.Compact(current), r.payload.TrustAfter) {
+				return ErrRollbackConflict
+			}
+			rows["tasks.trust"] = append([]string{}, r.payload.TrustBefore...)
+		}
+		return write.Put(ctx, rows)
+	}
+}
+
 func executeSettingsRollback(ctx context.Context, p rollbackPayload, h RollbackHooks) (string, error) {
 	hasFields := len(p.Fields) > 0
 	if !hasFields && !p.TrustChange {
@@ -612,9 +705,7 @@ func executeSettingsRollback(ctx context.Context, p rollbackPayload, h RollbackH
 		}
 	}
 	if hasFields {
-		if err := h.restoreSettings(ctx, func(currentJSON []byte) ([]byte, error) {
-			return applySettingsDeltasRollback(currentJSON, p.Fields)
-		}); err != nil {
+		if err := h.restoreSettings(ctx, ProfileRollback{payload: rollbackPayload{Fields: p.Fields}}); err != nil {
 			return "", err
 		}
 	}
@@ -623,21 +714,26 @@ func executeSettingsRollback(ctx context.Context, p rollbackPayload, h RollbackH
 			if hasFields {
 				// Best-effort undo of Settings fields if trust rollback failed concurrently.
 				inverse := invertSettingsDeltas(p.Fields)
-				_ = h.restoreSettings(ctx, func(currentJSON []byte) ([]byte, error) {
-					return applySettingsDeltasRollback(currentJSON, inverse)
-				})
+				_ = h.restoreSettings(ctx, ProfileRollback{payload: rollbackPayload{Fields: inverse}})
 			}
 			return "", err
 		}
 	}
+	return settingsRollbackSummary(p), nil
+}
+
+func settingsRollbackSummary(p rollbackPayload) string {
 	var parts []string
+	if p.TargetKind == rollbackTargetLayoutBatch {
+		parts = append(parts, settings.UIPlacementsKey)
+	}
 	for _, d := range p.Fields {
 		parts = append(parts, d.Key)
 	}
 	if p.TrustChange {
 		parts = append(parts, "tasks.trust")
 	}
-	return "Reverted settings: " + strings.Join(parts, ", "), nil
+	return "Reverted settings: " + strings.Join(parts, ", ")
 }
 
 func invertSettingsDeltas(deltas []settingsFieldDelta) []settingsFieldDelta {

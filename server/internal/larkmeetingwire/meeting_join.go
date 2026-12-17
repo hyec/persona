@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/meetingwire"
 )
 
 // Joining a meeting the owner picks (docs/protocol/protocol.md "Joining a Feishu meeting the owner picks"): the wire
@@ -142,6 +144,26 @@ type CalendarMeeting struct {
 	Private bool
 	// Series is the repeating event this is an occurrence of; empty for an event that does not repeat.
 	Series LarkCalendarSeriesID
-	// Declined: the owner declined this occurrence (their RSVP, self_rsvp_status "decline").
-	Declined bool
+	// RSVP is the owner's answer to this occurrence as the calendar gives it (self_rsvp_status: "accept", "decline",
+	// "tentative"; anything else is not answered yet).
+	RSVP string
+}
+
+// Declined reports whether the owner declined this occurrence.
+func (m CalendarMeeting) Declined() bool { return m.answered("decline") }
+
+// Answer is the owner's answer to this occurrence for the meetings layer (a declined one is Declined): the organizer's
+// own event counts as accepted.
+func (m CalendarMeeting) Answer() meetingwire.Answer {
+	switch {
+	case m.OwnOrganized || m.answered("accept"):
+		return meetingwire.AnswerAccepted
+	case m.answered("tentative"):
+		return meetingwire.AnswerTentative
+	}
+	return meetingwire.AnswerNone
+}
+
+func (m CalendarMeeting) answered(rsvp string) bool {
+	return strings.EqualFold(strings.TrimSpace(m.RSVP), rsvp)
 }

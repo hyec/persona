@@ -214,7 +214,7 @@
   "larkx_dm_decision_wait": "ゲストが待っています。下書きは 24 時間で期限切れになります。",
   "larkx_dm_decision_no_live_evidence": "この下書きではライブのワークスペース証拠が取得できませんでした（読み取り専用確認が拒否または失敗）。古い参照資料に依存している可能性があるため、送信前にご確認ください。",
   "larkx_dm_hold_notice": "メッセージを受け取りました。ご本人の確認が必要な情報を含むため、本人に転送し、確認後にこちらで返信します。",
-  "larkx_dm_hold_notice_neutral": "メッセージを受け取りました。本人の確認後にこちらで返信します。",
+  "larkx_dm_hold_notice_neutral": "メッセージを受け取りました。本人の確認を待っています。",
   "larkx_dm_decision_reason_line": "自動送信されなかった理由：{reason}",
   "larkx_dm_reason_format": "{label}（理由コード：{code}）",
   "larkx_dm_reason_possible_credential": "返信に認証情報・鍵・トークンが含まれる可能性があります",

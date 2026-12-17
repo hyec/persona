@@ -13,12 +13,21 @@ import (
 )
 
 type Sessions struct {
-	execution sessionexec.Directory
+	execution *sessionexec.Directory
 	life      sessionexec.Queue
 	segments  Segments
 }
 
-func (s *Sessions) Execution() *sessionexec.Directory { return &s.execution }
+// NewSessions bundles the resident execution directory with the assistant's
+// life queue and segment authority. A nil directory gets a standalone one.
+func NewSessions(execution *sessionexec.Directory) *Sessions {
+	if execution == nil {
+		execution = sessionexec.NewDirectory()
+	}
+	return &Sessions{execution: execution}
+}
+
+func (s *Sessions) Execution() *sessionexec.Directory { return s.execution }
 func (s *Sessions) Life() *sessionexec.Queue          { return &s.life }
 func (s *Sessions) Segments() *Segments               { return &s.segments }
 

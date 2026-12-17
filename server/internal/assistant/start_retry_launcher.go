@@ -195,7 +195,7 @@ func (s *Service) launcherAlternatives(ctx context.Context, m Device, t PlanTask
 	}
 	ordered := models.SelectReplacementCandidates(candidates, func(c altCandidate) (string, string) {
 		return c.name, c.agent
-	}, isRunbookOpsTask(t, tierDesc))
+	}, models.IsRunbookOpsTask(t.Tier, tierDesc, t.Readonly, t.Title, t.Why))
 	if len(ordered) > retryWithMax {
 		ordered = ordered[:retryWithMax]
 	}
@@ -237,14 +237,26 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 	// start-defaults policy chose the launcher names none itself, and kept so, it would start on that one again.
 	if name == t.Launcher && t.Tier == "" && model == "" && t.Model == "" {
 		t.LauncherDefaultModel = true
+		// The plan name can differ from the launcher the failed try actually ran (a policy/tier pick): returning to
+		// the plan launcher is still a switch and must shed the old engine's binding and resolution snapshot.
+		if models.SwitchingRetryLauncher(from, name) {
+			t.Effort, t.Speed, t.Runtime, t.Channel, t.Host, t.Resolved = "", "", "", "", "", nil
+		}
 		return nil
 	}
 	machine := firstNonEmpty(m.Name, m.ID)
 	alternatives := func() string {
 		return cmp.Or(strings.Join(s.launcherAlternatives(ctx, m, *t, name), ", "), "—")
 	}
+	// A switch to another launcher does not inherit the failed launcher's
+	// effort, speed, runtime/channel pin or host: each belongs to the old engine
+	// and makes the replacement refuse the start as incompatible. Same-launcher
+	// retries keep them. Compute before resolving so the preflight draft does
+	// not carry the old host into the replacement pair.
+	effort, speed, runtime, channel, host := models.RetrySwitchBinding(
+		t.Effort, t.Speed, t.Runtime, t.Channel, t.Host, from, name)
 	resolved, _, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
-		Draft:   assistantwire.LaunchDraftInput{Machine: m.ID, Host: t.Host, Launcher: name, Model: model, ReadonlyWork: t.Readonly, LegacyPermissionMode: t.Permission, Todo: t.TodoID},
+		Draft:   assistantwire.LaunchDraftInput{Machine: m.ID, Host: host, Launcher: name, Model: model, ReadonlyWork: t.Readonly, LegacyPermissionMode: t.Permission, Todo: t.TodoID},
 		DraftFn: launchadapt.DraftFromTaskPlan, SkipModelDefaults: model == "", FailClosedReadonly: true, Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
 	}.WithPlacementHealth())
 	if err != nil {
@@ -264,6 +276,7 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 	t.Resolved = nil
 	t.Launcher, t.Model, t.Tier = name, model, ""
 	t.LauncherDefaultModel = model == ""
+	t.Effort, t.Speed, t.Runtime, t.Channel, t.Host = effort, speed, runtime, channel, host
 	modes := models.StartTakesModes(agent.Agent)
 	if !models.StartTakesEffort(agent.Agent) {
 		t.Effort = ""
@@ -289,26 +302,4 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 		s.logf("task %s: retrying its start on %s with launcher %s instead of %s", t.TodoID, m.ID, name, from)
 	}
 	return nil
-}
-
-// isRunbookOpsTask reports whether a task's tier or text explicitly describes
-// mechanical runbook/ops execution. Read-only tasks and ordinary engineering/design/
-// investigation tasks return false so Codex is only offered as a last-resort fallback.
-func isRunbookOpsTask(t PlanTask, tierDesc string) bool {
-	if strings.TrimSpace(t.Tier) != "" {
-		return models.IsRunbookOpsTier(t.Tier, tierDesc)
-	}
-	if t.Readonly {
-		return false
-	}
-	combined := strings.ToLower(strings.TrimSpace(t.Title + " " + t.Why))
-	if combined == "" {
-		return false
-	}
-	if models.ContainsWordToken(combined, models.DevWorkTokens) ||
-		models.ContainsAnySubstring(combined, "开发", "研发", "编码", "排查", "调试", "设计", "架构", "研究") { // i18n-ignore
-		return false
-	}
-	return models.ContainsWordToken(combined, models.RunbookOpsTokens) ||
-		models.ContainsAnySubstring(combined, "运维", "部署", "照手册", "按手册", "手册执行", "巡检", "值守") // i18n-ignore
 }

@@ -25,8 +25,8 @@ const (
 	maxStartReceiptBytes = 128 << 10
 )
 
-// The disk record is authoritative across node restarts. The in-memory entry
-// lets duplicates on a live node wait for the original RPC's result.
+// The disk record is authoritative across node restarts. The resident in-memory
+// entry (switchShare.starts) lets duplicates on a live node wait for the original RPC's result.
 type startRequests struct {
 	mu      sync.Mutex
 	running map[proto.StartIdempotencyKey]chan struct{}
@@ -51,7 +51,7 @@ func (n *Node) beginStartRequest(ctx context.Context, key proto.StartIdempotency
 	}
 	dir := filepath.Join(n.dir, startRequestsDir)
 	path := filepath.Join(dir, string(key))
-	b := &n.startRequests
+	b := &n.switches().starts
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
@@ -115,9 +115,10 @@ func (n *Node) startRequestStatus(ctx context.Context, key proto.StartIdempotenc
 		return proto.StartStatus{}, &rpc.Error{Code: "invalid_params", Message: err.Error()}
 	}
 	expired := time.Since(issued) >= proto.StartIdempotencyKeep
-	n.startRequests.mu.Lock()
-	running := n.startRequests.running[key] != nil
-	n.startRequests.mu.Unlock()
+	b := &n.switches().starts
+	b.mu.Lock()
+	running := b.running[key] != nil
+	b.mu.Unlock()
 	if running {
 		return proto.StartStatus{State: proto.StartStatusPending}, nil
 	}
@@ -240,7 +241,7 @@ func (n *Node) pruneStartRequests(dir string, entries []os.DirEntry, now time.Ti
 				key = proto.StartIdempotencyKey(base)
 			}
 		}
-		if issued, err := key.IssuedAt(); err == nil && now.Sub(issued) >= proto.StartIdempotencyKeep && n.startRequests.running[key] == nil {
+		if issued, err := key.IssuedAt(); err == nil && now.Sub(issued) >= proto.StartIdempotencyKeep && n.switches().starts.running[key] == nil {
 			newestExpired = max(newestExpired, issued.Unix())
 			expired = append(expired, name)
 		} else {

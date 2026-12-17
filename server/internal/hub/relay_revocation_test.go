@@ -274,7 +274,7 @@ func TestMachineRelayRevokedAfterAuthentication(t *testing.T) {
 			defer cancel()
 			result := make(chan error, 1)
 			go func() {
-				c, _, err := websocket.Dial(ctx, wsURL(srv, tc.path), &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
+				c, _, err := websocket.Dial(ctx, wsURL(srv, tc.path), &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 				if err == nil {
 					defer c.CloseNow()
 					_, _, err = c.Read(ctx)

@@ -119,6 +119,8 @@ interface Memory {
   active?: WorkspaceTab;
   /** The last fixed tab shown: where closing the temporary tab goes back to. */
   lastFixed?: Exclude<WorkspaceTab, "temp">;
+  /** The worker view to resume when reopening the workspace from the chat header. */
+  workerTab?: "chat" | "files";
   /** Each tab's stack, its shown panel last. */
   stacks: Partial<Record<WorkspaceTab, readonly Panel[]>>;
   /** A Persona chat's: the Agent its Chat, Files, Terminal and Screen tabs show. */
@@ -199,6 +201,7 @@ const remember = (m: Memory, tab: WorkspaceTab, stack: readonly Panel[]) => {
   m.active = tab;
   m.stacks[tab] = stack;
   if (tab !== "temp") m.lastFixed = tab;
+  if (tab === "chat" || tab === "files") m.workerTab = tab;
 };
 
 /** Shows `stack` (its last panel, the rest under it as the back stack) without filing the steps under any tab. */
@@ -303,13 +306,25 @@ export function chooseTab(page: WorkspacePage, tab: WorkspaceTab, fallback?: Pan
   const m = memoryOf(page);
   if (getPanel() && m.active) m.stacks[m.active] = drain();
   const kept = m.stacks[tab];
-  const stack = kept?.length ? kept : fallback ? [fallback] : undefined;
+  const stack = kept?.length ? kept.slice() : fallback ? [fallback] : undefined;
   if (!stack) return;
+  // Selecting Tasks is explicit even when the saved panel came from the Workspace button.
+  const top = stack.at(-1);
+  if (top?.kind === "conversation-tasks" && top.workspaceDefault) {
+    stack[stack.length - 1] = { ...top, workspaceDefault: false };
+  }
   // A first click from Tasks pins the suggested worker even if the roster is reordered later.
   if (page.persona && SUBJECT_STACKS.has(tab)) m.subject ??= subject ?? subjectOf(stack[0]!);
   remember(m, tab, stack);
   apply(stack);
   changed();
+}
+
+/** Resolve the Workspace button's fallback once a worker is available. Restore Files with its own back stack. */
+export function openWorkerTab(page: WorkspacePage, subject: WorkspaceSubject, chat: Panel) {
+  const m = memoryOf(page);
+  if (m.workerTab === "files" && m.stacks.files?.length) chooseTab(page, "files", undefined, subject);
+  else chooseTab(page, "chat", chat, subject);
 }
 
 /** Keep the selected worker until it leaves. Only then use the same task route as a newly opened Chat. */

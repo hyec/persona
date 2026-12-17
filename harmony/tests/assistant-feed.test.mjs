@@ -724,7 +724,7 @@ test('receipt recovery admits retry and continue after their own pending journal
     }, {sessions: session ? [session] : []});
     const blockedFeed = new AssistantFeedModel();
     await blockedFeed.open(blocked.model, blocked.row);
-    const blockedPath = '/api/v1/todos/' + encodeURIComponent(blockedTodo.id) + '/retry?manager=' + encodeURIComponent(managerId);
+    const blockedPath = '/api/v1/tasks/' + encodeURIComponent(blockedTodo.id) + '/retry?manager=' + encodeURIComponent(managerId);
     blocked.state.blocked.add(blockedPath);
     assert.equal(await blockedFeed.retryReceipt(currentReceipt.id, blockedTodo.id, action), false,
       'a pre-existing unresolved journal still blocks ' + action);
@@ -975,7 +975,7 @@ test('AssistantFeedModel acceptVerifications posts conversation items, refreshes
   const { feed } = await opened(async (call) => {
     calls.push(call);
     if (call.path.includes('/feed?')) return feedPage([]);
-    if (call.path.startsWith('/api/v1/todos/accept-verifications')) {
+    if (call.path.startsWith('/api/v1/tasks/accept-verifications') || call.path.startsWith('/api/v1/todos/accept-verifications')) {
       return {
         results: [
           { todo_id: 'v1', result: 'accepted' },
@@ -999,7 +999,7 @@ test('AssistantFeedModel acceptVerifications posts conversation items, refreshes
   assert.equal(reply?.accepted, 1);
   assert.equal(reply?.skipped, 1);
   assert.equal(reply?.detailCode, 'round_changed');
-  const post = calls.find((c) => c.path.startsWith('/api/v1/todos/accept-verifications'));
+  const post = calls.find((c) => c.path.startsWith('/api/v1/tasks/accept-verifications') || c.path.startsWith('/api/v1/todos/accept-verifications'));
   assert.equal(post?.method, 'POST');
   assert.deepEqual(post?.body, {
     conversation: conversationId,

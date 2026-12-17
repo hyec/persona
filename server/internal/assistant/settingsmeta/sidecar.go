@@ -59,7 +59,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 		}
 	}
 
-	add(followAccount, basic, low, "choice:default", "web.fonts.sans", "web.fonts.mono")
+	add(followAccount, basic, low, "choice:default", settings.UIPlacementsKey, "web.fonts.sans", "web.fonts.mono")
 	assistant(experimental, medium, off,
 		"wait_until", "conversation_topics_context", "conversation_topics_auto",
 		"main_auto_compact_turn_end", "prioritize_owner_requests", "main_background_holds_turn",
@@ -84,6 +84,18 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	assistant(advanced, medium, on, "tui_submit_confirm")
 	add(account, advanced, medium, assistantwire.SettingDefaultID("int:"+strconv.Itoa(settings.AgentNotesDispatchBudget(nil))),
 		settings.AgentNotesDispatchBytesKey,
+	)
+	add(account, advanced, medium, assistantwire.SettingDefaultID("int:"+strconv.Itoa(settings.ToolStartupBudget(nil))),
+		settings.ToolStartupBudgetBytesKey,
+	)
+	add(account, advanced, medium, assistantwire.SettingDefaultID("int:"+strconv.Itoa(settings.ToolDiscoveryBudget(nil))),
+		settings.ToolDiscoveryBudgetBytesKey,
+	)
+	add(account, advanced, medium, assistantwire.SettingDefaultID("int:"+strconv.Itoa(settings.PinnedSkillSummaryBudget(nil))),
+		settings.PinnedSkillSummaryBytesKey,
+	)
+	add(account, advanced, medium, assistantwire.SettingDefaultID("int:"+strconv.Itoa(settings.PinnedSkillSummaryItemBudget(nil))),
+		settings.PinnedSkillSummaryItemBytesKey,
 	)
 	assistant(experimental, high, off,
 		"space_local_review_enabled", "approval_plain_explain", "autopull_idle_directions",
@@ -129,6 +141,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	assistant(advanced, medium, "int:2", "max_rework_rounds")
 	add(account, experimental, medium, "empty:object", settings.ReworkEscalationKey)
 	add(account, advanced, medium, "empty:object", settings.TerminalCooldownKey)
+	add(account, advanced, medium, "empty:object", settings.ReportLinesKey)
 	add(account, advanced, medium, "empty:object", settings.QuotaRoutingKey)
 	assistant(advanced, medium, "choice:prefer-existing", "task_workspace_preference")
 	assistant(basic, high, "int:14", "recording_audio_days")

@@ -953,6 +953,11 @@ func (r *pageRequest) pageWatchAction(ctx context.Context, p *db.AssistantPageRo
 		if changed {
 			r.s.PageChanged(p.ID, PageContent)
 			r.s.PageChanged(PagesIndex, PageContent)
+			if p.RoutineID != "" {
+				if host, ok := r.s.host.(interface{ PageRoutineAccessChanged(context.Context) }); ok {
+					host.PageRoutineAccessChanged(ctx)
+				}
+			}
 		}
 		p, err = r.st.AssistantPage(ctx, updated.ID)
 		if err != nil {

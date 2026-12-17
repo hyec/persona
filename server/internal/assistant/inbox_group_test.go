@@ -1033,11 +1033,11 @@ func TestInboxGroupWithoutMeta(t *testing.T) {
 // writes from it, new or existing, carries it, so watch rules match those events on the preview.
 func TestInboxGroupComposedEventsDropTheBatchLastText(t *testing.T) {
 	batch := chatBatch()
-	batch.LastText = "Please review https://git.example.com/group/repo/-/merge_requests/1"
+	batch.LastText, batch.Mentioned = "Please review https://git.example.com/group/repo/-/merge_requests/1", true
 	s := &Service{}
 	for _, a := range []connector.GroupAppend{{Messages: []string{"m2"}}, {Event: "examplechat:chat:C1#m1", Messages: []string{"m3"}}} {
-		if got := s.composeEvent("examplechat", *batch, a); got.LastText != "" || got.Preview != batch.Preview {
-			t.Fatalf("event for %v has last_text %q and preview %q; want none and the batch's preview", a.Messages, got.LastText, got.Preview)
+		if got := s.composeEvent("examplechat", *batch, a); got.LastText != "" || got.Mentioned || got.Preview != batch.Preview {
+			t.Fatalf("event for %v has last_text %q, mentioned %v and preview %q; want neither and the batch's preview", a.Messages, got.LastText, got.Mentioned, got.Preview)
 		}
 	}
 }

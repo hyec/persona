@@ -91,19 +91,10 @@ func (s *Service) inboxRoutes() {
 		}
 		b := &s.inbox
 		b.mu.Lock()
-		it, ok := b.items[r.PathValue("id")]
-		if ok && it.MergedInto != "" { // a link or push naming a row merged into another opens that one
-			if sv := b.items[it.MergedInto]; sv != nil {
-				it = sv
-			}
-		}
-		var c InboxItem
-		if ok {
-			c = it.shown()
-			if it.Source == "larkx" {
-				cutoff := time.Now().Add(-inboxKeepDone)
-				b.larkDuplicates(cutoff, b.listedDoneCut(cutoff, true), true).link(&c)
-			}
+		c, ok := b.snapshotShownLocked(r.PathValue("id"))
+		if ok && c.Source == "larkx" {
+			cutoff := time.Now().Add(-inboxKeepDone)
+			b.larkDuplicates(cutoff, b.listedDoneCut(cutoff, true), true).link(&c)
 		}
 		b.mu.Unlock()
 		if !ok { // a done item of the history memory no longer holds (inbox_history.go)

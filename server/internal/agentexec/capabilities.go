@@ -79,10 +79,6 @@ type HookInstaller interface {
 	InstallHooks(context.Context, proto.Launcher) error
 }
 
-type ModelInvoker interface {
-	Invoke(context.Context, LaunchPlan, proto.ModelRunParams) (proto.ModelRunAnswer, error)
-}
-
 type Checkpointer interface {
 	Checkpoint(context.Context, Binding) (sessionhost.Hosted, error)
 }

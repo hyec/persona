@@ -26,6 +26,7 @@ export const CONVERSATION_EXPORT = "core/conversation.export" satisfies MessageA
 export const CONVERSATION_ARCHIVE = "core/conversation.archive" satisfies WebUIPlacementEntryID;
 export const CONVERSATION_TERMINAL = "core/conversation.terminal" satisfies WebUIPlacementEntryID;
 export const CONVERSATION_COMPACT = "core/conversation.compact" satisfies WebUIPlacementEntryID;
+export const CONVERSATION_NEW_SEGMENT = "core/conversation.new-segment" satisfies WebUIPlacementEntryID;
 export const CONVERSATION_CLEAR = "core/conversation.clear" satisfies WebUIPlacementEntryID;
 export const CONVERSATION_NEW_MAIN = "core/conversation.new-main" satisfies WebUIPlacementEntryID;
 export const CONVERSATION_PIN = "core/conversation.pin" satisfies WebUIPlacementEntryID;
@@ -58,6 +59,7 @@ export const conversationHeaderPlacementBinding = {
     [CONVERSATION_ARCHIVE]: { label: () => t("conversation-menu.archive"), icon: "archive" },
     [CONVERSATION_TERMINAL]: { label: () => t("lib-terminals.terminal"), icon: "terminal" },
     [CONVERSATION_COMPACT]: { label: () => t("assistant-assistantchat.compact"), icon: "layers" },
+    [CONVERSATION_NEW_SEGMENT]: { label: () => t("assistant-assistantchat.segment_menu"), icon: "retry" },
     [CONVERSATION_CLEAR]: { label: () => t("assistant-assistantchat.clear"), icon: "retry" },
     [CONVERSATION_NEW_MAIN]: { label: () => t("assistant-assistantchat.new_main_ellipsis"), icon: "compose" },
     [CONVERSATION_PIN]: { label: () => t("chat-chatview.pin"), icon: "pin" },
@@ -107,6 +109,7 @@ const BUNDLED_HEADER_ORDER: readonly PlacementID[] = [
   CONVERSATION_ARCHIVE,
   CONVERSATION_TERMINAL,
   CONVERSATION_COMPACT,
+  CONVERSATION_NEW_SEGMENT,
   CONVERSATION_CLEAR,
   CONVERSATION_NEW_MAIN,
   CONVERSATION_PIN,
@@ -153,6 +156,7 @@ function bundledHeaderVisibility(id: PlacementID, formFactor: UIPlacementFormFac
     case CONVERSATION_ARCHIVE:
     case CONVERSATION_TERMINAL:
     case CONVERSATION_COMPACT:
+    case CONVERSATION_NEW_SEGMENT:
     case CONVERSATION_CLEAR:
     case CONVERSATION_NEW_MAIN:
     case CONVERSATION_PIN:

@@ -37,6 +37,10 @@ import (
 //     (meetingwire.ErrNotReady) and the read is tried again.
 //   - A record or a field this build does not know is kept as it was, and a list written by a newer format is never
 //     written over: it is read, and every change is refused.
+//   - The owner's auto-join rules are kept here too (rules.go), one rules record per provider and account, so a rule
+//     turned off and the bookings it made go in one write. A rules record is the account's, under any generation: it
+//     is in sight while its provider joins meetings for that account (or cannot tell), and dropped by the revocation
+//     once another account joins meetings there.
 
 // storeSchema is the format this build writes.
 const storeSchema = 2
@@ -47,6 +51,7 @@ const (
 	kindHold    = "hold"
 	kindStop    = "stop"
 	kindNotice  = "notice"
+	kindRules   = "rules"
 )
 
 // extra is the fields of a kept record this build does not know, written back as they were.
@@ -69,6 +74,8 @@ type booking struct {
 	Provider meetingwire.MeetingProviderID    `json:"provider"`
 	Repeat   meetingwire.MeetingBookingRepeat `json:"repeat"`
 	Source   meetingwire.MeetingBookingSource `json:"source"`
+	// Rule is the auto-join rule that made it (source rule only).
+	Rule meetingwire.MeetingRuleKind `json:"rule,omitempty"`
 	// Owner is the provider's account that booked: the booking is that account's only.
 	Owner   string    `json:"owner"`
 	Created time.Time `json:"created"`
@@ -122,6 +129,8 @@ type instance struct {
 	Title     string                     `json:"title,omitempty"`
 	Private   bool                       `json:"private,omitempty"`
 	Organizer bool                       `json:"organizer,omitempty"`
+	// Answer is the owner's answer to it as the calendar last said it (what a rule decides on).
+	Answer meetingwire.Answer `json:"answer,omitempty"`
 	// Read is when the calendar last said this (zero: a typed meeting, or never read).
 	Read time.Time `json:"read,omitzero"`
 }
@@ -161,10 +170,17 @@ func (m instance) overlaps(o instance) bool {
 // instanceOf is o as a booking keeps it, read at read.
 func instanceOf(o meetingwire.Occurrence, read time.Time) instance {
 	return instance{Event: o.Event, Start: o.Start.UTC(), End: o.End.UTC(), Meeting: o.Meeting, Display: o.Display,
-		Title: o.Title, Private: o.Private, Organizer: o.IsOrganizer, Read: read.UTC()}
+		Title: o.Title, Private: o.Private, Organizer: o.IsOrganizer, Answer: o.Answer, Read: read.UTC()}
+}
+
+// occurrence is m as the calendar said it when last read (what a rule decides on when no fresher view is read).
+func (m instance) occurrence() meetingwire.Occurrence {
+	return meetingwire.Occurrence{Event: m.Event, Title: m.Title, Start: m.Start, End: m.End, Meeting: m.Meeting,
+		Display: m.Display, IsOrganizer: m.Organizer, Private: m.Private, Answer: m.Answer}
 }
 
 func (b *booking) calendar() bool { return b.Event != "" || b.series() }
+func (b *booking) byRule() bool   { return b.Source == meetingwire.MeetingBookingSourceRule }
 func (b *booking) series() bool   { return b.Repeat == meetingwire.MeetingBookingRepeatSeries }
 func (b *booking) acts() bool     { return b.Repeat.Valid() } // a repeat this build does not know is kept, never acted on
 
@@ -202,8 +218,10 @@ type hold struct {
 	Provider meetingwire.MeetingProviderID `json:"provider"`
 	Account  string                        `json:"account"`
 	// Gen is the provider's joining generation the join was asked under: under another one the hold is let go.
-	Gen  uint64   `json:"gen,omitempty"`
-	Inst instance `json:"instance"`
+	Gen uint64 `json:"gen,omitempty"`
+	// ByRule: an auto-join rule's booking was handed over (what the owner asked for is joined over it).
+	ByRule bool     `json:"by_rule,omitempty"`
+	Inst   instance `json:"instance"`
 	// Join is the join's id, chosen before the provider was asked: asking again finds the same join.
 	Join meetingwire.MeetingJoinID `json:"join"`
 	// State is pending (asked, the answer not kept yet), waiting or joined.
@@ -264,6 +282,7 @@ type state struct {
 	holder   *hold
 	stops    []*stop
 	outbox   []*notice
+	rules    []*ruleSet
 	unknown  []json.RawMessage // records of a kind this build does not know
 	// hidden is what a scoped state keeps out of sight (scoped): written back as it was (whole); binds are the
 	// bindings it was scoped by.
@@ -307,6 +326,9 @@ func (st *state) clone() *state {
 		c := *n
 		c.extra = maps.Clone(n.extra)
 		out.outbox = append(out.outbox, &c)
+	}
+	for _, rs := range st.rules {
+		out.rules = append(out.rules, rs.clone())
 	}
 	return out
 }
@@ -353,6 +375,13 @@ func (st *state) scoped(bs map[meetingwire.MeetingProviderID]bound) *state {
 			out.hidden.outbox = append(out.hidden.outbox, n)
 		}
 	}
+	for _, rs := range st.rules {
+		if rulesInSight(bs, rs.Provider, rs.Owner) {
+			out.rules = append(out.rules, rs)
+		} else {
+			out.hidden.rules = append(out.hidden.rules, rs)
+		}
+	}
 	return out
 }
 
@@ -370,7 +399,7 @@ func (st *state) whole() (*state, error) {
 		return st, nil
 	}
 	out := &state{meta: st.meta, bookings: maps.Clone(st.bookings), holder: st.holder, stops: st.stops,
-		outbox: append(slices.Clone(st.outbox), x.outbox...), unknown: st.unknown}
+		outbox: append(slices.Clone(st.outbox), x.outbox...), rules: append(slices.Clone(st.rules), x.rules...), unknown: st.unknown}
 	maps.Copy(out.bookings, x.bookings)
 	if x.holder != nil {
 		if st.holder != nil {
@@ -399,11 +428,19 @@ func (st *state) free() bool {
 	return st.holder == nil && (st.hidden == nil || st.hidden.holder == nil)
 }
 
-// count is how many bookings are kept, in sight or not.
+// count is how many bookings the owner (or the chat) made are kept, in sight or not: the rules' own are bounded apart
+// (maxRuleBookings), so they never take the owner's room.
 func (st *state) count() int {
-	n := len(st.bookings)
-	if st.hidden != nil {
-		n += len(st.hidden.bookings)
+	n := 0
+	for _, all := range []*state{st, st.hidden} {
+		if all == nil {
+			continue
+		}
+		for _, b := range all.bookings {
+			if !b.byRule() {
+				n++
+			}
+		}
 	}
 	return n
 }
@@ -433,6 +470,15 @@ func (st *state) letGo(now time.Time) *hold {
 // givesUp is when h's wait gives up by itself: the provider's give-up, or its meeting's end, whichever is later.
 func (h *hold) givesUp() time.Time {
 	return later(h.GiveUp, h.Inst.until())
+}
+
+// span is h's meeting with the provider's give-up as its end when it has none of its own (a typed meeting).
+func (h *hold) span() instance {
+	span := h.Inst
+	if span.End.IsZero() && !h.GiveUp.IsZero() {
+		span.End = h.GiveUp
+	}
+	return span
 }
 
 // tell keeps a notice of booking b (once by key), for its provider's account and generation.
@@ -557,6 +603,18 @@ func (s *Service) decode(raw json.RawMessage) (*state, error) {
 			}
 			n.extra = e
 			st.outbox = append(st.outbox, n)
+		case kindRules:
+			rs := &ruleSet{}
+			e, err := decodeRecord(rec, rs)
+			if err != nil {
+				return nil, err
+			}
+			rs.extra = e
+			if rs.Provider == "" || rs.Owner == "" || st.ruleSet(rs.Provider, rs.Owner) != nil {
+				st.unknown = append(st.unknown, rec) // not one this build can act on: kept as it is
+				continue
+			}
+			st.rules = append(st.rules, rs)
 		default:
 			st.unknown = append(st.unknown, rec)
 		}
@@ -591,7 +649,7 @@ func (s *Service) decode(raw json.RawMessage) (*state, error) {
 
 // encode is st as kept, passcodes sealed: any seal that fails fails it whole (nothing is written without a booking).
 func (s *Service) encode(st *state) (json.RawMessage, error) {
-	records := make([]json.RawMessage, 0, 1+len(st.bookings)+len(st.stops)+len(st.outbox)+len(st.unknown)+1)
+	records := make([]json.RawMessage, 0, 1+len(st.bookings)+len(st.stops)+len(st.outbox)+len(st.rules)+len(st.unknown)+1)
 	m := st.meta
 	m.Kind, m.Schema = kindMeta, max(m.Schema, storeSchema)
 	rec, err := encodeRecord(m, m.extra)
@@ -649,6 +707,15 @@ func (s *Service) encode(st *state) (json.RawMessage, error) {
 		k := *n
 		k.Kind = kindNotice
 		rec, err := encodeRecord(k, n.extra)
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, rec)
+	}
+	for _, rs := range st.rules {
+		k := *rs
+		k.Kind = kindRules
+		rec, err := encodeRecord(k, rs.extra)
 		if err != nil {
 			return nil, err
 		}

@@ -10,9 +10,9 @@
   },
   "files": {
     "src/acp.js": {
-      "srcSha256": "3ed945387c394bb59caa39f9e6f9018f23dcabf5e1316f1a58384090e1a9bb3b",
+      "srcSha256": "b73159af93b171387c4d12e6f6f70b7b57a10bf22500e1cd87ec5975bfabafc0",
       "out": "lib/acp.js",
-      "outSha256": "cdc985a7eeba669c17c3f44784ba9cd3481184eb878818aefeb6f6d99555faca"
+      "outSha256": "28d2c726fb8cce05bdd4792e474a97dedc29bbc651182f140b7095e40b4ce2b5"
     },
     "src/background.js": {
       "srcSha256": "aff826d6aae304938df42901117187e6f8a760016347da1440666148a113f7af",
@@ -35,9 +35,9 @@
       "outSha256": "73caefbcb2b5b38455c89cc65861582822e957376ab94d4e4a7783ec03e36c44"
     },
     "src/file-links.ts": {
-      "srcSha256": "cf7de4d7000fa95d034094102c3e796893266546fe2e270a70a0be80e63149b2",
+      "srcSha256": "d061761da64fa4a6545ad4fa00099b566cf690742ea96674e2364a5563b54d2f",
       "out": "lib/file-links.js",
-      "outSha256": "30a3552e8ca55e65524c49220994ecfb9d5212b36b470b01a89b0b579930d44e"
+      "outSha256": "c037573d3881e537fa584f90deb84ba01888e0449b1381c935568a4f64f77c79"
     },
     "src/live-tps.ts": {
       "srcSha256": "ce68cd63297390b5cc19f9f2605930ffe3e8627a35288c382285e90857a0afe8",

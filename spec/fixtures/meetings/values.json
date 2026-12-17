@@ -146,6 +146,91 @@
       }
     },
     {
+      "name": "booking_by_rule",
+      "description": "A meeting the owner's organizer rule booked: one meeting, skipped whole with skip.",
+      "expected": {
+        "definition": "MeetingBooking",
+        "value": {
+          "id": "b-rule-1",
+          "provider": "feishu",
+          "repeat": "once",
+          "source": "rule",
+          "rule": "organizer",
+          "title": "Planning",
+          "meeting_display": "123 456 789",
+          "created_at": "2026-12-15T08:01:00Z",
+          "next": {
+            "event_id": "ev-plan_0",
+            "start": "2026-12-16T09:00:00Z",
+            "end": "2026-12-16T10:00:00Z"
+          }
+        }
+      }
+    },
+    {
+      "name": "rules",
+      "description": "The auto-join rules of each provider that can join now: organizer on, the title rule with its words off, private and unanswered meetings skipped.",
+      "expected": {
+        "definition": "MeetingRuleSets",
+        "value": {
+          "sets": [
+            {
+              "provider": "feishu",
+              "rules": [
+                {
+                  "kind": "organizer",
+                  "on": true
+                },
+                {
+                  "kind": "title",
+                  "keywords": [
+                    "review",
+                    "weekly sync"
+                  ]
+                },
+                {
+                  "kind": "accepted"
+                }
+              ],
+              "exclude_keywords": [
+                "1:1"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "rules_set",
+      "description": "PUT /api/v1/meetings/rules: the whole set at one provider, private events let in.",
+      "expected": {
+        "definition": "MeetingRuleSet",
+        "value": {
+          "provider": "feishu",
+          "rules": [
+            {
+              "kind": "organizer",
+              "on": true
+            },
+            {
+              "kind": "title",
+              "on": true,
+              "keywords": [
+                "review"
+              ]
+            },
+            {
+              "kind": "accepted"
+            }
+          ],
+          "exclude_keywords": [
+            "1:1"
+          ],
+          "include_private": true
+        }
+      }
+    },
+    {
       "name": "join_pasted",
       "description": "Join a pasted link now.",
       "expected": {

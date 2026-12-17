@@ -178,7 +178,13 @@ func ParseEligible(line []byte, markerHit, pending bool) bool {
 	if len(line) <= MaxParseLine {
 		return true
 	}
-	return markerHit && bytes.Contains(line, NotificationMarker)
+	if markerHit && bytes.Contains(line, NotificationMarker) {
+		switch recordType(line) {
+		case "user", "attachment", "queue-operation":
+			return true
+		}
+	}
+	return false
 }
 
 // TableBytes returns the transition table footprint in bytes.

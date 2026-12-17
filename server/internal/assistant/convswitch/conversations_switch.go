@@ -214,16 +214,17 @@ type LogicalSwitchRequest struct {
 	// Runtime, Channel, Model and Effort are the spec the target segment runs (docs/assistant/execution-spec.md
 	// "Execution identity"); Launcher is the alias that runs it, filled from the spec, or, from a caller that names
 	// only a launcher, the one the spec is read from (specSwitchRequest).
-	Runtime            string `json:"runtime,omitempty"`
-	Channel            string `json:"channel,omitempty"`
-	Launcher           string `json:"launcher"`
-	Model              string `json:"model,omitempty"`
-	Effort             string `json:"effort,omitempty"`
-	PermissionMode     string `json:"permission_mode,omitempty"`
-	ConfigDir          string `json:"config_dir,omitempty"`
-	AllowOfflineSource bool   `json:"allow_offline_source,omitempty"`
-	FreshSegment       bool   `json:"fresh_segment,omitempty"`
-	AutoFreshSegment   bool   `json:"auto_fresh_segment,omitempty"` // manager-owned receipt metadata
+	Runtime            string                     `json:"runtime,omitempty"`
+	Channel            string                     `json:"channel,omitempty"`
+	Launcher           string                     `json:"launcher"`
+	Model              string                     `json:"model,omitempty"`
+	Effort             string                     `json:"effort,omitempty"`
+	PermissionMode     string                     `json:"permission_mode,omitempty"`
+	ConfigDir          string                     `json:"config_dir,omitempty"`
+	AllowOfflineSource bool                       `json:"allow_offline_source,omitempty"`
+	FreshSegment       bool                       `json:"fresh_segment,omitempty"`
+	Carry              assistantwire.SegmentCarry `json:"carry,omitempty"`              // Explicit in-place rotation only. Older switches always hand off.
+	AutoFreshSegment   bool                       `json:"auto_fresh_segment,omitempty"` // manager-owned receipt metadata
 	// Manager-owned evidence for rechecking an offline handoff after a restart.
 	MachineFallback *ConversationSwitchMachineFallback `json:"machine_fallback,omitempty"`
 	// FollowsDefault: a handoff of a conversation that follows the defaults onto their other kind of agent

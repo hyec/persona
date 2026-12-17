@@ -86,8 +86,12 @@ func matchesRun(items []proto.Item, r ScheduleRun, key string) bool {
 
 func (c *Component) runSucceeded(ctx context.Context, run ScheduleRun, s proto.Session, key string) bool {
 	items, ok := c.host.LastTurnItems(ctx, run.MachineID, run.SessionID)
-	return ok && s.TurnError == "" && turnAPIError(items) == "" && matchesRun(items, run, key) && closedRun(s, items) &&
-		runOutput(items) && c.stillEnded(ctx, run.MachineID, run.SessionID, items)
+	if !ok || s.TurnError != "" || turnAPIError(items) != "" || !closedRun(s, items) {
+		return false
+	}
+	native := matchesRun(items, run, key) && runOutput(items)
+	mergedCurrent := key != "" && currentRunSuccessOutput(items, key)
+	return (native || mergedCurrent) && c.stillEnded(ctx, run.MachineID, run.SessionID, items)
 }
 
 func (c *Component) markRunWorking(ctx context.Context, run ScheduleRun, key string) bool {
@@ -167,6 +171,42 @@ func runOutput(items []proto.Item) bool {
 	})
 }
 
+// recoveredRunSuccess applies the same postconditions as the live watcher before a receipt-only recovery can mark
+// success. Ordinary one-off receipts have no extra obligation; page and state-bearing runs must prove their writes.
+func (c *Component) recoveredRunSuccess(ctx context.Context, run ScheduleRun, items []proto.Item) bool {
+	key := ""
+	for _, it := range items {
+		if key = runKeyIn(it); key != "" {
+			break
+		}
+	}
+	c.sched.Mu.Lock()
+	i := c.sched.IndexLocked(run.RefID)
+	if i < 0 {
+		c.sched.Mu.Unlock()
+		// Upstream recovers ordinary one-off receipts even after their task left the list. A recurring/page run carries
+		// a state key and cannot use that exception to bypass its missing postcondition evidence.
+		return key == ""
+	}
+	task := c.sched.Tasks[i]
+	c.sched.Mu.Unlock()
+	task.StateRunKey = key
+	if task.PageID != "" {
+		lastLog := ""
+		if c.pageRoutineRunEvidenceStatus(ctx, task, run, &lastLog) != "current" {
+			return false
+		}
+	}
+	if task.StateRunKey != "" {
+		// A missing same-revision draft, a save error, or a newer staged snapshot leaves the run unconfirmed.
+		// An externally advanced revision remains the existing explicit exception in FinishTaskState.
+		if err := c.FinishTaskState(ctx, task, run); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // ReconcileRun is driven by turn-end events, including an end first seen on
 // reconnect. There is no timer and no dispatch, retry, grant or draft replay.
 func (c *Component) ReconcileRun(ctx context.Context, machine, sid string) {
@@ -223,6 +263,9 @@ func (c *Component) ReconcileRun(ctx context.Context, machine, sid string) {
 			r.Phase = assistantwire.ScheduleFailed
 			c.UpdateRun(r, RunFailed, textfmt.Clip(textfmt.OneLine(text), 300), true)
 		case runOutput(items):
+			if !c.recoveredRunSuccess(ctx, r, items) {
+				return
+			}
 			r.Phase = assistantwire.ScheduleSucceeded
 			c.UpdateRun(r, RunOK, "", true)
 		}

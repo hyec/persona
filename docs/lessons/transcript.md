@@ -317,6 +317,8 @@ A view that fetches once per id cannot recover when the store puts the same id b
 
 ## A rollout line is told by its own top-level type (#3159)
 
+- A transcript directory named `[a]` selected its sibling `a` in both diagnostics. Escape each literal root before
+  appending a glob pattern, including directories returned by a previous glob. Keep the filename patterns intact (#34439).
 - The Assistant token report lost a whole rollout when an empty or damaged line preceded its session metadata.
   Use the same first typed record for discovery and accounting. Stop there even if the directory does not match,
   so later metadata cannot pull an unrelated session into the report (#31656).

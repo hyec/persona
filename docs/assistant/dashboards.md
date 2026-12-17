@@ -64,9 +64,12 @@ updates a page:
 - a component it sends without a key keeps the key of the replaced page's component of the same type and the same
   words (a text, a label, a chart's title, a table's caption, the first stat's label) when exactly one component on
   each side has them; with other words, no words, or more than one match, it gets a new key;
-- on a kept page with a bound routine, an update that would drop a key the routine's grant names while a component of
-  that type comes without a key is refused (`keys_lost`): the conversation reads the page with `page get` and sends the
-  components back with their keys. Leaving a component out is not refused; its grant ends with it.
+- on a kept page with a bound routine, an update that would drop a key the routine's grant names, on a component the
+  stored page has, while a component of that type comes without a key is refused (`keys_lost`): the conversation reads
+  the page with `page get` and sends the components back with their keys. Leaving a component out is not refused; its
+  grant ends with it, and a granted key whose component an earlier update removed never refuses a later update;
+- an update without a `version` expects the version the conversation's write read first, not the one read again after
+  the page's keys were filled, so a routine's patch in between is a `version_conflict`, never overwritten.
 
 A grant therefore lapses when its component goes; it never moves to one the owner did not choose. The `page` tool
 asks the assistant to get a kept page first and send each component back with its key.
@@ -75,9 +78,14 @@ A page kept before this, its display fields without keys, held the grant Keep wr
 readings, no field). The manager gives such a page its keys once, with the page and the grant locked, the first time
 its routine runs or reads it, the owner opens **Choose what can refresh** or taps **Refresh now**, or the owning
 conversation reads or updates it (the update then replaces the keyed page). Only on a page with no display field of
-the assistant's own key, the same transaction rewrites that empty grant to name exactly the fields it just keyed: what
-the owner's Keep meant, said once (`FillPageKeys`), and logged. The menu never offers an empty choice, so only Keep
-wrote such a grant. Everywhere else the empty grant stays what #33645 made it, a grant to nothing: on a page whose
+the assistant's own key, and only while the page still shows the view the owner kept (its current version's history
+row exists and is dated no later than Keep; `keptViewGrant` in `server/internal/db/assistant_page_slots.go`), the
+same transaction rewrites that empty grant to name exactly the fields it just keyed: what the owner's Keep meant, said
+once (`FillPageKeys`), and logged. A page updated after Keep may hold components the owner never saw, and nothing tells
+them apart, so its keys are filled and the grant stays empty until the owner chooses in **Choose what can refresh**.
+Both dates come from the writers' clocks, not commit order; the check concerns only pages kept without keys and errs
+toward leaving the grant empty. The menu never offers an empty choice, so only Keep wrote such a grant. Everywhere
+else the empty grant stays what #33645 made it, a grant to nothing: on a page whose
 display fields carry the assistant's own keys (a chart page kept before charts could refresh) it is not rewritten even
 when a keyless component on it gets a key now, and a NULL grant or a grant that names fields is never rewritten.
 Giving keys changes neither the page's version nor its write counts; the current version's history row takes the keys

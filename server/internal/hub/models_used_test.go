@@ -96,8 +96,7 @@ func TestTypedModelRefusedInTheAppsLanguage(t *testing.T) {
 		r := httptest.NewRequest("POST", "https://example.com/api/v1/sessions",
 			strings.NewReader(`{"machine_id":"box","cwd":"/code","launcher":"claude","model":"a b"}`))
 		r.RemoteAddr = "127.0.0.1:1234"
-		r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		r.Header.Set("Accept-Language", lang)
+		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Accept-Language": {lang}}
 		w := httptest.NewRecorder()
 		h.routes().ServeHTTP(w, r)
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {

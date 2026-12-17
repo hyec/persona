@@ -211,6 +211,7 @@ type AssistantPageWriter struct {
 	Kind    string
 	Machine string
 	Session string
+	RunID   string
 	Device  string
 	Note    string
 }
@@ -450,8 +451,8 @@ func writeAssistantPageVersion(ctx context.Context, tx pgx.Tx, p *AssistantPageR
 		}
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO assistant_page_versions (page_id, version, title, view, by_kind, by_machine,
-		by_session, by_device, note, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, p.ID, p.Version, p.Title,
-		[]byte(view), by.Kind, by.Machine, by.Session, by.Device, by.Note, at); err != nil {
+		by_session, by_run_id, by_device, note, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, p.ID, p.Version, p.Title,
+		[]byte(view), by.Kind, by.Machine, by.Session, by.RunID, by.Device, by.Note, at); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `DELETE FROM assistant_page_versions WHERE page_id = $1 AND version <= $2`,

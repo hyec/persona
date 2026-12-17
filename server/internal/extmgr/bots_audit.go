@@ -77,6 +77,9 @@ const (
 	auditMeetingsBookCancel = "meetings_book_cancel"
 	// {provider}: the owner asked to let the hub read their calendar at a provider (meetings_api.go).
 	auditMeetingsCalendarGrant = "meetings_calendar_grant"
+	// {provider, on, include_private, include_unanswered}: the owner set their auto-join rules (meetings_api.go). Never
+	// the keywords.
+	auditMeetingsRules = "meetings_rules"
 )
 
 // botRecord is an audit record of the bot's, written once its lock is let go.

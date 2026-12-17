@@ -120,7 +120,9 @@ func (c *Component) TurnSettled(ctx context.Context, machine, sid string) {
 
 // Latest tags the latest turn of assistant conversation machine/sid within timeout: what the user said and the reply,
 // its first TurnText characters. It reports whether nothing is left to tag; a turn that cannot be read or tagged, or a
-// newer one at work, leaves the conversation's categories as they were and the conversation waiting.
+// newer one at work, leaves the conversation's categories as they were and the conversation waiting. It asks no model
+// when the answer cannot change anything (covers): the turn is settled with the categories the conversation carries,
+// its track's defaults kept as its own (keepFloor).
 func (c *Component) Latest(machine, sid string, timeout time.Duration) func(context.Context) bool {
 	return func(ctx context.Context) bool {
 		if _, durable := c.host.Store().(CategoryStore); !durable {
@@ -135,6 +137,15 @@ func (c *Component) Latest(machine, sid string, timeout time.Duration) func(cont
 		}
 		if sess.Status == proto.StatusWorking {
 			return false // a newer turn: tagged when it ends
+		}
+		if rows, err := c.rows(ctx, sid); err == nil {
+			if floor, ok := c.covers(ctx, sid, rows); ok {
+				if err := c.keepFloor(ctx, sid, floor, rows); err != nil {
+					c.host.Logf("info categories: tag %s: %v", sid, err)
+					return false
+				}
+				return true
+			}
 		}
 		ask, answer, turnItems, err := turnread.Last(ctx, c.host, machine, sid)
 		if err != nil {
@@ -217,6 +228,56 @@ func (c *Component) Latest(machine, sid string, timeout time.Duration) func(cont
 		}
 		return true
 	}
+}
+
+// rows are conversation sid's category rows, removed ones included.
+func (c *Component) rows(ctx context.Context, sid string) ([]db.InfoCategory, error) {
+	st, _ := c.host.Store().(CategoryStore)
+	rctx, cancel := context.WithTimeout(ctx, StoreTimeout)
+	defer cancel()
+	rows, err := st.InfoCategories(rctx, db.InfoCategoryConversation, []string{sid})
+	return rows[sid], err
+}
+
+// covers reports whether a tagging of conversation sid, of rows, could add nothing: every category the manager knows
+// is its track's default (floor), already tagged, or taken away by the user, which no tagger but the user adds back.
+// A conversation whose track cannot be told, a track the registry does not know, or an empty catalogue covers nothing.
+func (c *Component) covers(ctx context.Context, sid string, rows []db.InfoCategory) (floor []string, covered bool) {
+	space, placed := c.host.ConversationSpace(ctx, sid)
+	floor, registered := c.host.TrackFloor(ctx, space)
+	if !placed || !registered || sid == "" {
+		return nil, false
+	}
+	have := slices.Clone(floor)
+	for _, r := range rows {
+		have = append(have, r.Category)
+	}
+	known, _ := c.host.Categories()
+	if len(known) == 0 {
+		return nil, false
+	}
+	for _, cat := range known {
+		if !slices.Contains(have, cat) {
+			return nil, false
+		}
+	}
+	return floor, true
+}
+
+// keepFloor keeps the track's default categories (floor) a covered conversation sid carries as its own rows, the ones
+// it does not have yet: what tagging could have found stays then if the track's defaults shrink or the conversation
+// moves to another track. With none to add, a conversation never tagged gets the marker that it was (NoneTagged).
+func (c *Component) keepFloor(ctx context.Context, sid string, floor []string, rows []db.InfoCategory) error {
+	var add []string
+	for _, cat := range floor {
+		if !slices.ContainsFunc(rows, func(r db.InfoCategory) bool { return r.Category == cat }) {
+			add = append(add, cat)
+		}
+	}
+	if len(add) == 0 && len(rows) > 0 {
+		return nil
+	}
+	return c.keepTurnTags(ctx, sid, add)
 }
 
 // keepTurnTags keeps what the model tagged of a turn of conversation sid: its categories, or that it was tagged with

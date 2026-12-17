@@ -8,6 +8,7 @@
   "meeting_titled": "「{title}」",
   "meeting_number": "会议 {number}",
   "booking_skipped_overlap": "Persona 跳过了{meeting}：它和更早开始的{other}时间重叠，而 Persona 一次只能参加一个会议。",
+  "booking_skipped_rule": "Persona 不会参加{meeting}（由你的自动参会规则选中）：它和你亲自预约的{other}时间重叠，而 Persona 一次只能参加一个会议。",
   "booking_series_ended": "{meeting}已不在你的日历里重复（已结束、被删除或你已退出），Persona 已移除这个预约。",
   "booking_event_gone": "{meeting}已不在你的日历里，Persona 已移除这个预约，不会参加。",
   "err_unavailable": "Persona 服务器暂时无法读取或保存你的预约，或会议账号正在变更。没有做任何改动，请稍后重试。",

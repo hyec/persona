@@ -80,8 +80,7 @@ func (s *Service) inboxItemIsGroup(ctx context.Context, id string) (bool, error)
 	b := &s.inbox
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	it := b.items[id]
-	return it != nil && (it.Kind == KindGroup || it.Kind == KindMention || it.Lark != nil && it.Lark.IsGroup), nil
+	return b.isGroupLocked(id), nil
 }
 
 // inboxUp is inboxReady for a route: false when it answered 503 inbox_unavailable.

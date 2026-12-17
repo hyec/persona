@@ -5,7 +5,7 @@ import { closePanel, getPanel, getPanelHistory, openPanel, type Panel } from "./
 import { getState } from "./store";
 import type { Session } from "./types";
 import { conversationTasks } from "../views/chat/ConversationTasksPanel";
-import { chatTasks, chooseSubject, chooseTab, closeTempTab, homeTab, pageOfRoute, resetWorkspace, watchWorkspace, WORKSPACE_LAB_KEY, workspaceOf } from "./workspace";
+import { chatTasks, chooseSubject, chooseTab, closeTempTab, homeTab, openWorkerTab, pageOfRoute, resetWorkspace, watchWorkspace, WORKSPACE_LAB_KEY, workspaceOf } from "./workspace";
 
 const page = { mid: "m1", sid: "s1" };
 const files: Panel = { kind: "files", mid: "m1", sid: "s1", cwd: "/code" };
@@ -143,6 +143,29 @@ describe("workspace", () => {
         expect(homeTab(chat, { ...panel, sid: "" })).toBe("temp");
       }
       expect(homeTab(chat, link)).toBe("temp");
+    });
+
+    it("resumes the worker's Files stack and treats a later Tasks click as explicit", () => {
+      const start = { ...tasks, workspaceDefault: true };
+      const worker = { mid: "m1", sid: "s1" };
+      const chatPanel = { kind: "agent", ...worker } as const;
+      openPanel(start);
+      openWorkerTab(chat, worker, chatPanel);
+      expect(getPanel()).toEqual(chatPanel);
+      chooseTab(chat, "files", files);
+      openPanel(git, { push: true });
+      closePanel();
+      openPanel(start);
+      openWorkerTab(chat, worker, chatPanel);
+      expect(getPanel()).toEqual(git);
+      expect(getPanelHistory()).toEqual([files]);
+      chooseTab(chat, "tasks", tasks);
+      expect(getPanel()).toMatchObject({ kind: "conversation-tasks", workspaceDefault: false });
+      chooseTab(chat, "chat");
+      closePanel();
+      openPanel(start);
+      openWorkerTab(chat, worker, chatPanel);
+      expect(getPanel()).toEqual(chatPanel);
     });
 
     it.each(["files", "git"] as const)("moves %s from a worker chat to Files and preserves the task", (kind) => {

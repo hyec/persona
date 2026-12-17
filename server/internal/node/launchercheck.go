@@ -517,7 +517,7 @@ func (n *Node) agyModelRunCheck(ctx context.Context, name, model, prompt string)
 		Message: fmt.Sprintf("no answer in %s", launcherCheckTimeout.Round(time.Second)),
 	}
 	start := time.Now()
-	ans, err := n.modelRunAgy(ctx, proto.ModelRunParams{
+	ans, err := n.RunAgyModel(ctx, proto.ModelRunParams{
 		Launcher: name,
 		Model:    model,
 		Prompt:   prompt,
@@ -598,7 +598,7 @@ func (n *Node) launcherAgent(ctx context.Context, name string) string {
 	}
 	if n.launcherRemoteAgent(name) {
 		// agy on remote agents, by its own row: the built-in agy-remote-cli is no command a probe could find, and it
-		// must reach modelRunAgy's pane-only refusal rather than be run as Claude.
+		// must reach RunAgyModel's pane-only refusal rather than be run as Claude.
 		return agyAgent
 	}
 	if name != "claude" {

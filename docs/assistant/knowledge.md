@@ -661,7 +661,10 @@ The assistant's `kb_history_*` tools control the import. It is **off by default*
   `kb_history_resume` is called with `requeue_deferred: true`. Search, lists and cleanup ignore `history/`; forgetting a source removes its chats' states.
 - A deferred page with `retry` keeps the same query and yields to other conversations. A positive decrease from the
   previous `remaining` resets the stall count, even after a restart raised the estimate. The first observation,
-  a missing estimate or a non-decrease costs one stall. Wait 5, 10, 20, 40 and 60 minutes respectively. Six stalls
+  a missing estimate or a non-decrease costs one stall. Wait 5, 10, 20, 40 and 60 minutes respectively. A decrease
+  is asked again at once the first time; after that every further empty answer at the same checkpoint waits 30 seconds,
+  doubled each time up to 30 minutes, so a chat whose estimate keeps falling no longer takes a paced call on every
+  turn. A committed page starts over. Six stalls
   in a row or 256 retry answers at one checkpoint enter `deferred` with a `stalled:` reason. Deadlines and both
   budgets survive restarts. When all chats wait, the run keeps its backup and checks STOP every 30 seconds.
   `retry_chats` counts active retries and `error_chats` counts failures. A failed chat prevents a completed source label.
@@ -782,7 +785,14 @@ under way starts over when the selection widens it (what was written stays; a pa
 #### Pacing
 
 One request is in flight at any time, the driver's and the tools' alike (a shared mutex); a stop never cancels it (its context ends only on its own timeout). Every wait is
-drawn afresh, and the chat order is shuffled each run; after 20–200 pages (drawn) the driver moves to another chat. Each source keeps two independent pacing tracks:
+drawn afresh, and the chat order is shuffled each run; after 20–200 pages (drawn) the driver moves to another chat. Which ready chat
+goes next is ranked, not just rotated: direct messages, and the chat a stopped or restarted run left in the middle of its turn
+(a `paused` checkpoint with `stopped` or `source_stop`, or the hashed `turn` reference in `status.json`), come first; the rest by
+messages per page, observed in this run once a chat has had a page, before that what is left of its listed estimate (one page at
+most), and nothing while it waits out deferred answers. Yields are grouped by powers of two (a full page of 32 or more is one
+group), and chats in the same group take turns in the shuffled order. The chat whose turn just ended goes again only when no
+other is ready, `run_last` chats still come after every other ready chat, and a turn that gives under two messages a page ends
+early once a better ranked chat is ready. No pace, quiet period, night pause, threshold or approval changes. Each source keeps two independent pacing tracks:
 
 - **Remote track** (`profile`, defaulting to `careful`): governs remote calendar-year `connectors.history_anchors`, `connectors.archive_media`, `connectors.history_chats`, and admission for every `connectors.history` read that might contact the source. It is never accelerated by `history_fill: "local"`.
 - **Local track** (`local`): accounts for successful pages marked `local_only: true` without a pace hint. It also governs all page reads while the connector's active fill mode is confirmed `"local"` (from `history_fill: "local"` or a page's `fill`), even when `profile` is set to `careful`, `standard` or `steady` to protect remote calls. When the connector also declares `history_local_anchors` and the anchor cache is not yet done, the local track first runs a fast local-only anchor seed (`connectors.history_anchors` with `fill: "local"`, omitting `chat`/`since`/`until`) persisted under `local_seed` in `history/anchors-<source>.json`, immediately feeding newly discovered hits into incremental personal chat scheduling while the remote track continues completing the calendar-year anchor search. If a local-seed response without error or `pace` omits `fill: "local"`, its duration observation is charged immediately to the remote track and local seeding is disabled for the remainder of the run (without marking `local_seed.done`). Any `connectors.history` response reporting a non-local `fill` immediately routes subsequent `connectors.history` calls back to the remote track.

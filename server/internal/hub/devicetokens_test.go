@@ -248,6 +248,16 @@ func call(t *testing.T, h http.Handler, method, path, token, body string) (int, 
 	return w.Code, out
 }
 
+// withProtocol2 makes shared in-process fixtures speak the current client
+// protocol pair so authenticated requests pass the post-B4 admission floor.
+func withProtocol2(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Persona-Client-Protocol", "2")
+		r.Header.Set("X-Persona-Min-Hub-Protocol", "1")
+		h.ServeHTTP(w, r)
+	})
+}
+
 func TestDeviceTokens(t *testing.T) {
 	h := newTestHub(t)
 	h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}

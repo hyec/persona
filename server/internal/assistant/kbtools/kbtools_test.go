@@ -456,6 +456,55 @@ func TestKBUpdate(t *testing.T) {
 	}
 }
 
+// TestKBUpdateProjectNoteRoundTrip was sunk from the assistant root package to keep the root test-line ratchet
+// shrinking: it exercises the kb_update/kb_get tool contract, which lives here.
+func TestKBUpdateProjectNoteRoundTrip(t *testing.T) {
+	h := newHost(t)
+	ctx := context.Background()
+	args := `{"kind":"projects","id":"Project note","note":"  First line\n second line  ","project_kind":"invalid","status":"invalid","projects":["other"],"importance":"invalid","relevance":101,"chats":["missing"]}`
+	if got := h.tool(t, ctx, "kb_update", args); got != "Saved projects/project-note.\nNot saved: projects (projects entries do not use projects)." {
+		t.Fatalf("update: %q", got)
+	}
+	out := h.tool(t, ctx, "kb_get", `{"kind":"projects","id":"Project note"}`)
+	if !strings.Contains(out, `"note": "First line second line"`) {
+		t.Fatalf("get note: %q", out)
+	}
+	if !strings.Contains(out, "\"locked_fields\": [\n    \"note\"\n  ]") || strings.Contains(out, `"locked": true`) {
+		t.Fatalf("get locks: %q", out)
+	}
+}
+
+// TestKBUpdateRemovesOneLink was sunk from the assistant root package to keep the root test-line ratchet shrinking:
+// kb_update takes a wrong person/chat off a project for good and keeps the lists open to the pipeline (#10333).
+func TestKBUpdateRemovesOneLink(t *testing.T) {
+	h := newHost(t)
+	ctx := context.Background()
+	if err := h.e.Store.PutPerson(&kb.Person{ID: "alice", Name: "alice", Projects: []string{"billing-migration"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.Store.PutChat(&kb.Chat{ID: "team-chat", Name: "team-chat", Kind: "group", Projects: []string{"billing-migration"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.Store.PutProject(&kb.Project{Slug: "billing-migration", Name: "billing-migration", Status: "active",
+		People: []string{"alice"}, Chats: []string{"team-chat"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.tool(t, ctx, "kb_update", `{"kind":"projects","id":"billing-migration","remove_people":["alice"],"remove_chats":["team-chat"]}`); got != "Saved projects/billing-migration." {
+		t.Fatalf("update: %q", got)
+	}
+	p, _ := h.e.Store.Project("billing-migration")
+	if len(p.People)+len(p.Chats)+len(p.LockedFields) != 0 || len(p.Excluded["people"]) != 1 || len(p.Excluded["chats"]) != 1 {
+		t.Fatalf("after removal people=%v chats=%v locked=%v excluded=%v", p.People, p.Chats, p.LockedFields, p.Excluded)
+	}
+	p.People, p.Chats = []string{"alice", "bob"}, []string{"team-chat", "new-chat"}
+	if err := h.e.Store.PutProject(p); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ = h.e.Store.Project("billing-migration"); strings.Join(p.People, ",") != "bob" || strings.Join(p.Chats, ",") != "new-chat" {
+		t.Fatalf("pipeline after removal people=%v chats=%v", p.People, p.Chats)
+	}
+}
+
 // kb_update says where a project now sits in the tree and how to undo the change, and kb_get lists its children: the
 // tools hand on what ProjectTreeSaved and ProjectTreeText say (the tree is the knowledge component's,
 // TestKBProjectTreeHTTPAndTools there).

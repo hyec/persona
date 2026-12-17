@@ -23,6 +23,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/codexqueue"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -1452,6 +1453,9 @@ func (n *Node) sendCodexInput(ctx context.Context, id, text string, images []pro
 		if !opts.steer || blocked {
 			err := c.wire.queueInput(ctx, t.id, input)
 			if err == nil {
+				if clientID, _ := ctx.Value(sendTraceKey{}).(string); clientID != "" {
+					n.noteCodexQueued(id, c.spec.Home, t.id, clientID, codexqueue.SourceWire)
+				}
 				n.appendCodexQueueText(t.id, text)
 				n.refreshCodexQueueFromWire(c, t.id)
 				n.notifyCodex()

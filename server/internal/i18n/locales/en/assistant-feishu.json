@@ -214,7 +214,7 @@
   "larkx_dm_decision_wait": "The visitor is waiting. The draft expires after 24 hours.",
   "larkx_dm_decision_no_live_evidence": "No live workspace evidence was obtained for this draft (the read-only check was refused or failed). It may rely on stale reference material; verify before sending.",
   "larkx_dm_hold_notice": "Thanks for your message. It includes information that needs the owner's confirmation, so it has been forwarded to them and they will reply here after checking.",
-  "larkx_dm_hold_notice_neutral": "Thanks for your message. It has been queued for the owner's confirmation, and they will reply here after checking.",
+  "larkx_dm_hold_notice_neutral": "Thanks for your message. It is waiting for the owner's confirmation.",
   "larkx_dm_decision_reason_line": "Why it was not sent automatically: {reason}",
   "larkx_dm_reason_format": "{label} (reason code: {code})",
   "larkx_dm_reason_possible_credential": "The reply may contain credentials, keys or tokens",

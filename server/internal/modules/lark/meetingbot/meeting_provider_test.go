@@ -282,3 +282,33 @@ func (j *joinFeishu) joinCallCount() int {
 	defer j.fakeFeishuServer.mu.Unlock()
 	return len(j.joinCalls)
 }
+
+// An occurrence says the owner's answer to it, which the auto-join rules read: the organizer's own event counts as
+// accepted, and an event with no answer as not answered.
+func TestAnOccurrenceSaysTheOwnersAnswer(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	base := larkmeetingwire.CalendarMeeting{Event: "e_0", Title: "Review", Start: now, End: now.Add(time.Hour), FeishuVideo: true,
+		MeetingURL: "https://vc.feishu.cn/j/111222333"}
+	for name, c := range map[string]struct {
+		edit func(m *larkmeetingwire.CalendarMeeting)
+		want meetingwire.Answer
+	}{
+		"accepted":     {func(m *larkmeetingwire.CalendarMeeting) { m.RSVP = "accept" }, meetingwire.AnswerAccepted},
+		"tentative":    {func(m *larkmeetingwire.CalendarMeeting) { m.RSVP = "tentative" }, meetingwire.AnswerTentative},
+		"not answered": {func(*larkmeetingwire.CalendarMeeting) {}, meetingwire.AnswerNone},
+		"organizer":    {func(m *larkmeetingwire.CalendarMeeting) { m.OwnOrganized = true }, meetingwire.AnswerAccepted},
+		"declined":     {func(m *larkmeetingwire.CalendarMeeting) { m.RSVP = " Decline " }, meetingwire.AnswerNone},
+	} {
+		m := base
+		c.edit(&m)
+		o, ok := occurrenceOf(m)
+		if !ok || o.Answer != c.want {
+			t.Errorf("%s: answer = %q (%v), want %q", name, o.Answer, ok, c.want)
+		}
+	}
+	noVideo := base
+	noVideo.FeishuVideo = false
+	if _, ok := occurrenceOf(noVideo); ok {
+		t.Error("an event without a Feishu video meeting is an occurrence the meetings layer may book")
+	}
+}

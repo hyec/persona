@@ -109,6 +109,7 @@ func (e BatchCardEntry) Preview() *Preview { return e.preview }
 
 // PreparedSetting is the opaque dry-run result of preparing one non-tasks.trust managed setting.
 type PreparedSetting struct {
+	layoutRestore       json.RawMessage
 	changed             bool
 	noopSummary         string
 	entry               BatchCardEntry
@@ -124,6 +125,9 @@ func NewPreparedSettingNoop(summary string) PreparedSetting {
 
 // NewPreparedSetting builds an effective prepared setting result.
 func NewPreparedSetting(entry BatchCardEntry, class proto.DecisionClass, applyChecksProposal bool, apply func(context.Context) (string, error)) PreparedSetting {
+	if !class.Valid() {
+		class = proto.SettingDecisionClass(entry.key, entry.action, false)
+	}
 	return PreparedSetting{
 		changed:             true,
 		entry:               entry,
@@ -131,6 +135,12 @@ func NewPreparedSetting(entry BatchCardEntry, class proto.DecisionClass, applyCh
 		applyChecksProposal: applyChecksProposal,
 		apply:               apply,
 	}
+}
+
+// WithLayoutRestore binds the inverse to the exact proposal ApplyBatch will execute.
+func (p PreparedSetting) WithLayoutRestore(restore json.RawMessage) PreparedSetting {
+	p.layoutRestore = restore
+	return p
 }
 
 // BatchHooks bridges pure batch orchestration to the assistant service without widening Host.
@@ -175,6 +185,7 @@ type batchPlanItem struct {
 
 // BatchPlan holds a completely validated batch ready for confirmation or execution.
 type BatchPlan struct {
+	layoutRestore json.RawMessage
 	items         []batchPlanItem
 	entries       []BatchCardEntry
 	skipped       []string
@@ -236,6 +247,7 @@ func PrepareBatch(ctx context.Context, req BatchRequest, l i18n.Lang, hooks Batc
 	var trustHomes map[string]TrustHome
 	var trustSteps []pendingTrust
 	var items []batchPlanItem
+	var layoutRestore json.RawMessage
 	var skipped []string
 	var batchClass proto.DecisionClass
 	anySensitive := false
@@ -351,6 +363,9 @@ func PrepareBatch(ctx context.Context, req BatchRequest, l i18n.Lang, hooks Batc
 			skipped = append(skipped, msg)
 			continue
 		}
+		if c.key == UIPlacementsKey {
+			layoutRestore = prep.layoutRestore
+		}
 		batchClass = proto.HigherDecisionClass(batchClass, prep.decisionClass)
 		anySensitive = anySensitive || prep.entry.sensitive
 		items = append(items, batchPlanItem{
@@ -388,6 +403,7 @@ func PrepareBatch(ctx context.Context, req BatchRequest, l i18n.Lang, hooks Batc
 		extraDigest = TrustDigest(initialTrust, workingTrust)
 	}
 	return &BatchPlan{
+		layoutRestore: layoutRestore,
 		items:         items,
 		entries:       entries,
 		skipped:       skipped,
@@ -494,10 +510,11 @@ func RunBatch(
 		durable = buildDurable(card, replacement, deniedText, unansweredText, plan)
 	}
 	op := approval.Operation{
-		Replacement: replacement,
-		Denied:      deniedText,
-		Unanswered:  unansweredText,
-		Durable:     durable,
+		LayoutRestore: plan.layoutRestore,
+		Replacement:   replacement,
+		Denied:        deniedText,
+		Unanswered:    unansweredText,
+		Durable:       durable,
 		Apply: func(ctx context.Context, _ proto.Resolution) (string, error) {
 			return ApplyBatch(ctx, req, l, hooks, plan, plan.Summary(), plan.Digest())
 		},

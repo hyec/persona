@@ -851,8 +851,7 @@ func TestMeshLinkTunnelEndToEndSharingAndDeletionPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setupCodeReq.Header.Set("Authorization", "Bearer "+primary.adminToken)
-	setupCodeReq.Header.Set("Content-Type", "application/json")
+	setupCodeReq.Header = http.Header{"Authorization": {"Bearer " + primary.adminToken}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	setupCodeResp, err := adminHTTP.Do(setupCodeReq)
 	if err != nil {
 		t.Fatalf("admin setup-code: %v", err)
@@ -974,8 +973,7 @@ func TestMeshLinkTunnelEndToEndSharingAndDeletionPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "Bearer "+phoneToken)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + phoneToken}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		req.Header.Set(ManagerHeader, devicesOwner)
 		resp, err := client.Do(req)
 		if err != nil {
@@ -1572,8 +1570,7 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			req.Header.Set("Authorization", "Bearer "+primary.adminToken)
-			req.Header.Set("Content-Type", "application/json")
+			req.Header = http.Header{"Authorization": {"Bearer " + primary.adminToken}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 			req.Header.Set(ManagerHeader, devicesOwner)
 			resp, err := apiHTTP.Do(req)
 			if err != nil {
@@ -1752,7 +1749,7 @@ func onlineWithSession(t *testing.T, pg *db.DB, center *realTunnelHub, machineID
 		Role: roleFull}, hashToken(token)))
 	get := func(path string) []byte {
 		req, _ := http.NewRequest(http.MethodGet, "http://"+center.plainAddr+path, nil)
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		req.Header.Set(ManagerHeader, devicesOwner)
 		resp, err := client.Do(req)
 		if err != nil {

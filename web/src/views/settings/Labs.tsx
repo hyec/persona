@@ -40,6 +40,7 @@ import { workspaceLabsSource } from "../../lib/labs-workspace";
 import { selectionAutofocusLabsSource } from "../../lib/labs-selection-autofocus";
 import { selectionMenuLabsSource } from "../../lib/labs-selection-menu";
 import { leaderTimelineLabsSource } from "./labs-leader-timeline";
+import { meetingAutoJoinLabsSource } from "./labs-meeting-auto-join";
 import { TERMINAL_LABS_FIELD, TERMINAL_LOCAL_OUTPUT_FIELD, terminalLabsSource, terminalLocalOutputLabsSource } from "../../lib/labs-terminal";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
@@ -69,6 +70,7 @@ const graphNarrow = graphNarrowLabsSource();
 const selectionMenu = selectionMenuLabsSource();
 const selectionAutofocus = selectionAutofocusLabsSource();
 const leaderTimeline = leaderTimelineLabsSource();
+const meetingAutoJoin = meetingAutoJoinLabsSource();
 function labTocTitle(doc: ConfigurationDocument, group: ConfigurationGroup): string | undefined {
   if (group.title && group.title !== t("settings-labs.trial")) return group.title;
   if (group.fields.length === 1 && group.fields[0].title) return group.fields[0].title;
@@ -453,6 +455,7 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
     visual_answers: manager && <VisualAnswersLab key={manager} manager={manager} labCard={labCard} />,
     main_context_menu: manager && anchored("main-context-menu-lab", form(mainContextMenuLabsSource(manager), { fieldBadge: badge("main_context_menu") })),
     leader_timeline: anchored("leader-timeline-lab", form(leaderTimeline)),
+    meeting_auto_join: anchored("meeting-auto-join-lab", form(meetingAutoJoin)),
     hide_leader_view_bar: manager && anchored("hide-leader-view-bar-lab", form(hideLeaderViewBarLabsSource(manager), { fieldBadge: badge("hide_leader_view_bar") })),
     readable_work_rows: manager && anchored("readable-work-rows-lab", form(readableWorkRowsLabsSource(manager))),
     health_strength_atlas: healthManager && form(healthStrengthAtlasLabsSource(healthManager)),
@@ -504,7 +507,7 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
     knowledge: ["kb_topic_tree"],
     automation: ["collaboration_workspace", "covered_by_task", "review_report"],
     agents: ["agents_highlights", "terminal", "terminal_local_output"],
-    integrations: ["health_main_chat", "health_workspace", "health_dashboard", "health_strength_atlas"],
+    integrations: ["meeting_auto_join", "health_main_chat", "health_workspace", "health_dashboard", "health_strength_atlas"],
   };
   return (
     <>
