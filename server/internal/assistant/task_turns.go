@@ -1095,11 +1095,6 @@ func (s *Service) roundProofs(agents []proto.Session) taskapp.RoundProofs {
 	})
 }
 
-func (s *Service) proofMatchesLocked(c proto.Session, p taskapp.RoundProofs) bool {
-	b := &s.tasks.turns
-	return s.proofLocked(b.closed, c) || p.Released(c) && s.proofLocked(b.abortedStopped, c)
-}
-
 func (s *Service) noteOpenRowEpoch(c proto.Session, conn time.Time, gen uint64) {
 	if c.MachineID == "" || c.SessionID == "" {
 		return
@@ -1139,15 +1134,10 @@ func (s *Service) invalidateMachineProofs(machine string) {
 }
 
 func (s *Service) provenClosedSet(agents []proto.Session) map[[2]string]bool {
-	b, p := &s.tasks.turns, s.roundProofs(agents)
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if len(b.closed) == 0 && len(b.abortedStopped) == 0 {
-		return nil
-	}
 	var out map[[2]string]bool
+	p := s.roundProofs(agents)
 	for _, c := range agents {
-		if s.proofMatchesLocked(c, p) {
+		if p.Proven(c) {
 			if out == nil {
 				out = map[[2]string]bool{}
 			}
@@ -1297,7 +1287,7 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 		key := turnRecoveryKey{Todo: t.ID, Machine: c.MachineID, Session: c.SessionID}
 		retry, retrying := b.retry[key]
 		// A closed row can still need its settlement read retried.
-		if s.proofMatchesLocked(c, p) && (!retrying || retry.look != lookOf(c)) ||
+		if p.Proven(c) && (!retrying || retry.look != lookOf(c)) ||
 			!taskAgentSettledIn(t, probe, probe[i]) || limitTakenUp(c, now) {
 			continue
 		}

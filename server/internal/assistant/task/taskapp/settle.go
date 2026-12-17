@@ -264,6 +264,7 @@ func AbortedChildReleased(c proto.Session, livePeer, cleanPeer bool) bool {
 // interrupted last turn. The zero RoundProofs knows of no session.
 type RoundProofs struct {
 	live, clean bool
+	closed      map[[2]string]bool   // sessions whose last turn was proven to close cleanly
 	aborted     map[[2]string]string // the label of each such child, for the receipt
 	rank        map[[2]string]int
 }
@@ -271,11 +272,11 @@ type RoundProofs struct {
 // NewRoundProofs reads, for each session of listed, whether its last turn was proven on its computer's current
 // connection to close cleanly, or to close with an interruption.
 func NewRoundProofs(listed []proto.Session, proven func(proto.Session) (clean, interrupted bool)) RoundProofs {
-	p := RoundProofs{aborted: map[[2]string]string{}, rank: map[[2]string]int{}}
+	p := RoundProofs{closed: map[[2]string]bool{}, aborted: map[[2]string]string{}, rank: map[[2]string]int{}}
 	for _, c := range listed {
 		clean, interrupted := proven(c)
 		key, stopped := [2]string{c.MachineID, c.SessionID}, ProvenStoppedRow(c)
-		p.live, p.clean = p.live || !stopped, p.clean || clean
+		p.live, p.clean, p.closed[key] = p.live || !stopped, p.clean || clean, clean
 		switch {
 		case interrupted && NonRunnableStoppedChild(c):
 			p.aborted[key] = c.MachineID + " / " + cmp.Or(strings.TrimSpace(c.Title), shortSessionID(c.SessionID))
@@ -293,6 +294,14 @@ func (p RoundProofs) Releasable(c proto.Session) bool { return AbortedChildRelea
 
 // Released reports whether c's interrupted last turn no longer holds the round (AbortedChildReleased).
 func (p RoundProofs) Released(c proto.Session) bool { return AbortedChildReleased(c, p.live, p.clean) }
+
+// Proven reports whether c's last turn was proven to end the round's work: it closed cleanly, or with an interruption
+// that no longer holds the round (Released).
+func (p RoundProofs) Proven(c proto.Session) bool {
+	key := [2]string{c.MachineID, c.SessionID}
+	_, aborted := p.aborted[key]
+	return p.closed[key] || aborted && p.Released(c)
+}
 
 // SawClean records that a link's last turn was proven to close cleanly after p was read.
 func (p *RoundProofs) SawClean() { p.clean = true }

@@ -60,14 +60,23 @@ func TestRoundProofsRankAndRelease(t *testing.T) {
 	if got := p.AbortedLabels(child); len(got) != 0 {
 		t.Fatalf("AbortedLabels must leave out the representative: %v", got)
 	}
+	if p.Proven(child) || p.Proven(parent) {
+		t.Fatalf("nothing is proven before a clean end: child=%v parent=%v", p.Proven(child), p.Proven(parent))
+	}
 	p.SawClean()
-	if !p.Released(child) || p.Released(parent) {
-		t.Fatalf("after a clean end: child released=%v parent released=%v", p.Released(child), p.Released(parent))
+	if !p.Released(child) || p.Released(parent) || !p.Proven(child) {
+		t.Fatalf("after a clean end: child released=%v proven=%v, parent released=%v", p.Released(child), p.Proven(child), p.Released(parent))
 	}
 
 	p = NewRoundProofs([]proto.Session{child, parent}, proofs([]string{"parent"}, []string{"child"}))
-	if !p.Clean() || !p.Released(child) {
-		t.Fatalf("a cached clean end must release the child: clean=%v released=%v", p.Clean(), p.Released(child))
+	if !p.Clean() || !p.Released(child) || !p.Proven(child) || !p.Proven(parent) {
+		t.Fatalf("a cached clean end must release the child: clean=%v released=%v proven=%v/%v",
+			p.Clean(), p.Released(child), p.Proven(child), p.Proven(parent))
+	}
+
+	p = NewRoundProofs([]proto.Session{child, parent}, proofs([]string{"child"}, []string{"parent"}))
+	if p.Proven(parent) || !p.Proven(child) {
+		t.Fatalf("an interrupted main session stays unproven next to a clean child: parent=%v child=%v", p.Proven(parent), p.Proven(child))
 	}
 
 	p = NewRoundProofs([]proto.Session{child, parent, live}, proofs(nil, []string{"child"}))
