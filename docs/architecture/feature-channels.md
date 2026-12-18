@@ -14,7 +14,7 @@ feature still exists and wins over the channel.
 | Registry `spec/features.yaml` and its format check `scripts/ci/feature_registry.py` | In place |
 | The manager working out the features whose choice is a manager setting, and the device features up to the channel | In place |
 | Storing a channel and the [API](#api) | In place |
-| Keeping the previous behavior when a `replaces` feature reaches `stable` | Not yet |
+| Keeping the previous behavior when a `replaces` feature reaches `stable` | In place |
 | Labs on the web and iPhone, Persona's settings tool | Not yet |
 | Features decided by `manager.json` or the environment, those kept under their own settings key (`stored: {setting: …}`), and those stored only in a browser | Not yet. They behave as before |
 
@@ -96,7 +96,7 @@ device-local case [server-first-logic.md](server-first-logic.md) allows.
 | Field | Meaning |
 | --- | --- |
 | `feature_channel` | The channel in effect: `stable`, `beta` or `dev`. A stored channel this version does not know reads as `stable` |
-| `features` | Each feature the manager decides, in the registry's order: `id`, `stage`, `effective`, and `source`, the rule that decided it (`lock`, `dependency`, `override`, `file_default` or `channel`). A device feature stops at the channel. Removed features, those `manager.json`, the environment or their own settings key still decide, and those needing a module the manager does not run are not listed |
+| `features` | Each feature the manager decides, in the registry's order: `id`, `stage`, `effective`, and `source`, the rule that decided it (`lock`, `dependency`, `override`, `file_default`, `kept_previous` or `channel`). A device feature stops at the channel. Removed features, those `manager.json`, the environment or their own settings key still decide, and those needing a module the manager does not run are not listed |
 | `feature_channel_changes` | For each other channel, `on` and `off`: the features moving there would turn on and off |
 
 A full-role `PUT /api/v1/assistant` that names its manager may send:
@@ -109,6 +109,10 @@ A full-role `PUT /api/v1/assistant` that names its manager may send:
   `feature_module_off` for a feature whose module the manager does not run, or `feature_set_twice` when the same
   request also sets that setting by name; 409 `feature_removed`; and 409 `configuration_conflict` for a stale expected
   value. A channel change broadcasts `assistant_settings`.
+
+The manager itself writes `feature_seen_stage` (the stage of each feature at its last start) and
+`feature_kept_previous` (the features keeping their previous behavior) on start, under the settings write lock; a `PUT`
+never sets them, and any choice for a kept feature, made through either write, ends it.
 
 The Labs fields keep carrying the stored choice (`null`, `true` or `false`). The view's per-feature booleans, such as
 `timeline_highlights`, carry the effective value, and an `expected_*` value for one of them is compared with it.

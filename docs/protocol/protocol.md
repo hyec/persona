@@ -5858,7 +5858,8 @@ yet. The numbers are constants on both (`LongImageSlicing` in `android/feature/c
   fit, the composer takes these steps in order until they do: JPEG quality 0.6; a short side a fifth smaller; a short side of **720** px
   (`MIN_SHORT_SIDE`, never lower). If even that does not fit, it sends the first slices that fit and tells the user how many of how many
   go; when not one fits, the picture is handled as any picture over the limits (a file on the computer, or refused, with the usual
-  notice). A step that leaves a single piece is no split: the picture goes as an ordinary one, with no badge and no note (#35218).
+  notice). A step that leaves a single piece is no split: the picture goes as an ordinary one, with no badge and no note (#35218),
+  but as that piece, at the bytes the budget counted, whatever happens to the room before it is uploaded (#35244).
   Nothing is dropped silently and nothing fails.
 - The composer shows the long picture as one thumbnail marked "Split into N"; it is not offered for markup, which would redraw one
   whole picture. A saved draft keeps the slice plan, so a restored one counts the same pictures and keeps its note (#35218). The

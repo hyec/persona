@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -14,7 +13,7 @@ import (
 
 // AgyReadonlySandboxSupported reports whether the host OS can enforce an Antigravity write sandbox.
 func AgyReadonlySandboxSupported() bool {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+	if !ossandbox.Supported() {
 		return false
 	}
 	probeDir, err := os.MkdirTemp("", "persona-agy-ro-probe-*")
@@ -29,7 +28,7 @@ func AgyReadonlySandboxSupported() bool {
 // AgyChannelExtraDirs extracts writable Antigravity profile directories from a channel env map.
 func AgyChannelExtraDirs(env map[string]string) []string {
 	if cfgDir := strings.TrimSpace(env["ANTIGRAVITY_CLI_CONFIG_DIR"]); cfgDir != "" {
-		return []string{cfgDir, filepath.Dir(cfgDir)}
+		return []string{cfgDir}
 	}
 	return nil
 }

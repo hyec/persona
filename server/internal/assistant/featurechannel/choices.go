@@ -7,7 +7,7 @@ import (
 )
 
 // Choices is what one manager says about its features: its channel, the modules it runs, and per feature any lock, the
-// owner's explicit choice and a manager.json default. A later word of the same kind about the same feature replaces
+// owner's explicit choice, a manager.json default and a previous behavior it keeps. A later word of the same kind about the same feature replaces
 // the earlier one. The zero Choices is no channel; NewChoices never makes one, and Decide raises a defect on it.
 type Choices struct {
 	channel Channel
@@ -53,6 +53,11 @@ func (c Choices) WithOverride(f Feature, t Toggle) Choices {
 // WithFileDefault is c with manager.json's value t for feature f, used only while the owner has not chosen.
 func (c Choices) WithFileDefault(f Feature, t Toggle) Choices {
 	return c.with("featurechannel.Choices.WithFileDefault", pick{feature: f, source: SourceFiledefault(), toggle: t})
+}
+
+// WithKeptPrevious is c keeping feature f's previous behavior, off, while the owner has not chosen (Registry.Keeps).
+func (c Choices) WithKeptPrevious(f Feature) Choices {
+	return c.with("featurechannel.Choices.WithKeptPrevious", pick{feature: f, source: SourceKeptPrevious(), toggle: ToggleOff()})
 }
 
 // with is c with p added; a zero feature or toggle in p is a defect named for op.

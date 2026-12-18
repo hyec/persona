@@ -6,6 +6,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/domainkit/defect"
+	"github.com/nwverse/persona/server/internal/domainkit/outcome"
 )
 
 // managerField is one manager setting that stores the owner's choice for a feature.
@@ -15,7 +16,8 @@ type managerField struct {
 }
 
 // FromSettings is what every registered feature is for a manager on channel c that runs modules, whose owner chose
-// the Labs choices in labs and the settings in r. A field that stores no registered feature's choice, or a feature
+// the Labs choices in labs and the settings in r, and which keeps the previous behaviors r lists (an id this version
+// does not register is passed over). A field that stores no registered feature's choice, or a feature
 // managerFields lists that neither holds, is a defect: the manager's settings and spec/features.yaml disagree.
 func FromSettings(c featurechannel.Channel, labs assistantwire.UILabs, r Record,
 	modules ...featurechannel.Module) featurechannel.Features {
@@ -23,6 +25,11 @@ func FromSettings(c featurechannel.Channel, labs assistantwire.UILabs, r Record,
 	choices := featurechannel.NewChoices(c)
 	for _, m := range modules {
 		choices = choices.WithModule(m)
+	}
+	for _, id := range r.FeatureKeptPrevious {
+		if f, failed := outcome.Unpack(FeatureFromWire(id)); failed == nil {
+			choices = choices.WithKeptPrevious(f)
+		}
 	}
 	for _, field := range managerFields() {
 		choice, held := all[field.name]

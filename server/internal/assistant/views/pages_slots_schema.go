@@ -35,10 +35,10 @@ func pageSlotSchema(id string) json.RawMessage {
 		"idempotency_key":  prop{Type: "string", MinLength: 1, MaxLength: 128, Pattern: `\S`},
 	}
 	schema := struct {
-		Type                 string         `json:"type"`
-		Required             []string       `json:"required"`
-		AdditionalProperties bool           `json:"additionalProperties"`
-		Properties           map[string]any `json:"properties"`
+		Type                 string          `json:"type"`
+		Required             []string        `json:"required"`
+		AdditionalProperties bool            `json:"additionalProperties"`
+		Properties           map[string]any  `json:"properties"`
 		Defs                 json.RawMessage `json:"$defs"`
 		OneOf                json.RawMessage `json:"oneOf"`
 	}{Type: "object", Required: []string{"action", "id"}, AdditionalProperties: false, Properties: props}

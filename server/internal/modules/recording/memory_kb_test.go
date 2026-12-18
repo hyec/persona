@@ -594,12 +594,11 @@ func (e *memoryKB) SealDayAudioState(id rw.ID, now time.Time) ([][2]float64, rw.
 	return index.Spans, rw.AudioStagingMeta{UploadComplete: true, SealedAt: index.SealedAt, Until: due}, changed, nil
 }
 
-func (e *memoryKB) Logf(f string, a ...any)                                          { e.s.Logf(f, a...) }
-func (e *memoryKB) Index(rw.IndexEntry)                                              {}
-func (e *memoryKB) Notify(rw.ID, rw.Change)                                          {}
-func (e *memoryKB) PurgeSearch()                                                     {}
-func (e *memoryKB) RecoverRecording(rw.ID) error                                     { return nil }
-func (e *memoryKB) Deferred(ctx context.Context, _ error) bool                       { return ctx.Err() != nil }
-func (e *memoryKB) RenderTranscript(*rw.Recording, []kbwire.RecordingSegment) string { return "" }
-func (e *memoryKB) CalendarItems(rw.CalendarKind) []rw.CalendarItem                  { return nil }
-func (e *memoryKB) SpeakerTurnsLocked(rw.ID) (*rw.SpeakerTurnsFile, error)           { return nil, nil }
+func (e *memoryKB) Logf(f string, a ...any)                                { e.s.Logf(f, a...) }
+func (e *memoryKB) Index(rw.IndexEntry)                                    {}
+func (e *memoryKB) Notify(rw.ID, rw.Change)                                {}
+func (e *memoryKB) PurgeSearch()                                           {}
+func (e *memoryKB) RecoverRecording(rw.ID) error                           { return nil }
+func (e *memoryKB) Deferred(ctx context.Context, _ error) bool             { return ctx.Err() != nil }
+func (e *memoryKB) CalendarItems(rw.CalendarKind) []rw.CalendarItem        { return nil }
+func (e *memoryKB) SpeakerTurnsLocked(rw.ID) (*rw.SpeakerTurnsFile, error) { return nil, nil }

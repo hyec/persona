@@ -31,6 +31,7 @@
   "relay_auth_held_title": "Messages paused: sign-in required",
   "relay_auth_held_launcher": "Messages to “{conversation}” are held because launcher “{launcher}” needs to be signed in again. Sign in to “{launcher}” or switch this conversation to another launcher to resume delivery.",
   "relay_auth_held_generic": "Messages to “{conversation}” are held because Antigravity needs to be signed in again. Sign in on its computer or switch to another launcher to resume delivery.",
+  "relay_auth_held_any": "Messages to “{conversation}” are held because its launcher needs to be signed in again. Sign in on its computer or switch this conversation to another launcher to resume delivery.",
   "queue_wait_sec_one": "1 second",
   "queue_wait_sec_other": "{count} seconds",
   "queue_wait_min_one": "1 minute",

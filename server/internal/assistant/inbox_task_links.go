@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxfollow/inboxfollowadapt"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
-	"github.com/nwverse/persona/server/internal/assistant/inboxvisibility"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -230,7 +230,7 @@ func (s *Service) inboxVisibilityProviders(visCfg *assistantwire.InboxVisibility
 		out[p.Source] = false
 	}
 	s.inbox.mu.Unlock()
-	return inboxvisibility.ResolveProviders(visCfg, out, s.inboxVisibilityProviderAllowed)
+	return inboxcontext.ResolveProviders(visCfg, out, s.inboxVisibilityProviderAllowed)
 }
 
 // linkInboxTaskURLs runs before the AI twin's switch: exact task links need neither triage nor a model. Keep

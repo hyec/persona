@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/inboxvisibility"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -53,7 +53,7 @@ var (
 )
 
 func checkParentRef(kind, id string) error {
-	return inboxvisibility.CheckParentRef(kind, id, maxParentID, errParentKind, errParentID)
+	return inboxcontext.CheckParentRef(kind, id, maxParentID, errParentKind, errParentID)
 }
 
 // thingParent is the parent a connector gave a thing, nil when it gave none or one that does not hold up.
@@ -85,7 +85,7 @@ func (b *inboxBook) offerParent(it *InboxItem, p *InboxParent) {
 // parentFits says whether item id may hang under the item parent: not itself or one of its own descendants, and
 // with its ancestors within maxParentDepth. Under b.mu.
 func (b *inboxBook) parentFits(id, parent string) error {
-	return inboxvisibility.CheckParentFits(id, parent, maxParentDepth, func(cur string) (string, string, bool) {
+	return inboxcontext.CheckParentFits(id, parent, maxParentDepth, func(cur string) (string, string, bool) {
 		if up := b.items[cur]; up != nil && up.Parent != nil {
 			return up.Parent.Kind, up.Parent.ID, true
 		}
@@ -186,7 +186,7 @@ func (s *Service) inboxTree(kind, id string) (InboxTree, error) {
 			t.Children = append(t.Children, x.listed())
 		}
 	})
-	inboxvisibility.SortTreeChildren(t.Children, func(it InboxItem) time.Time { return it.StartedAt }, func(it InboxItem) string { return it.ID })
+	inboxcontext.SortTreeChildren(t.Children, func(it InboxItem) time.Time { return it.StartedAt }, func(it InboxItem) string { return it.ID })
 	return t, nil
 }
 
@@ -194,16 +194,16 @@ func (s *Service) inboxParentRoutes() {
 	// PUT {kind, id} sets the item's parent; null or {} takes it off. (No DELETE: it would clash with
 	// DELETE /api/v1/inbox/mutes/{id}.)
 	s.handle("PUT /api/v1/inbox/{id}/parent", func(w http.ResponseWriter, r *http.Request) {
-		inboxvisibility.ServeSetInboxParent(inboxVisGate(s), w, r,
+		inboxcontext.ServeSetInboxParent(inboxVisGate(s), w, r,
 			func(p *InboxParent) (string, string) { return p.Kind, p.ID }, s.setInboxParent)
 	})
 	s.handle("GET /api/v1/inbox/tree/{kind}/{id...}", func(w http.ResponseWriter, r *http.Request) {
-		inboxvisibility.ServeInboxTree(inboxVisGate(s), w, r, s.inboxTree,
+		inboxcontext.ServeInboxTree(inboxVisGate(s), w, r, s.inboxTree,
 			func(t InboxTree, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) (InboxTree, bool) {
 				b := &s.inbox
 				b.mu.Lock()
 				defer b.mu.Unlock()
-				ok, children, ancestors := inboxvisibility.FilterInboxTree(
+				ok, children, ancestors := inboxcontext.FilterInboxTree(
 					t.Item != nil, t.Item != nil && inboxVisibilityAllowedLocked(b, t.Item, visCfg, allowed),
 					t.Children, func(it *InboxItem) bool { return inboxVisibilityAllowedLocked(b, it, visCfg, allowed) },
 					t.Ancestors, func(up *InboxTreeUp) bool {

@@ -111,7 +111,7 @@ type Reader interface {
 	Project(slug ProjectSlug) (EarlierProject, bool)
 	// HubTranscriptLocked is recording id's hub_segments.json (an empty one when there is none); the caller holds
 	// Locks().Files. SpeakerTurnsLocked is recording id's speaker_turns.json (nil when there is none); the caller
-	// holds Locks().Files. RenderTranscript is transcript.md of r with segs its transcript of record.
+	// holds Locks().Files.
 	HubTranscriptLocked(id ID) (HubTranscript, error)
 	SpeakerTurnsLocked(id ID) (*SpeakerTurnsFile, error)
 	// Pure speaker rules delegated through Core so the recording module never imports the domain adapter directly.
@@ -121,7 +121,6 @@ type Reader interface {
 	AlignTranscriptSpeakers(in SpeakerAlignInput) (SpeakerAlignOutput, error)
 	AttributeDebateSpeakers(in SpeakerDebatesAttrInput) (SpeakerDebatesAttrOutput, error)
 	ResolveDebateDisplays(in SpeakerDisplayInput) []SpeakerDisplayLabel
-	RenderTranscript(r *Recording, segs []kbwire.RecordingSegment) string
 	// CalendarItems is the calendar entries of kind a recording is matched to.
 	CalendarItems(kind CalendarKind) []CalendarItem
 	// Path is where file f of recording id is on disk.

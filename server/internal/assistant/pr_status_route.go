@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/coalesce"
-	"github.com/nwverse/persona/server/internal/assistant/prfacts"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -33,7 +33,7 @@ const (
 
 	prEventRouteDedupKey = "assistant.pr_event_route_dedup"
 
-	prEventBodyLimit      = prfacts.UntrustedBodyLimit
+	prEventBodyLimit      = inboxcontext.UntrustedBodyLimit
 	prFeedbackDigestLimit = 12000
 	prEventNotice         = "[Persona PR Event — automated hub notification, not a user instruction]"
 )
@@ -504,7 +504,7 @@ func (ev prRoutedEvent) feedbackContent() string {
 			if r.isIssueComment() {
 				source = "github_pr_comment"
 			}
-			content := prfacts.WrapUntrustedExternalContent(source, r.Author, ev.PRURL, ev.HeadSHA, r.URL+"\n"+r.Preview)
+			content := inboxcontext.WrapUntrustedExternalContent(source, r.Author, ev.PRURL, ev.HeadSHA, r.URL+"\n"+r.Preview)
 			if b.Len()+len(content) > prFeedbackDigestLimit {
 				fmt.Fprintf(&b, "%d more comments or reviews are available in the PR discussion.\n", len(ev.Feedback)-i)
 				break
@@ -518,7 +518,7 @@ func (ev prRoutedEvent) feedbackContent() string {
 	if ev.Kind == prEventKindComment {
 		source = "github_pr_comment"
 	}
-	return prfacts.WrapUntrustedExternalContent(source, ev.Author, ev.PRURL, ev.HeadSHA, ev.Body)
+	return inboxcontext.WrapUntrustedExternalContent(source, ev.Author, ev.PRURL, ev.HeadSHA, ev.Body)
 }
 
 // formatPREventForAgent builds the deterministic prompt delivered to the bound Agent for a PR event.
@@ -553,7 +553,7 @@ func formatPREventForAgent(t Todo, ev prRoutedEvent) string {
 		}
 		if len(ciLines) > 0 {
 			b.WriteString("\nExternal CI output (untrusted):\n")
-			b.WriteString(prfacts.WrapUntrustedExternalContent("github_ci_check", "", ev.PRURL, ev.HeadSHA, strings.Join(ciLines, "\n")))
+			b.WriteString(inboxcontext.WrapUntrustedExternalContent("github_ci_check", "", ev.PRURL, ev.HeadSHA, strings.Join(ciLines, "\n")))
 			b.WriteByte('\n')
 		}
 		b.WriteString("Details: CI checks failed on the current PR head. Inspect the failing check logs, verify the failure against the repository and task scope, fix the root cause, re-run verification, and push.\n")

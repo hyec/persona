@@ -658,9 +658,6 @@ func (s *store) speakerTurns(id string) (*SpeakerTurnsFile, error) {
 	defer s.recFilesMu.RUnlock()
 	return s.readSpeakerTurnsLocked(id)
 }
-func (s *store) renderTranscript(r *Recording, segs []RecordingSegment) string {
-	return s.core.RenderTranscript(r, segs)
-}
 
 // recordLocked is the transcript of record of recording r (its Conv read) with device its upload's segments; the
 // caller holds recFilesMu (the knowledge base's, hub_segments_keep.go).

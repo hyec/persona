@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
-	"github.com/nwverse/persona/server/internal/assistant/approvalexplain"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -255,7 +255,7 @@ func (s *Service) approvalExplanationInput(ctx context.Context, id string, creat
 }
 
 func (s *Service) approvalExplanationRoute() {
-	s.handle(assistantwire.RouteApprovalExplanation, approvalexplain.Handler(fullRole, s.approvalExplanationInput,
+	s.handle(assistantwire.RouteApprovalExplanation, cardpolicy.Handler(fullRole, s.approvalExplanationInput,
 		func(ctx context.Context, req ai.Request, out any) error {
 			client, _, err := s.models().ResolveDirectPurposeClientFailFast(ctx, "inbox.triage", "approval_explanation")
 			if err != nil {

@@ -985,7 +985,7 @@ func (s *Service) drainIfIdle(ctx context.Context, machine, id string) {
 	}
 }
 func (s *Service) recordSetupFailureLocked(machine, id string, err error, now time.Time) (time.Duration, func(context.Context)) {
-	code, _ := relayErrCode(err)
+	code := supervisequeue.SetupErrorCode(err)
 	b := &s.relays
 	wait := b.setup.Record(id, machine, code, relayRetryGap, supervisequeue.SetupBackoffMaxFor(code, relaySetupBackoffMax), now)
 	if !supervisequeue.SetupNoticeDue(code, b.setup.Fails(id)) || !s.relayLocked(context.Background()) {

@@ -584,7 +584,7 @@ func (m *restartMem) kinds(id string) []string {
 	events, _ := m.WorkEvents(context.Background(), time.Time{})
 	var out []string
 	for _, e := range events {
-		if e.Detail["id"] == id {
+		if e.Detail["id"] == id && strings.HasPrefix(e.Kind, "delegate_") { // the delegation's marks, not the delegated note
 			out = append(out, e.Kind)
 		}
 	}

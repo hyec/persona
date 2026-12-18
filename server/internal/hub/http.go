@@ -33,6 +33,7 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/hub/extterminal"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
+	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/hub/sessioncache"
 	"github.com/nwverse/persona/server/internal/hub/transcripttext"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -498,7 +499,7 @@ func requestLogPath(p string) (path string, hideQuery bool) {
 		}
 	}
 	if strings.HasPrefix(p, reviewPagePrefix) || strings.HasPrefix(p, publicReviewPrefix) {
-		return redactReviewPath(p), true
+		return publicshare.RedactPath(p), true
 	}
 	if rest, ok := strings.CutPrefix(p, installScriptPath); ok {
 		code, tail, _ := strings.Cut(rest, "/")
@@ -1082,7 +1083,7 @@ func writeSessionLists(w http.ResponseWriter, lists []stampedList) {
 		for i := range l.list {
 			scratch = l.list[i] // a plain struct copy: the slices point into the kept list, only nilled here
 			scratch.Manager = l.manager
-			legacyListCut(&scratch)
+			scratch.CutLegacyList()
 			mark := buf.Len()
 			if n > 0 {
 				buf.WriteByte(',')

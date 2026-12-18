@@ -7,6 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/domainkit/defect"
 	"github.com/nwverse/persona/server/internal/domainkit/domaintest"
+	"github.com/nwverse/persona/server/internal/domainkit/outcome"
 )
 
 // someFeature is a valid feature.
@@ -123,19 +124,20 @@ func TestTheZeroSourceIsADefect(t *testing.T) {
 // sourceNames is the test's own visitor: it keeps the name of each source it is told.
 type sourceNames struct{ names []string }
 
-func (r *sourceNames) VisitLock()        { r.names = append(r.names, "lock") }
-func (r *sourceNames) VisitDependency()  { r.names = append(r.names, "dependency") }
-func (r *sourceNames) VisitOverride()    { r.names = append(r.names, "override") }
-func (r *sourceNames) VisitFiledefault() { r.names = append(r.names, "filedefault") }
-func (r *sourceNames) VisitChannel()     { r.names = append(r.names, "channel") }
-func (r *sourceNames) VisitRemoved()     { r.names = append(r.names, "removed") }
+func (r *sourceNames) VisitLock()         { r.names = append(r.names, "lock") }
+func (r *sourceNames) VisitDependency()   { r.names = append(r.names, "dependency") }
+func (r *sourceNames) VisitOverride()     { r.names = append(r.names, "override") }
+func (r *sourceNames) VisitFiledefault()  { r.names = append(r.names, "filedefault") }
+func (r *sourceNames) VisitChannel()      { r.names = append(r.names, "channel") }
+func (r *sourceNames) VisitRemoved()      { r.names = append(r.names, "removed") }
+func (r *sourceNames) VisitKeptPrevious() { r.names = append(r.names, "keptprevious") }
 
 func TestSourceAcceptTellsEachSource(t *testing.T) {
 	var got sourceNames
-	for _, x := range []featurechannel.Source{featurechannel.SourceLock(), featurechannel.SourceDependency(), featurechannel.SourceOverride(), featurechannel.SourceFiledefault(), featurechannel.SourceChannel(), featurechannel.SourceRemoved()} {
+	for _, x := range []featurechannel.Source{featurechannel.SourceLock(), featurechannel.SourceDependency(), featurechannel.SourceOverride(), featurechannel.SourceFiledefault(), featurechannel.SourceChannel(), featurechannel.SourceRemoved(), featurechannel.SourceKeptPrevious()} {
 		x.Accept(&got)
 	}
-	if want := []string{"lock", "dependency", "override", "filedefault", "channel", "removed"}; !slices.Equal(got.names, want) {
+	if want := []string{"lock", "dependency", "override", "filedefault", "channel", "removed", "keptprevious"}; !slices.Equal(got.names, want) {
 		t.Errorf("Accept told %q, want %q", got.names, want)
 	}
 }
@@ -161,5 +163,43 @@ func TestStageAcceptTellsEachStage(t *testing.T) {
 	}
 	if want := []string{"dev", "beta", "stable", "deprecated", "removed"}; !slices.Equal(got.names, want) {
 		t.Errorf("Accept told %q, want %q", got.names, want)
+	}
+}
+
+func TestTheZeroKindIsADefect(t *testing.T) {
+	var zero featurechannel.Kind
+	raises(t, "featurechannel.Kind.Accept: the zero Kind", func() { zero.Accept(nil) })
+	raises(t, "featurechannel.Entry.OfKind: the zero Kind", func() {
+		featurechannel.NewEntry(featurechannel.FeatureReviewReport(), featurechannel.StageBeta()).OfKind(zero)
+	})
+}
+
+// kindNames is the test's own visitor: it keeps the name of each kind it is told.
+type kindNames struct{ names []string }
+
+func (r *kindNames) VisitReplaces() { r.names = append(r.names, "replaces") }
+func (r *kindNames) VisitAdditive() { r.names = append(r.names, "additive") }
+
+func TestKindAcceptTellsEachKind(t *testing.T) {
+	var got kindNames
+	featurechannel.KindReplaces().Accept(&got)
+	featurechannel.KindAdditive().Accept(&got)
+	if want := []string{"replaces", "additive"}; !slices.Equal(got.names, want) {
+		t.Errorf("Accept told %q, want %q", got.names, want)
+	}
+}
+
+// ParseStage reads the four stages a manager records, and refuses anything else, removed included.
+func TestParseStageReadsTheRecordedStages(t *testing.T) {
+	for raw, want := range map[string]featurechannel.Stage{"dev": featurechannel.StageDev(), "beta": featurechannel.StageBeta(),
+		"stable": featurechannel.StageStable(), "deprecated": featurechannel.StageDeprecated()} {
+		if got, failed := outcome.Unpack(featurechannel.ParseStage(raw)); failed != nil || got != want {
+			t.Errorf("ParseStage(%q) = %v, %v", raw, got, failed)
+		}
+	}
+	for _, raw := range []string{"", "removed", "Beta", "canary"} {
+		if featurechannel.ParseStage(raw).IsOk() {
+			t.Errorf("ParseStage(%q) accepted", raw)
+		}
 	}
 }

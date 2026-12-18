@@ -118,9 +118,10 @@ func (w *stageWire) VisitRemoved(featurechannel.Toggle) { w.wire = "removed" }
 // sourceWire is a source's wire name.
 type sourceWire struct{ wire string }
 
-func (w *sourceWire) VisitLock()        { w.wire = "lock" }
-func (w *sourceWire) VisitDependency()  { w.wire = "dependency" }
-func (w *sourceWire) VisitOverride()    { w.wire = "override" }
-func (w *sourceWire) VisitFiledefault() { w.wire = "file_default" }
-func (w *sourceWire) VisitChannel()     { w.wire = "channel" }
-func (w *sourceWire) VisitRemoved()     { w.wire = "removed" }
+func (w *sourceWire) VisitLock()         { w.wire = "lock" }
+func (w *sourceWire) VisitDependency()   { w.wire = "dependency" }
+func (w *sourceWire) VisitOverride()     { w.wire = "override" }
+func (w *sourceWire) VisitFiledefault()  { w.wire = "file_default" }
+func (w *sourceWire) VisitChannel()      { w.wire = "channel" }
+func (w *sourceWire) VisitRemoved()      { w.wire = "removed" }
+func (w *sourceWire) VisitKeptPrevious() { w.wire = "kept_previous" }

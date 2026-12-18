@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -434,7 +435,7 @@ func (n *Node) sendOutsidePriority(ctx context.Context, id, text string, images 
 	}
 	pane := outsidePane(c)
 	slash := strings.HasPrefix(strings.TrimSpace(text), "/")
-	if slash && (!ccPluginSafeSlash(text) || ownerDeliveryOf(ctx) == nil || forced != "" || pane != "" || len(images) > 0) {
+	if slash && (!claude.CCPluginSafeSlash(text) || ownerDeliveryOf(ctx) == nil || forced != "" || pane != "" || len(images) > 0) {
 		// Commands require native plugin owner input; the peer inbox and outside tmux route do not run them.
 		return true, refusal(peerCommand, peerCommandMsg, nil)
 	}

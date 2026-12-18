@@ -3,16 +3,16 @@ package recording
 import (
 	"context"
 	"errors"
-	"github.com/nwverse/persona/server/internal/kbwire"
-	"github.com/nwverse/persona/server/internal/modules/recording/writers"
-	"github.com/nwverse/persona/server/internal/recordingwire"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/extensions/recording/livealgo"
+	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/modules/recording/writers"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -29,8 +29,8 @@ import (
 // deadline. One look at a time per recording.
 
 const (
-	feedBatchEvery = time.Minute // at most one batch a minute per recording (the end batch does not wait for it)
-	feedBatchRunes = 12000       // of live text in a batch: older lines are noted as left out
+	feedBatchEvery = time.Minute             // at most one batch a minute per recording (the end batch does not wait for it)
+	feedBatchRunes = livealgo.FeedBatchRunes // of live text in a batch: older lines are noted as left out
 	feedEndWait    = 3 * time.Minute
 	feedBusyPoll   = 20 * time.Second // a session that is busy is looked at again; kicks come no faster either
 	feedRetry      = time.Minute      // a session that cannot take batches, or a failure
@@ -349,31 +349,20 @@ func (b feedBatch) empty() bool { return len(b.lines) == 0 && len(b.answers) == 
 
 // feedBatchOf is l's batch: the lines from the last one fed (from the start when fresh, the session not being the
 // one fed before), the latest that fit feedBatchRunes, and the questions answered and not given yet (all of them
-// when fresh). Empty positions are never fed.
+// when fresh). Empty positions are never fed. The pure selection is livealgo.FeedBatchOf; the full recordingwire
+// asks are kept for the render and room paths, selected back by the rule's id set.
 func feedBatchOf(l recordingwire.Live, fresh, end bool) feedBatch {
-	b := feedBatch{upto: len(l.Segments), soFar: fresh, end: end, asks: map[string]bool{}}
-	from := min(l.Fed, b.upto)
-	if fresh {
-		from = 0
+	asks := make([]livealgo.FeedAsk, len(l.Asks))
+	for i, a := range l.Asks {
+		asks[i] = livealgo.FeedAsk{ID: livealgo.AskID(a.ID), State: livealgo.AskState(a.State), Answer: a.Answer, Fed: a.Fed}
 	}
-	runes := 0
-	for i := b.upto - 1; i >= from; i-- { // the latest first; once one does not fit, every older one is left out
-		sg := l.Segments[i]
-		if sg.Text == "" {
-			continue
-		}
-		if n := utf8.RuneCountInString(sg.Text); b.leftOut == 0 && runes+n <= feedBatchRunes {
-			runes += n
-			b.lines = append(b.lines, sg)
-			continue
-		}
-		b.leftOut++
-	}
-	for i, j := 0, len(b.lines)-1; i < j; i, j = i+1, j-1 {
-		b.lines[i], b.lines[j] = b.lines[j], b.lines[i]
+	fb := livealgo.FeedBatchOf(toLiveSegments(l.Segments), asks, l.Fed, fresh, end)
+	b := feedBatch{upto: fb.Upto, leftOut: fb.LeftOut, soFar: fb.SoFar, end: fb.End, asks: map[string]bool{}}
+	for _, sg := range fb.Lines { // nil when none: keep the nil-vs-empty semantics
+		b.lines = append(b.lines, recordingwire.LiveSegment{Start: sg.Start, End: sg.End, Text: sg.Text, Source: sg.Source})
 	}
 	for _, a := range l.Asks {
-		if a.State == feedAskAnswered && a.Answer != "" && (fresh || !a.Fed) {
+		if fb.Asks[livealgo.AskID(a.ID)] {
 			b.answers = append(b.answers, a)
 			b.asks[a.ID] = true
 		}

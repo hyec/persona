@@ -12,6 +12,12 @@ type Record struct {
 	// FeatureChannel is the channel the owner chose: "stable", "beta" or "dev". Empty, or a channel this version does
 	// not know, is stable (Channel).
 	FeatureChannel string `json:"feature_channel,omitempty"`
+	// FeatureSeenStage is the stage the manager saw for each feature at its last start, by id (SeeStages). Only the
+	// manager writes it.
+	FeatureSeenStage map[string]string `json:"feature_seen_stage,omitempty"`
+	// FeatureKeptPrevious is the features whose previous behavior the manager keeps, by id: each replaced something
+	// familiar and reached stable while the owner had not chosen (SeeStages). Only the manager writes it.
+	FeatureKeptPrevious []string `json:"feature_kept_previous,omitempty"`
 	// CoveredByTask is opt-in (nil/false by default): lets a supervisor record that remaining work is covered by
 	// another open, actively worked task via task_review's covered_by_todo_id (#31238). Off keeps the historical
 	// follow-up / internal-date-park paths unchanged.

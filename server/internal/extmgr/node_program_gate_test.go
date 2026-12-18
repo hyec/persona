@@ -12,8 +12,21 @@ import (
 
 // newAdvertiseGateManager builds a full-hub manager (the computer-use switch is on) with the ego and cua extensions
 // enabled for one Mac whose node.info advertises the given built-in programs. It returns the Mac; the caller changes
-// the advertised list per case.
+// the advertised list per case. The node is modeled as the legacy generation (no builtin_handoffs marker), so an
+// empty list means "unknown".
 func newAdvertiseGateManager(t *testing.T, programs []string) (*Manager, *Machine) {
+	t.Helper()
+	return newAdvertiseGateManagerWithMarker(t, programs, nil)
+}
+
+// newModernAdvertiseGateManager is the modern-node variant: it always advertises builtin_handoffs, so an empty
+// builtin_programs list is an authoritative trimmed result.
+func newModernAdvertiseGateManager(t *testing.T, programs []string) (*Manager, *Machine) {
+	t.Helper()
+	return newAdvertiseGateManagerWithMarker(t, programs, []string{"imessage"})
+}
+
+func newAdvertiseGateManagerWithMarker(t *testing.T, programs, handoffs []string) (*Manager, *Machine) {
 	t.Helper()
 	h := newTestManagerWithModules(t, moduleswitch.Set{}) // full hub: every module on
 	h.store = newExtensionStore()
@@ -29,7 +42,7 @@ func newAdvertiseGateManager(t *testing.T, programs []string) (*Manager, *Machin
 	}
 	m := newMachine(h, MachineConfig{ID: "mac", Name: "mac"})
 	m.mu.Lock()
-	m.info = proto.NodeInfo{OS: "darwin", BuiltinPrograms: programs}
+	m.info = proto.NodeInfo{OS: "darwin", BuiltinPrograms: programs, BuiltinHandoffs: handoffs}
 	m.online = true
 	m.mu.Unlock()
 	h.fleetMu.Lock()
@@ -39,21 +52,32 @@ func newAdvertiseGateManager(t *testing.T, programs []string) (*Manager, *Machin
 }
 
 // A full hub managing a trimmed node must hide both the ego and cua state and tool surfaces when the node's
-// builtin_programs is non-empty but omits the program. An empty list is the legacy-node path and keeps the surfaces.
+// builtin_programs is non-empty but omits the program. An empty list is the legacy-node path and keeps the surfaces;
+// a modern node's authoritative empty list (builtin_handoffs present) hides them.
 func TestSurfacesFollowNodeAdvertisedPrograms(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
+		modern       bool
 		programs     []string
 		wantBrowser  bool // ego surface present
 		wantComputer bool // cua surface present
 	}{
-		{"trimmed node lists other programs", []string{"imessage", "iphone"}, false, false},
-		{"trimmed node lists cua but not ego", []string{cuaExtensionID, "imessage"}, false, true},
-		{"legacy node sends no list", nil, true, true},
-		{"node advertises both", []string{"cua", egoExtensionID, "imessage"}, true, true},
+		{"trimmed node lists other programs", false, []string{"imessage", "iphone"}, false, false},
+		{"trimmed node lists cua but not ego", false, []string{cuaExtensionID, "imessage"}, false, true},
+		{"legacy node sends no list", false, nil, true, true},
+		{"modern node sends authoritative empty list", true, []string{}, false, false},
+		{"modern core-only node lists imessage only", true, []string{"imessage"}, false, false},
+		{"modern node advertises both", true, []string{"cua", egoExtensionID, "imessage"}, true, true},
+		{"node advertises both", false, []string{"cua", egoExtensionID, "imessage"}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, m := newAdvertiseGateManager(t, tc.programs)
+			var h *Manager
+			var m *Machine
+			if tc.modern {
+				h, m = newModernAdvertiseGateManager(t, tc.programs)
+			} else {
+				h, m = newAdvertiseGateManager(t, tc.programs)
+			}
 
 			if got := h.browserOf(m) != nil; got != tc.wantBrowser {
 				t.Errorf("browserOf present=%v, want %v", got, tc.wantBrowser)

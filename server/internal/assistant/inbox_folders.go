@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/inboxvisibility"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -521,11 +521,11 @@ func (s *Service) inboxFolderRoutes() {
 		return map[string]any{"enabled": b.folderCfg.Enabled, "rules": b.folderCfg.Rules, "folders": b.folderAggregate(all, visCfg, allowed, ext)}
 	}
 	s.handle("GET /api/v1/inbox/folders", func(w http.ResponseWriter, r *http.Request) {
-		inboxvisibility.ServeInboxFolders(inboxVisGate(s), w, r, state)
+		inboxcontext.ServeInboxFolders(inboxVisGate(s), w, r, state)
 	})
 	// {"enabled"?, "rules"?}: what is given changes.
 	s.handle("PUT /api/v1/inbox/folders", func(w http.ResponseWriter, r *http.Request) {
-		inboxvisibility.ServeInboxFoldersPut(inboxVisGate(s), w, r, func(ctx context.Context, enabled *bool, rules *string) error {
+		inboxcontext.ServeInboxFoldersPut(inboxVisGate(s), w, r, func(ctx context.Context, enabled *bool, rules *string) error {
 			_, err := s.setFolderConfig(ctx, enabled, rules)
 			return err
 		}, state)

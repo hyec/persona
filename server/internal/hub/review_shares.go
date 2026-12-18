@@ -80,9 +80,6 @@ func reviewJSONError(w http.ResponseWriter, status int, code, message string) {
 	publicshare.Error(w, status, code, message)
 }
 
-func isReviewPath(path string) bool       { return publicshare.IsPath(path) }
-func redactReviewPath(path string) string { return publicshare.RedactPath(path) }
-
 func reviewSnapshotStatus(snapshot db.ReviewSnapshot, now time.Time) string {
 	return string(publicshare.Status(snapshot, now))
 }

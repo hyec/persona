@@ -75,11 +75,11 @@ func ListKeyWithCompleteness(list []proto.Session, size int, incomplete bool) st
 			w.b.WriteString("lineage:")
 			w.quote(h.AskingParentSessionID, '/')
 			w.int(unixOf(&h.StartedAt), '/')
-			if h.RuntimeFollowup {
-				w.b.WriteString("followup|")
-			}
-			if h.ScheduledRun {
-				w.b.WriteString("scheduled|")
+			// Keep the existing key for ordinary rows and encode each runtime hint independently.
+			if h.RuntimeFollowup || h.RuntimeDispatch || h.ScheduledRun {
+				w.str(strconv.FormatBool(h.RuntimeFollowup), '/')
+				w.str(strconv.FormatBool(h.RuntimeDispatch), '/')
+				w.str(strconv.FormatBool(h.ScheduledRun), '/')
 			}
 			w.str(strconv.FormatBool(h.AgentIntroduced), '\n')
 		}

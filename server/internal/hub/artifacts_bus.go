@@ -681,11 +681,11 @@ func (h *Hub) handleArtifactsDraftSubmit(ctx context.Context, caller artifactBus
 	summary = textfmt.CutBytes(summary, 1000)
 	machineID := strings.TrimSpace(string(p.MachineID))
 	convID := strings.TrimSpace(string(p.ConversationID))
-	sourceMachineName := rowText(strings.TrimSpace(p.SourceMachineName), 128)
-	sourceSessionTitle := rowText(strings.TrimSpace(p.SourceSessionTitle), 200)
+	sourceMachineName := proto.BoundedListText(strings.TrimSpace(p.SourceMachineName), 128)
+	sourceSessionTitle := proto.BoundedListText(strings.TrimSpace(p.SourceSessionTitle), 200)
 	sourceMachineName, sourceSessionTitle = h.resolveArtifactOriginDisplay(machineID, convID, sourceMachineName, sourceSessionTitle)
-	sourceTodoID := rowText(strings.TrimSpace(string(p.SourceTodoID)), 128)
-	sourceTodoTitle := rowText(strings.TrimSpace(p.SourceTodoTitle), 200)
+	sourceTodoID := proto.BoundedListText(strings.TrimSpace(string(p.SourceTodoID)), 128)
+	sourceTodoTitle := proto.BoundedListText(strings.TrimSpace(p.SourceTodoTitle), 200)
 
 	netLevel := strings.ToLower(strings.TrimSpace(p.NetworkLevel))
 	if netLevel == "" {

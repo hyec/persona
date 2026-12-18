@@ -60,6 +60,13 @@ data class ComposerAttachment(
 
     /** How many pictures this photo puts in a message: its slices for a long picture, else one. */
     val pictureCount: Int get() = if (!image) 0 else imagePaths.size.takeIf { it > 1 } ?: slices?.kept ?: 1
+
+    /**
+     * [slices] when the picture is cut into more than one piece: what the badge, the note and the lock on markup go
+     * by. A plan of one piece is kept in [slices] so the upload sends exactly the piece that was counted, but the
+     * picture is an ordinary one (#35244).
+     */
+    val split: LongImageSlices? get() = slices?.takeIf { it.total > 1 }
 }
 
 data class ChatComposerDraft(
@@ -185,8 +192,8 @@ class ChatComposerState(initial: ChatComposerDraft = ChatComposerDraft()) {
         val images = attachments.filter { it.image }.flatMap { it.imagePaths }
         val files = attachments.filterNot { it.media }.mapNotNull { it.attachedFile() }
         val videos = attachments.filter { it.video }.mapNotNull { it.attachedFile() }
-        val notes = attachments.filter { it.image && (it.slices != null || it.pictureCount > 1) }
-            .map { longImageNote(it.pictureCount, maxOf(it.slices?.total ?: 0, it.pictureCount)) }.filter(String::isNotBlank)
+        val notes = attachments.filter { it.image && (it.split != null || it.pictureCount > 1) }
+            .map { longImageNote(it.pictureCount, maxOf(it.split?.total ?: 0, it.pictureCount)) }.filter(String::isNotBlank)
         val words = if (notes.isEmpty()) value.text
             else listOf(value.text.ifBlank { photosOnlyText }, notes.joinToString("\n")).filter(String::isNotBlank).joinToString("\n\n")
         val body = ComposerMessage.text(words, images, files, videos,

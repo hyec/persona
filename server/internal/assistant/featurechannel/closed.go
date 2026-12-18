@@ -64,7 +64,8 @@ func (c Channel) Accept(v ChannelVisitor) {
 	}
 }
 
-// Source is a source as featurechannel knows it: lock, dependency, override, filedefault, channel or removed.
+// Source is a source as featurechannel knows it: lock, dependency, override, filedefault, keptprevious, channel or
+// removed.
 // The zero Source is no source; only its constructors make one, and Accept raises a defect on it.
 type Source struct{ source uint8 }
 
@@ -86,6 +87,10 @@ func SourceChannel() Source { return Source{source: 5} }
 // SourceRemoved is the removed source.
 func SourceRemoved() Source { return Source{source: 6} }
 
+// SourceKeptPrevious is the previous behavior kept for a manager that never chose, when a replacing feature reached
+// stable.
+func SourceKeptPrevious() Source { return Source{source: 7} }
+
 // SourceVisitor is told which source it is.
 type SourceVisitor interface {
 	VisitLock()
@@ -94,6 +99,7 @@ type SourceVisitor interface {
 	VisitFiledefault()
 	VisitChannel()
 	VisitRemoved()
+	VisitKeptPrevious()
 }
 
 // Accept tells v which source it is; the zero Source is a defect.
@@ -111,8 +117,39 @@ func (x Source) Accept(v SourceVisitor) {
 		v.VisitChannel()
 	case 6:
 		v.VisitRemoved()
+	case 7:
+		v.VisitKeptPrevious()
 	default:
 		defect.Raise("featurechannel.Source.Accept", "the zero Source")
+	}
+}
+
+// Kind is what turning a feature on does to people who already use Persona: replaces changes something familiar,
+// additive only adds something whose entry points start hidden. The zero Kind is no kind; only its constructors make
+// one, and Accept raises a defect on it.
+type Kind struct{ kind uint8 }
+
+// KindReplaces is the replaces kind.
+func KindReplaces() Kind { return Kind{kind: 1} }
+
+// KindAdditive is the additive kind.
+func KindAdditive() Kind { return Kind{kind: 2} }
+
+// KindVisitor is told which kind it is.
+type KindVisitor interface {
+	VisitReplaces()
+	VisitAdditive()
+}
+
+// Accept tells v which kind it is; the zero Kind is a defect.
+func (k Kind) Accept(v KindVisitor) {
+	switch k.kind {
+	case 1:
+		v.VisitReplaces()
+	case 2:
+		v.VisitAdditive()
+	default:
+		defect.Raise("featurechannel.Kind.Accept", "the zero Kind")
 	}
 }
 

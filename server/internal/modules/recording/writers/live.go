@@ -234,10 +234,6 @@ func (s *store) liveEnded(id string, attending bool, now time.Time) error {
 // at a character boundary.
 func cleanLive(sg LiveSegment) LiveSegment { return recordingwire.CleanLive(sg) }
 
-// cutBytes is s within n bytes, cut at a character boundary. The rule lives in
-// livealgo.CutBytes.
-func cutBytes(s string, n int) string { return livealgo.CutBytes(s, n) }
-
 // LiveAppend stores sentences of recording id's live log, segs[0] at position from: the positions held already are
 // skipped (a replay or a retry stores nothing twice) and the rest appended. Errors in the contract's order:
 // ErrRecordingDeleted, ErrNotFound (no upload yet), ErrReadOnly, ErrBadLive (a negative from, over MaxLiveRequest

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -71,11 +71,11 @@ func (s *Service) matchPlannedInbox(ctx context.Context, machine, conversation s
 
 func softTaskText(t PlanTask) string { return t.Title + "\n" + t.Prompt + "\n" + t.InboxMatchText }
 
-func softNormalize(s string) string          { return inboxcontext.SoftNormalize(s) }
-func softPhrase(text, phrase string) bool    { return inboxcontext.SoftPhrase(text, phrase) }
-func softSharedURL(a, b string) bool         { return inboxcontext.SoftSharedURL(a, b) }
-func softDistinct(text string) bool          { return inboxcontext.SoftDistinct(text) }
-func softGroupPhrase(text, name string) bool { return inboxcontext.SoftGroupPhrase(text, name) }
+func softNormalize(s string) string          { return inboxread.SoftNormalize(s) }
+func softPhrase(text, phrase string) bool    { return inboxread.SoftPhrase(text, phrase) }
+func softSharedURL(a, b string) bool         { return inboxread.SoftSharedURL(a, b) }
+func softDistinct(text string) bool          { return inboxread.SoftDistinct(text) }
+func softGroupPhrase(text, name string) bool { return inboxread.SoftGroupPhrase(text, name) }
 func softMessages(it *InboxItem) []InboxChainMessage {
 	var out []InboxChainMessage
 	for _, e := range it.Chain {
@@ -87,33 +87,33 @@ func softMessages(it *InboxItem) []InboxChainMessage {
 }
 
 // softItemView adapts the root's mutable item to the read-only snapshot the
-// inboxcontext soft-match rules compute from. It runs under the inbox lock.
-func softItemView(it *InboxItem) inboxcontext.SoftItem {
+// inboxread soft-match rules compute from. It runs under the inbox lock.
+func softItemView(it *InboxItem) inboxread.SoftItem {
 	messages := softMessages(it)
-	viewMessages := make([]inboxcontext.SoftMessage, len(messages))
+	viewMessages := make([]inboxread.SoftMessage, len(messages))
 	for i, m := range messages {
-		viewMessages[i] = inboxcontext.NewSoftMessage(m.Sender, m.Text, m.At)
+		viewMessages[i] = inboxread.NewSoftMessage(m.Sender, m.Text, m.At)
 	}
 	larkPresent := it.Lark != nil
 	feedID := ""
 	if it.Lark != nil {
 		feedID = it.Lark.FeedID
 	}
-	return inboxcontext.NewSoftItem(it.Source, it.Account, it.Last, it.Sender, it.Where, it.Title,
+	return inboxread.NewSoftItem(it.Source, it.Account, it.Last, it.Sender, it.Where, it.Title,
 		it.TitleBy, it.Preview, larkPresent, feedID, viewMessages)
 }
 
-// softStrong is the root forwarder of inboxcontext.SoftStrong (#34788, Lane I1).
+// softStrong is the root forwarder of inboxread.SoftStrong (#34788, Lane I1).
 func softStrong(text string, it *InboxItem) bool {
-	return inboxcontext.SoftStrong(text, softItemView(it))
+	return inboxread.SoftStrong(text, softItemView(it))
 }
 
-// softPlace is the root forwarder of inboxcontext.SoftPlace (#34788, Lane I1).
-func softPlace(it *InboxItem) string { return inboxcontext.SoftPlace(softItemView(it)) }
+// softPlace is the root forwarder of inboxread.SoftPlace (#34788, Lane I1).
+func softPlace(it *InboxItem) string { return inboxread.SoftPlace(softItemView(it)) }
 
-// softEquivalent is the root forwarder of inboxcontext.SoftEquivalent (#34788, Lane I1).
+// softEquivalent is the root forwarder of inboxread.SoftEquivalent (#34788, Lane I1).
 func softEquivalent(a, b *InboxItem) bool {
-	return inboxcontext.SoftEquivalent(softItemView(a), softItemView(b))
+	return inboxread.SoftEquivalent(softItemView(a), softItemView(b))
 }
 
 // Under inbox.mu. The complete matching topic must be pairwise equivalent; transitive context overlap is not proof.

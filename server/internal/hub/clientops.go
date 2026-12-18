@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/hub/clientop"
+	"github.com/nwverse/persona/server/internal/hub/hubttft"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -81,16 +82,16 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 		target := targetFor(query.Encode())
 		valid := len(bytes.TrimSpace(raw)) == 0 || json.Valid(raw)
 		digest := devicewire.ClientOpDigest(kind, target, valid, params)
-		var timing *sendTiming
+		var timing *hubttft.Timing
 		if kind == "message" {
-			timing = &sendTiming{hub: h, id: proto.SendTraceID(id), start: started}
-			timing.mark("admission_started", true)
+			timing, r = hubttft.Begin(r, h.logger, proto.SendTraceID(id), started)
+			timing.Mark("admission_started", true)
 		}
 		caller := principalOf(r.Context()).ID
 		op, claimed, err := h.store.BeginClientOp(r.Context(), db.ClientOp{
 			ID: id, DeviceID: caller, Kind: kind, Target: target, Digest: digest,
 		})
-		timing.mark("admission_done", err == nil && op != nil)
+		timing.Mark("admission_done", err == nil && op != nil)
 		if err != nil || op == nil {
 			writeErr(w, http.StatusServiceUnavailable, errors.New("operation receipt unavailable"))
 			return

@@ -281,3 +281,51 @@ test('an agy acp process whose start directory was deleted is replaced at the ne
   assert.ok(existsSync(launchDir(fresh)))
   assert.ok(f.logs.some((line) => /replacing the process \(its temporary start directory was deleted\)/.test(line)))
 })
+
+test('an Unknown model ID alongside a signed-out agy models failure surfaces the sign-in error', async (t) => {
+  const f = await fixture(t, FULL)
+  const longSignInUrl = `Please sign in: https://accounts.google.com/v3/signin/${'x'.repeat(180)}&continue=https://developers.google.com/gemini-code-assist/auth/auth_success_gemini&sarp=1&scc=1&flowName=GlifWebSignIn`
+  // Active worker does not list CARBON, while `agy models --refresh` fails with a long Google sign-in URL.
+  // Re-reading account.json on session/new would immediately return 'Please sign in' from the fake acp, so simulate
+  // a live ACP that still only rejects CARBON while `agy models` fails with the long sign-in URL.
+  const modelsErr = join(f.home, 'account.json')
+  writeFileSync(modelsErr, JSON.stringify({ models: FULL, rejects: [CARBON], error: longSignInUrl }))
+  // Keep fake ACP rejecting CARBON on session/set_model without triggering the fake ACP's blanket signedOut gate:
+  // only `models` needs the sign-in error for this regression, so override the CLI script cleanly.
+  const fake = join(f.home, 'fake-split.mjs')
+  const originalFake = fileURLToPath(new URL('./fake-acp-stale.mjs', import.meta.url))
+  writeFileSync(fake, `
+    import { readFileSync } from 'node:fs'
+    if (process.argv[3] === 'models') {
+      const cfg = JSON.parse(readFileSync(${JSON.stringify(modelsErr)}, 'utf8'))
+      if (cfg.error) { console.error(cfg.error); process.exit(1) }
+    }
+    await import(${JSON.stringify(originalFake)})
+  `)
+  const bin = join(f.home, 'agy-split')
+  writeFileSync(bin, `#!/bin/sh\nexec '${process.execPath}' '${fake}' '${f.home}' "$@"\n`)
+  chmodSync(bin, 0o755)
+  const n = await startFakeNode(t)
+  const logs = []
+  writeFileSync(modelsErr, JSON.stringify({ models: FULL }))
+  const runtime = createAgyRuntime({ home: f.home, agyDir: f.agyDir, agyBin: bin, personadBin: join(f.home, 'no-personad'), jarvisdBin: join(f.home, 'no-personad'), stateHome: join(f.home, '.persona2'), socketPath: n.path, catalogIdleMs: 50, log: (m) => logs.push(m) })
+  t.after(() => runtime.stop())
+  runtime.start()
+  await n.ready
+  await until('split discovery', () => (n.last('runtime.launchers')?.launchers[0].models.length || 0) === FULL.length)
+
+  // Now simulate `agy` ACP rejecting set_model (with `account.json` error cleared during ACP handshake but active for models).
+  writeFileSync(modelsErr, JSON.stringify({ models: FULL, rejects: [CARBON] }))
+  const fakeModelsFail = join(f.home, 'fail-models')
+  writeFileSync(fake, `
+    import { existsSync, readFileSync } from 'node:fs'
+    if (process.argv[3] === 'models' && existsSync(${JSON.stringify(fakeModelsFail)})) {
+      console.error(${JSON.stringify(longSignInUrl)})
+      process.exit(1)
+    }
+    await import(${JSON.stringify(originalFake)})
+  `)
+  writeFileSync(fakeModelsFail, '1')
+  await assert.rejects(n.peer.call('session.start', { cwd: f.home }), /sign-in required/i)
+  assert.ok(logs.some((line) => /agy model discovery error: .*sign-in required/.test(line)))
+})

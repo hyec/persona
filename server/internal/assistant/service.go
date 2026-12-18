@@ -21,12 +21,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/assistant/aisearch"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
-	"github.com/nwverse/persona/server/internal/assistant/asktimeout"
 	"github.com/nwverse/persona/server/internal/assistant/autopull"
 	"github.com/nwverse/persona/server/internal/assistant/bgjob"
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/captures"
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/clubagentread"
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
 	"github.com/nwverse/persona/server/internal/assistant/convorganize"
@@ -564,7 +564,7 @@ type Service struct {
 	convAttention convAttentionComponentRef // the main conversation's silent-round unread cache (convattention_wire.go)
 	nextSug       suggestNextRef            // the hub-made next-message suggestions (suggestnext_wire.go)
 	askUp         escalationBook            // cards that reached the user through an escalation (ask_route.go), under fleet.mu
-	qTimeout      asktimeout.Book           // due questions left waiting for the owner (ask_timeout.go)
+	qTimeout      cardpolicy.Book           // due questions left waiting for the owner (ask_timeout.go)
 	// convswitchComponent is the conversation switch book's component, the Assistant's conversation batch switches
 	// (convswitch_wire.go: convswitch() reads it, and makes it for a Service a test builds as a literal).
 	convswitchComponent atomic.Pointer[convswitch.Component]

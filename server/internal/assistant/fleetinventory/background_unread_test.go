@@ -150,3 +150,42 @@ func TestBackgroundUnreadOwnerTakeover(t *testing.T) {
 		t.Fatal("owner takeover must preserve native identity")
 	}
 }
+
+func TestSingleTurnDispatch(t *testing.T) {
+	base := resultRow()
+	base.SourceKind, base.StartedByPersona = proto.SourceRuntime, false
+	base.Hierarchy.RuntimeDispatch = true
+	for name, edit := range map[string]func(*proto.Session){
+		"missing evidence": func(s *proto.Session) { s.Hierarchy.RuntimeDispatch = false },
+		"terminal":         func(s *proto.Session) { s.SourceKind = "" },
+		"scheduler alone":  func(s *proto.Session) { s.Hierarchy.RuntimeDispatch = false; s.Hierarchy.ScheduledRun = true },
+		"manual":           func(s *proto.Session) { s.TitleManual = true },
+		"external":         func(s *proto.Session) { s.SetExternalTurn(true) },
+		"owner":            func(s *proto.Session) { s.OpenedBy = "owner" },
+		"handoff":          func(s *proto.Session) { s.Title = "Handover: review" },
+		"follow-up":        func(s *proto.Session) { s.Hierarchy.RuntimeFollowup = true },
+		"approval":         func(s *proto.Session) { s.PendingInteractions = 1 },
+		"question":         func(s *proto.Session) { s.LastText = "May I proceed?" },
+		"error":            func(s *proto.Session) { s.TurnError = "failed" },
+		"empty":            func(s *proto.Session) { s.LastText = "" },
+		"task":             func(s *proto.Session) { s.Todo = &proto.TodoRef{ID: "owner-task"} },
+	} {
+		row, h := base, *base.Hierarchy
+		row.Hierarchy = &h
+		edit(&row)
+		if fleetinventory.BackgroundUnread(&row) {
+			t.Errorf("hid %s", name)
+		}
+	}
+	for _, tc := range []struct{ on, unattended, want bool }{
+		{false, true, false}, {true, true, true}, {true, false, false}, {false, true, false},
+	} {
+		rows := []proto.Session{base}
+		fleetinventory.ProjectBackgroundUnread(rows, tc.on, func(string) bool { return tc.unattended })
+		r := rows[0]
+		if r.BackgroundUnread() != tc.want || r.IsAgentIntroduced() || r.StartedByPersona || r.Archived || r.State != proto.StateUnread ||
+			!r.SeenAt.IsZero() || r.Hierarchy.RuntimeDispatch || !base.Hierarchy.RuntimeDispatch {
+			t.Errorf("incorrect projection for %+v", tc)
+		}
+	}
+}

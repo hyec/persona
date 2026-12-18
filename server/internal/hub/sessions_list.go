@@ -353,11 +353,6 @@ func (h *Hub) reindexCrossDependentsLocked(parentMid string) {
 	}
 }
 
-// Keep the existing transport helpers at the call sites. The bounded wire
-// representation and its copy-on-write rules live with Session.
-func rowText(s string, max int) string { return proto.BoundedListText(s, max) }
-func legacyListCut(s *proto.Session)   { s.CutLegacyList() }
-
 // sessionsManager is the manager GET /api/v1/sessions is asked for with ?manager=<id> (featureSessionsManager): only
 // the sessions on that manager's computers are listed and counted. "" when the request has no such key: every
 // manager's, as before. Only the query names it here, not the X-Persona-Manager header an app may send with every

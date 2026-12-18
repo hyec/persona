@@ -256,6 +256,7 @@ class LongImageSlicesTest {
         val measure: (SliceStep) -> List<Long> = { step -> List(countJustLong(step)) { step.shortSide * step.quality * 10L } }
         val plan = planLongImage(1080, ImageLimits.Standard, countRoom = 1, byteRoom = 30L shl 20, ::countJustLong, measure)
         assertNull("one piece is not a split", plan.slices)
+        assertEquals(LongImageSlices(720, 60, 1, 1), plan.single)
         assertEquals(720 * 60 * 10L, plan.minBytes)
 
         val composed = planComposerPhotos(emptyList(), listOf(
@@ -263,8 +264,11 @@ class LongImageSlicesTest {
                 long = LongPhoto { countRoom, byteRoom -> planLongImage(1080, ImageLimits.Standard, countRoom, byteRoom, ::countJustLong, measure) }),
         ), ImageLimits(perMessage = 1), canSpill = true)
         val picture = composed.acceptedPhotos.single()
-        assertNull("no \"Split into 1\" badge", picture.slices)
+        assertEquals("the piece's plan stays, so the upload sends that piece", LongImageSlices(720, 60, 1, 1), picture.slices)
+        assertNull("no \"Split into 1\" badge", picture.split)
         assertEquals(1, picture.pictureCount)
+        assertEquals(720 * 60 * 10L, picture.size)
+        assertEquals("held at the bytes of the piece it uploads", 720 * 60 * 10L, picture.scaledBytes)
         assertTrue("once up, it can be marked up like any photo", picture.copy(path = "/tmp/long.jpg").editable)
         assertTrue(composed.partialSlices.isEmpty())
         assertTrue(composed.notices(context.resources, ImageLimits(perMessage = 1)).isEmpty())
@@ -273,33 +277,128 @@ class LongImageSlicesTest {
             attachments = listOf(picture.copy(path = "/tmp/long.jpg", uploadState = DraftUploadState.Uploaded))
         }
         assertEquals("no order note", "<attached_images>\n/tmp/long.jpg\n</attached_images>", state.message())
+        assertEquals("it holds one place, at its own bytes", listOf(ImageLimits.base64Bytes(720 * 60 * 10L)),
+            heldPictureBase64(picture, ImageLimits.Standard))
+
+        // No room even for the piece: it spills as a file like any picture, with no plan left on it.
+        val spilled = planComposerPhotos(listOf(photo("held")), listOf(
+            PhotoCandidate(ComposerAttachment("long", "long.png", "content://x/long", image = true, size = 9_000_000),
+                long = LongPhoto { countRoom, byteRoom -> planLongImage(1080, ImageLimits.Standard, countRoom, byteRoom, ::countJustLong, measure) }),
+        ), ImageLimits(perMessage = 1), canSpill = true)
+        assertTrue(spilled.acceptedPhotos.isEmpty())
+        assertNull(spilled.spilledFiles.single().slices)
     }
 
-    @Test fun aRealOnePieceFallbackIsStagedAsAnOrdinaryPicture() {
+    @Test fun aRealOnePieceFallbackUploadsThatPieceAsAnOrdinaryPicture() = runTest {
         val uri = pictureUri("just-long.png", 1080, 2300, lines = false)
         val long = checkNotNull(longPhoto(context, uri, ImageLimits.Standard))
-        assertNull(long.plan(1, 30L shl 20)?.slices)
         assertEquals(LongImageSlices(1080, 75, 2, 2), long.plan(20, 30L shl 20)?.slices)
-        assertNull("one slot: the ordinary path stages it whole",
-            stageLongImage(context, ComposerAttachment("l", "just-long.png", uri.toString(), image = true), ImageLimits.Standard) { 1 to (30L shl 20) })
+        val plan = checkNotNull(long.plan(1, 30L shl 20))
+        assertNull(plan.slices)
+        assertEquals(LongImageSlices(720, 60, 1, 1), plan.single)
+
+        val uploads = mutableListOf<String>()
+        val sent = mutableListOf<File>()
+        val service = object : ChatComposerService {
+            override val deliveries = MutableStateFlow(emptyMap<String, ComposerDelivery>())
+            override suspend fun upload(session: SessionKey, name: String, file: File): String {
+                uploads += name
+                sent += File(context.cacheDir, "uploaded-${uploads.size}-$name").also { file.copyTo(it, overwrite = true); created += it }
+                return "/up/$name"
+            }
+            override suspend fun upload(session: SessionKey, name: String, file: File, destination: String): String =
+                error("an ordinary photo goes the photo way")
+            override suspend fun interrupt(session: SessionKey) = Unit
+            override suspend fun retryRefused(clientMessageId: String, clearDraft: Boolean) = ComposerDelivery(DeliveryState.Sending)
+        }
+        val session = SessionKey("machine", "session")
+        var sliced: LongImageSlices? = null
+        val staged = mutableListOf<Long>()
+        // As planned: the piece's plan is on the photo, and the room is gone by the time it goes up (another picture
+        // took it, or a restored draft): the very piece that was counted still goes, not a re-encoded whole picture.
+        val planned = ComposerAttachment("l", "just-long.png", uri.toString(), image = true, slices = plan.single)
+        val path = uploadAttachment(context, service, session, planned, sliceRoom = { 0 to 0L }, onSliced = { sliced = it }) { staged += it }
+        assertNull("no badge from the upload either", sliced)
+        assertEquals("/up/just-long.jpg", path)
+        assertEquals(listOf("just-long.jpg"), uploads)
+        assertEquals("the bytes the composer counted are the bytes that went", listOf(plan.minBytes), staged)
+        assertEquals("the uploaded file is that piece", plan.minBytes, sent.single().length())
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeFile(sent.single().path, it) }
+        assertTrue("narrower than the picture", bounds.outWidth < 1080)
+        assertTrue("at most max_side long", bounds.outHeight in 1..1600)
+
+        // Unplanned (an old draft): planned at upload in the room then left, and still sent as one ordinary piece.
+        val unplanned = planned.copy(slices = null)
+        assertEquals("/up/just-long.jpg", uploadAttachment(context, service, session, unplanned, sliceRoom = { 1 to (30L shl 20) }, onSliced = { sliced = it }) { staged += it })
+        assertEquals("the plan made at upload is handed back to be kept (#35266)", LongImageSlices(720, 60, 1, 1), sliced)
+        assertNull("kept, it is still no split: no badge or note", unplanned.copy(slices = sliced).split)
+        assertEquals(plan.minBytes, staged.last())
+    }
+
+    @Test fun aOnePiecePlanMadeAtUploadIsKeptSoARetryStaysWithinBudget() = runTest {
+        // An unplanned long picture (an older draft) is planned at upload as one piece, the upload fails, and another
+        // picture takes the message's last place before the retry (#35266).
+        val uri = pictureUri("retry-long.png", 1080, 2300, lines = false)
+        val limits = ImageLimits(perMessage = 2)
+        val planned = checkNotNull(checkNotNull(longPhoto(context, uri, limits)).plan(1, 30L shl 20))
+        assertEquals(LongImageSlices(720, 60, 1, 1), planned.single)
+
+        var failNext = true
+        val uploads = mutableListOf<Pair<String, Long>>()
+        val service = object : ChatComposerService {
+            override val deliveries = MutableStateFlow(emptyMap<String, ComposerDelivery>())
+            override suspend fun upload(session: SessionKey, name: String, file: File): String {
+                if (failNext) { failNext = false; throw java.io.IOException("connection dropped") }
+                uploads += name to file.length(); return "/up/$name"
+            }
+            override suspend fun upload(session: SessionKey, name: String, file: File, destination: String): String =
+                error("an ordinary photo goes the photo way")
+            override suspend fun interrupt(session: SessionKey) = Unit
+            override suspend fun retryRefused(clientMessageId: String, clearDraft: Boolean) = ComposerDelivery(DeliveryState.Sending)
+        }
+        val session = SessionKey("machine", "session")
+        val state = ChatComposerState().apply {
+            attachments = listOf(ComposerAttachment("long", "retry-long.png", uri.toString(), image = true,
+                uploadState = DraftUploadState.Pending, scaledBytes = planned.minBytes), photo("held"))
+        }
+        val first = runCatching { state.uploadDraftAttachment(context, service, session, state.attachments.first(), null, limits) {} }
+        assertTrue("the first upload fails", first.isFailure)
+        val kept = state.attachments.first { it.id == "long" }
+        assertEquals("the plan made at upload is kept with the picture", planned.single, kept.slices)
+        assertNull("and it is still an ordinary picture: no badge, note or markup lock", kept.split)
+        assertEquals(1, kept.pictureCount)
+
+        // Another picture takes the last place: re-planning now would find no room at all.
+        state.attachments = state.attachments + photo("late")
+        assertEquals(0, state.sliceRoom("long", limits).first)
+        var staged = 0L
+        val path = state.uploadDraftAttachment(context, service, session, kept, null, limits) { staged = it }
+        assertEquals("/up/retry-long.jpg", path)
+        assertEquals("the retry sends the planned piece, at the bytes the budget counted", listOf("retry-long.jpg" to planned.minBytes), uploads)
+        assertEquals(planned.minBytes, staged)
     }
 
     @Test fun aRestoredDraftKeepsEachLongPicturesSlicePlan() {
         val partial = photo("partial").copy(path = "/tmp/partial-1.jpg\n/tmp/partial-2.jpg", slices = LongImageSlices(720, 60, 2, 5))
         val pending = ComposerAttachment("pending", "pending.png", "content://x/pending", image = true, size = 9_000_000,
             uploadState = DraftUploadState.Pending, scaledBytes = 1_800_000, slices = LongImageSlices(1080, 75, 6, 6))
-        val draft = ChatComposerDraft("read these", listOf(partial, pending, photo("plain")))
+        val onePiece = ComposerAttachment("one", "one.png", "content://x/one", image = true, size = 432_000,
+            uploadState = DraftUploadState.Pending, scaledBytes = 432_000, slices = LongImageSlices(720, 60, 1, 1))
+        val draft = ChatComposerDraft("read these", listOf(partial, pending, photo("plain"), onePiece))
         val stored = JsonCodec.encodeToString(draft.storedAttachments())
         val snapshot = DraftSnapshot(HubScope("hub", "pairing"), DraftKey.Chat(SessionKey("machine", "session")), draft.text, 1,
             JsonCodec.decodeFromString(stored))
         val restored = ChatComposerState(snapshot.composerDraft())
         assertEquals(draft, restored.draft)
-        val (backPartial, backPending, backPlain) = restored.attachments
+        val (backPartial, backPending, backPlain, backOne) = restored.attachments
+        assertEquals("a one-piece plan comes back too, for its upload", LongImageSlices(720, 60, 1, 1), backOne.slices)
+        assertNull("and it is still an ordinary picture", backOne.split)
+        assertEquals(1, backOne.pictureCount)
         assertEquals(LongImageSlices(720, 60, 2, 5), backPartial.slices)
         assertEquals(LongImageSlices(1080, 75, 6, 6), backPending.slices)
         assertNull(backPlain.slices)
         assertEquals("a pending long picture still holds its six places", 6, backPending.pictureCount)
-        assertEquals(20 - 2 - 6 - 1, composerPhotoRoom(restored.attachments, ImageLimits.Standard))
+        assertEquals(20 - 2 - 6 - 1 - 1, composerPhotoRoom(restored.attachments, ImageLimits.Standard))
         restored.longImageNote = { attached, total -> if (attached < total) "(cut $attached/$total)" else "(split $attached)" }
         restored.attachments = listOf(backPartial)
         assertEquals("the partial note, not a complete split",

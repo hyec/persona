@@ -1,10 +1,12 @@
 package settings
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel/featurechanneladapt"
@@ -66,5 +68,49 @@ func TestPatchLabsWritesTheFeatureEdit(t *testing.T) {
 		ExpectedFeatureChannel: &stable})
 	if !errors.Is(err, ErrLabsConflict) || r.FeatureChannel != "beta" {
 		t.Fatalf("stale write: err %v, channel %q", err, r.FeatureChannel)
+	}
+}
+
+// stageStore is a settings store holding one JSON document under one key, counting writes.
+type stageStore struct {
+	doc    []byte
+	writes int
+}
+
+func (s *stageStore) Setting(_ context.Context, _ string, out any) (bool, error) {
+	if s.doc == nil {
+		return false, nil
+	}
+	return true, json.Unmarshal(s.doc, out)
+}
+
+func (s *stageStore) PutSetting(_ context.Context, _ string, v any) error {
+	doc, err := json.Marshal(v)
+	s.doc, s.writes = doc, s.writes+1
+	return err
+}
+
+// SeeFeatureStages writes only the two members it owns, only when they change, and never creates settings.
+func TestSeeFeatureStagesWritesOnlyItsRecord(t *testing.T) {
+	ctx := context.Background()
+	changed := 0
+	empty := &stageStore{}
+	SeeFeatureStages(ctx, empty, ProfileKey, func() { changed++ }, t.Logf)
+	if empty.doc != nil || changed != 0 {
+		t.Fatalf("created settings: %s", empty.doc)
+	}
+	st := &stageStore{doc: []byte(`{"review_report":true,"some_newer_member":{"kept":1}}`)}
+	SeeFeatureStages(ctx, st, ProfileKey, func() { changed++ }, t.Logf)
+	var after map[string]json.RawMessage
+	if err := json.Unmarshal(st.doc, &after); err != nil || st.writes != 1 || changed != 1 {
+		t.Fatalf("first start: %d writes, %d changes, err %v", st.writes, changed, err)
+	}
+	if string(after["review_report"]) != "true" || string(after["some_newer_member"]) != `{"kept":1}` ||
+		!strings.Contains(string(after["feature_seen_stage"]), `"review_report":"beta"`) {
+		t.Fatalf("after the first start: %s", st.doc)
+	}
+	SeeFeatureStages(ctx, st, ProfileKey, func() { changed++ }, t.Logf)
+	if st.writes != 1 || changed != 1 {
+		t.Fatalf("an unchanged record was written again: %d writes", st.writes)
 	}
 }

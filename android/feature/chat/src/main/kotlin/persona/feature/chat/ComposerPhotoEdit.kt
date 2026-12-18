@@ -12,7 +12,7 @@ import kotlinx.coroutines.CancellationException
  */
 internal val ComposerAttachment.editable: Boolean
     // A long picture sent as slices is not offered: the editor works on the picture scaled to max_side (#35106).
-    get() = image && uri.isNotEmpty() && path != null && error == null && uploadState != DraftUploadState.Invalid && slices == null && pictureCount == 1
+    get() = image && uri.isNotEmpty() && path != null && error == null && uploadState != DraftUploadState.Invalid && split == null && pictureCount == 1
 
 /**
  * An edited photo's way back into the editor (#4992, iOS `EditedImage`): its untouched source and the edits with their

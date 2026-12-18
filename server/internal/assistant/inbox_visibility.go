@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/inboxvisibility"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
@@ -106,7 +107,7 @@ func (s *Service) inboxVisibilityBatchAllowed(ctx context.Context, source string
 // inboxVisibilityWithMembersExcludedLocked also treats a survivor as excluded when any hidden merged member is
 // excluded. The caller holds inbox.mu; the visited set breaks malformed merge cycles safely.
 func inboxVisibilityWithMembersExcludedLocked(b *inboxBook, it *InboxItem, cfg *assistantwire.InboxVisibilityConfig) bool {
-	return inboxvisibility.ExcludedWithMembers(it, nil, cfg,
+	return inboxcontext.ExcludedWithMembers(it, nil, cfg,
 		func(cur *InboxItem) *InboxItem {
 			if stored := b.items[cur.ID]; stored != nil {
 				return stored
@@ -135,15 +136,15 @@ func (s *Service) inboxVisibilityProviderAllowed(cfg *assistantwire.InboxVisibil
 	return ok && provider.InboxVisibilityProvider(source)
 }
 
-func inboxVisGate(s *Service) inboxvisibility.VisGate {
+func inboxVisGate(s *Service) inboxcontext.VisGate {
 	loadCfg := func(ctx context.Context) (*assistantwire.InboxVisibilityConfig, error) {
 		cfg, err := s.inboxConfigFresh(ctx)
 		return cfg.Visibility, err
 	}
-	return inboxvisibility.NewVisGate(s.inboxUp, loadCfg, s.inboxVisibilityProviders,
+	return inboxcontext.NewVisGate(s.inboxUp, loadCfg, s.inboxVisibilityProviders,
 		func(ctx context.Context, id string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) (bool, error) {
 			b := &s.inbox
-			return inboxvisibility.CheckStoredOrLiveItem(b.mu.Lock, b.mu.Unlock,
+			return inboxcontext.CheckStoredOrLiveItem(b.mu.Lock, b.mu.Unlock,
 				func() bool {
 					raw := b.items[id]
 					return raw != nil && raw.MergedInto != "" && !inboxVisibilityAllowedLocked(b, raw, visCfg, allowed)
@@ -182,7 +183,7 @@ func inboxVisibilityWithMembersAllowedLocked(
 	if stored := b.items[it.ID]; stored != nil {
 		it = stored
 	}
-	return inboxvisibility.MembersVisible(providerAllowed, it.MergedFrom, it.VisibilityContentRefs,
+	return inboxcontext.MembersVisible(providerAllowed, it.MergedFrom, it.VisibilityContentRefs,
 		func(ref InboxMergeRef) (string, string) { return ref.ID, ref.Source },
 		func(id string) bool {
 			m := b.items[id]
@@ -191,7 +192,7 @@ func inboxVisibilityWithMembersAllowedLocked(
 }
 
 func inboxVisibleOnlyLocked(b *inboxBook, ctx context.Context) map[string]bool {
-	return inboxvisibility.VisibleIDSet(ctx, b.items, func(it *InboxItem, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) bool {
+	return inboxcontext.VisibleIDSet(ctx, b.items, func(it *InboxItem, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) bool {
 		return inboxVisibilityAllowedLocked(b, it, visCfg, allowed)
 	})
 }
@@ -209,18 +210,18 @@ func inboxChatTagOf(it *InboxItem) (string, string, bool) {
 	if hasLark {
 		feed = it.Lark.FeedID
 	}
-	return inboxvisibility.ChatTagOf(it.Source, tags, it.Connector != nil, feed, hasLark)
+	return inboxcontext.ChatTagOf(it.Source, tags, it.Connector != nil, feed, hasLark)
 }
 
 func inboxVisibleGroupChatsLocked(b *inboxBook, visCfg *assistantwire.InboxVisibilityConfig) func(string, string) bool {
 	if visCfg == nil || !visCfg.DirectChats {
 		return nil
 	}
-	return inboxvisibility.VisibleGroupChats(b.items, inboxChatTagOf, func(it *InboxItem) bool { return inboxVisibilityMatch(it, visCfg) })
+	return inboxcontext.VisibleGroupChats(b.items, inboxChatTagOf, func(it *InboxItem) bool { return inboxVisibilityMatch(it, visCfg) })
 }
 
 func inboxRuleVisibleLocked(b *inboxBook, source, tag, value string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) bool {
-	return inboxvisibility.ExtensionRuleVisible(source, tag, value, visCfg, allowed, inboxVisibleGroupChatsLocked(b, visCfg))
+	return inboxcontext.ExtensionRuleVisible(source, tag, value, visCfg, allowed, inboxVisibleGroupChatsLocked(b, visCfg))
 }
 
 func inboxExtRuleAllowsLocked(b *inboxBook, it *InboxItem) bool {
@@ -235,7 +236,7 @@ func syncExtRuleVis(ctx context.Context, s *Service) {
 	hasExt := slices.ContainsFunc(b.mutes, func(m InboxMute) bool { return m.CreatedByExtension != "" }) ||
 		slices.ContainsFunc(b.policies, func(p InboxPolicy) bool { return p.CreatedByExtension != "" })
 	b.mu.Unlock()
-	if snap, ok := inboxvisibility.ResolveRuleVis(ctx, hasExt, func(c context.Context) (*assistantwire.InboxVisibilityConfig, error) {
+	if snap, ok := inboxcontext.ResolveRuleVis(ctx, hasExt, func(c context.Context) (*assistantwire.InboxVisibilityConfig, error) {
 		cfg, err := s.inboxConfigFresh(c)
 		return cfg.Visibility, err
 	}, s.inboxVisibilityProviders); ok {
@@ -315,7 +316,7 @@ func (s *Service) quarantineInboxVisibility(ctx context.Context, cfg *assistantw
 }
 
 func outboundChannelFamily(channel string) string {
-	return inboxvisibility.OutboundChannelFamily(channel)
+	return inboxcontext.OutboundChannelFamily(channel)
 }
 
 // lookupInboxReplyPreview returns a bounded single-line preview for replyTo in
@@ -376,7 +377,7 @@ func (s *Service) lookupInboxReplyPreview(channel, target, replyTo string, visCf
 }
 
 func unambiguousConnectorSender(tags []connector.Tag) string {
-	return inboxvisibility.UnambiguousConnectorSender(tags)
+	return inboxcontext.UnambiguousConnectorSender(tags)
 }
 
 // ownerStyleTargetLocked captures the conversation coordinates for an inbox item

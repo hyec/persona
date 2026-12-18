@@ -68,7 +68,8 @@ def render(doc):
             stage = STAGES[f["stage"]]
         entry = f"NewEntry(Feature{camel(f['id'])}(), {stage})"
         requires = f.get("requires", {})
-        needs = [f"Needing(Feature{camel(n)}())" for n in requires.get("features", [])]
+        needs = ["OfKind(KindAdditive())"] if f.get("kind") == "additive" else []
+        needs += [f"Needing(Feature{camel(n)}())" for n in requires.get("features", [])]
         needs += [f"NeedingModule(Module{camel(m)}())" for m in requires.get("modules", [])]
         line = f"\tr = r.With({''.join([entry] + ['.' + n for n in needs])})"
         if needs and len(line.expandtabs(4)) > 120:

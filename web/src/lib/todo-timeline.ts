@@ -53,7 +53,13 @@ export async function fetchTodoTimeline(
   options: Omit<TodoTimelineReadOptions, "signal"> = {},
 ): Promise<TodoTimeline | null> {
   const encodedId = enc(todoId);
-  const taskPath = `/tasks/${encodedId}/timeline`;
+  // W2-S3 (#34925): /tasks/{id}/rounds is the canonical paged conversation-rounds endpoint with the same
+  // {rounds,more} wire shape as the legacy /todos/{id}/timeline. It is a different contract from
+  // /tasks/{id}/timeline, which serves the Core lifecycle event stream {id, manager, events} (readTaskTimeline in
+  // features/tasks/api.ts): a 200 from that route has no rounds field and must never feed this reader.
+  const taskPath = `/tasks/${encodedId}/rounds`;
+  // N-1 hubs and older managers only know the legacy route. apiTaskTwin replays it once, solely when the new route is
+  // provably absent before its handler ran (a non-JSON/standard-text 404, or the tasks_contracts_unavailable gate).
   const legacyPath = `/todos/${encodedId}/timeline`;
   // An explicit manager keeps the existing ownerHeaders semantics; otherwise reuse the list-stamped owner note so the
   // /tasks relay selects the right manager (the legacy /todos route could resolve ownership from its table).

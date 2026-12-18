@@ -1281,11 +1281,15 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     });
     vi.stubGlobal("fetch", vi.fn((input: string) => {
       const url = new URL(input, location.origin);
-      // Wave 2: the timeline read tries /tasks first; serve the same rounds payload on either prefix.
-      if (url.pathname.includes("/todos/") || url.pathname.endsWith("/timeline")) return json({ rounds: [{ id: "r1", at, kind: "start", entries: [
-        { id: "first", type: "instruction", at, actor: { kind: "owner" }, text: "Plan the release" },
-        { id: "latest", type: "report", at, actor: { kind: "persona" }, text: match ? reason : "Tests passed" },
-      ] }] });
+      // W2-S3: the round-history reader uses /tasks/{id}/rounds, the same {rounds} page as the legacy
+      // /todos/{id}/timeline; /tasks/{id}/timeline is the separate {events} lifecycle stream.
+      if (url.pathname.endsWith("/rounds") || (url.pathname.includes("/todos/") && url.pathname.endsWith("/timeline"))) {
+        return json({ rounds: [{ id: "r1", at, kind: "start", entries: [
+          { id: "first", type: "instruction", at, actor: { kind: "owner" }, text: "Plan the release" },
+          { id: "latest", type: "report", at, actor: { kind: "persona" }, text: match ? reason : "Tests passed" },
+        ] }] });
+      }
+      if (url.pathname.endsWith("/timeline")) return json({ events: [] });
       return json(detail);
     }));
     act(() => root.render(<TaskDetailView taskId={detail.task.id} manager={manager} />));
@@ -1371,6 +1375,9 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
 
         if (url.includes("/images/img_1")) {
           return Promise.resolve(new Response(new Blob(["png-bytes"], { type: "image/png" }), { status: 200 }));
+        }
+        if (url.split("?")[0].endsWith("/rounds")) {
+          return json({ rounds: [] });
         }
         if (url.endsWith("/timeline")) {
           return json({

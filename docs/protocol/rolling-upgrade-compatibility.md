@@ -1273,7 +1273,9 @@ default manager.
   capability.
 - Older client, new manager: the Labs fields still carry the stored choice, so on `beta` or `dev` an older client shows
   a feature nobody chose as off while the manager runs it. The view's per-feature booleans carry the effective value.
-- An older manager that writes the settings back keeps `feature_channel`, as it keeps every field it does not know.
+- An older manager that writes the settings back keeps `feature_channel`, `feature_seen_stage` and
+  `feature_kept_previous`, as it keeps every field it does not know. It does not apply `feature_kept_previous`, so a
+  manager downgraded past it decides those features by their channel until it is upgraded again.
 
 ## Collaboration roles (`model_roles`)
 

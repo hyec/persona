@@ -1,5 +1,11 @@
 # Lessons: hub / node and networking
 
+## Check the installed Mac program's identity before a release swap (#35256)
+
+Two valid signatures can identify different programs, even with the same certificate. Verify a staged replacement
+against the installed program's designated requirement before accepting it. Exercise the already-signed path as
+well as the local signing path. A failed check must leave the installed files and existing grants alone.
+
 ## Only an atomic complete session snapshot may prune state marks (#34506)
 
 A session list published right after a node reconnect, during warm/reload grace, while a ready runtime has not yet pushed

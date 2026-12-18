@@ -25,7 +25,8 @@ type FeatureDecision struct {
 	Stage string `json:"stage"`
 	// Effective says whether the feature is on.
 	Effective bool `json:"effective"`
-	// Source is the rule that decided it: "lock", "dependency", "override", "file_default" or "channel".
+	// Source is the rule that decided it: "lock", "dependency", "override", "file_default", "kept_previous" or
+	// "channel".
 	Source string `json:"source"`
 }
 

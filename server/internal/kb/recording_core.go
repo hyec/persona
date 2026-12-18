@@ -146,9 +146,6 @@ func (c recordingCore) AttributeDebateSpeakers(in recordingwire.SpeakerDebatesAt
 func (c recordingCore) ResolveDebateDisplays(in recordingwire.SpeakerDisplayInput) []recordingwire.SpeakerDisplayLabel {
 	return recordingspeakersadapt.ResolveDebateDisplays(in)
 }
-func (c recordingCore) RenderTranscript(r *Recording, segs []RecordingSegment) string {
-	return c.e.Store.renderTranscript(r, segs)
-}
 func (c recordingCore) CalendarItems(kind recordingwire.CalendarKind) []recordingwire.CalendarItem {
 	items := c.e.Store.Items(string(kind))
 	var fold meetingFold

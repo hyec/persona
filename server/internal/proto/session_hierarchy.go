@@ -167,6 +167,9 @@ type SessionHierarchy struct {
 	AgentIntroduced bool `json:"agent_introduced,omitempty"`
 	// ScheduledRun is a runtime hint about a structured scheduler launch, never a session identity.
 	ScheduledRun bool `json:"scheduled_run,omitempty"`
+	// RuntimeDispatch is a one-turn worker template corroborated by its independent title.
+	// Like ScheduledRun, this is a display hint only. It never implies ownership.
+	RuntimeDispatch bool `json:"runtime_dispatch,omitempty"`
 	// RuntimeFollowup is evidence of subsequent input, even outside Persona.
 	RuntimeFollowup bool `json:"runtime_followup,omitempty"`
 	// BackgroundUnread is the manager's list projection for selective Unread (#34961).
@@ -346,7 +349,7 @@ func (h *SessionHierarchy) empty() bool {
 		h.ParentMachineID == "" && h.A2ATaskID == "" && h.SubagentOrigin == "" &&
 		h.Children == nil && len(h.EngineHistory) == 0 && h.CompletedTodo == nil && len(h.Aliases) == 0 &&
 		len(h.BackgroundEnded) == 0 && h.ContextBreakdown == nil && h.OutputTokens == 0 && len(h.QueuedUnconfirmed) == 0 && len(h.WithdrawnQueuedIDs) == 0 && !h.Deleted && h.View == nil && !h.BotmuxExternalTrigger &&
-		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && h.ContextSampleAt.IsZero() && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && !h.GoalTurn && h.ArchiveSource == nil && !h.AgentIntroduced && !h.ScheduledRun && !h.RuntimeFollowup && h.BackgroundUnread == BoolUnset && h.TopicSummary == nil && h.ExecutionMachineID == "" &&
+		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && h.ContextSampleAt.IsZero() && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && !h.GoalTurn && h.ArchiveSource == nil && !h.AgentIntroduced && !h.ScheduledRun && !h.RuntimeDispatch && !h.RuntimeFollowup && h.BackgroundUnread == BoolUnset && h.TopicSummary == nil && h.ExecutionMachineID == "" &&
 		h.ActivitySummary == "" && h.ActivityOriginal == "" &&
 		h.CurrentCwd == "" && h.CurrentWorktree == "" && h.CurrentBranch == ""
 }
@@ -870,11 +873,11 @@ func (s *Session) BackgroundUnread() bool {
 // override lets an introduced session stay visible. Unset keeps legacy behavior.
 func (s *Session) ProjectBackgroundUnread(enabled, background bool) {
 	decided := enabled && s.State == StateUnread && (background || s.IsAgentIntroduced())
-	if !decided && (s.Hierarchy == nil || !s.Hierarchy.ScheduledRun && !s.Hierarchy.RuntimeFollowup && s.Hierarchy.BackgroundUnread == BoolUnset) {
+	if !decided && (s.Hierarchy == nil || !s.Hierarchy.ScheduledRun && !s.Hierarchy.RuntimeDispatch && !s.Hierarchy.RuntimeFollowup && s.Hierarchy.BackgroundUnread == BoolUnset) {
 		return
 	}
 	h := s.hierarchy()
-	h.ScheduledRun, h.RuntimeFollowup, h.BackgroundUnread = false, false, BoolUnset
+	h.ScheduledRun, h.RuntimeDispatch, h.RuntimeFollowup, h.BackgroundUnread = false, false, false, BoolUnset
 	if decided {
 		h.BackgroundUnread = BoolOf(background)
 	}

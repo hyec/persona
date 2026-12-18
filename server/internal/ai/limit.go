@@ -129,12 +129,35 @@ func IsPaused(err error) bool {
 }
 
 // Held is the pause on cfg's connection or CLI launcher gate, nil when requests go out.
+// For HTTP connections with a model, both the per-model gate and any credential-wide gate are checked.
 func Held(cfg Config) *Pause {
 	key, ok := gateIDOf(cfg)
 	if !ok {
 		return nil
 	}
-	return held(key)
+	p := held(key, false)
+	if key.httpKey != "" && key.model != "" {
+		if shared := held(gateID{httpKey: key.httpKey}, false); shared != nil && (p == nil || shared.Until.After(p.Until)) {
+			p = shared
+		}
+	}
+	return p
+}
+
+// HeldActive reports an unexpired pause on cfg's gate using ai's clock, nil once the pause window has elapsed so
+// callers can distinguish an active hold from an expired hold awaiting its recovery probe.
+func HeldActive(cfg Config) *Pause {
+	key, ok := gateIDOf(cfg)
+	if !ok {
+		return nil
+	}
+	p := held(key, true)
+	if key.httpKey != "" && key.model != "" {
+		if shared := held(gateID{httpKey: key.httpKey}, true); shared != nil && (p == nil || shared.Until.After(p.Until)) {
+			p = shared
+		}
+	}
+	return p
 }
 
 // gateIDOf is the gate cfg's requests go through; false when cfg names no connection.
@@ -149,7 +172,7 @@ func gateIDOf(cfg Config) (gateID, bool) {
 	if err != nil {
 		return gateID{}, false
 	}
-	return gateID{httpKey: gateKeyFor(cfg.API, cfg.BaseURL, key)}, true
+	return gateID{httpKey: gateKeyFor(cfg.API, cfg.BaseURL, key), model: strings.TrimSpace(cfg.Model)}, true
 }
 
 // EndQuotaPauseForTest runs a quota pause on cfg's connection out now, as if its time were over, for another package's
@@ -164,24 +187,30 @@ func EndQuotaPauseForTest(t interface {
 	if !ok {
 		return
 	}
-	v, ok := gates.Load(key)
-	if !ok {
-		return
+	end := func(k gateID) {
+		v, ok := gates.Load(k)
+		if !ok {
+			return
+		}
+		g := v.(*gate)
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if !g.held || g.pause.Reason != ReasonQuota || !now().Before(g.pause.Until) {
+			return
+		}
+		if left := g.pause.Until.Sub(now()); left > most {
+			t.Fatalf("a quota pause with %s left, want %s at most", left, most)
+			return
+		}
+		g.pause.Until = now()
 	}
-	g := v.(*gate)
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if !g.held || g.pause.Reason != ReasonQuota || !now().Before(g.pause.Until) {
-		return
+	end(key)
+	if key.httpKey != "" && key.model != "" {
+		end(gateID{httpKey: key.httpKey})
 	}
-	if left := g.pause.Until.Sub(now()); left > most {
-		t.Fatalf("a quota pause with %s left, want %s at most", left, most)
-		return
-	}
-	g.pause.Until = now()
 }
 
-func held(key gateID) *Pause {
+func held(key gateID, activeOnly bool) *Pause {
 	v, ok := gates.Load(key)
 	if !ok {
 		return nil
@@ -192,8 +221,96 @@ func held(key gateID) *Pause {
 	if !g.held {
 		return nil
 	}
+	if activeOnly && !now().Before(g.pause.Until) {
+		return nil
+	}
 	p := g.pause
 	return &p
+}
+
+// admitShared enforces credential-wide holds with single-probe recovery across sibling models sharing the same
+// (api, baseURL, key). It is called after the per-model gate admits (and released before/around it, never nesting
+// locks), returning sharedProbe=true when this request owns the recovery probe for an expired shared hold.
+func (g *gate) admitShared(ctx context.Context) (sharedProbe bool, err error) {
+	var giveUp <-chan time.Time
+	waited := false
+	for {
+		g.mu.Lock()
+		if !g.held {
+			g.mu.Unlock()
+			return false, nil
+		}
+		if now().Before(g.pause.Until) {
+			g.putOff++
+			p := g.pause
+			g.mu.Unlock()
+			return false, &PausedError{p}
+		}
+		if g.probing {
+			wake := g.wakeup()
+			g.mu.Unlock()
+			if !waited {
+				waited = true
+				if d, ok := ctx.Value(slotWaitKey{}).(time.Duration); ok {
+					tm := time.NewTimer(d)
+					defer tm.Stop()
+					giveUp = tm.C
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return false, g.notSent()
+			case <-giveUp:
+				return false, g.notSent()
+			case <-wake:
+			}
+			g.mu.Lock()
+			g.unwait()
+			g.mu.Unlock()
+			continue
+		}
+		g.probing = true
+		g.mu.Unlock()
+		return true, nil
+	}
+}
+
+// doneShared finishes one request against the credential-wide shared gate. Only the request that owned the recovery
+// probe (sharedProbe) can clear an expired shared hold on 200; an unrelated in-flight sibling finishing after a newer
+// shared hold was established leaves the newer hold intact.
+func (g *gate) doneShared(sharedProbe, answered, credWide bool, reason string, after time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	changed := false
+	if sharedProbe {
+		g.probing = false
+		changed = true
+		if answered && g.held && !now().Before(g.pause.Until) {
+			g.held, g.putOff, g.strikes = false, 0, 0
+		}
+	}
+	if !answered && credWide && reason != "" {
+		pause := after
+		if reason == ReasonQuota && pause <= 0 {
+			pause = quotaPause
+		}
+		until := now().Add(pause)
+		if !g.held {
+			g.held, g.since, g.putOff = true, now(), 0
+			g.pause = Pause{Reason: reason, Until: until}
+		} else {
+			if until.After(g.pause.Until) {
+				g.pause.Until = until
+			}
+			if reason == ReasonQuota {
+				g.pause.Reason = ReasonQuota
+			}
+		}
+		changed = true
+	}
+	if changed {
+		g.changed()
+	}
 }
 
 // gate is shared by clients using the same HTTP credentials and address, or the same CLI tuple.
@@ -263,7 +380,11 @@ func gateKey(baseURL, key string) string {
 }
 
 func gateForAPI(api, baseURL, key string) *gate {
-	return sharedGate(gateID{httpKey: gateKeyFor(api, baseURL, key)}, baseURL)
+	return gateForAPIModel(api, baseURL, key, "")
+}
+
+func gateForAPIModel(api, baseURL, key, model string) *gate {
+	return sharedGate(gateID{httpKey: gateKeyFor(api, baseURL, key), model: strings.TrimSpace(model)}, baseURL)
 }
 
 func sharedGate(k gateID, host string) *gate {
@@ -273,6 +394,9 @@ func sharedGate(k gateID, host string) *gate {
 	if k.httpKey != "" {
 		if u, err := url.Parse(host); err == nil && u.Host != "" {
 			host = u.Host
+		}
+		if k.model != "" {
+			host += ":" + k.model
 		}
 	} else {
 		host = runGateHost(k.machine, k.launcher, k.model)
@@ -294,6 +418,10 @@ func runGateHost(machine, launcher, model string) string {
 
 func gateFor(baseURL, key string) *gate {
 	return gateForAPI("", baseURL, key)
+}
+
+func gateForModel(baseURL, key, model string) *gate {
+	return gateForAPIModel("", baseURL, key, model)
 }
 
 // admit lets a request go out, waits its turn, or puts it off while the connection is held. Its turn: a slot under
@@ -426,12 +554,30 @@ func (g *gate) letGo() {
 	g.held, g.putOff = false, 0
 }
 
-// probeAnswer is the transport of the request finding out whether a pause is over: it lets the gate go at the
-// upstream's 200 (gate.answers); let says it did.
+// answersShared lets the credential-wide shared gate go as soon as the probe request receives HTTP 200, without
+// waiting for a long streaming body to finish.
+func (g *gate) answersShared() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.held || !g.probing || now().Before(g.pause.Until) {
+		return false
+	}
+	g.probing = false
+	g.held, g.putOff, g.strikes = false, 0, 0
+	g.changed()
+	return true
+}
+
+// probeAnswer is the transport of the request finding out whether a pause is over: it lets the gate(s) go at the
+// upstream's first 200 (gate.answers / gate.answersShared); let/sharedLet say it did. Single-use so retries never
+// release a newer probe.
 type probeAnswer struct {
-	next http.RoundTripper
-	g    *gate
-	let  atomic.Bool
+	next      http.RoundTripper
+	g         *gate
+	shared    *gate
+	done      atomic.Bool
+	let       atomic.Bool
+	sharedLet atomic.Bool
 }
 
 func (p *probeAnswer) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -440,8 +586,13 @@ func (p *probeAnswer) RoundTrip(r *http.Request) (*http.Response, error) {
 		next = http.DefaultTransport
 	}
 	resp, err := next.RoundTrip(r)
-	if err == nil && resp.StatusCode == http.StatusOK && p.g.answers() {
-		p.let.Store(true)
+	if err == nil && resp.StatusCode == http.StatusOK && p.done.CompareAndSwap(false, true) {
+		if p.g != nil && p.g.answers() {
+			p.let.Store(true)
+		}
+		if p.shared != nil && p.shared.answersShared() {
+			p.sharedLet.Store(true)
+		}
 	}
 	return resp, err
 }
@@ -810,6 +961,50 @@ var messageErrorStatus = map[string]int{
 	"billing_error": http.StatusPaymentRequired, "permission_error": http.StatusForbidden,
 	"not_found_error": http.StatusNotFound, "request_too_large": http.StatusRequestEntityTooLarge,
 	"api_error": http.StatusInternalServerError, "timeout_error": http.StatusGatewayTimeout,
+}
+
+// credentialWideLimitCodes identify quota/spend limits scoped to the whole API key/organization/project rather than
+// a single model on a multi-model gateway.
+var credentialWideLimitCodes = map[string]bool{
+	"organization_spend_limit_exceeded": true,
+	"project_spend_limit_exceeded":      true,
+	"credit_balance_exhausted":          true,
+	"insufficient_quota":                true,
+	"budget_exhausted":                  true,
+	"weekly_budget_exhausted":           true,
+}
+
+// modelScopedLimitCodes identify quota errors explicitly scoped to one model/pool even on HTTP 402.
+var modelScopedLimitCodes = map[string]bool{
+	"api_key_model_limit_exhausted": true,
+	"account_quota_exhausted":       true,
+}
+
+func isCredentialWideLimit(err error) bool {
+	var s *streamLimit
+	if errors.As(err, &s) {
+		code := strings.ToLower(strings.TrimSpace(s.code))
+		if modelScopedLimitCodes[code] {
+			return false
+		}
+		return credentialWideLimitCodes[code]
+	}
+	var h *httpError
+	if !errors.As(err, &h) {
+		return false
+	}
+	code := h.code
+	if code == "" && h.message == "" && h.errorType == "" && !h.envelope {
+		code, _, _, _ = gatewayErrorDetailsWithType([]byte(h.body))
+	}
+	code = strings.ToLower(strings.TrimSpace(code))
+	if modelScopedLimitCodes[code] {
+		return false
+	}
+	if credentialWideLimitCodes[code] {
+		return true
+	}
+	return h.status == http.StatusPaymentRequired && code == ""
 }
 
 // streamCodes are explicit error codes that report a limit, and which one. HTTP classification uses the same machine

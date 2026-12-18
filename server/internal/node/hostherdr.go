@@ -12,11 +12,14 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
-// This file is the node-side shim for the CLASSIC Herdr terminal-host cluster, whose driver now lives in
-// server/internal/agentexec/termhost/herdr/classic. herdrHost is a thin wrapper around classic.Host that keeps the
-// historical lowercase c field and promotes every host method, so the registry, the call sites and the white-box tests
-// compile unchanged. The named-session, route and cache types are aliases. The node wires the platform capabilities the
-// execution package cannot own: the process scan, PID-namespace translation and the Windows PowerShell guard.
+// This file is the node-side shim for the CLASSIC Herdr terminal-host cluster,
+// whose driver now lives in server/internal/agentexec/termhost/herdr/classic.
+// herdrHost is a thin wrapper around classic.Host that keeps the historical
+// lowercase c field and promotes every host method, so the registry, the call
+// sites and the white-box tests compile unchanged. The named-session, route and
+// cache types are aliases. The node wires the platform capabilities the
+// execution package cannot own: the process scan, PID-namespace translation and
+// the Windows PowerShell guard.
 
 // herdrHost is the node-side wrapper around the moved classic.Host. The
 // embedded value promotes every host method. The lowercase c field preserves

@@ -996,21 +996,43 @@ var movedClusters = []struct {
 		"ValidateClarifyQuestion", "DraftAgeNotice", "ApplyStalenessNotice",
 		"WaitingResolution", "DetachedContinuationText",
 	}},
-	// The clean Inbox soft-match equivalence/strength rules and the legacy Task-2 reply-policy schema validation and
-	// route table (#34788, Lane I1) moved into the already-registered inboxcontext library beside its SoftNormalize/
-	// SoftPhrase/CompileReplyPolicyFields rules. The root keeps lowercase one-line forwarders (softStrong,
-	// softEquivalent, softPlace, legacyReplyPolicyConfig, validReplyPolicyConfig, replyRoute's legacy branch) so
-	// call sites and root white-box/integration tests stay untouched; inbox_soft_match.go and inbox_reply_policy.go
-	// remain and match no file prefix. SoftItem/SoftMessage carry only unexported fields plus constructors. The row
-	// lists the exported names that left under the old root spellings; the root's historical ReplyRoute* constants
-	// stay as the wire-value aliases and are not in the list.
-	{"assistant", "assistant/inboxcontext", nil, []string{
+	// The clean Inbox soft-match equivalence/strength rules and their normalization helpers
+	// (#34788, Lane I1) first moved into inboxcontext; Lane I2 converged both soft_match
+	// files into the existing read-only snapshot library inboxread. The root keeps lowercase
+	// one-line forwarders (softNormalize, softPhrase, softSharedURL, softDistinct,
+	// softGroupPhrase, softStrong, softEquivalent, softPlace) so call sites and root
+	// white-box/integration tests stay untouched; inbox_soft_match.go remains and matches no
+	// file prefix. SoftItem/SoftMessage carry only unexported fields plus constructors. The
+	// row lists the exported names that left under the old root spellings.
+	{"assistant", "assistant/inboxread", nil, []string{
+		"SoftNormalize", "SoftPhrase", "SoftURLs", "SoftSharedURL", "SoftDistinct", "SoftGroupPhrase",
 		"SoftMessage", "NewSoftMessage", "SoftItem", "NewSoftItem",
 		"SoftPlace", "SoftStrong", "SoftEquivalent",
+	}},
+	// The legacy Task-2 reply-policy schema validation/route table and the compiled-policy
+	// JSON/compile helpers (#34788, Lane I1) first moved into inboxcontext; Lane I2 converged
+	// reply_policy_legacy.go and reply_policy_json.go into the existing pure send-classification
+	// library inboxsend. The root keeps lowercase forwarders (legacyReplyPolicyConfig,
+	// replyPolicyConfigOf, validReplyRoute, validReplyPolicyConfig, strictReplyPolicyCategory,
+	// strictReplyPolicyClassifierOutput, compileReplyPolicy and replyRoute's legacy branch) so
+	// call sites and root white-box/integration tests stay untouched; inbox_reply_policy.go
+	// remains and matches no file prefix. The root's historical ReplyRoute* constants stay as
+	// the wire-value aliases and are not in the list.
+	{"assistant", "assistant/inboxsend", nil, []string{
 		"LegacyReplyRouteOwnerDraft", "LegacyReplyRouteBot", "LegacyReplyRouteOwnerOnly", "LegacyReplyRouteNoReply",
 		"LegacyReplyPolicyCategories", "ForcedLegacyReplyRoutes",
 		"ReplyPolicyConfigOf", "IsLegacyReplyPolicyConfig",
 		"ValidLegacyReplyRoute", "ValidLegacyReplyPolicyConfig", "LegacyReplyRouteFor",
+		"ValidReplyPolicyRoute", "ReplyPolicySourceUnion", "CompileReplyPolicyFields",
+		"StrictReplyPolicyCategory", "StrictReplyPolicyClassifierOutput",
+	}},
+	// Pure PR review/comment classification and the no-wake marker (#34788, #35104) moved from
+	// inboxcontext into the existing Inbox response/projection library inboxview in Lane I2.
+	// pr_feedback.go calls the exported entry points directly; the root declares none of these
+	// names, so this row locks the cluster against redeclaration at the assistant root.
+	{"assistant", "assistant/inboxview", nil, []string{
+		"CommentedReviewLooksInformational", "NormalizedFeedbackLine",
+		"FeedbackReportsFailure", "FeedbackLineReportsFailure", "ReviewNoWakeRe",
 	}},
 	// The uploaded-look package projection (#34788, Lane H1): the pure image/metadata projection that turns validated
 	// upload frames into the persona package file set (avatar PNGs, .edit APNG masters, per-state dot frames and the

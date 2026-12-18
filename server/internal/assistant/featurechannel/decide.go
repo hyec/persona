@@ -41,8 +41,8 @@ func (fs Features) On(f Feature) bool {
 
 // Decide is what every feature in r is for a manager that said c. Each feature is decided in this order, the first
 // that applies winning: a removed feature keeps the value it graduated with; a lock; a module the manager does not run,
-// or a needed feature that is off, turns it off; the owner's explicit choice; a manager.json default; and last the
-// channel, which turns on stable and deprecated features on every channel, beta features on beta and dev, and dev
+// or a needed feature that is off, turns it off; the owner's explicit choice; a manager.json default; a previous
+// behavior the manager keeps, off; and last the channel, which turns on stable and deprecated features on every channel, beta features on beta and dev, and dev
 // features on dev only. The zero Choices, a needed feature r does not hold and a cycle of needs are defects.
 func Decide(r Registry, c Choices) Features {
 	if c.channel == (Channel{}) {
@@ -94,7 +94,7 @@ func decide(e Entry, c Choices, done []decided) decided {
 		d.on, d.from = ToggleOff(), SourceDependency()
 		return d
 	}
-	for _, s := range []Source{SourceOverride(), SourceFiledefault()} {
+	for _, s := range []Source{SourceOverride(), SourceFiledefault(), SourceKeptPrevious()} {
 		if t, ok := c.said(e.feature, s); ok {
 			d.on, d.from = t, s
 			return d

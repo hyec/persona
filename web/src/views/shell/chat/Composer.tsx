@@ -49,6 +49,8 @@ import {
   preparingComposerImageKey,
   sentPictureCount,
   setComposerImages,
+  stageAfterRemove,
+  stageOnAdd,
   withMarkedUp,
   startPreparingComposerImage,
   takeComposerImages,
@@ -436,7 +438,9 @@ function ComposerBody({
     setComposerImages(draftKey, [...getComposerImages(draftKey), a]);
     if (!mounted.current || keyNow.current !== draftKey) return;
     preloadComposerOverlay();
-    setImagePreview((cur) => (cur && !cur.closing ? { ...cur, id: a.id } : cur));
+    // an open stage moves to the new picture, unless it is a long one it does not show (#35244)
+    const pick = stageOnAdd(a);
+    if (pick) setImagePreview((cur) => (cur && !cur.closing ? { ...cur, id: pick } : cur));
   };
   const attachPreparing = (id: string, image: SlicedImage, original: File): boolean => {
     const targetKey = preparingComposerImageKey(id);
@@ -444,7 +448,8 @@ function ComposerBody({
     if (!ready) return false;
     if (!mounted.current || keyNow.current !== (targetKey ?? draftKey)) return true;
     preloadComposerOverlay();
-    setImagePreview((cur) => (cur && !cur.closing ? { ...cur, id: ready.id } : cur));
+    const pick = stageOnAdd(ready);
+    if (pick) setImagePreview((cur) => (cur && !cur.closing ? { ...cur, id: pick } : cur));
     return true;
   };
   const closeImagePreview = () => {
@@ -462,17 +467,15 @@ function ComposerBody({
     if (!canWriteDraft()) return;
     if (cancelPreparingComposerImage(id)) return;
     const images = getComposerImages(draftKey);
-    const idx = images.findIndex((a) => a.id === id);
-    if (idx < 0) return;
-    const next = images.filter((a) => a.id !== id);
-    setComposerImages(draftKey, next);
+    if (!images.some((a) => a.id === id)) return;
+    setComposerImages(draftKey, images.filter((a) => a.id !== id));
     // the stage shows only pictures that can be marked up (#35218)
-    const shown = next.filter(canMarkUp);
+    const after = stageAfterRemove(images, id);
     setImagePreview((cur) => {
       if (!cur) return null;
-      if (!shown.length) return ComposerOverlay.ready() ? { ...cur, closing: true } : null;
+      if (!after) return ComposerOverlay.ready() ? { ...cur, closing: true } : null;
       if (cur.id !== id) return cur;
-      return { ...cur, id: shown[Math.min(Math.max(idx, 0), shown.length - 1)].id };
+      return { ...cur, id: after };
     });
   };
   const updateAttachment = (id: string, img: DraftImage, state: EditState) => {

@@ -185,12 +185,24 @@ func (b *Bridge) ObserveSessions(peer *rpc.Peer, sessions []proto.Session) {
 // generation-precise: a stale handle from an old connection never removes a
 // newer reconnect's slot.
 type Registration struct {
-	driver  *Driver
-	key     agentexec.AdapterKey
-	revokes []func()
-	skipped []string
+	driver      *Driver
+	key         agentexec.AdapterKey
+	displayName string
+	revokes     []func()
+	skipped     []string
 
 	once sync.Once
+
+	// Descriptor hot-update lifecycle. Every RegisterDynamic mints a fresh
+	// generation handle, so the descriptor slot's revocation must use the
+	// newest handle: revoking the hello-time handle after a hot replace is a
+	// generation mismatch and would leak the updated slot on disconnect.
+	// descMu also serializes a hot update against Detach so a late update can
+	// never register a slot nothing will revoke.
+	descMu       sync.Mutex
+	descHandle   agentexec.Handle
+	descActive   bool
+	descDetached bool
 }
 
 // Driver is the registered capability implementation.
@@ -206,10 +218,53 @@ func (r *Registration) SkippedTables() []string { return append([]string(nil), r
 // Detach revokes every slot this registration owns, exactly once.
 func (r *Registration) Detach() {
 	r.once.Do(func() {
+		r.descMu.Lock()
+		r.descDetached = true
+		r.descMu.Unlock()
 		for _, revoke := range r.revokes {
 			revoke()
 		}
 	})
+}
+
+// setDescriptorHandle records the handle that currently owns the descriptor
+// slot. It is the hello-time handle until a hot update replaces it.
+func (r *Registration) setDescriptorHandle(h agentexec.Handle) {
+	r.descMu.Lock()
+	r.descHandle = h
+	r.descActive = true
+	r.descMu.Unlock()
+}
+
+// replaceDescriptor atomically swaps the bound descriptor and tracks the new
+// generation handle for Detach. It fails once Detach has begun so a concurrent
+// late update cannot leave an unreferenced slot behind.
+func (r *Registration) replaceDescriptor(table *agentexec.Table[agentexec.DriverDescriptor], desc agentexec.DriverDescriptor) error {
+	r.descMu.Lock()
+	defer r.descMu.Unlock()
+	if r.descDetached {
+		return ErrRegistrationDetached
+	}
+	h, err := table.RegisterDynamic(r.key, desc)
+	if err != nil {
+		return err
+	}
+	r.descHandle = h
+	r.descActive = true
+	return nil
+}
+
+// revokeDescriptor unregisters the newest descriptor handle. The table's own
+// generation check makes this safe against a reconnect that reused the key.
+func (r *Registration) revokeDescriptor(table *agentexec.Table[agentexec.DriverDescriptor]) {
+	r.descMu.Lock()
+	h := r.descHandle
+	active := r.descActive
+	r.descActive = false
+	r.descMu.Unlock()
+	if active {
+		_ = table.Unregister(h)
+	}
 }
 
 // tableSlot is one capability table's dynamic registration binding.
@@ -253,7 +308,7 @@ func (b *Bridge) Attach(conn Conn, hello Hello) (*Registration, error) {
 
 	caps := hello.caps
 	driver := New(conn, caps)
-	reg := &Registration{driver: driver, key: key}
+	reg := &Registration{driver: driver, key: key, displayName: desc.Presentation.DisplayName}
 
 	slots := []tableSlot{
 		{"descriptors", true,
@@ -302,6 +357,14 @@ func (b *Bridge) Attach(conn Conn, hello Hello) (*Registration, error) {
 			// returning a half-registered connection.
 			reg.Detach()
 			return nil, err
+		}
+		if slot.name == "descriptors" {
+			// The descriptor slot is replaced in place by
+			// driver.descriptor.changed; revoke the newest generation handle,
+			// not this hello-time handle.
+			reg.setDescriptorHandle(handle)
+			reg.revokes = append(reg.revokes, func() { reg.revokeDescriptor(&b.registry.Descriptors) })
+			continue
 		}
 		reg.revokes = append(reg.revokes, func() { slot.revoke(handle) })
 	}

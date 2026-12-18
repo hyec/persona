@@ -13,6 +13,7 @@ import (
 // A node's built-in programs of a switched-off module (cua and ego of computer-use, iphone of phone-extra, imessage
 // of imessage) are not used: the manager neither offers nor calls them, as for a node built without them.
 func TestManagerDropsSwitchedOffNodePrograms(t *testing.T) {
+	registerFullComputerUseSeam()
 	info := proto.NodeInfo{BuiltinPrograms: []string{"cua", "ego", "imessage", "iphone"}}
 	for _, tt := range []struct {
 		off  []string

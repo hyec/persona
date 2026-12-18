@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"context"
-	"strconv"
 	"sync"
 	"time"
 
@@ -11,14 +10,15 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// A message the hub sends to an Agent, as its send_timing log lines tell it (send.go in the hub): each line carries an
-// opaque trace (a hash of the app's message id, never sent), a phase and the milliseconds since the hub received the
-// message. Two histograms come from them, kept apart as Persona's design asks (docs/design/PRINCIPLES.md 7): feedback,
-// receipt to the apps being told Processing, and execution, receipt to the Agent having the message. A traced send
-// also becomes a span with a child span per phase.
+// A message the hub sends to an Agent, as its send timing tells it (SendPhase, called by the hub's hubttft.Timing): each
+// phase with the time since the hub received the message. Two histograms come from them, kept apart as Persona's design
+// asks (docs/design/PRINCIPLES.md 7): feedback, receipt to the apps being told Processing, and execution, receipt to the
+// Agent having the message. Each send that goes ahead (told Processing, or handed to a node) also becomes a span with a
+// child span per phase; one that never does (a duplicate joining the first) leaves none.
 const (
 	phaseReceived   = "hub_received"
 	phaseProcessing = "processing_sent"
+	phaseDispatched = "dispatch_started"
 	phaseDelivered  = "node_returned"
 	// sendsMost bounds the sends followed at once; sendsLongest is when one that never finished is let go.
 	sendsMost    = 256
@@ -30,10 +30,11 @@ var sendPhases = []struct{ from, to, name string }{
 	{phaseReceived, phaseProcessing, spanProcessing},
 	{"admission_started", "admission_done", spanAdmission},
 	{"params_started", "params_done", spanPrepare},
-	{"dispatch_started", phaseDelivered, spanDeliver},
+	{phaseDispatched, phaseDelivered, spanDeliver},
 }
 
-// sendFlight is one traced send: when the hub received it, its span, and when each phase was marked.
+// sendFlight is one send followed: when the hub received it, when each phase was marked, and its span once it went
+// ahead (nil before).
 type sendFlight struct {
 	start time.Time
 	ctx   context.Context
@@ -41,56 +42,69 @@ type sendFlight struct {
 	marks map[string]time.Time
 }
 
-// sends are the traced sends in flight, by trace.
+// sends are the sends in flight, by the hub's key for each.
 type sends struct {
 	mu      sync.Mutex
-	flights map[string]*sendFlight
+	flights map[any]*sendFlight
 }
 
-// sendTiming reads one send_timing line: the histograms, then the spans.
-func (r *Run) sendTiming(f map[string]string) {
-	ms, err := strconv.ParseInt(f["elapsed_ms"], 10, 64)
-	if err != nil || ms < 0 {
+// SendPhase notes that the hub's send key reached phase, ok or not, elapsed after the hub received it, while telemetry
+// runs: the latency histograms, and the send's spans. key is the hub's own value for the send (its *hubttft.Timing),
+// told apart by identity and never sent anywhere.
+func SendPhase(key any, phase string, elapsed time.Duration, ok bool) {
+	r := current.Load()
+	if r == nil || key == nil || elapsed < 0 {
 		return
 	}
-	phase, ok := f["phase"], f["ok"] == "true"
 	if in := r.inst; in != nil {
 		switch {
 		case phase == phaseProcessing:
-			in.feedback.Record(context.Background(), ms)
+			in.feedback.Record(context.Background(), elapsed.Milliseconds())
 		case phase == phaseDelivered && ok:
-			in.execution.Record(context.Background(), ms)
+			in.execution.Record(context.Background(), elapsed.Milliseconds())
 		}
 	}
-	if r.tracer != nil && f["trace"] != "" && f["trace"] != "none" {
-		r.sends.mark(r.tracer, f["trace"], phase, time.Now(), time.Duration(ms)*time.Millisecond, ok)
+	if r.tracer != nil {
+		r.sends.mark(r.tracer, key, phase, time.Now(), elapsed, ok)
 	}
 }
 
-// mark notes phase of the send trace at now, elapsed after its receipt.
-func (s *sends) mark(tracer trace.Tracer, id, phase string, now time.Time, elapsed time.Duration, ok bool) {
+// mark notes phase of the send key at now, elapsed after its receipt. The send's span starts once it goes ahead (told
+// Processing, or handed to a node), back at its receipt, with the phases marked before it; it ends when the node
+// returns.
+func (s *sends) mark(tracer trace.Tracer, key any, phase string, now time.Time, elapsed time.Duration, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweep(now)
-	fl := s.flights[id]
-	if phase == phaseReceived {
-		if fl != nil || len(s.flights) >= sendsMost {
-			return // a replay of a send in flight, or too many at once: not traced
-		}
-		start := now.Add(-elapsed)
-		ctx, root := tracer.Start(context.Background(), spanSend, trace.WithTimestamp(start),
-			trace.WithSpanKind(trace.SpanKindServer))
-		if s.flights == nil {
-			s.flights = map[string]*sendFlight{}
-		}
-		s.flights[id] = &sendFlight{start: start, ctx: ctx, root: root, marks: map[string]time.Time{phase: start}}
-		return
-	}
+	fl := s.flights[key]
 	if fl == nil {
-		return
+		if len(s.flights) >= sendsMost {
+			return // too many at once: not followed
+		}
+		fl = &sendFlight{start: now.Add(-elapsed), marks: map[string]time.Time{}}
+		if s.flights == nil {
+			s.flights = map[any]*sendFlight{}
+		}
+		s.flights[key] = fl
 	}
 	at := fl.start.Add(elapsed)
 	fl.marks[phase] = at
+	if fl.root == nil {
+		if phase != phaseProcessing && phase != phaseDispatched {
+			return
+		}
+		fl.ctx, fl.root = tracer.Start(context.Background(), spanSend, trace.WithTimestamp(fl.start),
+			trace.WithSpanKind(trace.SpanKindServer))
+		for _, p := range sendPhases { // what ended before it went ahead
+			from, began := fl.marks[p.from]
+			to, ended := fl.marks[p.to]
+			if began && ended && p.to != phase {
+				_, child := tracer.Start(fl.ctx, p.name, trace.WithTimestamp(from))
+				outcome(child, true)
+				child.End(trace.WithTimestamp(to))
+			}
+		}
+	}
 	for _, p := range sendPhases {
 		if p.to != phase {
 			continue
@@ -106,13 +120,13 @@ func (s *sends) mark(tracer trace.Tracer, id, phase string, now time.Time, elaps
 	if phase == phaseDelivered {
 		outcome(fl.root, ok)
 		fl.root.End(trace.WithTimestamp(at))
-		delete(s.flights, id)
+		delete(s.flights, key)
 	}
 }
 
 // sweep ends the sends that never finished, at their last mark.
 func (s *sends) sweep(now time.Time) {
-	for id, fl := range s.flights {
+	for key, fl := range s.flights {
 		if now.Sub(fl.start) < sendsLongest {
 			continue
 		}
@@ -120,9 +134,11 @@ func (s *sends) sweep(now time.Time) {
 		for _, at := range fl.marks {
 			last = maxTime(last, at)
 		}
-		fl.root.SetAttributes(attribute.String(keySendOutcome.name, "unfinished"))
-		fl.root.End(trace.WithTimestamp(last))
-		delete(s.flights, id)
+		if fl.root != nil { // one that never went ahead leaves no span
+			fl.root.SetAttributes(attribute.String(keySendOutcome.name, "unfinished"))
+			fl.root.End(trace.WithTimestamp(last))
+		}
+		delete(s.flights, key)
 	}
 }
 

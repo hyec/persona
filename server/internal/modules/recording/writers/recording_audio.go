@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/nwverse/persona/server/extensions/recording/materialalgo"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
@@ -41,13 +42,10 @@ const (
 // audioChunkMost is how many samples one chunk file holds at most (ten minutes; tests make it shorter).
 var audioChunkMost = int64(10 * 60 * AudioRate)
 
-// audioChunk is one chunk file: N samples from sample From.
-type audioChunk struct {
-	From int64 `json:"from"`
-	N    int64 `json:"samples"`
-}
-
-func (c audioChunk) end() int64 { return c.From + c.N }
+// audioChunk is one chunk file: N samples from sample From. Its shape and the
+// pure interval rules live in materialalgo (wire.AudioChunk); this alias keeps
+// the index.json "from"/"samples" contract via the wire tags.
+type audioChunk = materialalgo.AudioChunk
 
 // audioIndex is index.json.
 type audioIndex struct {
@@ -171,7 +169,7 @@ func (rec *audioRec) loadLocked(s *store, id string) error {
 	slices.SortFunc(chunks, func(a, b audioChunk) int { return cmp.Compare(a.From, b.From) })
 	// Chunks never overlap; should a damaged directory have them do so, the earlier one counts only up to the next.
 	for i := 1; i < len(chunks); i++ {
-		if prev := &chunks[i-1]; prev.end() > chunks[i].From {
+		if prev := &chunks[i-1]; prev.From+prev.N > chunks[i].From {
 			prev.N = chunks[i].From - prev.From
 		}
 	}
@@ -181,62 +179,23 @@ func (rec *audioRec) loadLocked(s *store, id string) error {
 }
 
 // spansLocked are the samples rec holds, as a union (touching chunks one span).
-func (rec *audioRec) spansLocked() [][2]int64 {
-	var out [][2]int64
-	for _, c := range rec.chunks {
-		if n := len(out); n > 0 && c.From <= out[n-1][1] {
-			out[n-1][1] = max(out[n-1][1], c.end())
-			continue
-		}
-		out = append(out, [2]int64{c.From, c.end()})
-	}
-	return out
-}
+// The rule is materialalgo.AudioSpans.
+func (rec *audioRec) spansLocked() [][2]int64 { return materialalgo.AudioSpans(rec.chunks) }
 
-// heldLocked are the spans rec holds in seconds.
+// heldLocked are the spans rec holds in seconds. The rule is
+// materialalgo.AudioHeld.
 func (rec *audioRec) heldLocked() [][2]float64 {
-	spans := rec.spansLocked()
-	if len(spans) == 0 {
-		return nil
-	}
-	out := make([][2]float64, len(spans))
-	for i, s := range spans {
-		out[i] = [2]float64{sampleAt(s[0]), sampleAt(s[1])}
-	}
-	return out
+	return materialalgo.AudioHeld(rec.chunks)
 }
 
-// heldToLocked is the end of the latest span rec holds, in samples.
-func (rec *audioRec) heldToLocked() int64 {
-	if n := len(rec.chunks); n > 0 {
-		return rec.chunks[n-1].end()
-	}
-	return 0
-}
+// heldToLocked is the end of the latest span rec holds, in samples. The rule is
+// materialalgo.AudioHeldTo.
+func (rec *audioRec) heldToLocked() int64 { return materialalgo.AudioHeldTo(rec.chunks) }
 
-// missingLocked are the parts of samples [a, b) no chunk holds.
+// missingLocked are the parts of samples [a, b) no chunk holds. The rule is
+// materialalgo.AudioMissing.
 func (rec *audioRec) missingLocked(a, b int64) [][2]int64 {
-	var out [][2]int64
-	at := a
-	for _, c := range rec.chunks {
-		if c.end() <= at {
-			continue
-		}
-		if c.From >= b {
-			break
-		}
-		if c.From > at {
-			out = append(out, [2]int64{at, c.From})
-		}
-		at = max(at, c.end())
-		if at >= b {
-			break
-		}
-	}
-	if at < b {
-		out = append(out, [2]int64{at, b})
-	}
-	return out
+	return materialalgo.AudioMissing(rec.chunks, a, b)
 }
 
 // fileLocked is the chunk file from (made empty when create), open for writing; the one open before is synced and
@@ -277,7 +236,7 @@ func (rec *audioRec) closeFileLocked() error {
 func (rec *audioRec) putLocked(s *store, id string, a int64, pcm []byte) error {
 	for len(pcm) > 0 {
 		n := int64(len(pcm) / 2)
-		i := slices.IndexFunc(rec.chunks, func(c audioChunk) bool { return c.end() == a })
+		i := slices.IndexFunc(rec.chunks, func(c audioChunk) bool { return c.From+c.N == a })
 		var k int64
 		if i >= 0 && rec.chunks[i].N < audioChunkMost {
 			c := &rec.chunks[i]
@@ -706,12 +665,12 @@ func (e *engine) AudioRead(rawID string, from float64, p []byte) (int, error) {
 	}
 	want, read, at := int64(len(p)/2), int64(0), s
 	for read < want {
-		i := slices.IndexFunc(rec.chunks, func(c audioChunk) bool { return c.From <= at && at < c.end() })
+		i := slices.IndexFunc(rec.chunks, func(c audioChunk) bool { return c.From <= at && at < c.From+c.N })
 		if i < 0 {
 			break
 		}
 		c := rec.chunks[i]
-		k := min(want-read, c.end()-at)
+		k := min(want-read, c.From+c.N-at)
 		f, err := os.Open(st.audioPath(id, recordingwire.AudioChunkName(c.From)))
 		if err != nil {
 			return int(read * 2), err

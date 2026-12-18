@@ -55,7 +55,8 @@ func Check(e assistantwire.FeatureEdit, modules ...featurechannel.Module) opt.Op
 }
 
 // Edit is labs and r with e applied: the channel, and each choice written to the setting that stores it, nil
-// returning the feature to following the channel. It fails, changing nothing, when an expected value does not match
+// returning the feature to following the channel. A feature e names, or one labs and r now hold a choice for, no
+// longer keeps its previous behavior (Unchosen). It fails, changing nothing, when an expected value does not match
 // what labs and r hold for a value e writes: the channel in effect, or the stored choice (nil being none). An edit
 // Check refuses is a defect.
 func Edit(labs assistantwire.UILabs, r Record, e assistantwire.FeatureEdit) (assistantwire.UILabs, Record, error) {
@@ -92,7 +93,11 @@ func Edit(labs assistantwire.UILabs, r Record, e assistantwire.FeatureEdit) (ass
 			defect.Raise("featurechanneladapt.Edit", "a choice that does not round-trip: "+err.Error())
 		}
 	}
-	return labs, r, nil
+	r.FeatureKeptPrevious = slices.DeleteFunc(slices.Clone(r.FeatureKeptPrevious), func(id string) bool {
+		_, named := e.FeatureOverrides[id]
+		return named
+	})
+	return labs, Unchosen(labs, r), nil
 }
 
 // sameChoice says whether two choices are the same, nil being no choice.

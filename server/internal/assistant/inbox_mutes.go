@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/inboxvisibility"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -61,7 +61,7 @@ func mutesOf(it *InboxItem) []MuteOption {
 	if it.Mail != nil {
 		email, fromName = it.Mail.From.Email, it.Mail.From.Name
 	}
-	return inboxvisibility.ExtractMuteOptions(mutableTags,
+	return inboxcontext.ExtractMuteOptions(mutableTags,
 		it.Connector != nil, connTags,
 		hasLark, feed, cmp.Or(it.Where, it.Title), isGroup, senderID, it.Sender,
 		it.Mail != nil, email, fromName,
@@ -72,7 +72,7 @@ func mutesOf(it *InboxItem) []MuteOption {
 // mutedBy is the mute that covers it, nil when none does. Extension-created mutes never cover AI-hidden items. Under b.mu.
 func (b *inboxBook) mutedBy(it *InboxItem) *InboxMute {
 	skipSender := it.Source == "larkcli" && it.Connector != nil && it.Connector.OwnerAssigned
-	return inboxvisibility.MatchMute(b.mutes, mutesOf(it), it.Source, skipSender,
+	return inboxcontext.MatchMute(b.mutes, mutesOf(it), it.Source, skipSender,
 		func(o MuteOption) (string, string) { return o.Tag, o.Value },
 		func(m *InboxMute) (string, string, string, string) {
 			return m.Source, m.Tag, m.Value, m.CreatedByExtension
@@ -160,7 +160,7 @@ func (s *Service) addMute(ctx context.Context, m InboxMute) (InboxMute, int, err
 	b.mutesMu.Lock()
 	defer b.mutesMu.Unlock()
 	b.mu.Lock()
-	next, m, persist := inboxvisibility.UpsertMute(b.mutes, m,
+	next, m, persist := inboxcontext.UpsertMute(b.mutes, m,
 		func(a, b InboxMute) bool { return a.Source == b.Source && a.Tag == b.Tag && a.Value == b.Value },
 		func(x InboxMute) string { return x.CreatedByExtension },
 		func(x *InboxMute) { x.CreatedByExtension = "" },
@@ -234,7 +234,7 @@ func (s *Service) InboxRepoMutes(ctx context.Context, p assistantwire.InboxRepoM
 		return nil, err
 	}
 	if p.Set {
-		keep, err := inboxvisibility.ParseRepoMutes(p.Repos)
+		keep, err := inboxcontext.ParseRepoMutes(p.Repos)
 		if err != nil {
 			return nil, err
 		}
@@ -302,15 +302,15 @@ func inboxItemMuteOpt(b *inboxBook, itemID, tag string) (string, MuteOption, boo
 	if !ok {
 		return "", MuteOption{}, false, false
 	}
-	opt, has := inboxvisibility.FindMuteOption(mutesOf(it), tag, func(o MuteOption) string { return o.Tag })
+	opt, has := inboxcontext.FindMuteOption(mutesOf(it), tag, func(o MuteOption) string { return o.Tag })
 	return it.Source, opt, true, has
 }
 
 func (s *Service) inboxMuteRoutes() {
 	s.handle("GET /api/v1/inbox/mutes", func(w http.ResponseWriter, r *http.Request) {
-		inboxvisibility.ServeInboxRuleList(inboxVisGate(s), w, r, "mutes",
+		inboxcontext.ServeInboxRuleList(inboxVisGate(s), w, r, "mutes",
 			func(visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) []InboxMute {
-				return inboxvisibility.FilterVisibleRules(s.listedMutes(), ext, s.inbox.mu.Lock, s.inbox.mu.Unlock,
+				return inboxcontext.FilterVisibleRules(s.listedMutes(), ext, s.inbox.mu.Lock, s.inbox.mu.Unlock,
 					func() func(string, string) bool { return inboxVisibleGroupChatsLocked(&s.inbox, visCfg) },
 					func(m InboxMute) (string, string, string) { return m.Source, m.Tag, m.Value }, visCfg, allowed)
 			})
@@ -321,12 +321,12 @@ func (s *Service) inboxMuteRoutes() {
 			ItemID string `json:"item_id"`
 			Tag    string `json:"tag"`
 		}
-		inboxvisibility.ServeInboxItemRule(inboxVisGate(s), w, r,
+		inboxcontext.ServeInboxItemRule(inboxVisGate(s), w, r,
 			func(in muteIn) string { return in.ItemID }, nil,
 			func(in muteIn) (string, MuteOption, bool, bool) { return inboxItemMuteOpt(&s.inbox, in.ItemID, in.Tag) },
 			func(opt MuteOption) string { return opt.Tag }, errNoMuteOption,
 			func(ctx context.Context, _ muteIn, src string, opt MuteOption) (any, error) {
-				m, settled, err := s.addMute(ctx, InboxMute{Source: src, Tag: opt.Tag, Value: opt.Value, Name: opt.Name, CreatedByExtension: inboxvisibility.RuleCreator(ctx)})
+				m, settled, err := s.addMute(ctx, InboxMute{Source: src, Tag: opt.Tag, Value: opt.Value, Name: opt.Name, CreatedByExtension: inboxcontext.RuleCreator(ctx)})
 				if err != nil {
 					return nil, err
 				}
@@ -335,7 +335,7 @@ func (s *Service) inboxMuteRoutes() {
 			})
 	})
 	s.handle("DELETE /api/v1/inbox/mutes/{id}", func(w http.ResponseWriter, r *http.Request) {
-		inboxvisibility.ServeInboxRuleDelete(inboxVisGate(s), w, r,
+		inboxcontext.ServeInboxRuleDelete(inboxVisGate(s), w, r,
 			func(ctx context.Context, id string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) error {
 				return s.removeMutes(ctx, func(m InboxMute) bool {
 					return m.ID == id && (!ext || inboxRuleVisibleLocked(&s.inbox, m.Source, m.Tag, m.Value, visCfg, allowed))

@@ -56,7 +56,7 @@ func BackgroundUnread(s *proto.Session) bool {
 		return false
 	}
 	// Human intent can veto a strong launch but never promote a candidate.
-	if !s.IsAgentIntroduced() && (s.Hierarchy == nil || !s.Hierarchy.ScheduledRun) && !s.WokeByTask {
+	if !s.IsAgentIntroduced() && (s.Hierarchy == nil || !s.Hierarchy.ScheduledRun && !s.Hierarchy.RuntimeDispatch) && !s.WokeByTask {
 		return false
 	}
 	if handoff(title) || handoff(s.LastText) || s.Work != nil && handoff(s.Work.Line) ||
@@ -82,8 +82,16 @@ func BackgroundUnread(s *proto.Session) bool {
 // The threshold requires a launch plus independent support. A repeated title,
 // shared workspace or broad Agent-introduced flag alone earns no votes.
 func backgroundLaunch(s *proto.Session) bool {
-	if !s.StartedByPersona || s.ParentSessionID != "" || strings.TrimSpace(s.LastText) == "" {
+	if s.ParentSessionID != "" || strings.TrimSpace(s.LastText) == "" {
 		return false
+	}
+	if !s.StartedByPersona {
+		// An external worker can have no Persona start record. Require the
+		// runtime's independent title, task and single-input checks. A scheduler
+		// hint alone still needs confirmed ownership.
+		return s.SourceKind == proto.SourceRuntime && s.Hierarchy != nil && s.Hierarchy.RuntimeDispatch &&
+			!s.Hierarchy.ScheduledRun && !s.IsAgentIntroduced() && strings.TrimSpace(s.Title) != "" &&
+			s.Origin == "" && s.CreationID() == "" && s.Todo == nil && s.CompletedTodo() == nil
 	}
 	score := 0
 	if id := s.CreationID(); id != "" {

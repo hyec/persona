@@ -1,6 +1,7 @@
-// Package hubttft is the hub's bounded, zero-background-polling streaming TTFT observer. It acts as a fallback
-// when a node or runtime does not attach ttft_ms natively, and preserves any node-provided ttft_ms untouched.
-// Historical replays without an observed live turn stay nil.
+// Package hubttft holds the hub's latency observers: a send's phase timings (timing.go), and the bounded,
+// zero-background-polling streaming TTFT observer (Tracker). The observer is a fallback when a node or runtime does not
+// attach ttft_ms natively, and preserves any node-provided ttft_ms untouched. Historical replays without an observed
+// live turn stay nil.
 //
 //persona:layer library
 package hubttft

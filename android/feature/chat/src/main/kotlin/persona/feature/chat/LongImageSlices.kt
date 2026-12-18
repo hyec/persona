@@ -91,10 +91,14 @@ internal fun sliceSteps(firstSide: Int): List<SliceStep> {
 
 /**
  * What a long picture takes in a message: [slices] with the JPEG byte count of each slice sent ([bytes]), or no slices
- * when not even one fits or it fits as one piece (#35218); then [minBytes] is the smallest a slice could be (that piece),
- * for the ordinary handling of a picture: admitted as one, or spilled / refused over the limits.
+ * when not even one fits or it fits as one piece (#35244, [single]); then [minBytes] is the smallest a slice could be
+ * (that piece), for the ordinary handling of a picture: admitted as one, or spilled / refused over the limits.
  */
-internal class LongImagePlan(val slices: LongImageSlices?, val bytes: List<Long>, val minBytes: Long = bytes.minOrNull() ?: 0L)
+internal class LongImagePlan(
+    val slices: LongImageSlices?, val bytes: List<Long>, val minBytes: Long = bytes.minOrNull() ?: 0L,
+    /** Set when it fits as one piece (#35244): that piece goes as an ordinary picture of [minBytes], no split. */
+    val single: LongImageSlices? = null,
+)
 
 /**
  * Fits a long picture first sliced at [firstSide] into [countRoom] more pictures and [byteRoom] more base64 bytes: the
@@ -116,7 +120,7 @@ internal fun planLongImage(
         if (total <= countRoom && bytes.size == total && fitsBytes(bytes, limits, byteRoom)) {
             // One piece is not a split (#35218): the picture goes as an ordinary one, with no badge, note or lock on
             // markup, sized like the piece it would have been.
-            if (total == 1) return LongImagePlan(null, emptyList(), minBytes = bytes.single())
+            if (total == 1) return LongImagePlan(null, bytes, minBytes = bytes.single(), single = LongImageSlices(step.shortSide, step.quality, 1, 1))
             return LongImagePlan(LongImageSlices(step.shortSide, step.quality, total, total), bytes)
         }
         if (!last) continue

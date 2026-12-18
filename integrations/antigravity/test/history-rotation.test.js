@@ -162,3 +162,95 @@ test('a real branch rewrite rotates history once and logs the triggering branch 
   assert.match(lines[0], /reason=structural-change/)
   assert.match(lines[0], /field=branch/)
 })
+
+test('whole-second shifted CLI timestamps on a branched session hand off with zero rotations and survive restart', async (t) => {
+  const f = await fixture(t)
+  const { directory, node, calls, update, rotations } = f
+  // Seed a branched transcript (previous step replacement set state.branch != "").
+  writeTranscript(directory, [
+    userStep(0, 'Seed', '2026-01-01T00:00:00Z'),
+    replyStep(1, 'Old reply', '2026-01-01T00:00:01Z'),
+    replyStep(1, 'Branched reply', '2026-01-01T00:00:02Z'),
+  ])
+  const seed = await node.peer.call('session.items', { session_id: SESSION })
+  assert.match(seed.history, /:branch:/)
+  const seedRotations = rotations().length
+
+  // Run a live turn: startedIso has millisecond precision and live chunks run at wall-clock ms.
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Hello real CLI', client_msg_id: 'msg-real-cli' })
+  await until('prompt started', () => calls().some((r) => r.method === 'session/prompt'))
+  update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Thinking first' } })
+  update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Answer after shift' } })
+  update({ end: true })
+  const live = await until('live thought + reply visible', async () => {
+    const page = await node.peer.call('session.items', { session_id: SESSION })
+    return page.items.some((item) => item.kind === 'thinking' && item.text === 'Thinking first') &&
+      page.items.some((item) => item.kind === 'text' && item.text === 'Answer after shift')
+      ? page : null
+  })
+  const liveUser = live.items.find((item) => item.role === 'user' && item.text === 'Hello real CLI')
+  const liveThought = live.items.find((item) => item.kind === 'thinking' && item.text === 'Thinking first')
+  const liveReply = live.items.find((item) => item.kind === 'text' && item.text === 'Answer after shift')
+  assert.ok(liveUser && liveThought && liveReply)
+
+  // Simulate agy CLI exporting whole-second timestamps several seconds later than live creation.
+  const shiftWholeSec = (iso, plusSec) => {
+    const d = new Date(Date.parse(iso) + plusSec * 1000)
+    return d.toISOString().replace(/\.\d{3}Z$/, 'Z')
+  }
+  const exportedSteps = [
+    userStep(0, 'Seed', '2026-01-01T00:00:00Z'),
+    replyStep(1, 'Old reply', '2026-01-01T00:00:01Z'),
+    replyStep(1, 'Branched reply', '2026-01-01T00:00:02Z'),
+    userStep(2, 'Hello real CLI', shiftWholeSec(liveUser.ts, 1)),
+    { ...replyStep(3, '', shiftWholeSec(liveThought.ts, 4)), thinking: 'Thinking first' },
+    replyStep(4, 'Answer after shift', shiftWholeSec(liveReply.ts, 9), { model: 'test-model', usage: { input_tokens: 18, output_tokens: 6 } }),
+  ]
+  const batchCount = node.all('session.items').length
+  writeTranscript(directory, exportedSteps)
+
+  const handoff = await until('semantic handoff update without rotating history', () => node.all('session.items').slice(batchCount)
+    .find((candidate) => candidate.history === live.history && candidate.update === true &&
+      candidate.items?.some((item) => item.id === liveReply.id)))
+  assert.notEqual(handoff, undefined)
+  const settled = await node.peer.call('session.items', { session_id: SESSION })
+  assert.equal(settled.history, live.history)
+  assert.equal(settled.items.find((item) => item.id === liveUser.id)?.text, 'Hello real CLI')
+  assert.equal(settled.items.find((item) => item.id === liveThought.id)?.text, 'Thinking first')
+  assert.equal(settled.items.find((item) => item.id === liveReply.id)?.text, 'Answer after shift')
+  assert.equal(settled.items.filter((item) => item.kind === 'text').length, 4)
+  assert.deepEqual(rotations().slice(seedRotations), [])
+
+  // Restart runtime against the same brain directory: adopted IDs & history must persist cleanly.
+  await f.runtime.stop()
+  const logs2 = []
+  const node2 = await startFakeNode(t)
+  const runtime2 = createAgyRuntime({
+    agyBin: join(directory, 'agy'),
+    agyDir: join(directory, 'config'),
+    home: directory,
+    socketPath: node2.path,
+    exportPollMs: 40,
+    log: (line) => logs2.push(line),
+  })
+  t.after(() => runtime2.stop())
+  runtime2.start()
+  await node2.ready
+  const restarted = await node2.peer.call('session.items', { session_id: SESSION })
+  assert.equal(restarted.history, live.history)
+  assert.equal(restarted.items.find((item) => item.id === liveUser.id)?.text, 'Hello real CLI')
+  assert.equal(restarted.items.find((item) => item.id === liveThought.id)?.text, 'Thinking first')
+  assert.equal(restarted.items.find((item) => item.id === liveReply.id)?.text, 'Answer after shift')
+
+  // Subsequent branch rewrite at reused index must STILL rotate history and mint distinct IDs.
+  writeTranscript(directory, [
+    ...exportedSteps,
+    replyStep(4, 'Rewritten reply', shiftWholeSec(liveReply.ts, 20)),
+  ])
+  const rewound = await until('branch rewrite after handoff rotates once', async () => {
+    const candidate = await node2.peer.call('session.items', { session_id: SESSION })
+    return candidate.history !== live.history && candidate.items.some((item) => item.text === 'Rewritten reply') ? candidate : null
+  })
+  const rewrittenReply = rewound.items.find((item) => item.text === 'Rewritten reply')
+  assert.ok(rewrittenReply && rewrittenReply.id !== liveReply.id)
+})

@@ -10,14 +10,15 @@ import (
 // words is the test's own toggle and source visitor: it keeps the last word it was told.
 type words struct{ word string }
 
-func (w *words) VisitOn()          { w.word = "on" }
-func (w *words) VisitOff()         { w.word = "off" }
-func (w *words) VisitLock()        { w.word = "lock" }
-func (w *words) VisitDependency()  { w.word = "dependency" }
-func (w *words) VisitOverride()    { w.word = "override" }
-func (w *words) VisitFiledefault() { w.word = "filedefault" }
-func (w *words) VisitChannel()     { w.word = "channel" }
-func (w *words) VisitRemoved()     { w.word = "removed" }
+func (w *words) VisitOn()           { w.word = "on" }
+func (w *words) VisitOff()          { w.word = "off" }
+func (w *words) VisitLock()         { w.word = "lock" }
+func (w *words) VisitDependency()   { w.word = "dependency" }
+func (w *words) VisitOverride()     { w.word = "override" }
+func (w *words) VisitFiledefault()  { w.word = "filedefault" }
+func (w *words) VisitChannel()      { w.word = "channel" }
+func (w *words) VisitRemoved()      { w.word = "removed" }
+func (w *words) VisitKeptPrevious() { w.word = "keptprevious" }
 
 // stageWord is the test's own stage visitor: a removed stage reads "removed(on)" or "removed(off)".
 type stageWord struct{ word string }
@@ -245,6 +246,51 @@ func TestTheRegisteredFeaturesFollowTheChannelRule(t *testing.T) {
 			if got.ons[i] != want {
 				t.Errorf("%s channel: %s (%s), want %s", channel.name, got.lines[i], stage, want)
 			}
+		}
+	}
+}
+
+// A previous behavior the manager keeps turns the feature off over its channel; the owner's choice still wins.
+func TestAKeptPreviousBehaviorWinsOverTheChannelNotOverTheOwner(t *testing.T) {
+	r := one(fc.FeatureReviewReport(), fc.StageStable())
+	kept := fc.NewChoices(fc.ChannelStable()).WithKeptPrevious(fc.FeatureReviewReport())
+	if got, want := decided(r, kept), []string{"review_report off keptprevious"}; !slices.Equal(got, want) {
+		t.Errorf("kept: %q, want %q", got, want)
+	}
+	chosen := kept.WithOverride(fc.FeatureReviewReport(), fc.ToggleOn())
+	if got, want := decided(r, chosen), []string{"review_report on override"}; !slices.Equal(got, want) {
+		t.Errorf("kept and chosen: %q, want %q", got, want)
+	}
+}
+
+// A manager keeps the previous behavior only of a replacing feature that moved from dev or beta to stable or
+// deprecated while it was on the stable channel.
+func TestKeepsOnlyAReplacingFeatureThatReachedStableOnStable(t *testing.T) {
+	f := fc.FeatureReviewReport()
+	stable := one(f, fc.StageStable())
+	var additive fc.Registry
+	var noStage fc.Stage
+	additive = additive.With(fc.NewEntry(f, fc.StageStable()).OfKind(fc.KindAdditive()))
+	for _, tc := range []struct {
+		name   string
+		r      fc.Registry
+		before fc.Stage
+		c      fc.Channel
+		want   bool
+	}{
+		{"beta to stable on stable", stable, fc.StageBeta(), fc.ChannelStable(), true},
+		{"dev to stable on stable", stable, fc.StageDev(), fc.ChannelStable(), true},
+		{"beta to deprecated", one(f, fc.StageDeprecated()), fc.StageBeta(), fc.ChannelStable(), true},
+		{"on the beta channel", stable, fc.StageBeta(), fc.ChannelBeta(), false},
+		{"on the dev channel", stable, fc.StageBeta(), fc.ChannelDev(), false},
+		{"already stable", stable, fc.StageStable(), fc.ChannelStable(), false},
+		{"still beta", one(f, fc.StageBeta()), fc.StageDev(), fc.ChannelStable(), false},
+		{"additive", additive, fc.StageBeta(), fc.ChannelStable(), false},
+		{"not registered", one(fc.FeatureVerifyDrawer(), fc.StageStable()), fc.StageBeta(), fc.ChannelStable(), false},
+		{"never seen", stable, noStage, fc.ChannelStable(), false},
+	} {
+		if got := tc.r.Keeps(f, tc.before, tc.c); got != tc.want {
+			t.Errorf("%s: Keeps = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

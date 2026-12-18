@@ -33,6 +33,29 @@ func featureRule(parts []fail.Invalid, raw string) []fail.Invalid {
 // Wire is the feature as the wire carries it. Adapters only.
 func (x Feature) Wire() string { return x.feature }
 
+// ParseStage is the stage raw names: "dev", "beta", "stable" or "deprecated". Anything else, removed included, is
+// invalid.
+func ParseStage(raw string) (out outcome.Of[Stage, Fail]) {
+	if parts := stageRule(nil, raw); len(parts) > 0 {
+		return out.Err(invalidParts(parts))
+	}
+	switch raw {
+	case "dev":
+		return out.Ok(StageDev())
+	case "beta":
+		return out.Ok(StageBeta())
+	case "stable":
+		return out.Ok(StageStable())
+	}
+	return out.Ok(StageDeprecated())
+}
+
+// stageRule adds what is wrong with raw as a stage to parts.
+func stageRule(parts []fail.Invalid, raw string) []fail.Invalid {
+	return wrong(parts, slices.Contains([]string{"dev", "beta", "stable", "deprecated"}, raw), "featurechannel.stage.unknown",
+		"stage")
+}
+
 // Module is a module as featurechannel knows it. The zero Module is no module; ParseModule never makes one.
 type Module struct{ module string }
 

@@ -6,16 +6,17 @@ import (
 	"github.com/nwverse/persona/server/internal/domainkit/defect"
 )
 
-// Entry is one registered feature: which feature it is, its stage, and the features and modules it needs on.
+// Entry is one registered feature: which feature it is, its stage, its kind, and the features and modules it needs on.
 // The zero Entry is no feature; NewEntry never makes one, and Registry.With raises a defect on it.
 type Entry struct {
 	feature Feature
 	stage   Stage
+	kind    Kind
 	needs   []Feature
 	modules []Module
 }
 
-// NewEntry is feature f at stage s, needing nothing else on; a zero part is a defect.
+// NewEntry is feature f at stage s, of kind replaces, needing nothing else on; a zero part is a defect.
 func NewEntry(f Feature, s Stage) Entry {
 	var noFeature Feature
 	if f == noFeature {
@@ -24,7 +25,17 @@ func NewEntry(f Feature, s Stage) Entry {
 	if s == nil {
 		defect.Raise("featurechannel.NewEntry", "the zero Stage")
 	}
-	return Entry{feature: f, stage: s}
+	return Entry{feature: f, stage: s, kind: KindReplaces()}
+}
+
+// OfKind is e of kind k; the zero Kind is a defect.
+func (e Entry) OfKind(k Kind) Entry {
+	var noKind Kind
+	if k == noKind {
+		defect.Raise("featurechannel.Entry.OfKind", "the zero Kind")
+	}
+	e.kind = k
+	return e
 }
 
 // Needing is e that also needs feature f on; the zero Feature is a defect.
@@ -61,6 +72,26 @@ func (r Registry) With(e Entry) Registry {
 	}
 	r.registry = append(slices.Clone(r.registry), e)
 	return r
+}
+
+// Keeps says whether a manager on channel c that last saw feature f at stage before keeps f's previous behavior now:
+// f replaces something familiar, it moved from dev or beta to stable or deprecated, and c is stable (a manager on
+// beta or dev chose it with its channel). A feature r does not hold, or a nil stage, is never kept.
+func (r Registry) Keeps(f Feature, before Stage, c Channel) bool {
+	e, ok := r.entry(f)
+	if !ok || before == nil || e.kind != KindReplaces() || c != ChannelStable() {
+		return false
+	}
+	switch before.(type) {
+	case stageDev, stageBeta:
+	default:
+		return false
+	}
+	switch e.stage.(type) {
+	case stageStable, stageDeprecated:
+		return true
+	}
+	return false
 }
 
 // entry is the entry for feature f, and whether r holds one.

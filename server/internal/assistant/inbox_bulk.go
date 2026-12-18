@@ -11,7 +11,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
-	"github.com/nwverse/persona/server/internal/assistant/inboxvisibility"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -126,7 +125,7 @@ func (s *Service) setInboxBulkTodos(ctx context.Context, action string, targets 
 	b := &s.inbox
 	b.mu.Lock()
 	if filter != nil {
-		visCfg, allowed, extVis := inboxvisibility.BulkVisibility(ctx)
+		visCfg, allowed, extVis := inboxcontext.BulkVisibility(ctx)
 		targets = nil
 		for _, it := range b.items {
 			if extVis && !inboxVisibilityAllowedLocked(b, it, visCfg, allowed) {
@@ -225,14 +224,14 @@ func appendMissingSkips(dst *[]inboxBulkSkip, ids []string, order map[string]int
 	for _, id := range ids {
 		*dst = append(*dst, inboxBulkSkip{ID: id, Reason: bulkSkipMissing})
 	}
-	inboxvisibility.OrderSkips(*dst, func(s inboxBulkSkip) string { return s.ID }, order)
+	inboxcontext.OrderSkips(*dst, func(s inboxBulkSkip) string { return s.ID }, order)
 }
 
 func (s *Service) inboxBulkRoutes() {
 	s.handle("POST /api/v1/inbox/done", inboxreconcile.DoneHandler(s.inboxUp, func(
 		w http.ResponseWriter, r *http.Request, raw []inboxreconcile.BulkTarget, done bool, now time.Time,
 	) {
-		inboxvisibility.ServeBulk(inboxVisGate(s), w, r, false, toBulkTargets(raw),
+		inboxcontext.ServeBulk(inboxVisGate(s), w, r, false, toBulkTargets(raw),
 			func(t inboxBulkTarget) string { return t.ID },
 			func(ctx context.Context, kept []inboxBulkTarget) (inboxBulkResult, error) {
 				return s.setInboxDoneBulk(ctx, kept, done, now), nil
@@ -244,11 +243,11 @@ func (s *Service) inboxBulkRoutes() {
 		w http.ResponseWriter, r *http.Request, action string, raw []inboxreconcile.BulkTarget,
 		rf *inboxreconcile.BulkFilter, asOf, now time.Time,
 	) {
-		inboxvisibility.ServeBulk(inboxVisGate(s), w, r, rf != nil, toBulkTargets(raw),
+		inboxcontext.ServeBulk(inboxVisGate(s), w, r, rf != nil, toBulkTargets(raw),
 			func(t inboxBulkTarget) string { return t.ID },
 			func(ctx context.Context, kept []inboxBulkTarget) (inboxBulkReply, error) {
 				res := s.setInboxBulk(ctx, action, kept, rf, asOf, now)
-				ids, undoAction, undoIDs := inboxvisibility.BuildBulkReply(action, bulkReopen, res.Changed, func(it InboxItem) string { return it.ID })
+				ids, undoAction, undoIDs := inboxcontext.BuildBulkReply(action, bulkReopen, res.Changed, func(it InboxItem) string { return it.ID })
 				out := inboxBulkReply{Action: action, inboxBulkResult: res, IDs: ids}
 				if undoAction != "" {
 					out.Undo = &inboxBulkUndo{Action: undoAction, IDs: undoIDs}

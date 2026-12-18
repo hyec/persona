@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/writeboundary/ossandbox"
 )
 
 func TestKnownAgyDirsAndEngineRoots(t *testing.T) {
@@ -33,6 +35,12 @@ func TestAgyReadonlySandboxPrefixAndDarwinEnforcement(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("OS write sandbox requires darwin or linux")
 	}
+	if !ossandbox.Supported() {
+		if AgyReadonlySandboxSupported() {
+			t.Fatal("AgyReadonlySandboxSupported = true when ossandbox.Supported() is false")
+		}
+		t.Skipf("OS write sandbox requires Landlock ABI 3+ or Seatbelt on %s", runtime.GOOS)
+	}
 	if !AgyReadonlySandboxSupported() {
 		t.Fatalf("AgyReadonlySandboxSupported = false on %s", runtime.GOOS)
 	}
@@ -44,7 +52,8 @@ func TestAgyReadonlySandboxPrefixAndDarwinEnforcement(t *testing.T) {
 		t.Fatal(err)
 	}
 	chanHome := t.TempDir()
-	chanCfg := filepath.Join(t.TempDir(), "chan-agy")
+	chanParent := t.TempDir()
+	chanCfg := filepath.Join(chanParent, "chan-agy")
 	if err := os.MkdirAll(chanCfg, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +61,9 @@ func TestAgyReadonlySandboxPrefixAndDarwinEnforcement(t *testing.T) {
 		"HOME":                       chanHome,
 		"ANTIGRAVITY_CLI_CONFIG_DIR": chanCfg,
 	})
+	if !slices.Equal(extra, []string{chanCfg}) {
+		t.Fatalf("AgyChannelExtraDirs = %v, want [%s] (parent must not be writable)", extra, chanCfg)
+	}
 	prefix, err := AgyReadonlySandboxPrefix(filepath.Join(t.TempDir(), "personad"), nodeDir, home, KnownAgyDirs(agyCfg, home), extra)
 	if err != nil {
 		t.Fatalf("AgyReadonlySandboxPrefix: %v", err)
@@ -98,11 +110,19 @@ func TestAgyReadonlySandboxPrefixAndDarwinEnforcement(t *testing.T) {
 		if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
 			t.Fatalf("workspace file created under readonly sandbox: %v", statErr)
 		}
-		// Channel extra root remains writable for AGY runtime state/tokens.
+		// Channel extra root remains writable for AGY runtime state/tokens, while its parent remains denied.
 		allowed := filepath.Join(chanCfg, "token.ok")
 		cmdOK := WrapSandboxCmd(prefix, exec.Command("/bin/sh", "-c", "touch "+allowed))
 		if out, runErr := cmdOK.CombinedOutput(); runErr != nil {
 			t.Fatalf("sandbox-exec blocked channel root write %s: %v (%s)", allowed, runErr, out)
+		}
+		siblingTarget := filepath.Join(chanParent, "sibling-should-not-exist.txt")
+		cmdSibling := WrapSandboxCmd(prefix, exec.Command("/bin/sh", "-c", "touch "+siblingTarget))
+		if out, runErr := cmdSibling.CombinedOutput(); runErr == nil {
+			t.Fatalf("sandbox-exec allowed write to channel parent %s: %s", siblingTarget, out)
+		}
+		if _, statErr := os.Stat(siblingTarget); !os.IsNotExist(statErr) {
+			t.Fatalf("sibling file created under channel parent: %v", statErr)
 		}
 	}
 }

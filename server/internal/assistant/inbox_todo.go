@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
-	"github.com/nwverse/persona/server/internal/assistant/inboxvisibility"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -211,7 +211,7 @@ func (s *Service) inboxTodoRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		inboxvisibility.ServeBulk(inboxVisGate(s), w, r, false, in.Items,
+		inboxcontext.ServeBulk(inboxVisGate(s), w, r, false, in.Items,
 			func(t inboxTodoTarget) string { return t.ID },
 			func(ctx context.Context, kept []inboxTodoTarget) (inboxTodoReply, error) {
 				return s.addInboxTodos(ctx, kept, plan, fields, time.Now())
@@ -239,7 +239,7 @@ func (s *Service) inboxTodoRoutes() {
 			apierr.Write(w, http.StatusRequestEntityTooLarge, errBulkTooMany)
 			return
 		}
-		inboxvisibility.ServeBulk(inboxVisGate(s), w, r, false, in.Items,
+		inboxcontext.ServeBulk(inboxVisGate(s), w, r, false, in.Items,
 			func(t inboxTodoUndoItem) string { return t.ID },
 			func(ctx context.Context, kept []inboxTodoUndoItem) (inboxBulkResult, error) {
 				return s.undoInboxTodos(ctx, kept, time.Now()), nil

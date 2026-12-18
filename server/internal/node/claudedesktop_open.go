@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -60,7 +61,7 @@ func (n *Node) sendThroughDesktopApp(ctx context.Context, id, text string, image
 	}
 	slash := strings.HasPrefix(strings.TrimSpace(text), "/")
 	owner := ownerDeliveryOf(ctx) != nil
-	if slash && (!ccPluginSafeSlash(text) || !owner || len(images) > 0) {
+	if slash && (!claude.CCPluginSafeSlash(text) || !owner || len(images) > 0) {
 		// Only safe commands from the owner may try the app's native plugin input after opening.
 		return true, refusal(peerCommand, peerCommandMsg, nil)
 	}

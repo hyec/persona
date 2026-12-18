@@ -96,16 +96,36 @@ func (x metricExporter) Export(ctx context.Context, rm *metricdata.ResourceMetri
 			if !ok {
 				continue
 			}
-			if data := e.points(m.Data, def); data != nil {
+			if data := e.points(m.Data, def); data != nil && pointCount(data) > 0 {
 				kept = append(kept, metricdata.Metrics{Name: def.name, Description: def.desc, Unit: def.unit, Data: data})
 			}
 		}
 	}
-	out := metricdata.ResourceMetrics{Resource: x.run.res}
-	if len(kept) > 0 {
-		out.ScopeMetrics = []metricdata.ScopeMetrics{{Scope: instrumentation.Scope{Name: scopeName}, Metrics: kept}}
+	if len(kept) == 0 {
+		return nil // nothing to send: no request with the resource alone
 	}
+	out := metricdata.ResourceMetrics{Resource: x.run.res, ScopeMetrics: []metricdata.ScopeMetrics{
+		{Scope: instrumentation.Scope{Name: scopeName}, Metrics: kept}}}
 	return x.Exporter.Export(ctx, &out)
+}
+
+// pointCount is how many points data holds.
+func pointCount(data metricdata.Aggregation) int {
+	switch d := data.(type) {
+	case metricdata.Sum[int64]:
+		return len(d.DataPoints)
+	case metricdata.Sum[float64]:
+		return len(d.DataPoints)
+	case metricdata.Gauge[int64]:
+		return len(d.DataPoints)
+	case metricdata.Gauge[float64]:
+		return len(d.DataPoints)
+	case metricdata.Histogram[int64]:
+		return len(d.DataPoints)
+	case metricdata.Histogram[float64]:
+		return len(d.DataPoints)
+	}
+	return 0
 }
 
 // points is data with each point's attributes cut to the metric's keys and their fitting values, and no exemplars;

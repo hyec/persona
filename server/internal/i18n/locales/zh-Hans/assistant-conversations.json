@@ -31,6 +31,7 @@
   "relay_auth_held_title": "消息已暂停：需要重新登录",
   "relay_auth_held_launcher": "发往「{conversation}」的消息已暂停，因为启动器「{launcher}」需要重新登录。请重新登录「{launcher}」，或为这段对话更换其他启动器以恢复投递。",
   "relay_auth_held_generic": "发往「{conversation}」的消息已暂停，因为 Antigravity 需要重新登录。请在对应电脑上重新登录，或更换其他启动器以恢复投递。",
+  "relay_auth_held_any": "发往「{conversation}」的消息已暂停，因为其启动器需要重新登录。请在对应电脑上重新登录，或为这段对话更换其他启动器以恢复投递。",
   "queue_wait_sec_one": "1 秒",
   "queue_wait_sec_other": "{count} 秒",
   "queue_wait_min_one": "1 分钟",

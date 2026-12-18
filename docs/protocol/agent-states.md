@@ -45,15 +45,22 @@ for display copies and older clients.
 The manager checks the complete, folded view before publication. Unknown engagement, direct participation,
 handoff headings, owner channels, pending requests, unfinished work and failures take precedence over every
 positive signal. Explicit runtime children can be recognized without any first prompt. Parentless results
-need a Persona launch and a nonempty result. A small local rule-based score assigns two points for a creation
+need a nonempty result. For Persona launches a small local rule-based score assigns two points for a creation
 record matching its linked task and one for corroborating Agent origin. A structured scheduler launch from
 a runtime earns two and a standalone run earns one more. A background wake contributes one. Three points
 are required. A missing or contradictory task link vetoes a creation record.
 
-A repeated title or a shared project earns nothing. Templates can be pasted by a person and a scheduler
-can change its title. The runtime checks a bounded dispatch envelope and input metadata in its existing
-summary snapshot. Only flags travel to the manager. No prompt, run identifier or argument is sent for
-classification. The list makes no model request, transcript read or per-row database query.
+An external runtime can also report a single-purpose review assignment on a standalone conversation
+(`runtime_dispatch`, #35249). Antigravity Desktop checks the same explicit input it already reads for the
+list, the independent title and the native input index. A named worker needs a matching role plus a
+role-specific model, a one-turn limit or a numbered review phase. A structured read-only signoff instead
+needs the same project and change number in both places. Missing evidence or later input keeps it visible.
+The hint never establishes launch ownership, parentage or Agent origin. A scheduled run still needs a
+confirmed Persona start.
+
+A repeated title, greeting, ordinary context tag or shared project earns nothing. Only flags travel to
+the manager for classification. It consumes them before publishing the list. No prompt, run identifier
+or argument is sent for classification. This adds no model request, transcript read or per-row query.
 
 ### Needs you that is not counted
 

@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub/clientop"
+	"github.com/nwverse/persona/server/internal/hub/hubttft"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -94,25 +95,6 @@ func withoutControls(s string) string {
 		}
 		return c
 	}, s)
-}
-
-type sendTimingKey struct{}
-
-type sendTiming struct {
-	hub   *Hub
-	id    string
-	start time.Time
-}
-
-func (s *sendTiming) mark(phase string, ok bool) {
-	if s != nil && s.hub.logger != nil {
-		s.hub.logf("send_timing trace=%s phase=%s elapsed_ms=%d ok=%t", s.id, phase, time.Since(s.start).Milliseconds(), ok)
-	}
-}
-
-func sendTimingOf(ctx context.Context) *sendTiming {
-	s, _ := ctx.Value(sendTimingKey{}).(*sendTiming)
-	return s
 }
 
 func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
@@ -222,16 +204,16 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 		p = said
 	}
 	id, _ := p["client_msg_id"].(string)
-	timing := &sendTiming{hub: h, id: proto.SendTraceID(id), start: started}
-	r = r.WithContext(context.WithValue(r.Context(), sendTimingKey{}, timing))
-	timing.mark("hub_received", true)
+	timing, r := hubttft.Begin(r, h.logger, proto.SendTraceID(id), started) // a client operation's goes on (clientops.go)
+	timing.Mark("hub_received", true)
 	if id == "" {
 		h.sendMessageOnce(w, r, m, p)
 		return
 	}
-	// Join before manager preparation, not just terminal delivery. A duplicate must neither prepare another turn nor
-	// reset an already executing turn's state. The annotation entry already single-flights through its target-bound
-	// client operation. Never borrow a plain send's result as proof of annotation delivery.
+	// Join before manager preparation, not just terminal delivery. A duplicate must
+	// neither prepare another turn nor reset an already executing turn's state.
+	// The annotation entry already single-flights through its target-bound client
+	// operation. Never borrow a plain send's result as proof of annotation delivery.
 	var f *sendFlight
 	first := true
 	if strict {
@@ -251,7 +233,7 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 	}
 	h.toSubscribers(m.cfg.ID, sid, proto.MessageSendState{Type: proto.MessageSendStateEventType, MachineID: wireids.MachineID(m.cfg.ID),
 		SessionID: wireids.SessionID(sid), ClientMsgID: wireids.ClientMsgID(id), State: proto.MessageSendProcessing, At: time.Now().UTC()})
-	timing.mark("processing_sent", true) // the feedback latency ends here (telemetry's persona.message.feedback)
+	timing.Mark("processing_sent", true) // the feedback latency ends here (telemetry's persona.message.feedback)
 	// Receipt is not durable delivery. Keep the original flight alive even when
 	// the HTTP caller disconnects during manager preparation.
 	row, _ := m.session(sid)
@@ -686,7 +668,7 @@ func (h *Hub) linkSentTodo(ctx context.Context, m *Machine, todoID, sid string, 
 // (nothing typed: refused, offline, failed before typing).
 func (h *Hub) deliverOnce(ctx context.Context, m *Machine, p map[string]any) (int, []byte, string) {
 	var out json.RawMessage
-	sendTimingOf(ctx).mark("dispatch_started", true)
+	hubttft.TimingOf(ctx).Mark("dispatch_started", true)
 	sid, _ := p["session_id"].(string)
 	sentAt := time.Now()
 	if sid != "" {
@@ -695,7 +677,7 @@ func (h *Hub) deliverOnce(ctx context.Context, m *Machine, p map[string]any) (in
 		h.ttft.Arm(m.cfg.ID, sid, sentAt)
 	}
 	err := m.call(ctx, "session.send", p, &out)
-	sendTimingOf(ctx).mark("node_returned", err == nil)
+	hubttft.TimingOf(ctx).Mark("node_returned", err == nil)
 	switch outcome := sendOutcome(err); {
 	case err == nil:
 		if sid != "" && sendReturnedQueued(out) {
@@ -927,7 +909,7 @@ func (h *Hub) keepUndeliveredWithBody(ctx context.Context, m *Machine, sid strin
 	defer cancel()
 	tried := time.Time{}
 	if code == assistantwire.CodeDeliveryUnknown {
-		tried = sendTimingOf(ctx).start
+		tried = hubttft.TimingOf(ctx).Sent() // the send handler's start, not an admission before it
 	}
 	p := principalOf(ctx)
 	originDev := originDeviceID(ctx)

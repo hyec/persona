@@ -2816,7 +2816,7 @@ items:
         note: Not yet implemented on HarmonyOS.
     exit_bar: Every client that sends pictures in a message cuts long ones with the constants in docs/protocol/protocol.md "Pictures in a message".
     evidence:
-      issues: [35106, 35218]
+      issues: [35106, 35218, 35244]
       paths:
         - android/feature/chat/src/main/kotlin/persona/feature/chat/LongImageSlices.kt
         - web/src/lib/image-slices.ts

@@ -31,6 +31,7 @@
   "relay_auth_held_title": "メッセージを一時停止中：再サインインが必要です",
   "relay_auth_held_launcher": "「{conversation}」宛てのメッセージは、ランチャー「{launcher}」の再サインインが必要なため保留中です。「{launcher}」にサインインするか、別のランチャーに切り替えると配信を再開します。",
   "relay_auth_held_generic": "「{conversation}」宛てのメッセージは、Antigravity の再サインインが必要なため保留中です。該当コンピューターでサインインするか、別のランチャーに切り替えると配信を再開します。",
+  "relay_auth_held_any": "「{conversation}」宛てのメッセージは、ランチャーの再サインインが必要なため保留中です。該当コンピューターでサインインするか、別のランチャーに切り替えると配信を再開します。",
   "queue_wait_sec_one": "1 秒",
   "queue_wait_sec_other": "{count} 秒",
   "queue_wait_min_one": "1 分",

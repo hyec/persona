@@ -63,6 +63,10 @@ type e2eNode struct {
 	cleanupCh  chan *rpc.Peer
 	detachGate func(peer *rpc.Peer)
 
+	// descResults receives the error (nil on success) of every routed
+	// driver.descriptor.changed event, giving the test a processing barrier.
+	descResults chan error
+
 	closeOnce sync.Once
 }
 
@@ -86,6 +90,7 @@ func startE2ENodeWithFeatures(t *testing.T, auth *Authority, reg *agentexec.Regi
 		fixedFeatures: features,
 		attachCh:      make(chan *e2eAttachment, 8),
 		cleanupCh:     make(chan *rpc.Peer, 8),
+		descResults:   make(chan error, 16),
 		detachGate:    gate,
 	}
 	go n.acceptLoop()
@@ -156,6 +161,16 @@ func (n *e2eNode) serve(c net.Conn) {
 		}
 		return map[string]any{"ok": true, "runtime": id.RuntimeID(), "features": n.helloFeatures()}, nil
 	}
+	peer.OnEvent = func(event string, params json.RawMessage) {
+		if event != "driver.descriptor.changed" {
+			return
+		}
+		err := n.bridge.UpdateDescriptor(peer, params)
+		select {
+		case n.descResults <- err:
+		default:
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	_ = peer.Serve(ctx, c)
@@ -194,6 +209,20 @@ func (n *e2eNode) waitCleanup(t *testing.T, peer *rpc.Peer) {
 		}
 	}
 	t.Fatal("timed out waiting for peer cleanup")
+}
+
+// waitDescResult blocks until the node routes one descriptor.changed event and
+// returns the bridge error (nil for an accepted update). The channel send
+// happens after the registry swap/rejection, so it is a processing barrier.
+func (n *e2eNode) waitDescResult(t *testing.T) error {
+	t.Helper()
+	select {
+	case err := <-n.descResults:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for driver.descriptor.changed result")
+		return nil
+	}
 }
 
 type e2eHelloReply struct {
@@ -260,6 +289,29 @@ func startE2ERuntime(t *testing.T, sock, ticket, runtimeID string) *e2eRuntime {
 func (rt *e2eRuntime) close() {
 	rt.peer.Close(nil)
 	_ = rt.conn.Close()
+}
+
+// e2eDescriptorEvent mirrors the runtime SDK DriverDescriptorChangedEvent wire.
+type e2eDescriptorEvent struct {
+	Descriptor *proto.DriverDescriptorWire `json:"descriptor"`
+}
+
+// notifyDescriptor pushes a driver.descriptor.changed notification through the
+// real relay pipe.
+func (rt *e2eRuntime) notifyDescriptor(t *testing.T, desc *proto.DriverDescriptorWire) {
+	t.Helper()
+	if err := rt.peer.Notify("driver.descriptor.changed", e2eDescriptorEvent{Descriptor: desc}); err != nil {
+		t.Fatalf("notify driver.descriptor.changed: %v", err)
+	}
+}
+
+// notifyRawEvent pushes an arbitrary raw params object for one event, used to
+// exercise malformed envelopes that the typed helper cannot express.
+func (rt *e2eRuntime) notifyRawEvent(t *testing.T, event string, params any) {
+	t.Helper()
+	if err := rt.peer.Notify(event, params); err != nil {
+		t.Fatalf("notify %s: %v", event, err)
+	}
 }
 
 func (rt *e2eRuntime) waitSends(t *testing.T, want int) []map[string]any {
@@ -557,4 +609,91 @@ func TestRelayDriverSPIFeatureHandshakeE2E(t *testing.T) {
 	waitDescriptorKeys(t, legacyReg, 1)
 	legacyRT.close()
 	waitDescriptorKeys(t, legacyReg, 0)
+}
+
+// A driver.descriptor.changed notification travels the real relay byte pipe and
+// hot-reloads the bound descriptor in the registry without replacing the Driver
+// or its delivery path. Invalid payloads are rejected fail-closed and leave the
+// last good descriptor intact.
+func TestRelayDriverDescriptorChangedE2E(t *testing.T) {
+	auth := NewAuthority()
+	reg := &agentexec.Registry{}
+	node := startE2ENode(t, auth, reg, nil)
+	_, ticket, sock := newE2ERelay(t, node)
+
+	rt := startE2ERuntime(t, sock, ticket, "traex")
+	att := node.waitAttach(t)
+	key := att.key
+	waitDescriptorKeys(t, reg, 1)
+	if d, ok := reg.Descriptors.Lookup(key); !ok || d.Presentation.DisplayName != "E2E Relay Driver" {
+		t.Fatalf("initial descriptor unexpected: ok=%v", ok)
+	}
+	driverBefore := att.reg.Driver()
+
+	// Valid hot reload: version, brand and model catalog change visibly.
+	rt.notifyDescriptor(t, &proto.DriverDescriptorWire{
+		Version:     2,
+		Family:      proto.DriverFamilyTraex,
+		Protocol:    proto.DriverProtocolAppServer,
+		DisplayName: "E2E Relay Driver v2",
+		Runtime:     &proto.DriverRuntimeWire{ModelFamilies: []string{"e2e-hot-model"}},
+	})
+	if err := node.waitDescResult(t); err != nil {
+		t.Fatalf("valid descriptor.changed rejected: %v", err)
+	}
+	waitFor(t, "descriptor version 2", func() bool {
+		d, ok := reg.Descriptors.Lookup(key)
+		return ok && d.Version == 2
+	})
+	d, ok := reg.Descriptors.Lookup(key)
+	if !ok {
+		t.Fatal("descriptor missing after hot update")
+	}
+	if d.Presentation.DisplayName != "E2E Relay Driver v2" {
+		t.Fatalf("display name = %q, want v2", d.Presentation.DisplayName)
+	}
+	if got := d.Runtime.ModelFamilies; len(got) != 1 || got[0] != "e2e-hot-model" {
+		t.Fatalf("model families = %v, want [e2e-hot-model]", got)
+	}
+	// Identity stays bound to the resolved hello key (family traex, bridge cli).
+	if d.Identity.Family != agentexec.Family("traex") || d.Identity.Protocol != agentexec.ProtocolCLI {
+		t.Fatalf("identity = %q/%q, want traex/cli", d.Identity.Family, d.Identity.Protocol)
+	}
+
+	// The Driver instance and its request/delivery path survive the swap.
+	if att.reg.Driver() != driverBefore {
+		t.Fatal("Driver instance replaced by descriptor hot update")
+	}
+	sender, ok := reg.Senders.Lookup(key)
+	if !ok {
+		t.Fatal("sender missing after descriptor hot update")
+	}
+	status, err := sender.Send(context.Background(), e2eBinding(), e2eDelivery("post-hot-reload"))
+	if err != nil || status != "delivered" {
+		t.Fatalf("Send after hot reload = %q, %v", status, err)
+	}
+	rt.waitSends(t, 1)
+
+	// An empty descriptor is rejected and the v2 descriptor is preserved.
+	rt.notifyDescriptor(t, &proto.DriverDescriptorWire{})
+	if err := node.waitDescResult(t); !errors.Is(err, remotedriver.ErrDescriptorEmpty) {
+		t.Fatalf("empty descriptor err = %v, want ErrDescriptorEmpty", err)
+	}
+	d, _ = reg.Descriptors.Lookup(key)
+	if d.Version != 2 || d.Presentation.DisplayName != "E2E Relay Driver v2" {
+		t.Fatalf("empty update mutated descriptor: version=%d name=%q", d.Version, d.Presentation.DisplayName)
+	}
+
+	// A wrong-typed descriptor object is rejected as malformed and preserved.
+	rt.notifyRawEvent(t, "driver.descriptor.changed", json.RawMessage(`{"descriptor":42}`))
+	if err := node.waitDescResult(t); !errors.Is(err, remotedriver.ErrDescriptorPayload) {
+		t.Fatalf("malformed descriptor err = %v, want ErrDescriptorPayload", err)
+	}
+	d, _ = reg.Descriptors.Lookup(key)
+	if d.Version != 2 || d.Presentation.DisplayName != "E2E Relay Driver v2" {
+		t.Fatalf("malformed update mutated descriptor: version=%d name=%q", d.Version, d.Presentation.DisplayName)
+	}
+
+	rt.close()
+	waitDescriptorKeys(t, reg, 0)
 }

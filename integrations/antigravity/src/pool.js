@@ -34,8 +34,7 @@ import{isAbsolute,join,resolve}from"node:path";import{nativeAuthError}from"./err
     return `${s.key}\0${resolve(cwd || this.defaultCwd)}\0g${gen}${authPart}${scopePart}`
   }
   rekeyAuth(key, authGen) {
-    const base = String(key).replace(/\0a\d+$/, '')
-    return authGen > 0 ? `${base}\0a${authGen}` : base
+    return String(key).replace(/(?:\0a\d+)?(\0s[^\0]*)?$/, (_, scope = '') => (authGen > 0 ? `\0a${authGen}` : '') + scope)
   }
   bumpBinaryGeneration() {
     this.binaryGen++

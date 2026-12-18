@@ -150,15 +150,6 @@ type agyMetaResult struct {
 	readable bool
 }
 
-func firstPositive64(vals ...int64) int64 {
-	for _, v := range vals {
-		if v > 0 {
-			return v
-		}
-	}
-	return 0
-}
-
 func firstPositiveInt(vals ...int) int {
 	for _, v := range vals {
 		if v > 0 {
@@ -166,26 +157,6 @@ func firstPositiveInt(vals ...int) int {
 		}
 	}
 	return 0
-}
-
-func clampInt64ToInt(v int64) int {
-	if v <= 0 {
-		return 0
-	}
-	if v > math.MaxInt {
-		return math.MaxInt
-	}
-	return int(v)
-}
-
-func addSaturatingInt(a int, b int64) int {
-	if b <= 0 {
-		return a
-	}
-	if b > math.MaxInt-int64(a) {
-		return math.MaxInt
-	}
-	return a + int(b)
 }
 
 // extractAgyUsage forwards the pure token/usage summary to the execution domain.

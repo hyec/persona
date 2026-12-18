@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -70,4 +72,46 @@ func PatchLabs(labs *assistantwire.UILabs, r *featurechanneladapt.Record, patch 
 	}
 	*labs, *r = edited, record
 	return nil
+}
+
+// SeeFeatureStages records, once on start, the stage this manager sees for each feature and the previous behaviors it
+// keeps (featurechanneladapt.SeeStages), in the assistant settings stored under key. Only feature_seen_stage and
+// feature_kept_previous change, and only when they differ; a store without settings is left alone. changed runs after
+// a write, and a failure is logged and leaves the settings as they were.
+func SeeFeatureStages(ctx context.Context, st SettingsStore, key string, changed func(), logf func(string, ...any)) {
+	var stored map[string]json.RawMessage
+	found, err := st.Setting(ctx, key, &stored)
+	if err != nil || !found {
+		if err != nil {
+			logf("assistant: settings: recording feature stages: %v", err)
+		}
+		return
+	}
+	var typed struct {
+		assistantwire.UILabs
+		featurechanneladapt.Record
+	}
+	raw, err := json.Marshal(stored)
+	if err == nil {
+		err = json.Unmarshal(raw, &typed)
+	}
+	if err != nil {
+		logf("assistant: settings: recording feature stages: %v", err)
+		return
+	}
+	next := featurechanneladapt.SeeStages(typed.UILabs, typed.Record)
+	if maps.Equal(next.FeatureSeenStage, typed.FeatureSeenStage) && slices.Equal(next.FeatureKeptPrevious, typed.FeatureKeptPrevious) {
+		return
+	}
+	for name, value := range map[string]any{"feature_seen_stage": next.FeatureSeenStage, "feature_kept_previous": next.FeatureKeptPrevious} {
+		if stored[name], err = json.Marshal(value); err != nil {
+			logf("assistant: settings: recording feature stages: %v", err)
+			return
+		}
+	}
+	if err := st.PutSetting(ctx, key, stored); err != nil {
+		logf("assistant: settings: recording feature stages: %v", err)
+		return
+	}
+	changed()
 }

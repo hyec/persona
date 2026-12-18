@@ -58,7 +58,15 @@ func (b Build) Line(line string) wire.ErrorReport {
 	return b.report(wire.ErrorKindLog, wire.ErrorLevelError, logMessage(line))
 }
 
-func logMessage(line string) string { return strings.TrimSpace(logTime.ReplaceAllString(line, "")) }
+// logMessage is a log line without its logger's prefix and time stamp: a component name before the time stamp
+// ("assistant: 2026/12/18 19:15:10 …") says which part wrote the line and stays, a bracketed process tag (the hub
+// slot's "[slot a] 2026/12/18 19:26:00 …", hub_edge.go) goes with the time stamp.
+func logMessage(line string) string {
+	return strings.TrimSpace(logStamp.ReplaceAllString(line, "${1}"))
+}
+
+// logStamp is a log line's time stamp at its start, after a logger's prefix if it has one.
+var logStamp = lazyre.New(`^(?:\[[^\]\n]{1,40}\] |([\w.-]{1,40}: ))?\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? `)
 
 var (
 	goFunc  = lazyre.New(`^(\S+)\(.*\)$`)
@@ -138,7 +146,14 @@ func goFilePath(p string) string {
 const Reported = "[reported]"
 
 var (
-	errorLine     = lazyre.New(`(?i)\bpanic\b|\berror\b|\berr\b[:=]|\bfailed\b|\bfailure\b|\bfatal\b| -> 5\d\d \(`)
+	errorLine = lazyre.New(`(?i)\bpanic\b|\berror\b|\berr\b[:=]|\bfailed\b|\bfailure\b|\bfatal\b| -> 5\d\d \(`)
+	// a count of zero is no failure ("4 model call(s), 0 failed", "error=0"): only the integer 0 on its own, so "1.0
+	// failed", "10 failed" and "failed=0.5" stay, and a field's 0 is never read as a count ("error=0 failure=0")
+	zeroCount = lazyre.New(`(?i)(^|[^\w.=])(?:0 (?:failed|failures?|errors?)\b|(?:failed|failures?|errors?)=0($|[\s,;)\]]))`)
+	// a level the line states: a leading level word as log/slog writes one, after a component name, or a logfmt line's
+	// own level field (first, or after its time), never "level=" further on, in a quoted reason or another field's text
+	levelWord     = lazyre.New(`^(?:[\w.-]{1,40}: )?(DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|FATAL|PANIC|CRITICAL)(?::? |$)`)
+	levelField    = lazyre.New(`(?i)^(?:[\w.-]{1,40}: )?(?:time=\S+ )?level="?(debug|info|notice|warn|warning|error|fatal|panic|critical)"?(?:\s|$)`)
 	requestLine   = lazyre.New(`^(?:\[[[:xdigit:]-]+\] )?([A-Z]+) (/\S*) -> ([1-5][0-9]{2}) \(`)
 	gzipWriteLine = lazyre.New(`^\[[[:xdigit:]-]*\] [A-Z]+ /.*: aborted a gzipped response: `)
 )
@@ -157,13 +172,45 @@ func RequestLog(message string) (method, path string, status int) {
 // IsErrorLine says whether a log line is an error.
 func IsErrorLine(line string) bool { return isErrorMessage(logMessage(line)) }
 
+// isErrorMessage says whether a log message is an error: a request by its status; a line that states its level
+// ("INFO kb: …", level=warn) by that level alone, an error only at ERROR or worse; any other line by its words, a
+// count of zero ("0 failed") not counting.
 func isErrorMessage(message string) bool {
 	if _, _, status := RequestLog(message); status != 0 {
 		// The logger adds error detail only for 5xx. Other statuses, including a caller's 499,
 		// may have words like "error" in a path or client label.
 		return status >= 500
 	}
-	return errorLine.MatchString(message) && !clientDisconnect(message)
+	if level := lineLevel(message); level != "" {
+		return level == "error" || level == "fatal" || level == "panic" || level == "critical"
+	}
+	return errorLine.MatchString(withoutZeroCounts(message)) && !clientDisconnect(message)
+}
+
+// withoutZeroCounts is message with its zero counts taken out. A match keeps the delimiter around it, but cannot
+// share it with the next one ("failed=0 error=0"), so it runs again until nothing is left; each run shortens message.
+func withoutZeroCounts(message string) string {
+	for {
+		next := zeroCount.ReplaceAllString(message, "${1}${2}")
+		if next == message {
+			return next
+		}
+		message = next
+	}
+}
+
+// lineLevel is the level message states, in lower case ("warning" as "warn"); "" when it states none.
+func lineLevel(message string) string {
+	level := ""
+	if m := levelWord.FindStringSubmatch(message); m != nil {
+		level = m[1]
+	} else if m := levelField.FindStringSubmatch(message); m != nil {
+		level = m[1]
+	}
+	if level = strings.ToLower(level); level == "warning" {
+		level = "warn"
+	}
+	return level
 }
 
 // A transport error only describes a routine disconnect when it is from the app-facing

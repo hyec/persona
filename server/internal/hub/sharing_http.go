@@ -772,7 +772,7 @@ func (h *Hub) sharingDispatcher(next http.Handler) http.Handler {
 				h.memberForward(h.centerSharing(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reviewNotFound(w) }))).ServeHTTP(w, r)
 				return
 			}
-			if isReviewPath(r.URL.Path) {
+			if publicshare.IsPath(r.URL.Path) {
 				h.serveReviewSite(w, r)
 				return
 			}
