@@ -7373,3 +7373,9 @@ The development path supplies the same sealed snapshot and uses the same gates.
 A renderer uses the sealed bytes for its activation and binds the instance and its confirmations to
 `OpenWebBundleUse`. A lost Hub connection closes active uses. Privileged dispatch checks the lease and the dependent
 backend artifact before dispatching an allowed query or action.
+
+### Fixed OAuth redirect URI
+
+An extension's `auth.step` may return `kind: "oauth2"` with a fresh base64url state, HTTPS authorization URL and expiration. When no explicit loopback callback was supplied, the host injects its fixed `/api/v1/auth/oauth/callback` URL from the authenticated request's trusted origin. The existing loopback flow and its per-session route remain supported.
+
+Pending browser authorization is bounded to 64 sessions and three minutes, with a shorter provider expiration respected. State is consumed once before forwarding the authorization code over the existing internal callback transport. Clients poll `auth.step` with empty values until a result or error arrives. Callback pages never reflect query parameters and use a restrictive content security policy, no-store caching, frame denial and a no-referrer policy. OAuth tokens remain inside the extension's secret storage.

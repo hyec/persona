@@ -709,6 +709,22 @@ func (h *Hub) relayTo(w http.ResponseWriter, r *http.Request, admin bool, id str
 	if h.fromThisMachine(r) {
 		set(extwire.HeaderOwner, "1")
 	}
+	if r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/login") || strings.HasSuffix(r.URL.Path, "/-/auth/step")) {
+		fwd, forwarded := forwardedOf(r)
+		secure := r.TLS != nil
+		if forwarded {
+			secure = fwd.tls
+		}
+		scheme := "https://"
+		if !secure {
+			scheme = "http://"
+		}
+		if secure || (!forwarded && h.sourceOf(r) == sourceLoopback) {
+			if origin, ok := extwire.OAuthOrigin(scheme + r.Host); ok {
+				set(extwire.HeaderOAuthOrigin, origin)
+			}
+		}
+	}
 	if isExtensionLoopbackAuthStartRequest(r) {
 		if _, fwd := forwardedOf(r); !fwd && h.sourceOf(r) == sourceLoopback && r.TLS == nil {
 			if origin, ok := extwire.LoopbackOriginFromHost(r.Host); ok {
