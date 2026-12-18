@@ -28,9 +28,10 @@ type RoundStore interface {
 //
 // Every write of a link records how it was written (Linked), and every change of a task's round goes through Mark, which
 // records the starts its links lack in one write: a start is read as its round opens or its link is written, and never
-// again while it stands; one task's Marks go one at a time (marking), so a start is read once. The saving lock is held
-// across its database reads and writes and never while a caller's lock is taken; mu guards what is in memory and is
-// held across nothing. The zero value is ready to use.
+// again while it stands; one task's Marks go one at a time (marking), so a start is read once. Keep forgets a closed
+// task's marking lock with the rest of it: a Mark still going then records nothing, and the task, opened again, is
+// another Mark's. The saving lock is held across its database reads and writes and never while a caller's lock is
+// taken; mu guards what is in memory and is held across nothing. The zero value is ready to use.
 type RoundBases struct {
 	saving, mu    sync.Mutex
 	loaded, dirty bool
@@ -85,6 +86,25 @@ func (b *RoundBases) Linked(todo string, c proto.Session, at, was time.Time, sta
 	} // else linked without a break since the earlier write
 	w.at, w.n = at, b.written
 	b.linked[todo][key] = w
+}
+
+// CloseRound keeps in closed, by task, that a judgment closed task todo's round at at, unless it keeps a later one; undo
+// puts back what it kept before (for a write of it that failed).
+func CloseRound(closed *map[string]time.Time, todo string, at time.Time) (undo func()) {
+	was, kept := (*closed)[todo]
+	if !at.After(was) {
+		return func() {}
+	}
+	if *closed == nil {
+		*closed = map[string]time.Time{}
+	}
+	(*closed)[todo] = at
+	return func() {
+		delete(*closed, todo)
+		if kept {
+			(*closed)[todo] = was
+		}
+	}
 }
 
 // Load reads the starts from st once, and reports whether they are in memory.
@@ -149,6 +169,11 @@ func (b *RoundBases) Mark(ctx context.Context, st RoundStore, todo string, close
 	}
 	b.saving.Lock()
 	b.mu.Lock()
+	if b.marking[todo] != one { // the task closed since it was read (Keep): what this Mark read is of a round that is over
+		b.mu.Unlock()
+		b.saving.Unlock()
+		return
+	}
 	if closed.After(b.closing[todo]) {
 		if b.closing == nil {
 			b.closing = map[string]time.Time{}
@@ -203,6 +228,10 @@ func (b *RoundBases) Mark(ctx context.Context, st RoundStore, todo string, close
 	b.saving.Lock()
 	defer b.saving.Unlock()
 	b.mu.Lock()
+	if b.marking[todo] != one { // closed while its ends were read (Keep), and maybe opened again: they are of no round now
+		b.mu.Unlock()
+		return
+	}
 	t = b.tasks[todo]
 	bases := slices.DeleteFunc(slices.Clone(t.Links), func(r roundBase) bool { return slices.Contains(gone, r) })
 	changed := len(bases) != len(t.Links)

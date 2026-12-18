@@ -561,7 +561,7 @@ func (s *Service) autoFinishTaskMode(t Todo, work time.Time, worked bool, immedi
 // (accepted, cancelled, closed by hand, or a review that has written its acceptance and not closed the to-do yet)
 // gets none of it: the judgment is of work that is over (#7539).
 func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, worked bool, c taskDoneCheck, err error) {
-	var closed time.Time // once the judgment is stored: the round it closes, whose ends count no more (markRound)
+	var closed time.Time // the round the judgment closes, once the ledger stores it (turnJudged): marked past the lock
 	defer func() {
 		if !closed.IsZero() {
 			s.markRound(ctx, t.ID, closed)
@@ -599,7 +599,7 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 			// quiet completion instead of attaching main here. Other legacy unsupervised tasks join main below (#5732).
 			// judgeTaskDoneWith suppresses WouldClose for universal review; this legacy route alone restores main's verdict.
 			c.WouldClose = c.Verdict == verdictDone
-			kept := s.turnJudged(ctx, t.ID, c, err, "")
+			closed = s.turnJudged(ctx, t.ID, c, err, "") // none when it would close the task: it closes, or its close waits
 			if err != nil {
 				if !ai.IsPaused(err) {
 					s.logf("task %s: done judge: %v (left open)", t.ID, err)
@@ -608,9 +608,6 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 					s.settleSupervisedExecution(ctx, t.ID, c.run)
 				}
 				return
-			}
-			if kept {
-				closed = time.Now().UTC()
 			}
 			if !c.WouldClose {
 				s.logf("task %s: not closed: %s (%s)", t.ID, c.Verdict, c.Reason)
@@ -696,11 +693,8 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 	if c.DeliveryVerification != nil {
 		keepTaskCheckLocked(ctx, s, t, checkWork, c)
 	}
-	kept := s.turnJudged(ctx, t.ID, c, err, "")     // on the turn's ledger before its signal: judged once, told once (task_turns.go)
-	told := s.superviseJudged(ctx, t, work, c, err) // never closed here: its supervisor reviews it (supervise.go)
-	if err == nil && kept && told {
-		closed = time.Now().UTC()
-	}
+	closed = s.turnJudged(ctx, t.ID, c, err, "") // on the turn's ledger before its signal: judged once, told once (task_turns.go)
+	s.superviseJudged(ctx, t, work, c, err)      // never closed here: its supervisor reviews it (supervise.go)
 }
 
 // doneCheckRoute: POST /api/v1/todos/{id}/done-check runs the judgment on a todo as it is and answers it. Without

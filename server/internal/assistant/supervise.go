@@ -890,7 +890,8 @@ func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id 
 	}
 	s.todos.mu.Unlock()
 	s.todosChanged(ctx)
-	if reviewedAt(v).After(reviewedAt(t.Supervision)) { // a review or an owner wait opened a round (a judgment closes its own)
+	after := t // a review or an owner wait opened a round (a judgment closes its own)
+	if after.Supervision = v; taskapp.RoundOpened(roundOpens(after)).After(taskapp.RoundOpened(roundOpens(t))) {
 		go s.markRound(s.runCtx(), id, time.Time{})
 	}
 	return *v, true, supervisionProgressEvent(t, before, *v), nil
