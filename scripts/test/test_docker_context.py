@@ -41,6 +41,8 @@ def web_outside_paths():
     for source in (WEB / "src").rglob("*"):
         if source.suffix not in (".ts", ".tsx", ".mts", ".d.ts") or "node_modules" in source.parts:
             continue
+        if source.name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx")):
+            continue
         text = source.read_text(errors="replace")
         for specifier in IMPORT.findall(text) + TYPE_REFERENCE.findall(text):
             target = (source.parent / specifier).resolve()

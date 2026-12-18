@@ -69,12 +69,17 @@ def strip_comments(code):
 
 
 def block(code, opening):
-    """The text after the line that starts with opening up to the next line that is only `}`: a top-level
-    declaration's body (gofmt puts its closing brace alone at the start of a line)."""
+    """The text inside the top-level declaration starting with opening: either a single-line `{ … }` body
+    or the lines after opening up to the next line that is only `}` (gofmt puts a multi-line closing brace
+    alone at the start of a line)."""
     start = code.find("\n" + opening)
     if start < 0:
         raise AssertionError(f"no line starts with {opening!r}")
-    start = code.index("\n", start + 1) + 1
+    line_end = code.index("\n", start + 1)
+    same_line = code[start + 1 + len(opening):line_end].rstrip()
+    if same_line.endswith("}"):
+        return same_line[:-1]
+    start = line_end + 1
     end = code.find("\n}\n", start - 1)
     if end < 0:
         raise AssertionError(f"{opening!r} has no closing brace")
@@ -230,12 +235,15 @@ def returned(package, method):
             if statement == "nil":
                 continue
             literal = re.fullmatch(r"\[\]string\{(.*)\}", statement)
+            helper = re.fullmatch(r"h\.allManagersFeature\((.*)\)", statement)
             if literal:
                 elements = split_arguments(literal.group(1))
+            elif helper:
+                elements = split_arguments(helper.group(1))
             elif re.fullmatch(r"[A-Za-z_]\w*", statement):
                 elements = local_slice(body, statement, opening)
             else:
-                raise AssertionError(f"{opening!r} returns {statement!r}: only []string{{…}}, nil or a local slice "
+                raise AssertionError(f"{opening!r} returns {statement!r}: only []string{{…}}, h.allManagersFeature(…), nil or a local slice "
                                      "built from []string{…} with append can be read")
             found |= {resolve(element, package) for element in elements}
         return found
@@ -251,8 +259,11 @@ def appended(code, function, package):
     for arguments in appends(code, function):
         for argument in arguments[1:]:
             spread = re.fullmatch(r"h\.(\w+)\(\)\.\.\.", argument)
+            all_mgrs = re.fullmatch(r"h\.allManagersFeature\((.+)\)\.\.\.", argument)
             if spread:
                 found |= returned(package, spread.group(1))
+            elif all_mgrs:
+                found |= {resolve(el, package) for el in split_arguments(all_mgrs.group(1))}
             elif argument not in ranged:
                 found.add(resolve(argument, package))
     return found

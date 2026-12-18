@@ -1721,6 +1721,15 @@
       "path_tokens": [],
       "external_refs": []
     },
+    "integrations/traex/internal/traexstore/promptclass.go": {
+      "reason": "TRAE rollout prompt classifier recognizes legacy context block and resource markers.",
+      "tokens": [
+        "jarvis",
+        "jarvis-context"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
     "scripts/test/upgrade_cutover_drill.py": {
       "reason": "Upgrade cutover drill locates the legacy home directory and its home environment variable.",
       "tokens": [
