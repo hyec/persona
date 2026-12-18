@@ -763,7 +763,7 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 		var p assistantwire.FleetSeen
 		if json.Unmarshal(params, &p) == nil && p.MachineID != "" && p.SessionID != "" {
 			if m, ok := s.fleetMachine(string(p.MachineID)); ok {
-				s.markSeen(ctx, m.ID, string(p.SessionID))
+				s.markSeen(ctx, m.ID, string(p.SessionID), p.ObservedAtTime())
 			}
 		}
 	case assistantwire.EventInteractionSeen:

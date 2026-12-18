@@ -294,6 +294,16 @@ type FleetSeen struct {
 	// Manual: the user pressed Mark as read, not an app that marks what it opens (#7356); only these count while
 	// Manual mark as read is on.
 	Manual bool `json:"manual,omitempty"`
+	// ObservedAt is the server-issued session updated_at of the turn the client observed (optional; absent on older clients).
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
+}
+
+// ObservedAtTime returns p.ObservedAt or the zero time when absent.
+func (p FleetSeen) ObservedAtTime() time.Time {
+	if p.ObservedAt == nil {
+		return time.Time{}
+	}
+	return p.ObservedAt.Round(0)
 }
 
 // FleetInteractionSeen is EventInteractionSeen's params.
