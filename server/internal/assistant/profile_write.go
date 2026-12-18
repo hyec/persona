@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/directionwake"
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
+	"github.com/nwverse/persona/server/internal/assistant/instprep"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -184,7 +185,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	var extInstrMode string
 	if in.ExtensionInstructionsMode != nil {
-		if err := settings.ValidateExtensionInstructionsModeHTTP(in.ExtensionInstructionsMode, &extInstrMode); err != nil {
+		if err := instprep.ValidateExtensionInstructionsModeHTTP(in.ExtensionInstructionsMode, &extInstrMode); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}

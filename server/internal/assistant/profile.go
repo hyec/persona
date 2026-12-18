@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel/featurechanneladapt"
+	"github.com/nwverse/persona/server/internal/assistant/instprep"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
@@ -1611,7 +1612,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		TaskWorkspacePreference:         s.taskWorkspacePreference(ctx),
 		WorkspaceCleanupRetention:       s.managedWorkspace().Retention(ctx),
 		ReadonlyMode:                    readonlyModeOf(v),
-		ExtensionInstructionsMode:       settings.NormalizeExtensionInstructionsMode(v.ExtensionInstructionsMode),
+		ExtensionInstructionsMode:       instprep.NormalizeExtensionInstructionsMode(v.ExtensionInstructionsMode),
 		OrchestrationPolicy:             orchestrationPolicyOf(v),
 		OrchestrationPolicyNotice:       s.modelLedRetiredNotice(),
 		MaxReworkRounds:                 maxReworkRoundsOf(v),

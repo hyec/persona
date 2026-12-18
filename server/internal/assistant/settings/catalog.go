@@ -14,19 +14,20 @@ import (
 )
 
 const (
-	UIPlacementsKey            = "appearance.ui_placements"
-	AutoFreshSegmentKey        = "assistant.auto_fresh_segment"
-	DiscoveredOptInKey         = "execution.discovered_opt_in"
-	PromptWorkerSlimKey        = "assistant.prompt_worker_slim"
-	PromptRuntimeSlimKey       = "assistant.prompt_runtime_slim"
-	PromptContextDedupKey      = "assistant.prompt_context_dedup"
-	ParkWatchAutoApproveKey    = "assistant.park_watch_auto_approve"
-	DeliveryGateKey            = "assistant.delivery_gate"
-	DoneNeedsDeliveryKey       = "assistant.done_needs_delivery"
-	CapabilityPinningKey       = "assistant.capability_pinning"
-	CapabilityUsageKey         = "assistant.capability_usage"
-	AgentNotesDispatchKey      = "assistant.agent_notes_dispatch"
-	AgentNotesDispatchBytesKey = "assistant.agent_notes_dispatch_bytes"
+	UIPlacementsKey              = "appearance.ui_placements"
+	AutoFreshSegmentKey          = "assistant.auto_fresh_segment"
+	ExtensionInstructionsModeKey = "assistant.extension_instructions_mode"
+	DiscoveredOptInKey           = "execution.discovered_opt_in"
+	PromptWorkerSlimKey          = "assistant.prompt_worker_slim"
+	PromptRuntimeSlimKey         = "assistant.prompt_runtime_slim"
+	PromptContextDedupKey        = "assistant.prompt_context_dedup"
+	ParkWatchAutoApproveKey      = "assistant.park_watch_auto_approve"
+	DeliveryGateKey              = "assistant.delivery_gate"
+	DoneNeedsDeliveryKey         = "assistant.done_needs_delivery"
+	CapabilityPinningKey         = "assistant.capability_pinning"
+	CapabilityUsageKey           = "assistant.capability_usage"
+	AgentNotesDispatchKey        = "assistant.agent_notes_dispatch"
+	AgentNotesDispatchBytesKey   = "assistant.agent_notes_dispatch_bytes"
 	// ToolStartupBudgetBytesKey, ToolDiscoveryBudgetBytesKey, PinnedSkillSummaryBytesKey and
 	// PinnedSkillSummaryItemBytesKey bound the compact Assistant tool surface and pinned skill summaries (budget.go).
 	ToolStartupBudgetBytesKey      = "assistant.tool_startup_budget_bytes"

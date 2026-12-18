@@ -1,4 +1,4 @@
-package settings
+package instprep
 
 import (
 	"encoding/json"
@@ -8,8 +8,6 @@ import (
 )
 
 const (
-	// ExtensionInstructionsModeKey is the persona_settings key for extension instruction delivery mode.
-	ExtensionInstructionsModeKey = "assistant.extension_instructions_mode"
 	// ExtensionInstructionsModeInline is the default mode: all extension instructions stay inline in CLAUDE.md/AGENTS.md.
 	ExtensionInstructionsModeInline = "inline"
 	// ExtensionInstructionsModeIndexed is the opt-in mode: extension blocks over 512 UTF-8 bytes are materialized to
