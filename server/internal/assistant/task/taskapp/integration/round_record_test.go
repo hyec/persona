@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -361,6 +363,7 @@ func TestAutoLinkedParentEndStandsForItsRound(t *testing.T) {
 		rr5NodeSessions(s, "box", pWork, cWork)
 
 		s.TurnStarted(ctx, assistant.SessionRef{MachineID: "box", SessionID: parentID})
+		settleLinks(t, s, hub, database, todoID, parentID, childID)
 		callsBefore := hub.judgeCalls.Load()
 		t1 := time.Now().UTC()
 		hub.setItems(parentID, closedCodexItems(t1, "r5adv4-space-p1", "Space-linked parent finished cleanly.")...)
@@ -447,6 +450,7 @@ func TestAutoLinkedParentEndStandsForItsRound(t *testing.T) {
 		rr5NodeSessions(s, "box", pWork, cWork)
 
 		s.TurnStarted(ctx, assistant.SessionRef{MachineID: "box", SessionID: parentID})
+		settleLinks(t, s, hub, database, todoID, parentID, childID)
 		callsBefore := hub.judgeCalls.Load()
 		t1 := time.Now().UTC()
 		hub.setItems(parentID, closedCodexItems(t1, "r5adv4-auto-p1", "Auto-linked parent finished cleanly.")...)
@@ -510,8 +514,13 @@ func TestAutoLinkedParentEndStandsForItsRound(t *testing.T) {
 		})
 		s.Close()
 		s = rr5Restart(t, hub, database, true)
-		runSupervisionSweeps(t, s, hub.settleIntegrationHub, 4)
+		// One loop runs across the hold and the fresh end: a recovery the hold check started is not cut off (its retry
+		// would wait past the test's patience) when the fresh end comes.
+		stop := startLoop(t, s)
+		sweeps := hub.listCalls.Load()
+		waitSettleUntil(t, "four sweeps after the restart", 5*time.Second, func() bool { return hub.listCalls.Load()-sweeps >= 4 })
 		if judged := hub.judgeCalls.Load() - callsBefore; judged != 0 || len(readTodoReceipts(t, database, todoID)) > receiptsBefore {
+			stop()
 			t.Fatalf("stale Round 1 end released reopened round after close+prune: judged=%d receipts=%+v",
 				judged, readTodoReceipts(t, database, todoID))
 		}
@@ -522,10 +531,11 @@ func TestAutoLinkedParentEndStandsForItsRound(t *testing.T) {
 		hub.setSessions("box", c2Hist, p2Hist)
 		rr5NodeSessions(s, "box", c2Hist, p2Hist)
 
-		ok := runLoopFor(t, s, 5*time.Second, func() bool {
+		ok := pollUntil(5*time.Second, func() bool {
 			cur := readStaleTodo(t, s, todoID)
 			return hub.judgeCalls.Load()-callsBefore >= 1 && cur.Supervision.ResumedAt == nil && cur.Supervision.State == "pending_review"
 		})
+		stop()
 		cur := readStaleTodo(t, s, todoID)
 		if !ok || hub.judgeCalls.Load()-callsBefore != 1 || cur.Supervision.State != "pending_review" {
 			t.Fatalf("fresh reopened round 2 end after close+prune not judged once: judged=%d state=%q resumed=%v",
@@ -535,6 +545,39 @@ func TestAutoLinkedParentEndStandsForItsRound(t *testing.T) {
 			t.Fatalf("judge did not see reopened round 2 reply: %s", lastJudgeBody(hub))
 		}
 	})
+}
+
+// settleLinks waits until the task's links to the parent and its child are in the database (an automatic link is
+// written there after it is in memory), and lets two sweeps pass while both work, so that no edge of their work lands
+// after the turn end the test judges next.
+func settleLinks(t *testing.T, s *assistant.Service, hub *rrHub, database *db.DB, todoID string, sids ...string) {
+	t.Helper()
+	waitSettleUntil(t, "links stored", 5*time.Second, func() bool {
+		rows, err := database.ListAllTodoAgents(t.Context())
+		if err != nil {
+			return false
+		}
+		for _, sid := range sids {
+			if !slices.ContainsFunc(rows, func(r db.TodoAgentRow) bool { return r.TodoID == todoID && r.SessionID == sid }) {
+				return false
+			}
+		}
+		return true
+	})
+	runSupervisionSweeps(t, s, hub.settleIntegrationHub, 2)
+}
+
+// startLoop runs s's supervision loop until the stop it gives is called; stop waits for the loop to end.
+func startLoop(t *testing.T, s *assistant.Service) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Run(ctx)
+	}()
+	var once sync.Once
+	return func() { once.Do(func() { cancel(); <-done }) }
 }
 
 // failingRoundStore is the database with writes of the round-start record failing while fail is set.
