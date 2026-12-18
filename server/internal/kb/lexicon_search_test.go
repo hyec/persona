@@ -146,6 +146,31 @@ func TestAliasExpansionKeepsMixedScriptOriginalRecall(t *testing.T) {
 	}
 }
 
+func TestAliasExpansionMatchesAlternativeAdjacentToChinese(t *testing.T) {
+	e := testEngine(t, nil)
+	writeTestLexicon(t, e, `{"version":1,"equivalents":[["阿尔法","alpha"]]}`)
+	if err := e.Store.PutItem(&Item{Kind: KindDoc, ID: "mixed-script-alternative", Title: "Release", Content: "上线alpha版本"}); err != nil {
+		t.Fatal(err)
+	}
+	e.AliasExpand = true
+	report := e.searchTiered("阿尔法", false, 10, nil)
+	if !report.AliasExpanded || report.Fallback || !reportHasPath(report, "docs/mixed-script-alternative.json") {
+		t.Fatalf("alternative alpha next to Chinese lost recall: expanded=%v fallback=%v hits=%+v", report.AliasExpanded, report.Fallback, report.Hits)
+	}
+}
+
+func TestAliasFieldWeightUsesSameBoundaryMatchAsSearch(t *testing.T) {
+	groups := [][]string{{"阿尔法", "alpha", "alp"}}
+	// "alpine" contains alp but is not a valid alternative hit. The summary's original word must determine the weight.
+	line := `{"title":"alpine notes","summary":"阿尔法 confirmed"}`
+	if got := fieldWeightAlias("docs/synthetic.json", line, groups); got != 2 {
+		t.Fatalf("alias field weight = %v, want summary weight 2", got)
+	}
+	if got := fieldWeightAlias("docs/synthetic.json", `{"title":"ALPHA plan"}`, groups); got != 4 {
+		t.Fatalf("folded alias title weight = %v, want title weight 4", got)
+	}
+}
+
 func TestAliasExpansionDoesNotNarrowOriginalResults(t *testing.T) {
 	e := testEngine(t, nil)
 	writeTestLexicon(t, e, `{"version":1,"equivalents":[["alpha","阿尔法"]]}`)

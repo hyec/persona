@@ -10,7 +10,6 @@ import (
 	"io"
 	"log"
 	"net"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -20,8 +19,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec"
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/agentexec/remotedriver"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/errreport"
 	"github.com/nwverse/persona/server/internal/node/bridgehub"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/runtimerelay"
@@ -87,7 +88,7 @@ func (rh *RuntimeHost) waitDone() {
 
 // NewRuntimeHost takes the node's data directory and the runtime endpoint address. Attach starts it.
 func NewRuntimeHost(version, dataDir, path string) *RuntimeHost {
-	rh := &RuntimeHost{reg: newRuntimeRegistry(), dataDir: dataDir, path: path, version: version, logger: log.New(os.Stderr, "node: ", log.LstdFlags|log.Lmsgprefix)}
+	rh := &RuntimeHost{reg: newRuntimeRegistry(), dataDir: dataDir, path: path, version: version, logger: log.New(errreport.Stderr, "node: ", log.LstdFlags|log.Lmsgprefix)}
 	rh.reg.logf = rh.logger.Printf
 	rh.registerBridges()
 	return rh
@@ -105,7 +106,7 @@ type bridgeDriver struct {
 // bridgeDrivers is the single catalog in preserved shutdown order: companions
 // (reverse of bridgeCompanionStart), then engines in engine order.
 var bridgeDrivers = []bridgeDriver{
-	{family: cursorACPRuntimeID, newState: func() any { return &cursorACPBridgeState{} }, enable: (*RuntimeHost).setCursorACPBridge, stop: (*RuntimeHost).stopCursorACPBridge},
+	{family: cursor.ECursorACPRuntimeID, newState: func() any { return &cursorACPBridgeState{} }, enable: (*RuntimeHost).setCursorACPBridge, stop: (*RuntimeHost).stopCursorACPBridge},
 	{family: agyDesktopRuntimeID, newState: func() any { return &agyDesktopBridge{} }, enable: (*RuntimeHost).setAgyDesktopBridge, stop: func(rh *RuntimeHost, _ string) { rh.setAgyDesktopBridge(false) }},
 	{family: kiroRuntimeID, newState: func() any { return &kiroBridge{} }, enable: (*RuntimeHost).setKiroBridge, stop: func(rh *RuntimeHost, _ string) { rh.setKiroBridge(false) }},
 	{family: opencodeRuntimeID, newState: func() any { return &opencodeBridge{} }, enable: (*RuntimeHost).setOpencodeBridge, stop: func(rh *RuntimeHost, _ string) { rh.setOpencodeBridge(false) }},
@@ -117,7 +118,7 @@ var bridgeDrivers = []bridgeDriver{
 }
 
 // bridgeCompanionStart is the preserved auto-companion startup order.
-var bridgeCompanionStart = []string{agyRuntimeID, opencodeRuntimeID, kiroRuntimeID, agyDesktopRuntimeID, cursorACPRuntimeID}
+var bridgeCompanionStart = []string{agyRuntimeID, opencodeRuntimeID, kiroRuntimeID, agyDesktopRuntimeID, cursor.ECursorACPRuntimeID}
 
 func (rh *RuntimeHost) registerBridges() {
 	for _, d := range bridgeDrivers {
@@ -153,7 +154,7 @@ func (rh *RuntimeHost) kiro() *kiroBridge {
 	return bridgehub.StateAs[kiroBridge](&rh.bridges, bridgehub.LocalKey(kiroRuntimeID))
 }
 func (rh *RuntimeHost) cursorACP() *cursorACPBridgeState {
-	return bridgehub.StateAs[cursorACPBridgeState](&rh.bridges, bridgehub.LocalKey(cursorACPRuntimeID))
+	return bridgehub.StateAs[cursorACPBridgeState](&rh.bridges, bridgehub.LocalKey(cursor.ECursorACPRuntimeID))
 }
 
 // bridgeContext returns the cancellable context a bridge loop runs under,
@@ -1093,8 +1094,17 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 		// codex_thread (runtimecodex.go), agy_conversation (runtimeagy.go, socket only), unlisted_transcripts,
 		// launchers/start_params/modes, resume (runtimecontrol.go), workspaces (runtimeworkspaces.go), runtime_pools (socket only), codex_claims.
 		features := []string{"prefer_running", "resume_argv", "handover", "transcript", "launchers", "start_params", "modes", "resume", "codex_thread", "unlisted_transcripts", "workspaces", "usage", "session_live"}
+		var agyReadonlySandbox []string
 		if !h.isDaemon() {
 			features = append(features, append([]string{"usage_windows", "leader_tools", "supervision_policy", "a2a_mcp", "remote_agent", "memory_tools", "codex_claims", "input", "runtime_pools", "keep_sessions", "agy_conversation"}, rh.remoteBridge.DriverSPIFeatures()...)...)
+			if hello.Agent == agyAgent && !hello.Caps.RemoteAgent && hello.Caps.EnforceReadonly {
+				if cur, ok := rh.current().(*Node); ok && cur != nil {
+					if sb, sbErr := cur.agyReadonlySandbox(nil); sbErr == nil && len(sb) > 0 {
+						features = append(features, "enforce_readonly")
+						agyReadonlySandbox = sb
+					}
+				}
+			}
 			if hello.Caps.Assistant {
 				features = append(features, "assistant_pids")
 				if hello.Caps.AssistantEnvironment && !hello.Caps.RemoteAgent {
@@ -1147,6 +1157,9 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 			rh.releaseHubAfterHello(h)
 		}
 		res := map[string]any{"protocol": RuntimeProtocol, "node_version": rh.version, "hub": helloHub, "features": features}
+		if len(agyReadonlySandbox) > 0 {
+			res["readonly_sandbox"] = agyReadonlySandbox
+		}
 		if !h.isDaemon() && len(helloKeep) > 0 {
 			res["keep_sessions"] = helloKeep
 		}

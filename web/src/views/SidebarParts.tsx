@@ -16,7 +16,7 @@ import { useHiddenNavPages, useSyncedSidebarVisibility } from "../lib/sidebar-di
 import { useStartPageCheck } from "../lib/start-page";
 import { useExtensionSlot } from "../lib/extension-slots";
 import type { UIPlace } from "../lib/extension-ui-slots";
-import { toneOf } from "../lib/extension-ui-presentation";
+import { toneOf } from "../lib/extension-tone";
 import { colorOf, hue, type UIColor } from "../lib/extension-ui-colors";
 import { BUILTIN_PAGE_COLORS, useSidebarIconMode } from "../lib/sidebar-icons";
 import { BADGE_TONE, navIcon, pageRoute } from "./extensions/ExtensionSlots";

@@ -352,7 +352,15 @@ func TestStartLarkxDMGuestEmptyQuestionAsksWhatTheyNeed(t *testing.T) {
 	if err := s.Start(context.Background(), turn); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.starts) != 1 || !strings.Contains(h.starts[0], "Question: (none)") || strings.Contains(h.starts[0], "看上面的上下文") {
-		t.Fatalf("prompt = %q", h.starts)
+	if len(h.starts) != 1 {
+		t.Fatalf("starts = %d, want 1", len(h.starts))
+	}
+	prompt := h.starts[0]
+	// The empty request keeps the localized short placeholder as the bubble body, never the raw trigger text.
+	if !strings.Contains(prompt, "没有提出问题") && !strings.Contains(prompt, "asked no question") {
+		t.Fatalf("empty-question body placeholder missing: %q", prompt)
+	}
+	if strings.Contains(prompt, "看上面的上下文") || strings.Contains(prompt, "Question: (none)") {
+		t.Fatalf("raw trigger or old Question line leaked into prompt: %q", prompt)
 	}
 }

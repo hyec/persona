@@ -202,7 +202,7 @@ func TestRecordNodeDocWriteAndCheckLocalDocLinksModesAndIsolation(t *testing.T) 
 
 	// At +3 days (fresh): no stale hint even in enforce mode.
 	now = t0.Add(3 * 24 * time.Hour)
-	if cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeEnforce, msgText, "", visiblewrite.PrivacyExternalShared, i18n.En); cnt != 0 || hint != "" {
+	if cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeEnforce, msgText, "", visiblewrite.PrivacyExternalShared, i18n.En, false); cnt != 0 || hint != "" {
 		t.Fatalf("fresh doc falsely flagged: cnt=%d hint=%q", cnt, hint)
 	}
 
@@ -210,18 +210,18 @@ func TestRecordNodeDocWriteAndCheckLocalDocLinksModesAndIsolation(t *testing.T) 
 	now = t0.Add(9 * 24 * time.Hour)
 
 	// ModeOff: returns (0, "").
-	if cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeOff, msgText, "", visiblewrite.PrivacyExternalShared, i18n.En); cnt != 0 || hint != "" {
+	if cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeOff, msgText, "", visiblewrite.PrivacyExternalShared, i18n.En, false); cnt != 0 || hint != "" {
 		t.Fatalf("ModeOff returned (%d, %q), want (0, \"\")", cnt, hint)
 	}
 
 	// ModeShadow: detects staleCount=1 and logs anonymous telemetry, returns empty hint (zero card change!).
-	if cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeShadow, msgText, "", visiblewrite.PrivacyExternalShared, i18n.En); cnt != 1 || hint != "" {
+	if cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeShadow, msgText, "", visiblewrite.PrivacyExternalShared, i18n.En, false); cnt != 1 || hint != "" {
 		t.Fatalf("ModeShadow returned (%d, %q), want (1, \"\")", cnt, hint)
 	}
 
 	// ModeEnforce: returns localized non-blocking hint in en / zh-Hans / ja.
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeEnforce, msgText, "", visiblewrite.PrivacyExternalShared, lang)
+		cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeEnforce, msgText, "", visiblewrite.PrivacyExternalShared, lang, false)
 		want := i18n.T(lang, "assistant-outbound.doc_stale_local_hint")
 		if cnt != 1 || hint != want {
 			t.Fatalf("ModeEnforce lang=%s got (%d, %q), want (1, %q)", lang, cnt, hint, want)
@@ -230,19 +230,19 @@ func TestRecordNodeDocWriteAndCheckLocalDocLinksModesAndIsolation(t *testing.T) 
 
 	// Account-scope isolation (I6): acct-work doc MUST match acct-work, NEVER acct-personal or "".
 	workMsg := "Review https://example.feishu.cn/docs/doccnOld002"
-	if cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeEnforce, workMsg, "acct-work", visiblewrite.PrivacyExternalShared, i18n.En); cnt != 1 || hint == "" {
+	if cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeEnforce, workMsg, "acct-work", visiblewrite.PrivacyExternalShared, i18n.En, false); cnt != 1 || hint == "" {
 		t.Fatalf("same account lookup failed: (%d, %q)", cnt, hint)
 	}
-	if cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeEnforce, workMsg, "acct-personal", visiblewrite.PrivacyExternalShared, i18n.En); cnt != 0 || hint != "" {
+	if cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeEnforce, workMsg, "acct-personal", visiblewrite.PrivacyExternalShared, i18n.En, false); cnt != 0 || hint != "" {
 		t.Fatalf("cross-account lookup leaked stale hint: (%d, %q)", cnt, hint)
 	}
-	if cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeEnforce, workMsg, "", visiblewrite.PrivacyExternalShared, i18n.En); cnt != 0 || hint != "" {
+	if cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeEnforce, workMsg, "", visiblewrite.PrivacyExternalShared, i18n.En, false); cnt != 0 || hint != "" {
 		t.Fatalf("empty account lookup leaked acct-work record: (%d, %q)", cnt, hint)
 	}
 
 	// Human-authored doc older than 30 days MUST NEVER trigger stale hint.
 	comp.DocWriteLedger().Record("https://example.feishu.cn/docx/doxcnHuman003", t0.Add(-30*24*time.Hour), "r1", visiblewrite.ProvenanceHuman, "human", "", visiblewrite.PrivacyExternalShared)
-	if cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeEnforce, "See https://example.feishu.cn/docx/doxcnHuman003", "", visiblewrite.PrivacyExternalShared, i18n.En); cnt != 0 || hint != "" {
+	if cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeEnforce, "See https://example.feishu.cn/docx/doxcnHuman003", "", visiblewrite.PrivacyExternalShared, i18n.En, false); cnt != 0 || hint != "" {
 		t.Fatalf("human doc falsely triggered stale hint: (%d, %q)", cnt, hint)
 	}
 }

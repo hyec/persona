@@ -6,12 +6,8 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
-	"github.com/nwverse/persona/server/extensions/recording/kbport"
 	"github.com/nwverse/persona/server/internal/kb"
 )
-
-// Compile-time proof the test sees the adapter as the extension port.
-var _ kbport.Store = (*Adapter)(nil)
 
 // newTestEngine builds a writable real *kb.Engine over a temp store, with the
 // same minimal wiring the in-package golden engine uses. The adapter must work
@@ -25,16 +21,16 @@ func newTestEngine(t *testing.T) *kb.Engine {
 	return &kb.Engine{Store: st, Logf: func(string, ...any) {}}
 }
 
-// TestAdapterKBDocFullChain drives all six kbport methods through the adapter
-// against a real engine: Commit creates the domain, ReadSnapshot reads it back,
-// UpdateBook CAS-writes the photos book, PutAsset/GetAsset round-trip bytes and
-// List surfaces the domain.
+// TestAdapterKBDocFullChain drives all six adapter use cases through the
+// adapter against a real engine: Commit creates the domain, ReadSnapshot reads
+// it back, UpdateBook CAS-writes the photos book, PutAsset/GetAsset round-trip
+// bytes and List surfaces the domain.
 func TestAdapterKBDocFullChain(t *testing.T) {
 	ctx := context.Background()
 	store := New(newTestEngine(t))
 
 	const domain = kbdoc.DomainID("b23a-adapter-chain")
-	segments := []byte(`[{"start":0,"end":9,"text":"hello recording"}]`)
+	segments := []byte(`[{"start":0,"end":9,"text":"hello kbdoc"}]`)
 	summary := []byte("# Summary\n\nThe adapter forwards every use case.")
 
 	receipt, err := store.Commit(ctx, kbdoc.Commit{
@@ -65,7 +61,7 @@ func TestAdapterKBDocFullChain(t *testing.T) {
 		switch p.Kind {
 		case kbdoc.DocSegments:
 			sawSegments = true
-			if !bytes.Contains(p.Content, []byte("hello recording")) {
+			if !bytes.Contains(p.Content, []byte("hello kbdoc")) {
 				t.Errorf("segments content not round-tripped: %q", p.Content)
 			}
 		case kbdoc.DocSummary:
@@ -134,7 +130,7 @@ func TestAdapterKBDocFullChain(t *testing.T) {
 }
 
 // TestAdapterNilEngineFailClosed guarantees a nil engine never panics and every
-// port method answers with the domain-neutral unavailable error.
+// method answers with the domain-neutral unavailable error.
 func TestAdapterNilEngineFailClosed(t *testing.T) {
 	ctx := context.Background()
 	a := New(nil)
@@ -158,7 +154,59 @@ func TestAdapterNilEngineFailClosed(t *testing.T) {
 	if _, err := a.ReadSnapshot(ctx, id); kbdoc.ErrorCodeOf(err) != kbdoc.CodeUnavailable {
 		t.Errorf("ReadSnapshot nil engine: code = %v", kbdoc.ErrorCodeOf(err))
 	}
+	if _, err := a.ReadPart(ctx, id, kbdoc.DocMinutes); kbdoc.ErrorCodeOf(err) != kbdoc.CodeUnavailable {
+		t.Errorf("ReadPart nil engine: code = %v, want %s", kbdoc.ErrorCodeOf(err), kbdoc.CodeUnavailable)
+	}
+	if _, err := a.ReadBook(ctx, id, kbdoc.BookPhotos); kbdoc.ErrorCodeOf(err) != kbdoc.CodeUnavailable {
+		t.Errorf("ReadBook nil engine: code = %v, want %s", kbdoc.ErrorCodeOf(err), kbdoc.CodeUnavailable)
+	}
 	if _, err := a.List(ctx, kbdoc.ListQuery{}); kbdoc.ErrorCodeOf(err) != kbdoc.CodeUnavailable {
 		t.Errorf("List nil engine: code = %v", kbdoc.ErrorCodeOf(err))
+	}
+}
+
+// TestAdapterReadPartReadBookForward verifies the selective methods forward to
+// the real Core use cases and preserve the not-found code.
+func TestAdapterReadPartReadBookForward(t *testing.T) {
+	ctx := context.Background()
+	a := New(newTestEngine(t))
+	domain := kbdoc.DomainID("b25a5-adapter-selective")
+
+	if _, err := a.ReadPart(ctx, domain, kbdoc.DocMinutes); kbdoc.ErrorCodeOf(err) != kbdoc.CodeNotFound {
+		t.Fatalf("ReadPart missing domain: %v", err)
+	}
+	if _, err := a.ReadBook(ctx, domain, kbdoc.BookPhotos); kbdoc.ErrorCodeOf(err) != kbdoc.CodeNotFound {
+		t.Fatalf("ReadBook missing domain: %v", err)
+	}
+
+	if _, err := a.Commit(ctx, kbdoc.Commit{
+		DomainID:     domain,
+		BaseRevision: 0,
+		Docs:         []kbdoc.DocPart{{Kind: kbdoc.DocMinutes, Content: []byte(`{"version":1,"title":"Selective"}`)}},
+	}); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+	part, err := a.ReadPart(ctx, domain, kbdoc.DocMinutes)
+	if err != nil {
+		t.Fatalf("ReadPart: %v", err)
+	}
+	if part.Kind != kbdoc.DocMinutes || !bytes.Contains(part.Content, []byte("Selective")) {
+		t.Fatalf("unexpected part: %+v", part)
+	}
+
+	if _, err := a.ReadBook(ctx, domain, kbdoc.BookPhotos); kbdoc.ErrorCodeOf(err) != kbdoc.CodeNotFound {
+		t.Fatalf("ReadBook absent book: code %q err %v", kbdoc.ErrorCodeOf(err), err)
+	}
+	if _, err := a.UpdateBook(ctx, domain, kbdoc.BookPatch{
+		Book: kbdoc.BookPhotos, Revision: 0, Data: []byte(`{"next":1,"rev":0,"photos":[]}`),
+	}); err != nil {
+		t.Fatalf("UpdateBook: %v", err)
+	}
+	book, err := a.ReadBook(ctx, domain, kbdoc.BookPhotos)
+	if err != nil {
+		t.Fatalf("ReadBook: %v", err)
+	}
+	if book.Book != kbdoc.BookPhotos || book.Revision != 1 {
+		t.Fatalf("unexpected book: %+v", book)
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"strconv"
 
 	"github.com/nwverse/persona/server/internal/node/nodekit"
-	"github.com/nwverse/persona/server/internal/node/readonlyguard"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -54,7 +54,7 @@ func (n *Node) sourcePermissionWith(pids []int, parent func(int) (int, error), s
 		} else if listed {
 			owners.Bind(pid, nodekit.Claude(c.SessionID, func() string { return n.t3codeThreadOf(c, parent) },
 				func() string {
-					return readonlyguard.SourceClaudeMode(n.isDispatchReadonly(c.SessionID), func() string { return peerSessionModeAt(context.Background(), n, c, c.SessionID) })
+					return secgate.SourceClaudeMode(n.isDispatchReadonly(c.SessionID), func() string { return peerSessionModeAt(context.Background(), n, c, c.SessionID) })
 				}, func() string { return sourceGeneration(pid) }, func(mark string) bool { return sourceRegistryMatches(c, mark) }))
 		}
 	}
@@ -89,7 +89,7 @@ func (n *Node) processAttestor(pid int, id string) nodekit.Attestor {
 	switch p.agent {
 	case "claude":
 		return nodekit.Claude(id, nil, func() string {
-			return readonlyguard.SourceClaudeMode(n.isDispatchReadonly(id), func() string {
+			return secgate.SourceClaudeMode(n.isDispatchReadonly(id), func() string {
 				if !p.settingsMu.TryLock() {
 					return ""
 				}

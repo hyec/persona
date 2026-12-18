@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -167,6 +168,7 @@ type guardDecisionCapture struct {
 	pageRoutineOK       bool
 	pageIdentityErr     error
 	pageGrantSampled    bool
+	pageGrantOwner      *db.AssistantPageRow
 	pageGrantErr        error
 }
 

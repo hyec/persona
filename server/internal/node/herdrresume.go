@@ -12,11 +12,12 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
-	"github.com/nwverse/persona/server/internal/node/readonlyguard"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -508,7 +509,7 @@ func (n *Node) resumeOnSessionStart(pane, id string) {
 // reportCursorResumeMove updates herdr's resume command and Persona tab marker after a Persona-started Cursor pane
 // links to its native conversation (`cursor-cli-<uuid>`) or moves to another conversation (`/new`, `/resume`).
 func (n *Node) reportCursorResumeMove(pane, prevID, id string, spec agentLaunch) {
-	if pane == "" || !isCursorSessionID(id) {
+	if pane == "" || !cursor.EIsCursorSessionID(id) {
 		return
 	}
 	h, isHerdr := n.hosts.Get(host.Herdr).(*herdrHost)
@@ -592,7 +593,7 @@ func (n *Node) backfillResume(agents []host.Agent) {
 			if id == "" {
 				id = otherSession(a)
 			}
-			if !isCursorSessionID(id) && id != otherSession(a) {
+			if !cursor.EIsCursorSessionID(id) && id != otherSession(a) {
 				continue
 			}
 		} else if !validID(id) {
@@ -748,7 +749,7 @@ func agyBackfillMode(kind, mode string) string {
 func backfillMode(kind string, st sessionState) string {
 	switch kind {
 	case "claude", "":
-		return readonlyguard.BackfillClaudeMode(st.AppMode, st.AppModeExplicit, st.DispatchReadonly, validModes(st.AppMode, "") == nil)
+		return secgate.BackfillClaudeMode(st.AppMode, st.AppModeExplicit, st.DispatchReadonly, validModes(st.AppMode, "") == nil)
 	case cursorAgent:
 		return st.AppMode
 	}
@@ -773,8 +774,8 @@ func (n *Node) followClaudeResumeMode(id, mode string, pick bool) {
 		return
 	}
 	readonly := n.isDispatchReadonly(id)
-	mode = readonlyguard.ClaudeStartMode(mode, readonly)
-	storedMode := readonlyguard.StoredClaudeMode(mode, readonly)
+	mode = secgate.ClaudeStartMode(mode, readonly)
+	storedMode := secgate.StoredClaudeMode(mode, readonly)
 	n.mu.Lock()
 	pane := ""
 	var spec agentLaunch

@@ -421,6 +421,16 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 			return err
 		}
 	}
+	// A first send after reconnect must see the recorded pick. A busy Claude
+	// still gets the message through its own input queue.
+	if n.modelQueuePane(id, pane, kind) && n.state.loaded(ctx) == nil {
+		if modelErr := n.applyQueuedModelLocked(ctx, id); modelErr != nil {
+			// A command whose delivery was uncertain may still be in the box.
+			if err := n.checkPaneFor(ctx, pane, kind, sendOpts{readBox: true}); err != nil {
+				return err
+			}
+		}
+	}
 	if kind == "claude" {
 		// A queued ultracode switch goes in before this message while Claude rests; at work, the message joins Claude's
 		// own queue and the switch waits for the turn to end (ultracode.go). Whatever becomes of the switch (its

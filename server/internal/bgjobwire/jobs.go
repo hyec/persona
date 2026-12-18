@@ -137,10 +137,24 @@ type Job struct {
 	CreatedAt           time.Time      `json:"created_at"`
 	UpdatedAt           time.Time      `json:"updated_at"`
 	StoppedAt           *time.Time     `json:"stopped_at,omitempty"`
+	// ManagementMode is manual for interactive registrations, adopted for an
+	// existing row claimed by desired-state reconciliation, and managed for a
+	// row the reconciler created. Empty on rows written by older managers.
+	ManagementMode string `json:"management_mode,omitempty"`
+	// ConfigRevision is the optional desired-source generation supplied by
+	// the provider. It is observability metadata, not a poll cursor.
+	ConfigRevision string `json:"config_revision,omitempty"`
+	// ReconcileSuspended distinguishes a row disabled because its desired
+	// source disappeared or history was globally disabled from a deliberate
+	// operator disable. Only the former is automatically re-enabled.
+	ReconcileSuspended bool `json:"reconcile_suspended,omitempty"`
+	// OwnerBinding is an explicit eligible supervisor override. It takes
+	// precedence over the managed default and survives ownership reconciliation.
+	OwnerBinding string `json:"owner_binding,omitempty"`
 }
 
 // Caller carries the verified conversation and trust verdicts for one tool call.
 type Caller struct {
-	Session                                          SupervisorID
-	MainSpace, Main, Leader, Guest, Trusted, Tainted bool
+	Session                                                      SupervisorID
+	MainSpace, Main, Leader, Background, Guest, Trusted, Tainted bool
 }

@@ -312,15 +312,7 @@ func (st *profileTaskStore) FeedItem(_ context.Context, id string) (*db.FeedRow,
 
 func profileMCPCall(t *testing.T, s *Service, session, name string, args any, assistant, guest bool) proto.ToolResult {
 	t.Helper()
-	raw, err := json.Marshal(map[string]any{"session_id": session, "name": name, "args": args, "assistant": assistant, "guest": guest})
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, handled, err := s.NodeRequest(context.Background(), "server", "mcp.call", raw)
-	if err != nil || !handled {
-		t.Fatalf("%s: handled=%v err=%v", name, handled, err)
-	}
-	return out.(proto.ToolResult)
+	return privacyRequest(t, s, "server", "mcp.call", map[string]any{"session_id": session, "name": name, "args": args, "assistant": assistant, "guest": guest}).(proto.ToolResult)
 }
 func requireProfileMCP(t *testing.T, s *Service, name string, args any, out any) {
 	t.Helper()

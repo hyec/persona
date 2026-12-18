@@ -11,8 +11,8 @@ const PATH = "/agents/display-settings";
 /** `botmux_owner_union_id` is the BotMux Owner Union ID ("" for none), absent from a hub without it. */
 /** `grouping` and `sort` are the Agents list's, one choice every client follows (#18750): "" while nobody chose one,
  *  absent from an older hub, where this browser keeps its own. */
-export interface AgentsDisplay { show_botmux: boolean; configured: boolean; use_herdr_tab_name?: boolean; sort_by_activity?: boolean; show_filter?: boolean; keep_seen_unread?: boolean; botmux_owner_union_id?: string; grouping?: string; sort?: string; row_style?: string; hide_agent_introduced_unread?: boolean }
-export type DisplayChange = { show_botmux: boolean } | { use_herdr_tab_name: boolean } | { sort_by_activity: boolean } | { keep_seen_unread: boolean } | { botmux_owner_union_id: string } | { grouping: string } | { sort: AgentSort } | { row_style: AgentRowStyle } | { hide_agent_introduced_unread: boolean };
+export interface AgentsDisplay { show_botmux: boolean; configured: boolean; use_herdr_tab_name?: boolean; sort_by_activity?: boolean; show_filter?: boolean; keep_seen_unread?: boolean; botmux_owner_union_id?: string; grouping?: string; sort?: string; row_style?: string; hide_agent_introduced_unread?: boolean; hide_background_unread?: boolean }
+export type DisplayChange = { show_botmux: boolean } | { use_herdr_tab_name: boolean } | { sort_by_activity: boolean } | { keep_seen_unread: boolean } | { botmux_owner_union_id: string } | { grouping: string } | { sort: AgentSort } | { row_style: AgentRowStyle } | { hide_agent_introduced_unread: boolean } | { hide_background_unread: boolean };
 interface State { value: AgentsDisplay | null; saving: boolean; error?: unknown; change?: DisplayChange }
 let state: State = { value: null, saving: false };
 let revision = 0;
@@ -33,6 +33,7 @@ function checked(value: AgentsDisplay): AgentsDisplay {
     (value.grouping !== undefined && typeof value.grouping !== "string") ||
     (value.sort !== undefined && typeof value.sort !== "string") ||
     (value.row_style !== undefined && typeof value.row_style !== "string") ||
+    (value.hide_background_unread !== undefined && typeof value.hide_background_unread !== "boolean") ||
     (value.hide_agent_introduced_unread !== undefined && typeof value.hide_agent_introduced_unread !== "boolean")) throw new Error("Invalid Agents display settings");
   return value;
 }
@@ -257,10 +258,11 @@ export function useKeepSeenUnread(): boolean {
   return useSyncExternalStore(subscribe, keepSeenUnread, keepSeenUnread);
 }
 
-const hideAgentIntroducedUnread = () => state.value?.hide_agent_introduced_unread === true;
+// Both preferences share the reveal control. Only the manager chooses the rows.
+const hideAgentIntroducedUnread = () => state.value?.hide_background_unread === true || state.value?.hide_agent_introduced_unread === true;
 const agentIntroducedUnreadSupported = () => state.value?.hide_agent_introduced_unread !== undefined;
 
-/** Settings › Agents › quiet agent-introduced Unread notifications and filter: off by default and on older hubs. */
+/** Whether the Unread list folds a group. Notification preferences are separate. */
 export function useHideAgentIntroducedUnread(): boolean {
   return useSyncExternalStore(subscribe, hideAgentIntroducedUnread, hideAgentIntroducedUnread);
 }

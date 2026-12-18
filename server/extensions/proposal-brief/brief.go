@@ -177,12 +177,9 @@ func (h *briefHandler) Prepare(ctx context.Context, p wire.OutboundPrepareParams
 	}
 
 	// No usable brief candidate (no model, ineligible, guard rejection, or the
-	// envelope would exceed the wire text bound): keep the conservative
-	// structural whitespace normalization as the candidate.
-	normalized := normalizeDocument(p.Text)
-	if normalized != "" && normalized != p.Text {
-		out.Text = normalized
-	}
+	// envelope would exceed the wire text bound): leave out.Text empty so Core
+	// classifies it as empty_candidate rather than screening the whole raw
+	// document as a bare brief candidate.
 	return out, nil
 }
 
@@ -308,19 +305,4 @@ func boundedRunes(s string, max int) string {
 		return s
 	}
 	return string(r[:max])
-}
-
-// normalizeDocument applies conservative structural normalization: trim
-// trailing whitespace on each line and collapse runs of three or more blank
-// lines to a single blank line.
-func normalizeDocument(text string) string {
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		lines[i] = strings.TrimRight(line, " \t\r")
-	}
-	joined := strings.Join(lines, "\n")
-	for strings.Contains(joined, "\n\n\n") {
-		joined = strings.ReplaceAll(joined, "\n\n\n", "\n\n")
-	}
-	return strings.TrimSpace(joined)
 }

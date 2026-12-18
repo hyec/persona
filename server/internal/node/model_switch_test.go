@@ -425,7 +425,7 @@ func TestSetModelHonorsContextCancel(t *testing.T) {
 
 		errCh := make(chan error, 1)
 		go func() {
-			errCh <- n.setModel(ctx, sidA, "opus")
+			errCh <- n.setModel(ctx, sidA, "opus", nil)
 		}()
 
 		waitFor(t, "prompt typed before poll wait", func() bool {
@@ -492,7 +492,7 @@ func TestSetModelHonorsContextCancel(t *testing.T) {
 			return herdrFail{Code: "read_failed", Message: "read interrupted"}
 		})
 
-		err := n.setModel(ctx, sidA, "opus")
+		err := n.setModel(ctx, sidA, "opus", nil)
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v, want context.Canceled", err)
 		}
@@ -593,7 +593,7 @@ func TestSetModelAndModesRefusesPluginDuringSwitch(t *testing.T) {
 	done := n.markSwitching(sidA)
 	defer done()
 
-	_, _, _, err := n.setModelAndModes(context.Background(), sidA, "opus", "", "high", false)
+	_, _, _, err := n.setModelAndModes(context.Background(), sidA, "opus", "", "high", false, nil)
 	if code, _ := refusalOf(t, err); code != proto.CodeSwitchUnderWay {
 		t.Fatalf("setModelAndModes during switch err = %v (code %q), want %s", err, code, proto.CodeSwitchUnderWay)
 	}

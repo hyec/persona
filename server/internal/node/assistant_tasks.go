@@ -204,7 +204,7 @@ func (c *codexConn) commitTaskSync(revision uint64, tasks []string, err error) {
 	committed := false
 	changed := false
 	c.updateTaskInventory(func(_ *Node, current, kept bool) bool {
-		if !(current || kept) || p.stopped.Load() || p.tasksRevision != revision || p.tasksCleaning != 0 || p.taskStopPending {
+		if !(current || kept) || p.stopped.Load() || p.tasksRevision != revision || p.tasksCleaning != 0 || p.taskStopPending.Load() {
 			return false
 		}
 		committed = true

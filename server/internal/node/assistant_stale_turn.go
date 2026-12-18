@@ -353,6 +353,7 @@ func (n *Node) recycleQuietCodexTurn(p *assistantProc, turn staleCodexTurn) {
 	}) {
 		return
 	}
+	n.retireAuthority(true, p, false) // withQuietCodexTurn released n and p; k alone is lock-order safe (#33387)
 	p.stop()
 	n.rememberAssistantExitError(p.id, timeoutText, proto.TurnErrorTransient, nil)
 	n.rememberTasks(p.id, nil)

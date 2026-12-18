@@ -171,7 +171,7 @@ func recordCompanion(c *hostedCompanion) error {
 		v, ok := liveCompanions.Load(r.conv)
 		return ok && v.(*hostedCompanion) == c && !r.handedOff.Load()
 	}
-	return runnerRecords.Get().Write(key, companionRecordPath(c.dataDir, r.conv), data, still)
+	return runnerRecords.Write(key, companionRecordPath(c.dataDir, r.conv), data, still)
 }
 
 // recordCompanionsOnce refreshes the record of every companion this process supervises (recordRunners).

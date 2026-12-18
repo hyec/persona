@@ -12,7 +12,9 @@
 #   audience      assistant (everyday wording) | agents (for people working with coding Agents)
 #   scope         manager (one choice per manager, shared by its devices) | device (one choice per browser or phone)
 #   clients       where the feature shows: server (no app screen), web, ios
-#   stored        where an explicit choice is saved today: {field: <manager setting>} or {local: <browser or device key>}
+#   stored        where an explicit choice is saved today: {field: <manager setting>}, {setting: <manager settings key
+#                 outside the assistant settings, decided outside the channel for now>} or {local: <browser or device
+#                 key>}
 #   lock          a value that wins over every choice: {manager_json: <key>} or {env: <PERSONA_ variable>}
 #   file_default  a manager.json value used only while nobody has chosen: {manager_json: <key>}
 #   requires      {features: [ids], modules: [module ids]} that must be on
@@ -140,6 +142,17 @@ features:
     stored: {field: timeline_highlights}
     beta_since: 2026-12-17
     refs: [18813, 18858]
+  - id: hide_background_unread
+    summary: Fold finished background runs in Agents Unread while keeping handoffs visible.
+    stage: dev
+    audience: agents
+    scope: manager
+    clients: [server, web]
+    kind: replaces
+    cost: none
+    data_when_off: no_data
+    stored: {setting: agents.hide_background_unread}
+    refs: [34961]
   - id: agents_highlights
     summary: A Highlights tab in the Agents list ranked by what needs you.
     stage: beta
@@ -201,6 +214,7 @@ features:
     scope: manager
     clients: [web]
     stored: {field: health_strength_atlas}
+    requires: {modules: [health]}
     beta_since: 2026-12-17
     refs: [31013]
   - id: sidebar_derived_nav

@@ -386,8 +386,11 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
     )
     // "Later" is only a local, card-scoped choice; it never hides a newer draft for the same source item.
     // The rows, their order and their count come from the shared projection the home-screen widget reads too (#23995).
-    val needs = remember(entries, requests, inbox, host.conversation, groupByOrigin) {
-        trayNeedsYou(host.conversation, entries, requests, inbox, groupByOrigin)
+    val needs = remember(entries, requests, inbox, host.conversation, groupByOrigin, main) {
+        trayNeedsYou(
+            host.conversation, entries, requests, inbox, groupByOrigin,
+            includeSessionlessOwnerCards = main == host.conversation,
+        )
     }
     val own = needs.own
     val asking = needs.asking

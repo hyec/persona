@@ -1009,10 +1009,11 @@ func (h *Manager) serveMessagingOutbound(w http.ResponseWriter, r *http.Request)
 		"connector": chosen.Connector,
 	}
 	through := map[string]string{
-		"kind":            "user_direct",
-		"surface":         "composer",
-		"selected_sender": string(chosen.Key),
-		"outcome":         "pending",
+		"kind":              "user_direct",
+		"surface":           "composer",
+		"selected_sender":   string(chosen.Key),
+		"outcome":           "pending",
+		"outbound_event_id": newSentEventID(),
 	}
 	origin := map[string]string{
 		"device_id": p.ID,

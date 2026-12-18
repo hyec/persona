@@ -422,7 +422,7 @@ the new snapshot decides whether the record still belongs to the pane's Agent.
 
 - Codex 0.169 and later take `/model <model> --reasoning=<level>` for this session only. `/model <model>` alone does not keep the effort: Codex
   puts the new model on that model's default level. To keep the user's effort, type it with the model when the new model takes it
-  (`setCodexTerminalSettings` in `server/internal/node/codex_terminal_modes.go`).
+  (`setCodexTerminalSettings` in `server/internal/node/codex_terminal_modes_shim.go`).
 - Confirm the change from the rollout, not the screen: Codex writes `thread_settings_applied` with the thread's `model` and `reasoning_effort` as
   soon as it applies them, between turns and mid-turn. The screen's `Model changed to …` line can scroll away or be a line from earlier; read the
   screen only for Codex's refusal, and only lines that are new since the typing (a repeated refusal is printed again below the first).

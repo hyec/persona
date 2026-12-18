@@ -150,6 +150,8 @@ func (s core) botCardAction(ctx context.Context, a *botcard.CardAction, action s
 		f, _ := s.feishuFeatures(ctx)
 		t := botTarget{Kind: a.Str("k"), MachineID: a.Str("m"), SessionID: a.Str("s")}
 		return s.stopAction(ctx, f, t, a.Context.ChatID, a.Context.MessageID)
+	case "pvact":
+		return s.runCardToastAction(ctx, botcard.PVactInFlightKey(a), a.Context.ChatID, a.Context.MessageID, 2*time.Minute, false, func(rctx context.Context) (string, string) { return botcard.PVactRun(rctx, a, s.h, s) })
 	}
 	return toast("info", i18n.T(l, "assistant-feishu_cards.card_expired"))
 }
@@ -157,19 +159,6 @@ func (s core) botCardAction(ctx context.Context, a *botcard.CardAction, action s
 // cardAnswerWait is how long a press waits for its answer to go through before it says "Processing…": the hub has
 // Feishu's 3 seconds, and the press came over the bus (the timing "card_answer_wait").
 const cardAnswerWait = 1500 * time.Millisecond
-
-func acceptInFlightKey(a *botcard.CardAction) string {
-	if a == nil {
-		return ""
-	}
-	if id := strings.TrimSpace(a.Str("id")); id != "" {
-		return "accept:id:" + id
-	}
-	if mid := strings.TrimSpace(a.Context.MessageID); mid != "" {
-		return "accept:mid:" + mid
-	}
-	return ""
-}
 
 func (s core) tryAcquireCardInFlight(key string) bool {
 	if key == "" {
@@ -295,7 +284,7 @@ func (s core) runCardToastAction(
 // running with caller context values preserved, and reply with botNoteTo if the card will not reflect the result.
 func (s core) acceptAction(ctx context.Context, a *botcard.CardAction) *botcard.CardResponse {
 	noteOnSuccess := a.Str("asked_at") != "" || a.Str("resp") == "explain_first"
-	return s.runCardToastAction(ctx, acceptInFlightKey(a), a.Context.ChatID, a.Context.MessageID, 2*time.Minute, noteOnSuccess, func(rctx context.Context) (string, string) {
+	return s.runCardToastAction(ctx, botcard.AcceptInFlightKey(a), a.Context.ChatID, a.Context.MessageID, 2*time.Minute, noteOnSuccess, func(rctx context.Context) (string, string) {
 		return s.h.AcceptAction(rctx, a)
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agygeminidir"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
@@ -16,7 +17,7 @@ import (
 var agyProfileSharedHome = []string{".ssh", ".gitconfig", ".config", ".local", ".agents", ".claude"}
 var agyProfileSharedData = []string{"mcp", "persona-supervision", "builtin", "bin", "plugin_data", "plugin_cli_shims", "settings.json", "brain"}
 var agyProfilePrivateData = []string{
-	agyLegacyTokenFile, agyUnifiedTokenFile, agyUnifiedSessionFile, "cache", "jetski_state.pbtxt", "installation_id", "conversations",
+	agy.LegacyTokenFile, agy.UnifiedTokenFile, agy.UnifiedSessionFile, "cache", "jetski_state.pbtxt", "installation_id", "conversations",
 	"annotations", "daemon", "presence", "log", "crashes", "updater",
 }
 
@@ -141,7 +142,7 @@ func enabledAgyProfileEnv(home, id string) (map[string]string, error) {
 func agyProfileEnv(home, id string) map[string]string {
 	env := map[string]string{
 		"HOME": home, "ANTIGRAVITY_CLI_CONFIG_DIR": agyProfileData(home),
-		agyFileSignInEnv: "1", "PERSONA_AGY_PROFILE": id,
+		agy.FileSignInEnv: "1", "PERSONA_AGY_PROFILE": id,
 		"GEMINI_API_KEY": "", "GOOGLE_API_KEY": "", "GOOGLE_APPLICATION_CREDENTIALS": "",
 		"GOOGLE_GEMINI_BASE_URL": "", "PERSONA_AGY_MODEL_PROVIDER": "",
 	}

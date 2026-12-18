@@ -43,6 +43,7 @@ internal class SpatialApprovalAndReviewCoordinator(
         chatTransport: ChatTransport,
         childScope: CoroutineScope,
     ) -> Unit,
+    private val stubGenerationLocked: (SessionKey) -> Long = { 0L },
 ) {
     private val reviewLoadSeq = mutableMapOf<SessionKey, Long>()
     private val reviewLoadJobs = mutableMapOf<SessionKey, Job>()
@@ -113,6 +114,9 @@ internal class SpatialApprovalAndReviewCoordinator(
         val expectedGen: Long
         val seq: Long
         synchronized(hubStorageLock) {
+            if (SpatialSwarmBoardModel.isReadOnlySwarmStub(state.value.sessions.firstOrNull { it.key == sessionKey })) {
+                return
+            }
             api = activeReviewApiLocked() ?: return
             activeScope = activeScopeLocked() ?: defaultScope
             expectedGen = currentGenLocked()
@@ -163,10 +167,15 @@ internal class SpatialApprovalAndReviewCoordinator(
         val api: ReviewApi
         val activeScope: CoroutineScope
         val expectedGen: Long
+        val stubGen: Long
         synchronized(hubStorageLock) {
+            if (SpatialSwarmBoardModel.isReadOnlySwarmStub(state.value.sessions.firstOrNull { it.key == sessionKey })) {
+                return
+            }
             api = activeReviewApiLocked() ?: return
             activeScope = activeScopeLocked() ?: defaultScope
             expectedGen = currentGenLocked()
+            stubGen = stubGenerationLocked(sessionKey)
             if (reviewStartingKeys.containsKey(sessionKey)) return
             reviewStartingKeys[sessionKey] = expectedGen
             reviewLoadJobs.remove(sessionKey)?.cancel()
@@ -181,6 +190,24 @@ internal class SpatialApprovalAndReviewCoordinator(
             }
         }
         activeScope.launch {
+            val blocked = synchronized(hubStorageLock) {
+                val stale = currentGenLocked() != expectedGen ||
+                    stubGenerationLocked(sessionKey) != stubGen ||
+                    SpatialSwarmBoardModel.isReadOnlySwarmStub(state.value.sessions.firstOrNull { it.key == sessionKey })
+                if (stale) {
+                    val removed = reviewStartingKeys.remove(sessionKey, expectedGen)
+                    if (removed && currentGenLocked() == expectedGen) {
+                        state.update { current ->
+                            val existing = current.sessionReviews[sessionKey] ?: return@update current
+                            current.copy(
+                                sessionReviews = current.sessionReviews + (sessionKey to existing.copy(starting = false)),
+                            )
+                        }
+                    }
+                }
+                stale
+            }
+            if (blocked) return@launch
             val outcome = runCatching { api.startSessionReview(sessionKey.machineId, sessionKey.sessionId, request) }
             val err = outcome.exceptionOrNull()
             if (err is CancellationException) {
@@ -349,16 +376,21 @@ internal class SpatialApprovalAndReviewCoordinator(
         val resolution = built.resolution ?: return
         val resolveKey = SessionReviewPresentation.occurrenceKey(interaction)
         val hubGen: Long
+        val stubGen: Long
         val receiptSeq: Long
         val transport: ChatTransport
         val hubScope: HubScope
         val activeScope: CoroutineScope
         synchronized(hubStorageLock) {
+            if (SpatialSwarmBoardModel.isReadOnlySwarmStub(state.value.sessions.firstOrNull { it.key == interaction.sessionKey })) {
+                return
+            }
             if (interaction.isSessionReview && resolveKey in resolvingInteractionCounts) return
             transport = activeChatTransportLocked() ?: return
             hubScope = activeHubScopeLocked() ?: return
             activeScope = activeScopeLocked() ?: defaultScope
             hubGen = currentGenLocked()
+            stubGen = stubGenerationLocked(interaction.sessionKey)
             receiptSeq = ++nextResolveReceiptSeq
             resolvingInteractionCounts[resolveKey] = (resolvingInteractionCounts[resolveKey] ?: 0) + 1
             val snapshot = resolvingInteractionCounts.keys.toSet()
@@ -366,6 +398,15 @@ internal class SpatialApprovalAndReviewCoordinator(
         }
         activeScope.launch {
             try {
+                val blocked = synchronized(hubStorageLock) {
+                    currentGenLocked() != hubGen ||
+                        activeHubScopeLocked() !== hubScope ||
+                        stubGenerationLocked(interaction.sessionKey) != stubGen ||
+                        SpatialSwarmBoardModel.isReadOnlySwarmStub(
+                            state.value.sessions.firstOrNull { it.key == interaction.sessionKey },
+                        )
+                }
+                if (blocked) return@launch
                 val outcome = transport.resolveOccurrence(interaction, resolution)
                 if (!outcome.queued) {
                     val receipt = SpatialParityCodecs.buildApprovalReceipt(interaction, resolution, outcome)

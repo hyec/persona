@@ -6,7 +6,7 @@ import { clientInstance } from "./device-id";
 import { DEV_MODE_KEY } from "./early-contract";
 import type { EarlyWire, PersonaEarlyReads } from "./early-reads-global";
 import { intercepted } from "./edge-auth";
-import { feedCacheScope, mainConversationMachine, readFeedCache } from "./feed-cache";
+import { feedCacheScope, mainConversationMachine, readFeedCache, readMemoryPage } from "./feed-cache";
 import { isMainConversationAddress } from "./first-screen-gate";
 import { chosenManager, defaultKnown, defaultManager, MANAGER_HEADER, managerHeaderFor } from "./manager-choice";
 import type { AssistantInfo, ItemsPage } from "./types";
@@ -140,6 +140,19 @@ export function takeEarlyAssistant(context: AssistantContext): Promise<Assistant
 /** The roster can open the chat and send its first items read while the assistant request is pending. */
 export function noteItemsRead(path: string): void {
   pendingItemReads?.add(path);
+}
+
+/** Warms the first page of a session's transcript on pointer-down so useTranscript's takeEarlyItems reuses it on click. */
+export function prefetchSessionItems(mid: string, sid: string): void {
+  if (!mid || !sid) return;
+  if ((globalThis as { navigator?: { connection?: { saveData?: boolean } } }).navigator?.connection?.saveData) return;
+  const token = getToken();
+  if (!token) return;
+  if (readMemoryPage(feedCacheScope(), mid, sid)) return;
+  const path = sessionPath(mid, sid);
+  const context: EarlyContext = { ...currentContext(credentialOwner(), token), lang: currentLanguage(), at: Date.now() };
+  if (items && items.path === path && matches(items, context, context.lang)) return;
+  startItems(context, mid, sid);
 }
 
 export function takeEarlyItems(path: string, owner: string, { replacing = false } = {}): Promise<ItemsPage> | undefined {

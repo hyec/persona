@@ -109,14 +109,8 @@ func (n *Node) rewindRuntimeAssistant(ctx context.Context, id string, o rewindOp
 	}
 	cctx, cancel := context.WithTimeout(ctx, rewindTotalLimit)
 	defer cancel()
-	if h.agent() == agyAgent && st.Launcher != "" {
-		ch, err := n.agyChannelForRuntime(cctx, h, st.Launcher)
-		if err != nil {
-			return nil, err
-		}
-		if ch != nil {
-			params["channel"] = ch
-		}
+	if err := n.applyAgySessionParams(cctx, h, id, st.Launcher, params, false, true); err != nil {
+		return nil, err
 	}
 	if h.agent() == agyAgent && st.IsMain && st.RuntimeAssistant && st.Origin != originInbox && st.Guest == nil {
 		profile, err := n.runtimeWriteBoundary(cctx, h, cwd, true)

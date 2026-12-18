@@ -111,6 +111,7 @@
   "codex_no_box_here": "Codex started in the pane you picked, but its input box didn’t appear within a minute. The pane is left as it is.",
   "codex_not_logged_in": "Codex isn’t signed in on that computer, so the agent didn’t start. Run codex login in a terminal there, then start the agent again.",
   "claude_not_logged_in": "Claude Code isn’t signed in on that computer, so the agent didn’t start. Run `claude auth login` in a terminal there using the selected launcher or profile, then start the agent again.",
+  "agy_not_logged_in": "Antigravity isn’t signed in on that computer, so nothing was sent. Sign in to the selected Antigravity launcher there, then retry.",
   "codex_invalid_config_model": "Codex config.toml specifies an invalid model ID. Fix it in Settings › Codex Settings or pick an explicit model.",
   "switch_unsupported": "Only a Claude Code agent running in a terminal, on a model provider Persona can tell, can switch to another model provider. Start a new conversation to use that one.",
   "switch_launcher_missing": "That model provider isn’t set up on this computer. Pick another one.",

@@ -80,9 +80,7 @@ func (n *Node) assistantInterrupt(id string) error {
 	p := n.processes.Session(id)
 	codexStop := p != nil && p.cx != nil
 	if codexStop {
-		p.mu.Lock()
-		p.taskStopPending = true
-		p.mu.Unlock()
+		p.taskStopPending.Store(true)
 	}
 	n.mu.Unlock()
 	if codexStop {
@@ -98,7 +96,7 @@ func (n *Node) assistantInterrupt(id string) error {
 func (c *codexConn) finishInterrupt(err error) {
 	p := c.p
 	c.updateTaskInventory(func(n *Node, current, kept bool) bool {
-		p.taskStopPending = false
+		p.taskStopPending.Store(false)
 		if !current && !kept && (n.processes.Session(p.id) != nil || n.recoveryClosed) {
 			return false
 		}
@@ -118,6 +116,7 @@ func (c *codexConn) finishInterrupt(err error) {
 		return !kept || err != nil
 	})
 	if err != nil {
+		p.ownerOr(c.n).retireAuthority(true, p, false) // inventory locks released; identity-gated forget (#33387)
 		p.stop()
 	}
 }
@@ -139,6 +138,7 @@ func (n *Node) stopAssistantProcess(id string) {
 func (n *Node) stopAssistantProcessAndForgetTasks(id string) {
 	n.mu.Lock()
 	p := n.takeAssistantLocked(id)
+	n.retireAuthority(true, p, false)
 	n.mu.Unlock()
 	if p != nil {
 		p.forgetTaskInventory()
@@ -152,6 +152,7 @@ func (n *Node) takeAssistant(id string) *assistantProc {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	p := n.takeAssistantLocked(id)
+	n.retireAuthority(true, p, false)
 	if p != nil && p.cx != nil {
 		p.invalidateUpdateTasks()
 	}
@@ -170,6 +171,12 @@ func (n *Node) takeAssistantLocked(id string) *assistantProc {
 	}
 	n.processes.Forget(id, key, p)
 	return p
+}
+
+func (n *Node) retireAuthority(ok bool, p *assistantProc, keepRecovery bool) { // keepRecovery only for a same-id restart replacement retaining its chain (#33387 P1); callers must not hold p.mu (n->k->p)
+	if k := n.keeper(); ok && p != nil && k != nil {
+		k.forget(p, keepRecovery)
+	}
 }
 
 // stopAtConnectionEnd ends the conversations ids, the warm spare, and any already-retired assistant process owned by
@@ -584,6 +591,7 @@ func (n *Node) reapIdleHeld(id string, p *assistantProc, skipped bool) {
 		return
 	}
 	n.takeAssistantLocked(id)
+	n.retireAuthority(true, p, false)
 	if p.cx != nil {
 		p.invalidateUpdateTasks()
 	}

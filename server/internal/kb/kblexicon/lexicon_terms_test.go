@@ -34,7 +34,7 @@ func TestShortNoiseTermsAndLatinBoundaries(t *testing.T) {
 
 func TestDuplicateTermAcrossGroupsWarnsAndKeepsFirstClass(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".lexicon.json")
-	writeLexicon(t, path, `{"version":1,"equivalents":[["alpha","beta"],["alpha","gamma"]]}`)
+	writeLexicon(t, path, `{"version":1,"equivalents":[["alpha","beta"],["alpha","gamma","delta"]]}`)
 	var warnings []string
 	l := NewLoader(path, func(format string, args ...any) { warnings = append(warnings, fmt.Sprintf(format, args...)) })
 	lex := l.Reload()
@@ -44,8 +44,31 @@ func TestDuplicateTermAcrossGroupsWarnsAndKeepsFirstClass(t *testing.T) {
 	if got := lex.Equivalents("alpha"); len(got) != 1 || got[0] != "beta" {
 		t.Fatalf("first equivalence class was not retained: %v", got)
 	}
+	if got := lex.Equivalents("gamma"); len(got) != 1 || got[0] != "delta" {
+		t.Fatalf("later class retained the duplicate term: %v", got)
+	}
+	if len(lex.classes) != 2 || len(lex.classes[1]) != 2 || lex.classes[1][0] != "gamma" || lex.classes[1][1] != "delta" {
+		t.Fatalf("later class terms = %v, want [gamma delta]", lex.classes)
+	}
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "more than one equivalence group") {
 		t.Fatalf("duplicate warning = %v", warnings)
+	}
+}
+
+func TestDuplicateOnlyTermInLaterClassDropsWholeClass(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".lexicon.json")
+	writeLexicon(t, path, `{"version":1,"equivalents":[["alpha","beta"],["alpha","gamma"]]}`)
+	var warnings []string
+	l := NewLoader(path, func(format string, args ...any) { warnings = append(warnings, fmt.Sprintf(format, args...)) })
+	lex := l.Reload()
+	if got := lex.Equivalents("gamma"); got != nil {
+		t.Fatalf("gamma belongs to a collapsed singleton class: %v", got)
+	}
+	if len(lex.classes) != 1 {
+		t.Fatalf("classes = %d, want only the first class", len(lex.classes))
+	}
+	if lex.duplicateTerms != 1 || len(warnings) != 1 {
+		t.Fatalf("duplicateTerms = %d, warnings = %v; want one of each", lex.duplicateTerms, warnings)
 	}
 }
 

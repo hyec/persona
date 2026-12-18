@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/compaction/discussion"
@@ -197,6 +198,7 @@ type sessionState struct {
 	// record so a node restart neither loses it nor carries it out without the message. Written by setPendingSwitch,
 	// which never makes a record; cleared by the start that carries it out (which writes a new record).
 	PendingSwitch *proto.PendingSwitch `json:"pending_switch,omitempty"`
+	PendingModel  *queuedModel         `json:"pending_model,omitempty"`
 	// ModelRecovery: the node's own bounded recovery has this protected conversation answering on another model, or
 	// its chain was exhausted (#7824). Node-owned state, not a user preference: it never changes the configured model
 	// and is cleared once the configured model runs again. Persisted so a node restart keeps the marker.
@@ -475,8 +477,23 @@ func (s *stateFile) setPendingSwitch(id string, ps *proto.PendingSwitch) bool {
 		if ps != nil {
 			c := *ps
 			ps = &c
+			v.PendingModel = nil
 		}
 		v.PendingSwitch = ps
+		return true
+	})
+}
+
+// setQueuedModel writes the queue and clears a launcher pick in the same record update.
+func (s *stateFile) setQueuedModel(id string, model *queuedModel) bool {
+	return s.update(id, func(v *sessionState) bool {
+		if v.PendingModel == model {
+			return false
+		}
+		v.PendingModel = model
+		if model != nil && model.Error == "" {
+			v.PendingSwitch = nil
+		}
 		return true
 	})
 }
@@ -532,6 +549,7 @@ func (s *stateFile) adoptSwitch(id string, v sessionState) {
 		cur.Launcher, cur.Model, cur.ModelFingerprint, cur.ModelEffort = v.Launcher, v.Model, v.ModelFingerprint, v.ModelEffort
 		cur.Cwd, cur.StartedAt, cur.PlanThen, cur.Pane, cur.PendingSwitch = v.Cwd, v.StartedAt, v.PlanThen, v.Pane, v.PendingSwitch
 		cur.DispatchReadonly = cur.DispatchReadonly || v.DispatchReadonly
+		cur.PendingModel = v.PendingModel
 		cur.EngineHistory, cur.PendingHandoff = v.EngineHistory, v.PendingHandoff // a switch to another engine (engine_switch.go)
 		cur.MCPPolicy = cloneAgentMCPPolicy(v.MCPPolicy)
 		cur.EngineRuntime = v.EngineRuntime
@@ -653,7 +671,7 @@ func (s *stateFile) get(id string) (sessionState, bool) {
 
 func (s *stateFile) personaStart(id string) (sessionState, bool) {
 	row, ok := s.get(id)
-	if ok && row.Launcher == "" && (isCodexWaitID(id) || isCursorSessionID(id) || row.ExternalResume) {
+	if ok && row.Launcher == "" && (isCodexWaitID(id) || cursor.EIsCursorSessionID(id) || row.ExternalResume) {
 		return sessionState{}, false // a manually discovered waiting/Cursor pane row or external stopped mode pick
 	}
 	return row, ok
@@ -668,7 +686,7 @@ func (s *stateFile) launchOrigin(id string) (owned, known bool) {
 	if s.olderStarts[id] {
 		return true, true
 	}
-	if row, ok := s.Sessions[id]; ok && (!(isCodexWaitID(id) || isCursorSessionID(id)) || row.Launcher != "") {
+	if row, ok := s.Sessions[id]; ok && (!(isCodexWaitID(id) || cursor.EIsCursorSessionID(id)) || row.Launcher != "") {
 		return !row.ExternalResume, true
 	}
 	if alias := s.startAliases[id]; alias != "" {

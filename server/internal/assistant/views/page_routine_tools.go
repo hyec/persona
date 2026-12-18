@@ -2,7 +2,6 @@ package views
 
 import (
 	"context"
-	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -18,16 +17,21 @@ func pageRoutineRefusedTool(name string) bool {
 	return false
 }
 
-// withoutPageRoutineTools returns a non-nil tool list without the tools whose listing depends on whether the caller is
-// a page-bound routine run: page, and the tools such a run is never listed. What is left is in both the routine's and
-// the ordinary conversation's list, so it grants nothing either answer would refuse while the caller's identity is
-// unavailable; every other tool stays.
-func withoutPageRoutineTools(tools []proto.Tool) []proto.Tool {
-	out := slices.DeleteFunc(slices.Clone(tools), func(tool proto.Tool) bool {
-		return tool.Name == PageToolName || pageRoutineRefusedTool(tool.Name)
-	})
-	if out == nil {
-		return []proto.Tool{}
+// routineTools preserves order and always returns a non-nil list. With no
+// verified grant, keep only tools common to both possible caller identities.
+func routineTools(tools []proto.Tool, pageID string, allowed bool) []proto.Tool {
+	out := make([]proto.Tool, 0, len(tools))
+	for _, tool := range tools {
+		if pageRoutineRefusedTool(tool.Name) {
+			continue
+		}
+		if tool.Name == PageToolName {
+			if !allowed {
+				continue
+			}
+			tool = pageRoutineTool(pageID)
+		}
+		out = append(out, tool)
 	}
 	return out
 }
@@ -44,5 +48,5 @@ func PageRoutineIdentityFailure(ctx context.Context, err error, tools []proto.To
 	if pageRoutineAttested(ctx) {
 		return map[string]any{"error": err.Error()}
 	}
-	return map[string]any{"tools": withoutPageRoutineTools(tools), "tool_language": language}
+	return map[string]any{"tools": routineTools(tools, "", false), "tool_language": language}
 }

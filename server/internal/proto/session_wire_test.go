@@ -43,6 +43,9 @@ func wireSamples(t *testing.T, ty reflect.Type) []reflect.Value {
 	var out []reflect.Value
 	add := func(v any) { out = append(out, reflect.ValueOf(v).Convert(ty)) }
 	switch {
+	case ty == reflect.TypeFor[OptionalBool]():
+		add(BoolFalse)
+		add(BoolTrue)
 	case ty == reflect.TypeFor[TitleSource]():
 		for _, source := range []TitleSource{TitleSourceUnknown, TitleSourceManual, TitleSourceAuto, TitleSourcePrompt, TitleSourceRuntime, 255} {
 			add(source)
@@ -364,6 +367,23 @@ func TestForegroundStalledSinceWire(t *testing.T) {
 	b, err = json.Marshal(&Session{SessionID: "s1", Status: StatusWorking})
 	if err != nil || bytes.Contains(b, []byte("foreground_stalled_since")) {
 		t.Fatalf("unset timestamp must be omitted: %s, %v", b, err)
+	}
+}
+
+func TestSessionBackgroundUnreadRoundTrip(t *testing.T) {
+	for _, decision := range []OptionalBool{BoolUnset, BoolFalse, BoolTrue} {
+		s := Session{State: StateUnread, SessionID: "sample"}
+		s.SetAgentIntroduced(true)
+		s.ProjectBackgroundUnread(decision != BoolUnset, decision == BoolTrue)
+		data, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded Session
+		if err := json.Unmarshal(data, &decoded); err != nil || !decoded.AgentIntroduced() ||
+			decoded.Hierarchy.BackgroundUnread != decision || bytes.Contains(data, []byte("background_unread")) != (decision != BoolUnset) {
+			t.Fatalf("decision %v lost in %s: %v", decision, data, err)
+		}
 	}
 }
 

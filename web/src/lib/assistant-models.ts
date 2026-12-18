@@ -153,12 +153,12 @@ function configuredAgentOf(
   return { known: false };
 }
 
-/** A confirmed Main-chat-setting mismatch: both launchers are known and their agent kinds differ. An unloaded list,
+/** A confirmed default mismatch: both launchers are known and their agent kinds differ. An unloaded list,
  *  an unknown default, another launcher of the same kind, or a conversation's own pick changes nothing. */
 export function mainChatAgentMismatch(c: AssistantChat, info: AssistantLaunchers | undefined): MainChatAgentMismatch | undefined {
   const s = c.session;
   const actualLauncher = s ? sessionActualLauncher(s) : undefined;
-  if (!s || !c.isMain || !actualLauncher || !info || assistantPick(c)) return undefined;
+  if (!s || !(c.followsDefault ?? c.isMain) || !actualLauncher || !info || assistantPick(c)) return undefined;
   const configuredLauncher = (c.def === undefined ? info.def : c.def)?.provider || c.config;
   if (!configuredLauncher || canonicalLauncher(configuredLauncher) === canonicalLauncher(actualLauncher)) return undefined;
   const configured = findAssistantLauncher(info, configuredLauncher);

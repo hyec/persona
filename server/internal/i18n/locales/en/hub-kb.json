@@ -5,5 +5,8 @@
   "memory_by_agent_unknown": "reported by an agent",
   "person_owner_fallback": "the owner",
   "person_relevance": "Importance {importance} · Relevance to {owner} {relevance} · {tags}",
-  "person_private_chats": "## Private chats with {owner}"
+  "person_private_chats": "## Private chats with {owner}",
+  "person_confirmed_facts": "## Confirmed facts",
+  "person_projects": "## Projects",
+  "person_chats": "## Chats"
 }

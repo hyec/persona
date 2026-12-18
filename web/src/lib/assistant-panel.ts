@@ -30,6 +30,7 @@ import type { ModelPick } from "./types";
 function panelModel(m: AgentModel, engine: string, starting: boolean): PanelModel {
   const efforts = m.effort_options !== undefined ? m.effort_options.map((o) => o.id) : m.efforts;
   const out: PanelModel = { id: m.id, name: modelName(m), efforts: efforts ?? (m.custom && engine === "claude" ? ALL_EFFORTS : []) };
+  if (m.owned_by) out.owner = m.owned_by;
   const description = modelRowDescription(m);
   if (description) out.description = description;
   if (m.resolved) out.resolved = m.resolved;

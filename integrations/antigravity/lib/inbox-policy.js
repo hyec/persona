@@ -8,6 +8,9 @@ function buildInboxAgyArgs(baseArgs,inboxSettingsPath,geminiDir,isolate=true){co
 
 const assistantWriteTool = /^(?:write|edit|multiedit|notebookedit|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|notebook_edit|apply_patch)$/i;
 const assistantWriteRule = /^(?:[*(]|(?:command|bash|run_command|execute_command|shell|terminal|send_command_input|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|notebook_edit|apply_patch)(?:\(|$))/i;
+const readonlyAllowRule = /^(?:read_file|view_file|grep_search|find_by_name|list_dir|search_web|read_url_content|mcp\(persona(?:_[0-9a-fA-F]{8,16})?\/)(?:\(|$)/i;
+const readonlyDeniedMappedTool = /^(?:write|edit|multiedit|notebookedit|exitplanmode|enterplanmode|agent|task|todowrite|taskcreate|taskupdate|tasklist|taskget|taskoutput)$/i;
+const readonlyDeniedRawTool = /^(?:write|edit|multiedit|notebookedit|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|notebook_edit|apply_patch|exit_plan_mode|enter_plan_mode|external_terminal|invoke_subagent|update_steps)$/i;
 
 export function assistantNativeWrite(tc, name) {
   const rawName = String(tc?._meta?.toolName || tc?.name || "").trim();
@@ -23,21 +26,38 @@ export function assistantNativeWrite(tc, name) {
   return paths.size <= 1 && typeof path === "string" && Buffer.byteLength(path) <= 4096 ? path : "";
 }
 
-export function buildAssistantWriteArgs(args, agyDir, home) {
+export function isReadonlyDeniedTool(tc, name) {
+  const rawName = String(tc?._meta?.toolName || tc?.name || "").trim();
+  return assistantNativeWrite(tc, name) !== void 0 || readonlyDeniedMappedTool.test(String(name || "").trim()) || readonlyDeniedRawTool.test(rawName);
+}
+
+function buildRestrictedAgyArgs(args, agyDir, home, { readonly = false } = {}) {
   const { permissions = {} } = readExistingAgySettingsSafe(agyDir);
   const rules = kind => Array.isArray(permissions?.[kind]) ? permissions[kind].filter(value => typeof value === "string") : [];
   const writeRules = ["command(*)", "write_file(*)", "write_to_file(*)", "edit_file(*)", "replace_file_content(*)", "multi_replace_file_content(*)", "notebook_edit(*)", "apply_patch(*)"];
   const protectedWrites = agySettingsDenyPaths(defaultAgyDenyPatterns(agyDir, home))
     .filter(path => !BAD_SETTINGS_ENTRY_RE.test(path)).map(path => `write_file(${path})`);
+  const allow = readonly
+    ? [...new Set(["mcp(persona/*)", ...rules("allow").filter(rule => readonlyAllowRule.test(rule.trim()))])]
+    : rules("allow").filter(rule => !assistantWriteRule.test(rule.trim()));
+  const deny = [...new Set([...rules("deny"), ...protectedWrites, ...(readonly ? ["external_terminal(*)"] : [])])];
   const settings = {
     agentMode: "",
     toolPermission: "request-review",
     permissions: {
-      allow: rules("allow").filter(rule => !assistantWriteRule.test(rule.trim())),
+      allow,
       ask: [...new Set([...rules("ask"), ...writeRules])],
-      deny: [...new Set([...rules("deny"), ...protectedWrites])],
+      deny,
     },
   };
   const safeArgs = Array.isArray(args) ? args.filter((arg, i) => arg !== "--dangerously-skip-permissions" && arg !== "--settings" && !arg.startsWith("--settings=") && args[i - 1] !== "--settings") : void 0;
   return buildInboxAgyArgs(safeArgs, JSON.stringify(settings), "", false);
+}
+
+export function buildAssistantWriteArgs(args, agyDir, home) {
+  return buildRestrictedAgyArgs(args, agyDir, home, { readonly: false });
+}
+
+export function buildReadonlyAgyArgs(args, agyDir, home) {
+  return buildRestrictedAgyArgs(args, agyDir, home, { readonly: true });
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -359,7 +360,7 @@ func (h *Hub) adminOwnerRoutes(mux *http.ServeMux) {
 		writeErrCode(w, 404, "not_found", i18n.Err("sharing.not_found"))
 	}
 	mux.HandleFunc("GET /api/v1/admin/owner-subjects", wrap(func(w http.ResponseWriter, r *http.Request, s ownerAuthStore, _ string) {
-		shareHeaders(w)
+		publicshare.ShareHeaders(w)
 		subjects, err := s.OwnerSubjects(r.Context(), h.hubID())
 		if err != nil {
 			fail(w, err)
@@ -371,7 +372,7 @@ func (h *Hub) adminOwnerRoutes(mux *http.ServeMux) {
 		writeJSON(w, ownerSubjectsResponse{Subjects: subjects})
 	}))
 	mux.HandleFunc("GET /api/v1/admin/owner-subjects/overview", wrap(func(w http.ResponseWriter, r *http.Request, s ownerAuthStore, admin string) {
-		shareHeaders(w)
+		publicshare.ShareHeaders(w)
 		issuer := h.hubID()
 		subjects, err := s.OwnerSubjects(r.Context(), issuer)
 		if err != nil {
@@ -637,7 +638,7 @@ func (h *Hub) adminOwnerRoutes(mux *http.ServeMux) {
 		})
 	}))
 	mux.HandleFunc("POST /api/v1/admin/owner-subjects", wrap(func(w http.ResponseWriter, r *http.Request, s ownerAuthStore, admin string) {
-		shareHeaders(w)
+		publicshare.ShareHeaders(w)
 		var p struct {
 			Label  string `json:"label"`
 			Reason string `json:"reason"`
@@ -654,7 +655,7 @@ func (h *Hub) adminOwnerRoutes(mux *http.ServeMux) {
 		writeJSON(w, out)
 	}))
 	mux.HandleFunc("PUT /api/v1/admin/owner-subjects/{subject}", wrap(func(w http.ResponseWriter, r *http.Request, _ ownerAuthStore, admin string) {
-		shareHeaders(w)
+		publicshare.ShareHeaders(w)
 		rs := h.ownerRenameStore()
 		if rs == nil {
 			writeErrCode(w, 503, "authority_unavailable", i18n.Err("sharing.unavailable"))

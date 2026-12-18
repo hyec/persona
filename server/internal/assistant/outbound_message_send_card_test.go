@@ -124,7 +124,7 @@ func TestMessageSendCardSetsEditableTextAndSendsEditedBodyWithAudit(t *testing.T
 			row.PipelineVersion != "" || row.EditReason != "" || row.LintHits != nil || row.Authored != proto.SentAuthoredModelEdited || row.ToneCard != "" || row.ToneCardVersion != 0 {
 			t.Fatalf("bot audit row = %+v", row)
 		}
-		var through map[string]string
+		var through map[string]any
 		if err := json.Unmarshal(row.LetThrough, &through); err != nil || through["kind"] != "card" || through["interaction_id"] != card.ID ||
 			through["edited_from"] != "Original assistant draft." || through["outcome"] != "sent" {
 			t.Fatalf("let_through = %+v err=%v", through, err)
@@ -182,7 +182,7 @@ func TestMessageSendCardSetsEditableTextAndSendsEditedBodyWithAudit(t *testing.T
 		case <-time.After(3 * time.Second):
 			t.Fatal("unchanged send did not settle")
 		}
-		var through map[string]string
+		var through map[string]any
 		if len(c.got) != 1 || c.got[0].Text != "Unchanged body." || json.Unmarshal(st.audit[0].LetThrough, &through) != nil {
 			t.Fatalf("transport=%+v let_through=%s", c.got, st.audit[0].LetThrough)
 		}

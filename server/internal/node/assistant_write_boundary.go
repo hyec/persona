@@ -5,12 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/execpolicy"
@@ -18,7 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/writeboundary"
-	"github.com/nwverse/persona/server/internal/writeboundary/ossandbox"
 )
 
 const assistantWriteBoundaryReason = "write_boundary"
@@ -184,13 +180,7 @@ func (n *Node) agyWriteSandbox(cfg proto.AssistantWriteBoundary, cwd string) ([]
 	if !cfg.OSSandbox || cfg.IsZero() {
 		return nil, nil
 	}
-	var engineRoots []string
-	for _, dir := range n.knownAgyDirs() {
-		for _, name := range []string{"brain", "conversations", "logs", "tmp"} {
-			engineRoots = append(engineRoots, filepath.Join(dir, name))
-		}
-	}
-	return n.writeSandboxPrefix(cfg, cwd, engineRoots)
+	return n.writeSandboxPrefix(cfg, cwd, writeboundary.AgyEngineRoots(n.knownAgyDirs()))
 }
 
 func (n *Node) runtimeWriteProfilesConnected() bool {
@@ -246,31 +236,21 @@ func (n *Node) writeSandboxPrefix(cfg proto.AssistantWriteBoundary, cwd string, 
 	if cfg.IsZero() || !cfg.OSSandbox {
 		return nil, nil
 	}
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		return nil, fmt.Errorf("assistant write sandbox is unavailable on %s", runtime.GOOS)
-	}
 	if n.assistantLarkInvalid() {
 		return nil, errors.New("main conversation write policy is unavailable")
 	}
-	tmp := filepath.Join(cwd, ".persona-runtime-tmp")
-	roots := append(n.writeBoundaryRoots(cfg, cwd), tmp)
-	// Runtime-owned state paths are specific to the engine. They are never
-	// passed to the application-level write allowlist.
-	roots = append(roots, engineRoots...)
-	canonical := writeboundary.CanonicalRoots(n.home, roots)
-	if len(canonical) == 0 {
-		return nil, errors.New("main conversation write sandbox has no writable directories")
+	return writeboundary.BuildSandboxPrefix(n.bin, n.home, filepath.Join(cwd, ".persona-runtime-tmp"), n.writeBoundaryRoots(cfg, cwd), engineRoots)
+}
+
+func (n *Node) agyReadonlySandbox(ch *agyChannelSpec) ([]string, error) {
+	if n == nil {
+		return nil, errors.New("read-only sandbox requires node context")
 	}
-	for _, dir := range canonical {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, fmt.Errorf("prepare main conversation write sandbox: %w", err)
-		}
+	var env map[string]string
+	if ch != nil {
+		env = ch.Env
 	}
-	prefix, err := ossandbox.Prefix(n.bin, canonical)
-	if err != nil {
-		return nil, err
-	}
-	return append([]string{"/usr/bin/env", "TMPDIR=" + tmp}, prefix...), nil
+	return writeboundary.AgyReadonlySandboxPrefix(n.bin, n.dir, n.home, n.knownAgyDirs(), writeboundary.AgyChannelExtraDirs(env))
 }
 
 func (n *Node) assistantWriteLaunchPolicy(ctx context.Context, execution modelExecution) proto.AssistantWriteBoundary {
@@ -356,23 +336,11 @@ func (n *Node) confineClaudeStart(cfg proto.AssistantWriteBoundary, cwd string, 
 		return cmd, nil
 	}
 	config := firstNonEmpty(envValue(cmd.Env, "CLAUDE_CONFIG_DIR"), n.defaultClaudeDir())
-	roots := []string{filepath.Join(config, "projects", memoryKey(cwd))}
-	for _, name := range []string{"debug", "session-env", "shell-snapshots", "todos", "tasks", "plans", "telemetry"} {
-		roots = append(roots, filepath.Join(config, name))
-	}
-	prefix, err := n.writeSandboxPrefix(cfg, cwd, roots)
+	prefix, err := n.writeSandboxPrefix(cfg, cwd, writeboundary.ClaudeSandboxRoots(config, memoryKey(cwd)))
 	if err != nil {
 		return nil, err
 	}
-	return wrapAssistantWriteSandbox(prefix, cmd), nil
-}
-
-func wrapAssistantWriteSandbox(prefix []string, cmd *exec.Cmd) *exec.Cmd {
-	argv := append(slices.Clone(prefix), cmd.Path)
-	argv = append(argv, cmd.Args[1:]...)
-	wrapped := exec.Command(argv[0], argv[1:]...)
-	wrapped.Dir, wrapped.Env = cmd.Dir, cmd.Env
-	return wrapped
+	return writeboundary.WrapSandboxCmd(prefix, cmd), nil
 }
 
 func (n *Node) confineCodexStart(config proto.AssistantWriteBoundary, cwd string, cmd *exec.Cmd) (*exec.Cmd, error) {
@@ -380,24 +348,18 @@ func (n *Node) confineCodexStart(config proto.AssistantWriteBoundary, cwd string
 		return cmd, nil
 	}
 	home := firstNonEmpty(envValue(cmd.Env, "CODEX_HOME"), n.codexHome())
-	var private []string
 	if home != "" {
-		for _, path := range []string{"sessions", "archived_sessions", "logs", "log", "tmp", "shell_snapshots", "memories", "sqlite"} {
-			private = append(private, filepath.Join(home, path))
-		}
-		sqlite := filepath.Join(home, "sqlite")
-		cmd.Env = append(withoutEnv(cmd.Env, []string{"CODEX_SQLITE_HOME"}), "CODEX_SQLITE_HOME="+sqlite)
+		cmd.Env = append(withoutEnv(cmd.Env, []string{"CODEX_SQLITE_HOME"}), "CODEX_SQLITE_HOME="+filepath.Join(home, "sqlite"))
 	}
-	prefix, err := n.writeSandboxPrefix(config, cwd, private)
+	prefix, err := n.writeSandboxPrefix(config, cwd, writeboundary.CodexSandboxRoots(home))
 	if err != nil {
 		return nil, err
 	}
-	return wrapAssistantWriteSandbox(prefix, cmd), nil
+	return writeboundary.WrapSandboxCmd(prefix, cmd), nil
 }
 
 func codexBoundaryPolicy(roots []string) map[string]any {
-	return map[string]any{"type": "workspaceWrite", "writableRoots": roots, "networkAccess": true,
-		"excludeTmpdirEnvVar": true, "excludeSlashTmp": true}
+	return writeboundary.CodexBoundaryPolicy(roots)
 }
 
 func (n *Node) codexBoundaryRoots(ctx context.Context, isMain bool, cwd string, launched proto.AssistantWriteBoundary) ([]string, error) {
@@ -408,9 +370,6 @@ func (n *Node) codexBoundaryRoots(ctx context.Context, isMain bool, cwd string, 
 	cfg, _, known := snapshot.Boundary()
 	fromLaunch := false
 	if !known && launched.OSSandbox && !cfg.OSSandbox {
-		// Started confined, with no policy to go by or one that cannot be verified and lacks the OS sandbox: the
-		// directories it was started with, which its OS sandbox already allows no more than. Its hook refuses writes
-		// until the policy arrives; reads go on.
 		cfg, fromLaunch = launched, true
 	}
 	if cfg.IsZero() || !cfg.OSSandbox {
@@ -419,16 +378,9 @@ func (n *Node) codexBoundaryRoots(ctx context.Context, isMain bool, cwd string, 
 	if !fromLaunch && snapshot.Invalid() {
 		return nil, errors.New("main conversation write policy is unavailable")
 	}
-	roots := writeboundary.CanonicalRoots(n.home, n.writeBoundaryRoots(cfg, cwd))
-	realCwd, err := filepath.EvalSymlinks(cwd)
-	if err != nil || !slices.ContainsFunc(roots, func(root string) bool {
-		return realCwd == root || strings.HasPrefix(realCwd, root+string(filepath.Separator))
-	}) {
-		// Codex always adds its turn CWD in workspace-write; fail closed if
-		// an external launcher would implicitly grant another directory.
-		return nil, errors.New("main conversation must start from a writable assistant directory")
-	}
-	return roots, checkCodexSandboxRootLinks(ctx, roots)
+	return writeboundary.ValidateCodexBoundaryRoots(n.home, cwd, n.writeBoundaryRoots(cfg, cwd), func(name string) error {
+		return refusal("codex_writable_symlink", i18n.T(i18n.From(ctx), "rpc-errors.codex_writable_symlink", i18n.Args{"name": name}), nil)
+	})
 }
 
 // writeBoundaryBashOnly answers a Bash call of a conversation that only its hook says was started with the write

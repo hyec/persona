@@ -639,5 +639,121 @@ esac
         self.assertIn("allowing overwrite of uncontained live commit", allowed.stderr)
         self.assertNotEqual(live_bin.read_text(encoding="utf-8"), original)
 
+    def test_skip_web_updates_local_hub_without_building_or_touching_web(self):
+        existing_web = self.state / "web"
+        existing_web.mkdir(parents=True, exist_ok=True)
+        (existing_web / "index.html").write_text("existing web kept", encoding="utf-8")
+        # Make npm fail immediately if build_web is ever invoked.
+        executable(self.commands / "npm", f"#!{BASH}\necho 'npm should not run' >&2\nexit 88\n")
+
+        for mode, extra_args, extra_env in (
+            ("flag", ["--skip-web"], {}),
+            ("env", [], {"PERSONA_DEPLOY_SKIP_WEB": "1"}),
+        ):
+            with self.subTest(mode=mode):
+                shutil.rmtree(self.state / "bin", ignore_errors=True)
+                self.calls.write_text("", encoding="utf-8")
+                config = Path(self.env["PERSONA_CONFIG"])
+                data = json.loads(config.read_text(encoding="utf-8"))
+                data["machines"][0].update(os="linux", arch="amd64")
+                config.write_text(json.dumps(data), encoding="utf-8")
+                env = dict(self.env, **extra_env)
+                result = subprocess.run(
+                    [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "--admin-access", "lan", "--platforms=host", *extra_args, "local-hub"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=DEPLOY_TIMEOUT,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + "\n" + result.stderr)
+                self.assertIn("web: skipped (--skip-web)", result.stdout)
+                self.assertEqual((existing_web / "index.html").read_text(encoding="utf-8"), "existing web kept")
+                self.assertEqual(len(self.builds()), 5)  # 4 host packages plus staged persona-hub
+                for name in ("personad", "persona-hub", "persona-manager"):
+                    self.assertTrue((self.state / "bin" / name).is_file(), name)
+
+    def test_skip_web_refuses_web_target_and_invalid_env(self):
+        res_target = subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "--skip-web", "web"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=DEPLOY_TIMEOUT,
+        )
+        self.assertEqual(res_target.returncode, 2, res_target.stdout + "\n" + res_target.stderr)
+        self.assertIn("--skip-web cannot be used with the web target", res_target.stderr)
+
+        res_env = subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "web"],
+            env=dict(self.env, PERSONA_DEPLOY_SKIP_WEB="maybe"),
+            capture_output=True,
+            text=True,
+            timeout=DEPLOY_TIMEOUT,
+        )
+        self.assertEqual(res_env.returncode, 2, res_env.stdout + "\n" + res_env.stderr)
+        self.assertIn("PERSONA_DEPLOY_SKIP_WEB", res_env.stderr)
+
+    def test_go_jobs_validation_and_serial_mode(self):
+        for bad in ("0", "-2", "abc"):
+            with self.subTest(bad=bad):
+                res = subprocess.run(
+                    [BASH, str(self.repo / "scripts/deploy/deploy.sh"), f"--go-jobs={bad}", "local-hub"],
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    timeout=DEPLOY_TIMEOUT,
+                )
+                self.assertEqual(res.returncode, 2, res.stdout + "\n" + res.stderr)
+                self.assertIn("--go-jobs must be a positive integer", res.stderr)
+
+        config = Path(self.env["PERSONA_CONFIG"])
+        data = json.loads(config.read_text(encoding="utf-8"))
+        data["machines"][0].update(os="linux", arch="amd64")
+        config.write_text(json.dumps(data), encoding="utf-8")
+        res_serial = subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "--admin-access", "lan", "--platforms=host", "--skip-web", "--go-jobs", "1", "local-hub"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=DEPLOY_TIMEOUT,
+        )
+        self.assertEqual(res_serial.returncode, 0, res_serial.stdout + "\n" + res_serial.stderr)
+        self.assertEqual(len(self.builds()), 5)
+
+    def test_parallel_go_build_failure_reports_target_and_aborts_before_install(self):
+        config = Path(self.env["PERSONA_CONFIG"])
+        data = json.loads(config.read_text(encoding="utf-8"))
+        data["machines"][0].update(os="linux", arch="amd64")
+        config.write_text(json.dumps(data), encoding="utf-8")
+        executable(
+            self.commands / "go",
+            f"#!{sys.executable}\n"
+            "import pathlib, sys\n"
+            "if sys.argv[1] == 'env': print({'GOHOSTOS': 'linux', 'GOHOSTARCH': 'amd64'}[sys.argv[2]]); sys.exit(0)\n"
+            "if sys.argv[1] == 'generate': sys.exit(0)\n"
+            "if sys.argv[1] == 'build':\n"
+            "    p = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
+            "    if p.name.startswith('persona-hub-'):\n"
+            "        print('simulated hub compile error', file=sys.stderr)\n"
+            "        sys.exit(7)\n"
+            "    p.parent.mkdir(parents=True, exist_ok=True)\n"
+            "    p.write_text('#!/bin/sh\\necho ok\\n')\n"
+            "    p.chmod(0o755)\n"
+            "    sys.exit(0)\n"
+            "sys.exit(2)\n",
+        )
+        res = subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "--admin-access", "lan", "--platforms=host", "--skip-web", "--go-jobs=5", "local-hub"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=DEPLOY_TIMEOUT,
+        )
+        self.assertEqual(res.returncode, 7, res.stdout + "\n" + res.stderr)
+        self.assertIn("go build failed (bin/persona-hub-linux-amd64)", res.stderr)
+        self.assertIn("simulated hub compile error", res.stderr)
+        self.assertFalse((self.state / "bin/personad").exists())
+        self.assertFalse((self.state / "bin/persona-hub").exists())
+
 if __name__ == "__main__":
     unittest.main()

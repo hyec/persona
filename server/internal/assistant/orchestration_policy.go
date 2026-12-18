@@ -13,6 +13,7 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -580,9 +581,7 @@ func reworkEscalationOnOff(l i18n.Lang, on bool) string {
 
 // coveredByTaskOn reports whether the opt-in covered-by relation (#31238) is enabled. Nil/false keeps the historical
 // follow-up and internal-date-park behavior exactly.
-func coveredByTaskOn(v Settings) bool {
-	return v.CoveredByTask != nil && *v.CoveredByTask
-}
+func coveredByTaskOn(v Settings) bool { return v.on(featurechannel.FeatureCoveredByTask()) }
 
 func (s *Service) verifiedOwnerRequestTurn(ctx context.Context, machine, session string) bool {
 	if machine == "" || session == "" || ctx.Value(asideCallerKey{}) != nil || isOutwardReader(ctx) ||

@@ -18,6 +18,20 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+func TestTodoReadySupervisorDirectionFallbackAndTaskLeaderContract(t *testing.T) {
+	s, f := newTodoReadyService(t, &memStore{})
+	ctx := context.Background()
+	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
+	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
+		proto.Session{SessionID: "dir1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+	cfg := s.settings(ctx)
+	failSupervisionIf(t, s.todoReadySupervisor(ctx, cfg, Todo{DirectionID: "inactive", Origin: "conv1"}) != "conv1", "inactive direction swallowed main origin")
+	failSupervisionIf(t, s.todoReadySupervisor(ctx, cfg, Todo{DirectionID: "dir1", Origin: "conv1"}) != "dir1", "live direction was not preferred")
+	putTestTodo(s, &Todo{ID: "leader-task", Agents: []TodoAgent{{MachineID: "server", SessionID: "lead-agent", Source: sourceLeader}}})
+	worker := Todo{DirectionID: "dir1", Origin: "conv1", Supervision: &Supervision{Supervisor: leaderRef("server", "lead-agent")}}
+	failSupervisionIf(t, s.todoReadySupervisor(ctx, cfg, worker) != "", "task leader route must return empty for leaderRoute")
+}
+
 func TestTodoAfterReadySinglePrereqTodoCompleteRoutesToMainNotBackground(t *testing.T) {
 	st := &memStore{}
 	s, f := newTodoReadyService(t, st)

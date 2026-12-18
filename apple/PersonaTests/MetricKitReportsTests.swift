@@ -9,9 +9,18 @@ struct MetricKitReportsTests {
     private let now = Date(timeIntervalSince1970: 1_750_000_000)
     private let app = MetricKitReports.App(bundleIdentifier: "com.example.persona", images: ["Persona", "PersonaKit"], pid: 4242)
 
+    private static let imageNames = ["libswiftCore.dylib", "Persona", "PersonaKit", "SwiftUICore", "UIKitCore", "libsystem_kernel.dylib"]
+
+    /// An image's UUID as MetricKit writes it (upper case) and where the fixtures load it.
+    private func uuid(_ image: String) -> String {
+        String(format: "0A1B2C3D-0000-4000-8000-%012X", (Self.imageNames.firstIndex(of: image) ?? 99) + 1)
+    }
+
+    private func base(_ image: String) -> UInt64 { 0x1_0000_0000 + UInt64((Self.imageNames.firstIndex(of: image) ?? 99) + 1) * 0x100_0000 }
+
     /// One frame's JSON around `inner` (its caller's frames), keys in MetricKit's order or with `subFrames` first.
     private func frame(_ image: String, _ offset: Int, inner: String? = nil, subFramesFirst: Bool = false) -> String {
-        let fields = #""binaryName":"\#(image)","binaryUUID":"00000000-0000-0000-0000-0000000000AA","offsetIntoBinaryTextSegment":\#(offset),"sampleCount":1,"address":\#(4_300_000_000 + offset)"#
+        let fields = #""binaryName":"\#(image)","binaryUUID":"\#(uuid(image))","offsetIntoBinaryTextSegment":\#(offset),"sampleCount":1,"address":\#(base(image) + UInt64(offset))"#
         guard let inner else { return "{\(fields)}" }
         return subFramesFirst ? #"{"subFrames":[\#(inner)],\#(fields)}"# : #"{\#(fields),"subFrames":[\#(inner)]}"#
     }
@@ -55,14 +64,39 @@ struct MetricKitReportsTests {
         #expect(frames.map(\.module) == ["Persona", "UIKitCore", "SwiftUICore", "PersonaKit", "Persona", "libswiftCore.dylib"])
         #expect(frames.map(\.inApp) == [true, false, false, true, true, false])
         #expect(frames.allSatisfy { $0.file == nil && $0.line == nil })
+        #expect(frames.map(\.address) == crashed.reversed().map { ErrorReports.hex(base($0.0) + UInt64($0.1)) })
+    }
+
+    @Test func eachImageTheFramesRunThroughIsListedOnceWithItsLoadAddress() throws {
+        var d = crash()
+        d.arch = "arm64e"
+        let r = try #require(MetricKitReports.report(d, app: app))
+        let images = try #require(r.images)
+        #expect(images.map(\.name) == ["libswiftCore.dylib", "Persona", "PersonaKit", "SwiftUICore", "UIKitCore"])
+        #expect(images.map(\.uuid) == images.compactMap(\.name).map { uuid($0).lowercased() })
+        #expect(images.map(\.address) == images.compactMap(\.name).map { ErrorReports.hex(base($0)) })
+        #expect(images.allSatisfy { $0.arch == "arm64e" && $0.size == nil })
+        // The other thread's image is not listed: only the frames sent are symbolicated.
+        #expect(!images.contains { $0.name == "libsystem_kernel.dylib" })
+    }
+
+    @Test func aFrameWithoutAUUIDOrAnAddressListsNoImage() throws {
+        let json = Data(#"{"callStacks":[{"threadAttributed":true,"callStackRootFrames":[{"binaryName":"A","binaryUUID":"not a uuid","offsetIntoBinaryTextSegment":5,"address":105,"subFrames":[{"binaryName":"B","binaryUUID":"\#(uuid("Persona"))","offsetIntoBinaryTextSegment":5}]}]}]}"#.utf8)
+        let stack = MetricKitReports.stack(json, images: [])
+        #expect(stack.frames.map(\.address) == [nil, "0x69"])
+        #expect(stack.images.isEmpty)
+        #expect(ErrorReports.uuid("70b89f2716343580a69557cdb41d7743") == "70b89f27-1634-3580-a695-57cdb41d7743")
+        #expect(ErrorReports.uuid("70B89F27-1634-3580-A695-57CDB41D7743") == "70b89f27-1634-3580-a695-57cdb41d7743")
+        #expect(ErrorReports.uuid("70b89f27") == nil && ErrorReports.uuid("zzb89f2716343580a69557cdb41d7743") == nil)
+        #expect(ErrorReports.hex(0) == "0x0" && ErrorReports.hex(UInt64.max) == "0xffffffffffffffff")
     }
 
     @Test func aFrameReadsTheSameWhateverTheKeyOrder() {
         let a = CallStackTree.threads(tree([(true, stack(crashed))]), limit: 64)
         let b = CallStackTree.threads(tree([(true, stack(crashed, subFramesFirst: true))]), limit: 64)
         #expect(a != nil && a == b)
-        #expect(a?.first?.frames.first == CallStackTree.Frame(image: "libswiftCore.dylib", uuid: "00000000-0000-0000-0000-0000000000AA",
-                                                                offset: 100, address: 4_300_000_100))
+        #expect(a?.first?.frames.first == CallStackTree.Frame(image: "libswiftCore.dylib", uuid: uuid("libswiftCore.dylib"),
+                                                                offset: 100, address: base("libswiftCore.dylib") + 100))
     }
 
     @Test func aStackOverflowsThousandsOfFramesAreReadWithoutRecursion() throws {

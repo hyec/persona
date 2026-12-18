@@ -292,6 +292,8 @@
   "change_terminal_cooldown": "ターミナルモデルのクールダウン: {changes}。以降のモデル利用不可の停止に適用されます。",
   "title_kb_rewrite_pacing": "ナレッジベースの書き直しペース",
   "change_kb_rewrite_pacing": "ナレッジベースの書き直しペース: {changes}。5 分以内にナレッジベースへ反映されます。",
+  "title_recording_day_audio_upload": "終日録音の音声アップロード",
+  "change_recording_day_audio_upload": "終日録音の音声アップロード: {before} → {after}。",
   "replace_kb_rewrite_pacing": "ナレッジベースの書き直しペース: 保存されている設定を読み取れないため、{settings} に置き換えます。5 分以内にナレッジベースへ反映されます。",
   "title_report_lines": "進捗報告の要約",
   "change_report_lines": "進捗報告の要約: {before} → {after}。次の報告から適用されます。",

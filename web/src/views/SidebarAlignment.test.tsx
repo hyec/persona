@@ -22,7 +22,7 @@ import { resetSidebarPrefs, setPageShown } from "../lib/sidebar-pages";
 import { connect, reset } from "../lib/store";
 import type { Machine, Session } from "../lib/types";
 import { Sidebar } from "./shell/navigation/Sidebar";
-import { SidebarFooterLink } from "./shell/navigation/SidebarRows";
+import { SessionRow, SidebarFooterLink } from "./shell/navigation/SidebarRows";
 import { GroupCount } from "./SidebarSection";
 import { MachineSection, SessionTally } from "./SidebarTree";
 
@@ -199,5 +199,25 @@ describe("sidebar alignment (#14892)", () => {
     expect(classes(recentFooter)).not.toContain("sidebar-branch-start");
     expect(classes(directionFooter)).toEqual(expect.arrayContaining(["sidebar-branch-start", "pr-2"]));
     expect(classes(directionFooter)).not.toContain("px-2");
+  });
+
+  it("gives conversation timestamps beside origin marks a right-aligned flex-basis slot while staying shrinkable", () => {
+    const noop = () => {};
+    const now = new Date().toISOString();
+    const forkChat = session("c-fork", { assistant: true, title: "sec Agent", origin: "fork", updated_at: now });
+    const plainChat = session("c-plain", { assistant: true, title: "persona", updated_at: now });
+    act(() => root.render(
+      <>
+        <SessionRow s={forkChat} k="c-fork" to={{ name: "persona", sid: "c-fork" }} reg={() => noop} hover={noop} active={false} go={() => noop} showState={false} icon="chat" />
+        <SessionRow s={plainChat} k="c-plain" to={{ name: "persona", sid: "c-plain" }} reg={() => noop} hover={noop} active={false} go={() => noop} showState={false} icon="chat" />
+      </>,
+    ));
+
+    const times = [...host.querySelectorAll<HTMLElement>("time")];
+    expect(times.length).toBe(2);
+    expect(classes(times[0])).toEqual(expect.arrayContaining(["min-w-0", "shrink-[20]", "text-right"]));
+    expect(times[0].className).toMatch(/basis-\[(?:3\.5|5\.25)rem\]/);
+    expect(classes(times[1])).toEqual(expect.arrayContaining(["min-w-0", "shrink-[20]"]));
+    expect(times[1].className).not.toMatch(/basis-\[/);
   });
 });

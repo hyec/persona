@@ -4295,7 +4295,7 @@ class VerifyTests(unittest.TestCase):
         # The retryable special case is specific to the UI gate: another checker's exit 2 is a plain failure.
         proc = subprocess.CompletedProcess(["web.sh"], 2, "", "lane broken")
         with patch.object(pr_watch_verify, "run", return_value=proc):
-            result = pr_watch_verify.run_check("CI web", ["bash", "web.sh"], ".", 1)
+            result = pr_watch_verify.run_check("CI web", [host_bash.bash(), "web.sh"], ".", 1)
         self.assertFalse(result["ok"])
 
     def test_core_ui_governance_violation_is_a_hard_verification_error_not_a_warning(self):

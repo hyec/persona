@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/directionidle"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -121,6 +122,53 @@ func TestLeaderReportsStuckOncePerDay(t *testing.T) {
 			got = e.reports(start.Add(50*time.Hour), true)
 			if len(got) != 1 || got[0].Todo != idle || got[0].ID == first {
 				t.Fatalf("the next day: %+v", got)
+			}
+		})
+	}
+}
+
+// A direction seat carries no space (#34853): its notices are told masked (the event and main's line, no push) when its
+// conversation's session says it is in a private space, or when that conversation cannot be found; a main-space one is
+// not. An unresolved offline placeholder: TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed (#35196).
+func TestLeaderStuckMasksPrivateDirection(t *testing.T) {
+	for _, tc := range []struct {
+		name, space    string
+		listed, masked bool
+	}{{"private session", "private-space-x", true, true}, {"conversation not found", "", false, true}, {"main space", "", true, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := directionEnv(t, &memStore{})
+			e.leaders("conv_lead_a")
+			setSettings(t, e.s, func(v *Settings) { v.Main = "conv_main" })
+			spaceSupervised(e.s, "private-space-x", "space-lead-x")
+			privateSpace(e.s, "private-space-x")
+			rows := []proto.Session{{MachineID: "server", SessionID: "conv_main", Assistant: true, Status: proto.StateIdle}}
+			if tc.listed {
+				rows = append(rows, proto.Session{MachineID: "server", SessionID: "conv_lead_a", Assistant: true, Space: tc.space, Title: "Secret direction"})
+			}
+			e.f.setSessions("server", rows...)
+			e.f.setSessions("mac", proto.Session{MachineID: "mac", SessionID: "s-idle", State: proto.StateIdle})
+			id := e.leaderTask("Secret stuck task", "conv_lead_a")
+			e.s.todos.mu.Lock()
+			e.s.todos.todos[id].Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-idle"}}
+			e.s.todos.mu.Unlock()
+			got := e.reports(time.Now().Add(121*time.Minute), true)
+			if len(got) != 1 || got[0].Kind != "stuck" || strings.Contains(got[0].Text, "Secret stuck task") == tc.masked {
+				t.Fatalf("stuck report: %+v", got)
+			}
+			waitForLeaderStuck(t, e.s, id, "")
+			for _, kind := range []string{sigLeaderDown, sigDirectionIdle} { // the direction-level notices without a to-do (#35196)
+				e.s.signal(superviseSignal{To: "conv_main", RaisedBy: "conv_lead_a", Kind: kind, Key: kind, Detail: "Secret " + kind})
+			}
+			flushSuperviseDigest(t, context.Background(), e.s)
+			line := strings.Join(e.f.noticesTo("conv_main"), "\n")
+			for _, secret := range []string{"Secret stuck task", "Secret " + sigLeaderDown, "Secret " + sigDirectionIdle} {
+				if strings.Contains(line, secret) == tc.masked {
+					t.Fatalf("%q in main's line is %v: %q", secret, !tc.masked, line)
+				}
+			}
+			if !strings.Contains(line, "leader_stuck") || strings.Contains(line, "Secret") == tc.masked ||
+				tc.masked && !strings.Contains(line, e.s.privateSpaceName(context.Background())) || len(e.f.pushed()) != 0 {
+				t.Fatalf("main's line: %q, pushed %+v", line, e.f.pushed())
 			}
 		})
 	}
@@ -271,14 +319,7 @@ func TestDirectionIdleLeaderReportsSmoke(t *testing.T) {
 		// A private track exists, and the direction's own conversation lives in it. The direction seat itself carries
 		// no space (assistant_supervisors CHECK: direction space_slug='').
 		spaceSupervised(e.s, "private-space-x", "space-lead-x")
-		e.s.trackReg.mu.Lock()
-		for i := range e.s.trackReg.list {
-			if e.s.trackReg.list[i].Slug == "private-space-x" {
-				e.s.trackReg.list[i].Config.SpacePrivacy = true
-			}
-		}
-		e.s.trackReg.mu.Unlock()
-		e.s.directions.seats.Invalidate()
+		privateSpace(e.s, "private-space-x")
 		e.f.setSessions("server",
 			proto.Session{MachineID: "server", SessionID: "conv_main", Assistant: true, Status: proto.StateIdle},
 			proto.Session{MachineID: "server", SessionID: "conv_lead_a", Assistant: true, Status: proto.StateIdle, UpdatedAt: stale,
@@ -292,6 +333,23 @@ func TestDirectionIdleLeaderReportsSmoke(t *testing.T) {
 			if strings.Contains(got, secret) {
 				t.Fatalf("private direction notice leaks %q: %q", secret, got)
 			}
+		}
+	})
+	t.Run("a conversation gone before its space is read is masked", func(t *testing.T) {
+		e := idleSmokeEnv(t, &memStore{}, stale)
+		spaceSupervised(e.s, "private-space-x", "space-lead-x")
+		privateSpace(e.s, "private-space-x")
+		e.f.setSessions("server", proto.Session{MachineID: "server", SessionID: "conv_main", Assistant: true, Status: proto.StateIdle},
+			proto.Session{MachineID: "server", SessionID: "conv_lead_a", Assistant: true, UpdatedAt: stale, Space: "private-space-x"})
+		cfg := e.s.settings(context.Background())
+		h := &directionIdleHost{Base: e.s, s: e.s, names: map[string]string{"conv_lead_a": "Secret direction"}}
+		gone := func() {
+			e.f.setSessions("server", proto.Session{MachineID: "server", SessionID: "conv_main", Assistant: true})
+		}
+		directionidle.Run(context.Background(), now, directionidle.NewConfig(cfg.DirectionIdleHours, false, cfg.Main, cfg.BackgroundSupervisor), goneAfterTurn{h, gone})
+		flushSuperviseDigest(t, context.Background(), e.s)
+		if got := strings.Join(e.f.noticesTo("conv_main"), "\n"); !strings.Contains(got, "direction_idle") || strings.Contains(got, "Secret") {
+			t.Fatalf("a direction whose space could not be read must be masked: %q", got)
 		}
 	})
 	for _, tc := range []struct {
@@ -393,4 +451,16 @@ func TestDirectionIdleReceiptHintWiring(t *testing.T) {
 			t.Fatalf("a running task must keep the receipt without the hint: %q", receipt)
 		}
 	})
+}
+
+// goneAfterTurn is the idle sweep's host whose direction conversation disappears right after its last turn is read: the
+// window between the sweep's two reads of it (#34853).
+type goneAfterTurn struct {
+	*directionIdleHost
+	gone func()
+}
+
+func (h goneAfterTurn) LastTurnEnd(ctx context.Context, lead string) (time.Time, bool) {
+	defer h.gone()
+	return h.directionIdleHost.LastTurnEnd(ctx, lead)
 }

@@ -209,6 +209,14 @@ func (h *styleHandler) composeWithEngine(ctx context.Context, p wire.OutboundPre
 	}
 
 	h.stats.recordRewrite()
+	return wireComposeResult(res), true
+}
+
+// wireComposeResult projects a successful engine result onto the neutral wire
+// result, including soft annotations for group-review decision gaps and
+// residual agent-dialect terms. Both are advisory only; the hub keeps the
+// authoritative airlock re-screen.
+func wireComposeResult(res engine.ComposeResult) wire.OutboundPrepareResult {
 	out := wire.OutboundPrepareResult{
 		Text:       res.FinalText(),
 		Model:      res.Outcome().ModelID(),
@@ -221,7 +229,14 @@ func (h *styleHandler) composeWithEngine(ctx context.Context, p wire.OutboundPre
 			Message:  "The group message may be missing the decision or confirmation recipients need.",
 		})
 	}
-	return out, true
+	if res.DialectResidual() {
+		out.Annotations = append(out.Annotations, wire.OutboundAnnotation{
+			Code:     "style.dialect_residual",
+			Severity: "soft",
+			Message:  "A flagged internal shorthand may still appear in the rewritten message.",
+		})
+	}
+	return out
 }
 
 // Observe records delivered message events.

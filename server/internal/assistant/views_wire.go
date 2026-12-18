@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/infotag"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -346,7 +347,7 @@ const (
 
 func (s *Service) timelineHighlightsEnabled(ctx context.Context) bool {
 	v, _ := s.settingsLastGood(ctx)
-	return v.timelineHighlightsOn()
+	return v.on(featurechannel.FeatureTimelineHighlights())
 }
 
 func (s *Service) isTimelineImportanceEligible(ctx context.Context, machine, sid string) bool {

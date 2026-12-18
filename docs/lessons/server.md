@@ -4060,3 +4060,84 @@ silently loses every omitted row on an unchanged follow-up. Reconstruct the full
 between the two requests. Keep the preview in its own localization slot so it cannot evict all the reusable forms for the
 larger response. While reconciling terminal events, use lookup buckets only to narrow candidates. Recheck current rows
 under the same lock and include changes made earlier in that batch.
+
+## Wave 6 resident hot-upgrade: the Resident is the process kernel, the Node is one generation (#33387)
+
+The node runs two lifetimes. `resident.Resident` is built once per process and holds the L1 kernel that must survive a
+manager disconnect and a binary exec: the permission occurrence store and the approval/active-ask handles. A `Node` is
+an L2 connection generation; a reconnect or hot upgrade builds a fresh one while the Resident and the shared
+`assistantrecovery.Registry` persist. Keep that split explicit and do not reintroduce a W6-1-style `Handle[T]`/`Table[K,V]`
+indirection around the kernel: W6-5 deleted those transitional primitives and the write-only `processHotUpgrade`
+container, and the one live handle (`runnerRecords`) is now a concrete `resident.RecordStore`.
+
+Some handover state is still a package global on purpose. `node.AdoptOrReclaimRunners` and `node.ArmRunnerHandover` run
+from `nodecmd` before any `Node` or `Resident` exists, so the eight process-scope tables (`runnerSlots`, `runnerInputs`,
+`runnerHandover`, `runnerRecords`, `handoverHerdr`, `liveAssistants`, `liveCompanions`, `codexLedgers`) remain root
+singletons. The rule is not "route everything through the Resident"; it is "route instance-reachable state through the
+Resident/Node and keep only genuinely process-scope, pre-construction tables as globals." Never add a second binding or a
+parallel state machine for the same table; the hot-upgrade handover has exactly one authority per row.
+
+Lock order across the generations is `Node.mu -> assistantKeeper.mu -> assistantrecovery.Registry.mu`, with
+`Output.Order.mu -> Node.mu`, `Node.mu -> state.mu` and `titleMu -> switchShare.mu` elsewhere. The cross-generation
+recovery chain field `assistantTurnRecovery.done` is guarded by the shared `Registry.mu`, **not** by the `Node.mu` of the
+generation that spawned the worker: after an upgrade the adopted Node `b` can clear the channel while a test or the old
+Node `a`'s handover waits on it, and holding `a.mu` does not exclude `b`'s clear. Read, set and clear `done` only through
+the registry helpers; a wait-loop snapshots the registry under the lock.
+
+Before changing this area, run the opt-in dual-binary isolation gate
+`W64_RESIDENT_UPGRADE_E2E=1 go test -count=1 -timeout=20m -run TestResidentUpgrade ./internal/nodecmd/`. It builds and
+drives two real binaries through the handover (empty inventory, active stream, legacy-kill, watchdog rollback, Codex
+approval, recovery state, Claude plugin approval); the in-process race tests cannot prove the exec/object-lifetime
+boundary. It is skipped unless the env gate or `-run TestResidentUpgrade` selects it.
+
+The E2E roots every scenario under a short `/tmp` directory so the attach socket stays under the unix path limit. The
+Codex scenario sets `CODEX_HOME` inside that root. #34815 (`96a114ee58`) made `registerCanonicalCodex` reject Codex
+homes under the system temp unless the node runs in a `PERSONA_NODE_SESSION_DIR` scope or the in-package
+`allowTempCodexHomes` seam is set; that change turned `TestResidentUpgradeCodexApproval` red on clean `main` with
+"cannot resolve the Codex assistant's raw thread ID" even though the fake app-server answered `thread/start`. The
+out-of-process binary cannot set the unexported field, so `node.New` reads a default-off
+`PERSONA_NODE_E2E_ALLOW_TEMP_CODEX_HOMES=1` hatch that the W64 harness puts in every scenario environment; production
+leaves it unset and keeps the temp-home protection. When an opt-in gate starts failing after an unrelated guard lands,
+reproduce it on a clean `origin/main` worktree first: a green branch that also fails there is a pre-existing gate
+regression, not a refactor defect.
+
+Shims have two different exit rules. A zero-conflict B-class pure-alias shell (the generated Cursor alias file, the AGY
+account forwarders, the Orca close forwarders) is deleted: rewrite every internal and test call site to the leaf export
+and delete the file, updating the `split_clusters_test.go` anti-reflow comment. A file that only *looks* like a shim but
+carries a structural adapter or orchestration stays — `portscan_shim.go` converts the node-owned unexported `proc`/
+`listener` shapes to `portscan.Proc`/`Listener` value types, and `claudepeer.go` resolves owner-delivery versus
+relay-from voice and injects `agentPromptLanguage`, adapting the unexported `claudeProc`. A-class N-1 compatibility
+surfaces (the `v1` record import and `deploy_legacy.go`) are not refactor targets: they stay until the upgrade retirement
+ledger (`server/internal/upgrade/testdata/retirements.json`) and the rolling-upgrade window say the supported N-1 range
+has moved past them.
+
+## A lock that guards an fsync is not a lock you hold across a recall (#35074, #35089)
+
+`permOccurrenceStore.remember` compacts and flushes its file while holding `s.mu`; `flushLocked` calls
+`WritePrivateFile`, so the occurrence mutex can block on an fsync. The permission ledger's `Acquire` used to call
+`occ.recall` while holding `l.mu`, nesting the ledger lock inside the occurrence lock's blocking section. A concurrent
+`remember` (holding `s.mu` through the flush) then stalled every `Acquire`, and the lock order was
+`PermLedger.mu -> permOccurrenceStore.mu` with blocking IO in the middle. Read the occurrence hint **before** taking the
+ledger lock, build the record, release the ledger lock, and only then `remember`; the two mutexes are never nested. A
+regression test pins this by holding the occurrence mutex, parking an `Acquire` inside `recall`, and asserting the ledger
+lock is still `TryLock`-able and the lookup returns.
+
+Moving `recall` ahead of the ledger lock was necessary but not sufficient: calling it unconditionally still made every
+renewal `/permission` poll for an already-live or recently settled request queue on `occ.mu` behind a slow flush, whereas
+the old in-memory entry/receipt fast paths never touched the store. Serve all ledger fast paths first under `l.mu`; only
+on a genuine miss do `recall` outside the lock, then re-run the fast path under `l.mu` before insert so check-and-insert
+stays atomic and a concurrent winner still starts a single ask. Pin both directions: an existing live entry and a fresh
+completion receipt return while `occ.mu` is held, and a true new occurrence still recovers its persisted `CreatedAt`.
+(Post-merge review P2 on #35133; the first test failed on the merged head and passes after the reorder.)
+
+The same class of bug appeared in the handover fixture: `waitHandoverRecovery` read the shared registry's `done` field
+through the old Node `a` while the new Node `b`'s worker zeroed it under `b.mu`/registry lock. Guard the field with the
+registry mutex at every access and make the fixture snapshot the channels under that mutex; verify with
+`go test -race -count=3 -run 'TestAssistantFirstFailureInTheHandoverGapIsCarried|TestAssistantRecovery|TestRunnerHandover|TestResident' ./internal/node/...`.
+
+The root-size ratchet counts test lines with plain newline counts and, under `CI_BASE_SHA`, caps each key at the merge
+base's actual count (`min(baseline ceiling, base count)`). Rewriting aliases to qualified leaf names adds one import line
+per touched test file, which can raise `test_lines` even as deleting the alias file removes hundreds of source lines.
+Offset it by moving pure leaf tests to the owning package (the `KeepsFileSignIn` filesystem test moved to
+`agentexec/agy`) or compacting the guarded reads; do not edit `testdata/node_root.txt` to make room — the baseline only
+falls, and the global tightening is tracked separately.

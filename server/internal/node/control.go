@@ -17,7 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
-	"github.com/nwverse/persona/server/internal/node/readonlyguard"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
@@ -476,7 +476,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	}
 	prev, hasPrev := n.state.get(id)
 	enforceReadonly := execution.EnforceReadonly || (resume != "" && hasPrev && prev.DispatchReadonly)
-	effectiveMode, storedMode, planThen, resumeMode, explicitMode, acceptBypass := readonlyguard.ResolveClaudeStart(mode, execution.PlanThen, enforceReadonly, resume == "", func() string {
+	effectiveMode, storedMode, planThen, resumeMode, explicitMode, acceptBypass := secgate.ResolveClaudeStart(mode, execution.PlanThen, enforceReadonly, resume == "", func() string {
 		return n.claudeGatewayDefaultMode(ctx, launcher, cwd, execution.ConfigDir, managed, managedHere)
 	}, permissionModes)
 	if enforceReadonly && lineSpec.Hooks == "" {
@@ -529,7 +529,15 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	if legs, ok := engineHistoryOf(ctx); ok { // a switch from the other engine starts this one (engine_switch.go)
 		st.EngineHistory = legs
 	}
+	if resume != "" {
+		if old := n.queuedModelOf(id); old != nil {
+			st.PendingModel = old.failed(errQueuedModelGone.Error())
+		}
+	}
 	n.putAgentState(ctx, launch, id, st)
+	if st.PendingModel != nil {
+		n.clearQueuedModelMemory(id)
+	}
 	n.noteModes(id, storedMode, effort) // shown before the first prompt writes them down
 	// The fresh shell at rest first: a question its startup files ask would eat the typed line's head (#2570).
 	if err := n.settleShell(ctx, pane); err != nil {

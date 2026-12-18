@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/artifactrules"
 	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/hub/extterminal"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
@@ -385,7 +386,11 @@ type statusWriter struct {
 	why             string // what the hub's own server error said, for its request line (NoteError)
 }
 
-func (s *statusWriter) WriteHeader(code int) { s.status = code; s.ResponseWriter.WriteHeader(code) }
+func (s *statusWriter) WriteHeader(code int) {
+	s.status = code
+	httpauth.NoteHubAuthStatus(s.Header(), code, s.securityFailure)
+	s.ResponseWriter.WriteHeader(code)
+}
 
 // NoteError captures the hub's own error details without inspecting a relayed response.
 func (s *statusWriter) NoteError(status int, body map[string]any) {
@@ -487,7 +492,7 @@ func requestLogPath(p string) (path string, hideQuery bool) {
 	for _, prefix := range []string{"/s/", "/p/"} {
 		if rest, ok := strings.CutPrefix(p, prefix); ok {
 			tok, _, _ := strings.Cut(rest, "/")
-			if isWellFormedArtifactToken(tok) {
+			if artifactrules.WellFormedToken(tok) {
 				return prefix + "<capability>", true
 			}
 		}
@@ -762,9 +767,13 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 		}
 	}
 	if !fromCache {
+		// Mint the read fence before the remote call: a clear/rewind/delete or structural switch landing while
+		// the call is in flight invalidates this ticket, so the late answer cannot overwrite the newer state and
+		// the offline fallback cannot serve the cleared tail.
+		readTicket := h.sessionCache.BeginRead(key)
 		err := m.call(ctx, "session.items", params, &res)
 		if err != nil && !strict && !userInputs && sessioncache.NodeUnavailable(err) {
-			if p, ok := h.sessionCache.Stale(key, session, cacheQuery); ok {
+			if p, ok := h.sessionCache.StaleRead(key, session, cacheQuery, readTicket); ok {
 				res = p
 				err = nil
 			}
@@ -778,7 +787,7 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 			return
 		}
 		if !strict && !userInputs {
-			h.sessionCache.Store(key, session, cacheQuery, res)
+			h.sessionCache.StoreRead(key, readTicket, session, cacheQuery, res)
 		}
 	}
 	if !strict && !res.Stale() {
@@ -2895,20 +2904,4 @@ type itemSpan struct {
 	FromSeq       *int   `json:"from_seq,omitempty"`
 	ToSeq         *int   `json:"to_seq,omitempty"`
 	ClearFloorSeq *int   `json:"clear_floor_seq,omitempty"`
-}
-
-func (sp itemSpan) into(m map[string]any) map[string]any {
-	if sp.History != "" {
-		m["history"] = sp.History
-	}
-	if sp.FromSeq != nil {
-		m["from_seq"] = *sp.FromSeq
-	}
-	if sp.ToSeq != nil {
-		m["to_seq"] = *sp.ToSeq
-	}
-	if sp.ClearFloorSeq != nil {
-		m["clear_floor_seq"] = *sp.ClearFloorSeq
-	}
-	return m
 }

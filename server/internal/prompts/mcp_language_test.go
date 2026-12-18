@@ -390,7 +390,18 @@ func TestRoleDispatchToolLocalization(t *testing.T) {
 				tool := RoleDispatchTool(canonical, src)
 				legacy := Tool(canonical, src)
 				tool.Name = name
-				for _, omitted := range []string{`"launcher":`, `"runtime":`, `"channel":`} {
+				var schema struct {
+					Properties map[string]struct {
+						Items struct{ Properties map[string]json.RawMessage }
+					}
+				}
+				if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := schema.Properties["tasks"].Items.Properties["runtime"]; ok != (name == "task_plan") {
+					t.Errorf("unexpected runtime override surface for %s (%s)", canonical, src)
+				}
+				for _, omitted := range []string{`"launcher":`, `"channel":`} {
 					if strings.Contains(string(tool.InputSchema), omitted) || !strings.Contains(string(legacy.InputSchema), omitted) {
 						t.Errorf("%s should appear only in the legacy schema (%s)", omitted, src)
 					}
@@ -545,4 +556,21 @@ func TestTaskReviewSchemaContract(t *testing.T) {
 
 func TestMCPDelegatedReadGoldens(t *testing.T) {
 	checkMCPLanguageGolden(t, "testdata/mcp_delegated_reads.json", "agent_start", "task_plan", "leader_task_plan", "a2a_send", "task_spawn")
+}
+
+// Discovery can remove the shared rule only when it is the entire suffix.
+func TestMCPLanguageGuidanceSuffix(t *testing.T) {
+	for _, lang := range []string{"en", "ja"} {
+		guidance := MCPLanguageGuidance(lang)
+		for _, tool := range []MCPTool{
+			Tool("agent_start", lang),
+			RoleDispatchTool("agent_start", lang),
+			Tool("report_to_supervisor", lang),
+		} {
+			body, ok := strings.CutSuffix(tool.Description, guidance)
+			if !ok || strings.Contains(body, guidance) {
+				t.Errorf("%s/%s: expected shared guidance exactly once at the end", tool.Name, lang)
+			}
+		}
+	}
 }

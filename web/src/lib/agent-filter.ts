@@ -31,7 +31,14 @@ export function agentFilter(value: string | null): AgentFilter {
 
 export const isBotmux = (s: Session) => sessionHost(s) === "botmux";
 
-export const isAgentIntroduced = (s: Pick<Session, "agent_introduced" | "is_subagent">): boolean => s.agent_introduced === true || s.is_subagent === true;
+/** Provenance only. The handoff picker must ignore list visibility overrides. */
+export const isAgentOrigin = (s: Pick<Session, "agent_introduced" | "is_subagent">): boolean => s.agent_introduced === true || s.is_subagent === true;
+
+/** Canonical snapshots may have an explicit show decision even for an introduced row. */
+export const quietUnread = (s: Session): boolean => s.background_unread ?? isAgentOrigin(s);
+
+/** Historical list name used by both paged views for held rows and locate. */
+export const isAgentIntroduced = quietUnread;
 
 /** The sessions the list shows: all of them, or all but botmux's while it is hidden. */
 export function withoutBotmux(sessions: Session[], hidden: boolean): Session[] {
@@ -51,7 +58,7 @@ export function matchesFilter(s: Session, f: AgentFilter, mutes: AgentMutes, hid
   if (!state) return true;
   if (state === "working" && backgroundWaiting(s) !== (f === "bg_waiting")) return false;
   if (f === "needs" && s.view) return s.view.counted === true;
-  if (f === "unread" && hideAgentIntroducedUnread && isAgentIntroduced(s)) return false;
+  if (f === "unread" && hideAgentIntroducedUnread && quietUnread(s)) return false;
   return activityOf(s) === state && (state === "needs_you" || !isMuted(s, mutes));
 }
 
@@ -74,7 +81,7 @@ export function filterCounts(sessions: readonly Session[], mutes: AgentMutes, hi
     if (src === "feishu") out.feishu++; else if (src === "terminal" && act !== "offline") out.terminal++;
     if (s.view ? s.view.counted === true : act === "needs_you") out.needs++;
     if (act === "unread" && !mutedOf(s)) {
-      const ai = isAgentIntroduced(s);
+      const ai = quietUnread(s);
       if (ai) out.agent_introduced_unread!++;
       if (!hideAgentIntroducedUnread || !ai) out.unread++;
     } else if (act === "working" && !mutedOf(s)) out[backgroundWaiting(s) ? "bg_waiting" : "working"]++;
@@ -103,7 +110,7 @@ export function matchingKeys(sessions: Session[], f: AgentFilter, mutes: AgentMu
   if (f === "all") return keys;
   const mutedOf = muteLookup(mutes), st = filterState(f);
   for (const s of sessions) {
-    const ok = f === "terminal" ? sessionSource(s) === "terminal" && activityOf(s) !== "offline" : f === "feishu" ? sessionSource(s) === "feishu" : f === "bg_waiting" ? backgroundWaiting(s) && !mutedOf(s) : f === "working" ? activityOf(s) === "working" && !backgroundWaiting(s) && !mutedOf(s) : f === "needs" && s.view ? s.view.counted === true : !(f === "unread" && hideAgentIntroducedUnread && isAgentIntroduced(s)) && activityOf(s) === st && (st === "needs_you" || !mutedOf(s));
+    const ok = f === "terminal" ? sessionSource(s) === "terminal" && activityOf(s) !== "offline" : f === "feishu" ? sessionSource(s) === "feishu" : f === "bg_waiting" ? backgroundWaiting(s) && !mutedOf(s) : f === "working" ? activityOf(s) === "working" && !backgroundWaiting(s) && !mutedOf(s) : f === "needs" && s.view ? s.view.counted === true : !(f === "unread" && hideAgentIntroducedUnread && quietUnread(s)) && activityOf(s) === st && (st === "needs_you" || !mutedOf(s));
     if (ok) keys.add(agentKey(s));
   }
   return keys;

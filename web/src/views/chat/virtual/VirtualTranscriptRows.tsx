@@ -156,6 +156,8 @@ export function VirtualTranscriptRows({
 
   // Rows that must stay mounted even when their estimated range moves away.
   const rowIndexes = useMemo(() => new Map(rows.map((row, i) => [row.key, i])), [rows]);
+  const rowIndexesRef = useRef(rowIndexes);
+  rowIndexesRef.current = rowIndexes;
   const pinnedIndexes = useMemo(() => {
     const set = new Set<number>();
     rows.forEach((row, index) => {
@@ -347,6 +349,15 @@ export function VirtualTranscriptRows({
         if (!v) return undefined;
         v.getTotalSize();
         return v.measurementsCache[index]?.start;
+      },
+      rangeOfKey: (rowKey) => {
+        const index = rowIndexesRef.current.get(rowKey);
+        if (index === undefined) return undefined;
+        const v = virtualizerRef.current;
+        if (!v) return undefined;
+        v.getTotalSize();
+        const item = v.measurementsCache[index];
+        return item ? { start: item.start, end: item.end } : undefined;
       },
       pinLine: pin,
       unpinLine: unpin,

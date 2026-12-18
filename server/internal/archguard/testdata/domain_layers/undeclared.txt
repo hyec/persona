@@ -113,6 +113,7 @@ internal/modelhttp
 internal/modelretry
 internal/modules/all
 internal/modules/all/node
+internal/modules/computer-use/nodebrowser
 internal/modules/health
 internal/modules/lark
 internal/modules/lark/connector/larkcli
@@ -136,10 +137,8 @@ internal/netproxy
 internal/netshape
 internal/node
 internal/node/clipshare
-internal/node/diskmap
 internal/node/imessageport
 internal/node/iphoneport
-internal/node/machdiag
 internal/node/nodekit
 internal/node/screenport
 internal/node/transcripttail

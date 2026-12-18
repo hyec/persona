@@ -50,6 +50,8 @@
   "draft_decision_undo": "Undo the decision not to handle this draft; return it to pending without sending a reply.",
   "plan_waiting": "{n} things are waiting for you to start",
   "plan_waiting_single": "Something is waiting for you to start",
+  "worker_plan_covered": "This work is in progress or awaiting review. View the original task.",
+  "worker_plan_rejected": "This assignment did not pass the checks. Ask the leader to dispatch it again.",
   "automatic_start_overlap": "This work overlaps an existing task. Ask Persona to continue that task or explain what should run separately.",
   "plan_start_overlap_suspected": "This work may already be covered by “{title}”.",
   "plan_start_overlap_suspected_untitled": "This work may already be covered by an existing task.",

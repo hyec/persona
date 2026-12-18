@@ -25,6 +25,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/agentexec/agy/quota"
 	"github.com/nwverse/persona/server/internal/agentexec/agy/usagedir"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -262,7 +263,7 @@ func (n *Node) probeAgyProfileUsage(ctx context.Context, launcher agyUsageLaunch
 	if !result.read || err != nil || before != after {
 		return empty
 	}
-	account.AccountKey = agySignInDigest(before)
+	account.AccountKey = agy.SignInDigest(before)
 	return account
 }
 
@@ -1074,8 +1075,8 @@ func agyWrapperCommand(ctx context.Context, launcher agyUsageLauncher, dir strin
 		}
 		dataDir = filepath.Join(home, ".gemini", "antigravity-cli")
 	}
-	if env := cmd.Environ(); agyKeepsFileSignIn(env, dataDir) {
-		cmd.Env = append(env, agyFileSignInEnv+"=1")
+	if env := cmd.Environ(); agy.KeepsFileSignIn(env, dataDir) {
+		cmd.Env = append(env, agy.FileSignInEnv+"=1")
 	}
 	return cmd
 }

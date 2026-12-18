@@ -319,6 +319,7 @@ type relayMsg struct {
 	Priority string `json:"priority,omitempty"`
 	// QueueAlerted records that a one-shot queue-wait timeout reminder was already sent to msg.From.
 	QueueAlerted bool `json:"queue_alerted,omitempty"`
+	FoldCount    int  `json:"fold_count,omitempty"` // folded quiet unconfirmed notices (#33163)
 	// laterID is the row id in assistant_relay_later when dedicated persistence is active; unexported so JSON and sameRelayValue ignore it.
 	laterID int64
 }

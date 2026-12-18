@@ -230,6 +230,15 @@ func (s *Service) keepRelayLaterWithStatus(to string, msg relayMsg, now time.Tim
 			return len(q), exp, true, nil
 		}
 	}
+	var foldEvictIDs []int64
+	if msg.Tool == cardRelayRefusal && keptwatch.IsSupervisionUnconfirmedOnceID(msg.OnceID) {
+		q, foldEvictIDs, msg.FoldCount = keptwatch.FoldQueueByOnceID(q, msg.Tool, msg.OnceID, msg.From,
+			func(m relayMsg) string { return m.Tool }, relayMsgOnceID, func(m relayMsg) string { return m.From },
+			func(m relayMsg) int { return m.FoldCount }, relayMsgLaterID)
+		if msg.FoldCount > 1 {
+			msg.FromTitle, msg.Text = keptwatch.SupervisionUnconfirmedNoticeText(s.lang(context.Background()), msg.FoldCount)
+		}
+	}
 	msg.QueuedAt = now
 	if msg.watchedKeptSend() && msg.LookBy.IsZero() {
 		msg.LookBy = keptwatch.LookByFor(msg.QueuedAt, msg.WakeAt)
@@ -251,7 +260,7 @@ func (s *Service) keepRelayLaterWithStatus(to string, msg relayMsg, now time.Tim
 			return 0, time.Time{}, false, errRelayLaterUnavailable
 		}
 		wctx, cancel := s.relayLaterWriteCtx()
-		id, err := ls.AppendRelayLater(wctx, row, append(expiredIDs, evictIDs...))
+		id, err := ls.AppendRelayLater(wctx, row, append(append(expiredIDs, foldEvictIDs...), evictIDs...))
 		cancel()
 		if err != nil {
 			s.observeStoreWriteErr(err)

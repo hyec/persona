@@ -28,12 +28,12 @@ import (
 	"context"
 	"errors"
 	"path"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/agentexec"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // errNilRegistry is returned when assembly asks to register into a nil table.
@@ -163,7 +163,7 @@ func validSessionID(id string) bool {
 	return true
 }
 
-var strictUUIDRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var strictUUIDRe = lazyre.New(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 func validUUID(id string) bool { return strictUUIDRe.MatchString(id) }
 

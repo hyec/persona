@@ -13,6 +13,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -113,7 +114,7 @@ func TestCodexSharedRemoteInAndDesktopRunningUsePass(t *testing.T) {
 		t.Fatal(err)
 	}
 	remote := &codexRemote{
-		spec:  proto.CodexServer{ID: "r1", Home: realHome, Endpoint: codexControlEndpoint(realHome)},
+		spec:  proto.CodexServer{ID: "r1", Home: realHome, Endpoint: codexhome.ControlEndpoint(realHome)},
 		ready: true,
 		wire:  &codexConn{},
 	}

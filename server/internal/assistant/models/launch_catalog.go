@@ -39,7 +39,10 @@ func (d ExecDecl) factsSnapshot(asked string, allowDefer ...func(string) bool) a
 }
 
 func (d ExecDecl) factsSnapshotWithDefer(asked string, allowDefer func(string) bool) assistantwire.LaunchFactsSnapshot {
-	snap := assistantwire.LaunchFactsSnapshot{ReadonlyUnsupported: d.readonlyUnsupported}
+	snap := assistantwire.LaunchFactsSnapshot{
+		ReadonlyUnsupported: d.readonlyUnsupported,
+		ReadonlyEnforced:    d.enforcedReadonlyRuntimes,
+	}
 	for _, name := range slices.Sorted(maps.Keys(d.Runtimes)) {
 		snap.Runtimes = append(snap.Runtimes, d.Runtimes[name])
 	}
@@ -323,6 +326,7 @@ type LaunchResolveReq struct {
 	// soft prompt-only escape and silently started writable. Strong-enforcing runtimes (Claude plan/sandbox,
 	// Codex sandbox) are unaffected.
 	FailClosedReadonly bool
+	requirePlanPhase   bool // A writable successor must preserve a pending approval.
 }
 
 func (c *Component) modelStartDefaults(ctx context.Context, skipModel bool) assistantwire.LaunchDefaultsInput {
@@ -461,10 +465,15 @@ func (c *Component) hydrateExecDeclTarget(
 			}
 			items := make([]assistantwire.LiveLauncherInput, 0, len(list))
 			delete(d.readonlyUnsupported, machine)
+			delete(d.enforcedReadonlyRuntimes, machine)
+			hasEnforcedAgy := !hostRuntime && !proto.IsEngineHost(effHost) && slices.ContainsFunc(list, func(l proto.Launcher) bool { return l.Agent == "agy" && l.EnforceReadonly })
+			if hasEnforcedAgy {
+				d.enforcedReadonlyRuntimes[machine] = execAdd(d.enforcedReadonlyRuntimes[machine], "agy")
+			}
 			for _, l := range list {
 				rt := snapshotRuntime(l)
-				if l.ReadonlyUnsupported {
-					d.readonlyUnsupported[machine] = append(d.readonlyUnsupported[machine], l.Name)
+				if l.ReadonlyUnsupported || (hasEnforcedAgy && l.Agent == "agy" && !l.EnforceReadonly) {
+					d.readonlyUnsupported[machine] = execAdd(d.readonlyUnsupported[machine], l.Name)
 				}
 				ch, kind := snapshotChannel(l, rt)
 				if existing, ok := d.Alias(l.Name); l.Source == "persona" && ok {
@@ -756,6 +765,10 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 				wire, pick, err = c.resolveLaunch(ctx, req, allowTierEffortFallback, effortRejectedCount > 0, rejected)
 			}
 		}
+		unsupportedPlan := err == nil && req.requirePlanPhase && wire.Capability != "readonly" && !dispatchcap.PlanRuntimeSupported(wire.Runtime)
+		if unsupportedPlan {
+			err = errors.New("the successor runtime cannot preserve the required plan phase")
+		}
 		if err == nil && len(skippedReadonly) > 0 {
 			wire.Notices = append(wire.Notices, assistantwire.LaunchNoticeWire{
 				Kind: assistantwire.LaunchNoticePairSwitchedReadonly, Original: strings.Join(skippedReadonly, ", "),
@@ -766,21 +779,20 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 		}
 		retryEffort := allowTierEffortFallback && IsEffortRefusal(err) && pick != nil && !pick.Bypass
 		retryReadonly := allowTierReadonlyFallback && IsReadonlyRefusal(err) && pick != nil && !pick.Bypass && pick.Of > 1
-		if !retryEffort && !retryReadonly {
-			if pick == nil {
-				if effortRejectedCount == 0 && readonlyErr != nil {
-					return wire, pick, readonlyErr
-				}
-				if len(refusals) > 0 {
-					return wire, pick, errors.Join(refusals...)
-				}
+		retryPlan := unsupportedPlan && noSelection && pick != nil && !pick.Bypass && pick.Of > 1
+		joinedErr := func() error {
+			if effortRejectedCount == 0 && readonlyErr != nil {
+				return readonlyErr
+			}
+			return errors.Join(refusals...)
+		}
+		if !retryEffort && !retryReadonly && !retryPlan {
+			if pick == nil && (len(refusals) > 0 || (effortRejectedCount == 0 && readonlyErr != nil)) {
+				return wire, pick, joinedErr()
 			}
 			if len(refusals) > 0 && pick != nil &&
 				pick.Candidate >= 0 && pick.Candidate < len(pick.Checks) && !pick.Checks[pick.Candidate].Available {
-				if effortRejectedCount == 0 && readonlyErr != nil {
-					return wire, pick, readonlyErr
-				}
-				return wire, pick, errors.Join(refusals...)
+				return wire, pick, joinedErr()
 			}
 			return wire, pick, err
 		}
@@ -788,14 +800,11 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 			rejected = make(map[int]error, pick.Of)
 		}
 		if _, alreadyRejected := rejected[pick.Candidate]; alreadyRejected {
-			if effortRejectedCount == 0 && readonlyErr != nil {
-				return wire, pick, readonlyErr
-			}
-			return wire, pick, errors.Join(refusals...)
+			return wire, pick, joinedErr()
 		}
 		if retryEffort {
 			effortRejectedCount++
-		} else if readonlyErr == nil {
+		} else if retryReadonly && readonlyErr == nil {
 			readonlyErr = err
 		}
 		refusals = append(refusals, err)
@@ -807,10 +816,7 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 			req.Caller.Ceiling = "readonly"
 		}
 		if len(rejected) >= pick.Of {
-			if effortRejectedCount == 0 && readonlyErr != nil {
-				return wire, pick, readonlyErr
-			}
-			return wire, pick, errors.Join(refusals...)
+			return wire, pick, joinedErr()
 		}
 	}
 }
@@ -1235,6 +1241,12 @@ func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, all
 			wire.Host = "companion"
 		}
 	}
+	if wire.Runtime == "agy" && wire.Capability == "readonly" && !hostRuntime && !caller.PromptReadonly && wire.Host != "companion" {
+		return assistantwire.ResolvedLaunchWire{}, pick, &rpc.Error{
+			Code:    "readonly_unsupported",
+			Message: i18n.T(lang, "rpc-errors.readonly_unsupported"),
+		}
+	}
 	if req.OutAgent != nil {
 		fit := c.resolvedStartAgent(ctx, targetMachine, list, liveKnown, wire)
 		*req.OutAgent = fit
@@ -1289,10 +1301,7 @@ func (c *Component) selectLaunch(ctx context.Context, req *LaunchResolveReq, dra
 	// runtime, channel or preset itself (direction_pins.go). Without a pin nothing here changes.
 	pinned := false
 	if req.DirectionID != "" && !req.SkipModelDefaults {
-		chose := false
-		for _, v := range []string{draftIn.Preset, draftIn.Launcher, draftIn.Model, draftIn.Runtime, draftIn.Channel} {
-			chose = chose || strings.TrimSpace(v) != ""
-		}
+		chose := slices.ContainsFunc([]string{draftIn.Preset, draftIn.Launcher, draftIn.Model, draftIn.Runtime, draftIn.Channel}, func(v string) bool { return strings.TrimSpace(v) != "" })
 		if l, model, effort, ok := c.DirectionPinLauncher(ctx, req.DirectionID); ok && !chose {
 			spaceDefs.Launcher, spaceDefs.Model, spaceDefs.Effort, spaceDefs.Speed = l, model, effort, ""
 			spaceDefs.Runtime, spaceDefs.Channel = "", ""
@@ -1549,4 +1558,77 @@ func IsTerminalLauncherSource(source, agent string) bool {
 		return false // managed agy starts on its runtime (node/runtimes_start.go), not a pane
 	}
 	return source == "" || source == "zshrc" || source == "path" || source == "persona" || source == "builtin" && agent == "claude"
+}
+
+// ResolveTaskSuccessor chooses the next worker on the stopped session's computer.
+// A nil pick keeps the original launcher and legacy permission handling.
+func (c *Component) ResolveTaskSuccessor(sctx context.Context, m assistantwire.Device, last proto.Session, todoID, runtime string, prev *assistantwire.ResolvedLaunchWire) (assistantwire.ResolvedLaunchWire, *TierPick, error) {
+	req := LaunchResolveReq{
+		Draft: assistantwire.LaunchDraftInput{
+			Machine: m.ID, Workdir: last.Cwd, Launcher: last.Launcher,
+			LegacyPermissionMode: last.PermissionMode, Todo: todoID,
+		},
+		DraftFn:            launchadapt.DraftFromTaskSuccessor,
+		KeepLegacyDefaults: true,
+		Caller:             assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+	}
+	// A role's previous selection must not become a space override. Only
+	// inherit a role recorded for this task, never another task's assignment.
+	assigned := prev != nil && prev.Preset != "" && prev.Todo == todoID
+	roles := c.collaborationRolesEnabled(sctx)
+	if runtime != "" && !roles {
+		return assistantwire.ResolvedLaunchWire{}, nil, errors.New("collaboration roles were disabled before takeover")
+	}
+	if roles && (assigned || runtime != "") {
+		if prev == nil {
+			prev = &assistantwire.ResolvedLaunchWire{}
+		}
+		req.KeepLegacyDefaults = false
+		req.TaskDispatch, req.FailClosedReadonly, req.Target = true, true, &m
+		req.Draft.Runtime, req.Draft.Launcher = runtime, ""
+		req.requirePlanPhase = last.PermissionMode == "plan"
+		req.Caller.Ceiling = cmp.Or(prev.Capability, dispatchcap.ModeRequiredCeiling(last.PermissionMode))
+		req.Caller.Outbound = cmp.Or(prev.Outbound, "allowed")
+		// The old runtime's mode can be writable even for enforced read-only work.
+		// Carry the ceiling separately and let a stricter role lower it.
+		req.Draft.LegacyPermissionMode = ""
+		if dispatchcap.ReadonlyIntent(false, last.PermissionMode, prev.Capability) {
+			req.Draft.Capability, req.Draft.LegacyPermissionMode, req.Draft.ReadonlyWork = "readonly", "plan", true
+		}
+		if assigned {
+			req.Draft.Preset = prev.Preset
+		}
+	} else if prev != nil {
+		d := prev.DefaultsInput()
+		req.SpaceDefaults = &d
+	}
+	resolved, pick, err := c.ResolveLaunch(sctx, req)
+	if err != nil {
+		return assistantwire.ResolvedLaunchWire{}, nil, err
+	}
+	if req.Draft.Runtime != "" && resolved.Runtime != req.Draft.Runtime {
+		return assistantwire.ResolvedLaunchWire{}, nil, errors.New("the requested successor runtime is unavailable")
+	}
+
+	if !req.KeepLegacyDefaults {
+		// A named workspace grant with a plan phase is still writable after approval.
+		// Passing its mode alone into the draft would instead request read-only work.
+		if resolved.Capability != "readonly" {
+			mode := last.PermissionMode
+			inherit := mode != "" && resolved.Sources.Capability == "launcher_default" &&
+				dispatchcap.Covers(resolved.Capability, dispatchcap.ModeRequiredCeiling(mode)) &&
+				PermissionModeSupported(resolved.Runtime, 0, mode)
+			if mode == "plan" || inherit {
+				resolved.LegacyMode, resolved.Sources.Capability = mode, "explicit"
+			}
+		}
+		if pick == nil {
+			return assistantwire.ResolvedLaunchWire{}, nil, errors.New("missing collaboration role")
+		}
+		pick = c.CheckResolvedTaskQuota(sctx, resolved, pick)
+		if pick != nil && pick.QuotaBlocked {
+			return assistantwire.ResolvedLaunchWire{}, nil, errors.New(pick.QuotaNote)
+		}
+	}
+	return resolved, pick, nil
 }

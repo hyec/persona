@@ -59,7 +59,7 @@ func (b *inboxBook) sortBatch(batch *inboxBatch, changed []*InboxItem, now time.
 		}
 	}
 	for _, it := range batch.items {
-		if m := mutedBy(b.mutes, it); m != nil {
+		if m := b.mutedBy(it); m != nil {
 			b.roundWrite(it)
 			b.fileMuted(it, now, m.Name)
 		} else if it.TriagedAt != it.Last && it.Context != "" {
@@ -137,6 +137,7 @@ func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxIte
 	held := map[string]inboxHeld{}
 	behind := false
 	rc := s.entityReconContext(ctx)
+	syncExtRuleVis(ctx, s)
 	b.mu.Lock()
 	for i, it := range todo {
 		v := verdicts[i]

@@ -152,22 +152,14 @@ func upsertEndpointHealth(eps []assistantwire.EndpointHealth, ep assistantwire.E
 	return out
 }
 
-func endpointSeverity(s assistantwire.LauncherHealthState) int {
-	switch s {
-	case assistantwire.LauncherHealthBlocked:
-		return 4
-	case assistantwire.LauncherHealthRepairing:
-		return 3
-	case assistantwire.LauncherHealthFailing:
-		return 2
-	case assistantwire.LauncherHealthNotLoggedIn:
-		return 1
-	case assistantwire.LauncherHealthOK:
-		return 0
-	default:
-		return 0
-	}
+var endpointSeverities = map[assistantwire.LauncherHealthState]int{
+	assistantwire.LauncherHealthBlocked:     4,
+	assistantwire.LauncherHealthRepairing:   3,
+	assistantwire.LauncherHealthFailing:     2,
+	assistantwire.LauncherHealthNotLoggedIn: 1,
 }
+
+func endpointSeverity(s assistantwire.LauncherHealthState) int { return endpointSeverities[s] }
 
 func aggregateEndpoints(rec *LauncherHealth, fallbackLauncher string) {
 	if len(rec.Endpoints) == 0 {
@@ -209,7 +201,15 @@ func deterministicNonQuotaBlocker(r HealthResult, kind, cleanErr string, nativeN
 	case ErrKindAuth, ErrKindCLIOutdated, ErrKindOnboarding, ErrKindModelRoute:
 		return true
 	}
-	return isIncompatibleRuntimeError(cleanErr)
+	return IsIncompatibleRuntimeError(cleanErr)
+}
+
+func (c *Component) persistRecheckFailure(ctx context.Context, machine, launcher, errText string) bool {
+	clean := textfmt.LauncherErrorSummary(errText, 400)
+	f := startfailure.Classify(startfailure.Observe(nil, nil, clean))
+	kind := launcherErrorKind(f)
+	return IsIncompatibleRuntimeError(clean) || kind == ErrKindUsageLimit ||
+		(kind == ErrKindAuth && (c.ResolveHealthTarget(ctx, machine, launcher).channelKind != proto.ChannelNative || !f.SuggestsSignIn()))
 }
 
 // RecordHealth keeps r as launcher's (and its canonical channel's) latest on machine; the apps are told when its state changes.
@@ -310,7 +310,7 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		stale := false
 		if multiProtoEndpoints {
 			if idx := findEndpointIndex(rec.Endpoints, target.protocol); idx >= 0 {
-				stale = !rec.Endpoints[idx].CheckedAt.Equal(o.CheckedAt)
+				stale = !rec.Endpoints[idx].CheckedAt.Equal(o.CheckedAt) || string(rec.Endpoints[idx].State) != o.State
 			} else {
 				stale = !o.CheckedAt.IsZero()
 			}
@@ -592,53 +592,52 @@ func (b *healthBook) wakeForRecovery() {
 // reset clears it.
 func (c *Component) SetHealthState(ctx context.Context, machine, launcher, state, why string, fixed *launcherFixed) {
 	target := c.ResolveHealthTarget(ctx, machine, launcher)
-	b := &c.health
-	b.Mu.Lock()
-	c.HealthLoadLocked(ctx)
-	rec, _ := b.RecordFor(machine, launcher, target)
-	if rec == nil {
-		b.Mu.Unlock()
-		return
-	}
-	multiProtoEndpoints := target.multiProto && target.protocol != "" && len(rec.Endpoints) > 0
-	epIdx := -1
-	if multiProtoEndpoints {
-		epIdx = findEndpointIndex(rec.Endpoints, target.protocol)
-		if epIdx < 0 {
-			b.Mu.Unlock()
-			return
+	b, before, out := &c.health, "", LauncherHealth{}
+	if func() bool {
+		b.Mu.Lock()
+		defer b.Mu.Unlock()
+		c.HealthLoadLocked(ctx)
+		rec, _ := b.RecordFor(machine, launcher, target)
+		if rec == nil {
+			return false
 		}
-		ep := rec.Endpoints[epIdx]
-		if ep.State == assistantwire.LauncherHealthOK || ep.State == assistantwire.LauncherHealthNotLoggedIn || ep.Kind == assistantwire.LauncherErrorKind(ErrKindUsageLimit) {
-			b.Mu.Unlock()
-			return
-		}
-	} else if rec.State == HealthOK || rec.State == HealthNotLoggedIn || rec.Kind == ErrKindUsageLimit {
-		b.Mu.Unlock()
-		return
-	}
-	before := rec.State
-	if state != "" {
+		multiProtoEndpoints := target.multiProto && target.protocol != "" && len(rec.Endpoints) > 0
+		epIdx := -1
 		if multiProtoEndpoints {
-			rec.Endpoints = slices.Clone(rec.Endpoints)
-			rec.Endpoints[epIdx].State = assistantwire.LauncherHealthState(state)
-			aggregateEndpoints(rec, launcher)
-		} else {
-			rec.State = state
+			if epIdx = findEndpointIndex(rec.Endpoints, target.protocol); epIdx < 0 {
+				return false
+			}
+			if ep := rec.Endpoints[epIdx]; ep.State == assistantwire.LauncherHealthOK || ep.State == assistantwire.LauncherHealthNotLoggedIn || ep.Kind == assistantwire.LauncherErrorKind(ErrKindUsageLimit) {
+				return false
+			}
+		} else if rec.State == HealthOK || rec.State == HealthNotLoggedIn || rec.Kind == ErrKindUsageLimit {
+			return false
 		}
-	}
-	if state == HealthBlocked {
-		rec.BlockedReason = textfmt.Clip(textfmt.OneLine(textfmt.StripTerminalEscapes(why)), 600)
-	}
-	if fixed != nil {
-		f := *fixed
-		rec.Repair = &f
-		rec.Repairs++
-	}
-	out := *rec
-	c.healthSaveLocked(ctx)
-	b.Mu.Unlock()
-	if before != out.State {
+		before = rec.State
+		if state != "" {
+			if multiProtoEndpoints {
+				rec.Endpoints = slices.Clone(rec.Endpoints)
+				rec.Endpoints[epIdx].State = assistantwire.LauncherHealthState(state)
+				aggregateEndpoints(rec, launcher)
+			} else {
+				rec.State = state
+			}
+		}
+		if state == HealthBlocked {
+			rec.BlockedReason = textfmt.Clip(textfmt.OneLine(textfmt.StripTerminalEscapes(why)), 600)
+		}
+		if fixed != nil {
+			f := *fixed
+			rec.Repair, rec.Repairs = &f, rec.Repairs+1
+		}
+		if state != "" || fixed != nil {
+			b.rev++
+			rec.Rev = b.rev
+		}
+		out = *rec
+		c.healthSaveLocked(ctx)
+		return before != out.State
+	}() {
 		c.healthChanged(ctx, out, before)
 	}
 }
@@ -694,7 +693,7 @@ func (c *Component) recordStartFailure(ctx context.Context, machine, launcher, t
 		e startfailure.EvidenceLevel, cmd startfailure.Command, _ startfailure.CommandProblem) {
 		ignore = p == startfailure.AttemptOnly() || p == startfailure.Transient() && k != startfailure.KindUpstreamUnavailable()
 		signedOut = k == startfailure.KindSignedOut() && e == startfailure.EvidenceStructured() &&
-			(cmd == startfailure.CommandClaude() || cmd == startfailure.CommandCodex())
+			(cmd == startfailure.CommandClaude() || cmd == startfailure.CommandCodex() || cmd == startfailure.CommandAgy())
 	})
 	if ignore {
 		return
@@ -706,8 +705,8 @@ func (c *Component) recordStartFailure(ctx context.Context, machine, launcher, t
 		return
 	}
 	// Reserve before launching the goroutine: a task's immediate detour must join this check, even before it runs.
-	if rc, run := c.claimHealthRecheck(ctx, machine, launcher); run {
-		go c.runHealthRecheck(context.WithoutCancel(ctx), machine, launcher, rc, true)
+	if rc, run, observed := c.claimHealthRecheck(ctx, machine, launcher, HealthRecheckThrottle, nil); run {
+		go c.runHealthRecheck(context.WithoutCancel(ctx), machine, launcher, rc, true, observed)
 	}
 }
 

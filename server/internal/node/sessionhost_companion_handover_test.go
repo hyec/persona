@@ -303,7 +303,7 @@ func TestAgyCompanionSurvivesANodeKilledOutright(t *testing.T) {
 	<-r.done
 	r.streams.Halt()
 	co.host.setAgyBridge(false)
-	runnerRecords.Get().Clear()
+	runnerRecords.Clear()
 	if health, err := noderunner.Probe(t.Context(), co.data, co.conv); err != nil || !health.Alive {
 		t.Fatalf("the companion after its node was killed: %+v %v", health, err)
 	}

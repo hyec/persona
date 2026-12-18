@@ -44,12 +44,21 @@ func buildItemsFrameMap(opts itemsFrameOpts, items []proto.Item, span itemSpan, 
 	if items == nil {
 		items = []proto.Item{}
 	}
-	out := span.into(map[string]any{
-		"type":       "items",
-		"machine_id": opts.machineID,
-		"session_id": opts.sessionID,
-		"items":      items,
-	})
+	out := map[string]any{
+		"type": "items", "machine_id": opts.machineID, "session_id": opts.sessionID, "items": items,
+	}
+	if span.History != "" {
+		out["history"] = span.History
+	}
+	if span.FromSeq != nil {
+		out["from_seq"] = *span.FromSeq
+	}
+	if span.ToSeq != nil {
+		out["to_seq"] = *span.ToSeq
+	}
+	if span.ClearFloorSeq != nil {
+		out["clear_floor_seq"] = *span.ClearFloorSeq
+	}
 	if opts.backlog {
 		out["backlog"] = true
 	}

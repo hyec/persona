@@ -155,6 +155,7 @@ func (h *Manager) writeSentRow(ctx context.Context, row db.SentAsUser, what stri
 			}
 		}
 	}
+	row.LetThrough, _ = outboundvoice.EnsureLetThroughEventID(row.LetThrough, "")
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if _, err := st.RecordSentAsUser(ctx, row); err != nil {

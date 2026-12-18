@@ -141,7 +141,9 @@ func (c *Component) prepareWatchAck(ctx context.Context, watch w.ExternalWatch, 
 	}
 	target, _ := json.Marshal(outboundvoice.AuditTarget(item.Source, chat, string(connectorwire.OutboundIdentityUser), "", thread, "", "", false))
 	origin, _ := json.Marshal(map[string]string{"watch_id": string(watch.ID)})
-	through, _ := json.Marshal(outboundvoice.AuditThrough(watchAckKind, string(watch.ID), "", watchAckKind, "", "", "", ""))
+	throughMap := outboundvoice.AuditThrough(watchAckKind, string(watch.ID), "", watchAckKind, "", "", "", "")
+	throughMap["outbound_event_id"] = outboundvoice.NewOutboundEventID()
+	through, _ := json.Marshal(throughMap)
 	auditID, err := store.RecordSentAsUser(ctx, db.SentAsUser{
 		Connector:  item.Source,
 		Action:     "message_send",

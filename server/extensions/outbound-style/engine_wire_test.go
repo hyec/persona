@@ -297,3 +297,102 @@ func TestEngineMessageMapsCanonicalEntityRef(t *testing.T) {
 		t.Fatalf("legacy entity alias mapped to %q, want entity_ref", got)
 	}
 }
+
+// residualStubCompleter returns one fixed model candidate for style-mapping tests.
+type residualStubCompleter struct {
+	text string
+}
+
+func (c residualStubCompleter) Complete(context.Context, engine.CompletionRequest) (engine.CompletionResponse, error) {
+	return engine.NewCompletionResponse(c.text, "stub-model", 20, 12), nil
+}
+
+// TestWireComposeResultAnnotatesDialectResidual proves the advisory
+// style.dialect_residual soft annotation is emitted exactly when the engine's
+// fail-open post-compose check finds a flagged shorthand still in the candidate.
+func TestWireComposeResultAnnotatesDialectResidual(t *testing.T) {
+	snippet := engine.NewContextSnippet(
+		engine.SourceTodoNotes,
+		"钳零收：当配额计算结果小于0时直接按0封顶并提前结束批处理",
+		engine.PrivacyExternalShared,
+		"acct-1",
+		engine.ProvenanceAgent,
+	)
+	draft := "这次回放命中了钳零收，请确认边界处理。"
+	pack := engine.BuildContextPack(draft, engine.PrivacyExternalShared, "acct-1",
+		[]engine.ContextSnippet{snippet}, nil, nil)
+	if len(pack.DialectHits()) == 0 {
+		t.Fatal("test setup expected a dialect hit from the agent snippet")
+	}
+
+	m := engine.NewMessage(draft,
+		engine.WithMessagePurpose(engine.PurposeInform),
+		engine.WithMessageChannel(engine.ChannelIM),
+		engine.WithMessageOrigin(engine.OriginMain),
+		engine.WithMessageScope(engine.PrivacyExternalShared),
+		engine.WithMessageAccountScope("acct-1"),
+		engine.WithMessageRegister(engine.RegisterEngineer),
+	)
+	// The model "rewrite" keeps the flagged shorthand, so the residual check fires.
+	candidate := "这次回放仍然命中钳零收，请确认边界处理。"
+	res := engine.NewComposer(residualStubCompleter{text: candidate}).Compose(context.Background(), m, pack)
+	if !res.Composed() {
+		t.Fatalf("expected composed result, kind=%s reason=%s guards=%v",
+			res.Outcome().Kind(), res.Outcome().FallbackReason(), res.Outcome().GuardCodes())
+	}
+	if !res.DialectResidual() {
+		t.Fatal("expected DialectResidual=true for candidate retaining the flagged term")
+	}
+
+	out := wireComposeResult(res)
+	found := false
+	for _, ann := range out.Annotations {
+		if ann.Code == "style.dialect_residual" {
+			if ann.Severity != "soft" {
+				t.Fatalf("dialect_residual severity = %q, want soft", ann.Severity)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("annotations = %+v, want style.dialect_residual soft annotation", out.Annotations)
+	}
+}
+
+// TestWireComposeResultOmitsDialectResidualWhenExpanded pins the inverse: a
+// candidate that no longer contains the flagged term carries no residual
+// annotation.
+func TestWireComposeResultOmitsDialectResidualWhenExpanded(t *testing.T) {
+	snippet := engine.NewContextSnippet(
+		engine.SourceTodoNotes,
+		"钳零收：当配额计算结果小于0时直接按0封顶并提前结束批处理",
+		engine.PrivacyExternalShared,
+		"acct-1",
+		engine.ProvenanceAgent,
+	)
+	draft := "这次回放命中了钳零收，请确认边界处理。"
+	pack := engine.BuildContextPack(draft, engine.PrivacyExternalShared, "acct-1",
+		[]engine.ContextSnippet{snippet}, nil, nil)
+	m := engine.NewMessage(draft,
+		engine.WithMessagePurpose(engine.PurposeInform),
+		engine.WithMessageChannel(engine.ChannelIM),
+		engine.WithMessageOrigin(engine.OriginMain),
+		engine.WithMessageScope(engine.PrivacyExternalShared),
+		engine.WithMessageAccountScope("acct-1"),
+		engine.WithMessageRegister(engine.RegisterEngineer),
+	)
+	candidate := "这次回放在配额为负时按零封顶，请确认边界处理。"
+	res := engine.NewComposer(residualStubCompleter{text: candidate}).Compose(context.Background(), m, pack)
+	if !res.Composed() {
+		t.Fatalf("expected composed result, kind=%s reason=%s", res.Outcome().Kind(), res.Outcome().FallbackReason())
+	}
+	if res.DialectResidual() {
+		t.Fatal("expected DialectResidual=false after the shorthand was expanded")
+	}
+	out := wireComposeResult(res)
+	for _, ann := range out.Annotations {
+		if ann.Code == "style.dialect_residual" {
+			t.Fatalf("unexpected dialect_residual annotation: %+v", ann)
+		}
+	}
+}

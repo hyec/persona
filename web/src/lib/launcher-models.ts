@@ -36,6 +36,8 @@ export interface ModelEffortOption {
 }
 
 export interface AgentModel {
+  /** Owner reported by the gateway, for display only. */
+  owned_by?: string;
   /** What a start sends as `model` (Claude Code's aliases too: opus, sonnet…). */
   id: string;
   name: string;
@@ -332,12 +334,12 @@ export function matches(fields: (string | undefined)[], query: string): boolean 
   return query.toLocaleLowerCase().split(/\s+/).filter(Boolean).every((word) => text.includes(word));
 }
 
-/** What the open list shows for `query` (name, id, resolved model, folded aliases, description; every word): "Default"
+/** What the open list shows for `query` (name, id, resolved model, folded aliases, description, owner; every word): "Default"
  *  first when it matches, then the rest in the agent's order. */
 export function modelRows<M extends AgentModel>(models: M[], query: string, followed: ModelBinding = {}): { showDefault: boolean; rows: M[] } {
   const d = defaultModel(models);
-  const showDefault = !query.trim() || matches([t("lib-launcher-models.default"), LAUNCHER_DEFAULT_MODEL_ID, defaultDetail(models, followed), d && modelName(d), d?.name, d?.id, d?.resolved, d?.description], query);
-  const rows = models.filter((m) => m.id !== LAUNCHER_DEFAULT_MODEL_ID && matches([modelName(m), m.name, m.id, m.resolved, ...(m.aliases ?? []), m.description], query));
+  const showDefault = !query.trim() || matches([t("lib-launcher-models.default"), LAUNCHER_DEFAULT_MODEL_ID, defaultDetail(models, followed), followed.model ? listedModel(models, followed.model)?.owned_by : d?.owned_by, d && modelName(d), d?.name, d?.id, d?.resolved, d?.description], query);
+  const rows = models.filter((m) => m.id !== LAUNCHER_DEFAULT_MODEL_ID && matches([modelName(m), m.name, m.id, m.resolved, ...(m.aliases ?? []), m.description, m.owned_by], query));
   return { showDefault, rows };
 }
 

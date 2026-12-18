@@ -4,15 +4,15 @@ import (
 	"context"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
-	"github.com/nwverse/persona/server/extensions/recording/kbport"
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
-// Compile-time guarantee that Adapter fulfils the extension-side store port.
-var _ kbport.Store = (*Adapter)(nil)
-
-// Adapter forwards kbport.Store calls to one Core *kb.KBDoc use-case surface.
-// It adds no behaviour of its own beyond the nil-engine guard.
+// Adapter forwards the coarse-grained kbdoc use cases one-for-one to one
+// Core *kb.KBDoc surface. It owns no transaction, lock, journal or recovery
+// logic and adds no behaviour of its own beyond the nil-engine guard. Its
+// method set matches the domain-neutral kbdoc store surface structurally, so an
+// optional feature's port is satisfied without this Core package importing it;
+// the feature's composition root holds the compile-time interface assertion.
 type Adapter struct {
 	docs *kb.KBDoc
 }
@@ -61,6 +61,20 @@ func (a *Adapter) ReadSnapshot(ctx context.Context, id kbdoc.DomainID, parts ...
 		return kbdoc.Snapshot{}, unavailable()
 	}
 	return a.docs.ReadSnapshot(ctx, id, parts...)
+}
+
+func (a *Adapter) ReadPart(ctx context.Context, id kbdoc.DomainID, kind kbdoc.DocKind) (kbdoc.DocPart, error) {
+	if a.docs == nil {
+		return kbdoc.DocPart{}, unavailable()
+	}
+	return a.docs.ReadPart(ctx, id, kind)
+}
+
+func (a *Adapter) ReadBook(ctx context.Context, id kbdoc.DomainID, book kbdoc.BookName) (kbdoc.BookPatch, error) {
+	if a.docs == nil {
+		return kbdoc.BookPatch{}, unavailable()
+	}
+	return a.docs.ReadBook(ctx, id, book)
 }
 
 func (a *Adapter) List(ctx context.Context, q kbdoc.ListQuery) (kbdoc.ListPage, error) {

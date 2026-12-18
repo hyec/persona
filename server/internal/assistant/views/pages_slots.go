@@ -76,6 +76,9 @@ func pageHasRoutineData(p *db.AssistantPageRow) bool {
 }
 
 func EffectivePageSlots(page *db.AssistantPageRow, raw json.RawMessage) (pageSlots, error) {
+	if !pageOwnerSupported(page) {
+		return pageSlots{}, db.ErrPageSlotDenied
+	}
 	declared := declaredPageSlots(page)
 	if len(raw) == 0 {
 		if !declared.Reading {

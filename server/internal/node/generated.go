@@ -9,7 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/compat"
-	"github.com/nwverse/persona/server/internal/node/readonlyguard"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
@@ -38,15 +38,15 @@ func hookSettings(bin, dir string, assistant bool) map[string]any {
 }
 
 func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
-	return readonlyguard.HookSettingsForOS(goos, bin, dir, readonlyguard.HookCmd(bin, dir, "hook", shellQuote, rootAssign), nodeclient.HomeFlag, nodeclient.ResultContextFlag, cuaMCPMatcher, claudePowerShellToolEnv)
+	return secgate.HookSettingsForOS(goos, bin, dir, secgate.HookCmd(bin, dir, "hook", shellQuote, rootAssign), nodeclient.HomeFlag, nodeclient.ResultContextFlag, cuaMCPMatcher, claudePowerShellToolEnv)
 }
 
 func claudeNodeHook(goos, bin, dir, command string, timeout int) map[string]any {
-	return readonlyguard.ClaudeNodeHook(goos, bin, dir, command, nodeclient.HomeFlag, timeout)
+	return secgate.ClaudeNodeHook(goos, bin, dir, command, nodeclient.HomeFlag, timeout)
 }
 
 func readonlyPreToolEntry(goos, bin, dir string) map[string]any {
-	return readonlyguard.ReadonlyPreToolEntry(goos, bin, dir, readonlyguard.HookCmd(bin, dir, "hook "+nodeclient.DispatchReadonlyFlag, shellQuote, rootAssign), nodeclient.HomeFlag, nodeclient.DispatchReadonlyFlag)
+	return secgate.ReadonlyPreToolEntry(goos, bin, dir, secgate.HookCmd(bin, dir, "hook "+nodeclient.DispatchReadonlyFlag, shellQuote, rootAssign), nodeclient.HomeFlag, nodeclient.DispatchReadonlyFlag)
 }
 
 // displayHooks is the MessageDisplay hook of the Agents Persona starts, the live replies plugin's (hooksplugin.go,

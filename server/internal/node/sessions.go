@@ -10,13 +10,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/agyplan"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/hooks"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/node/agyplan"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -117,6 +117,8 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	onList := n.onAgentsList // replaced whole with n.agents (setAgentsAt), never changed in place
 	n.mu.Unlock()
 	n.missingTranscripts.keepOnly(func(id string) bool { _, live := agents[id]; return live })
+
+	n.checkMissingQueuedModels(agents)
 
 	// Hand the row agents to the pass so per-row transcript lookup can skip the TRAE probe for non-TRAE rows.
 	if pass != nil {
@@ -295,6 +297,9 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		}
 		if !onList[id] { // the list's prompt is no suggestion of its
 			s.Suggestion = n.noteStatus(id, a.Agent, a.PaneID, s.Status) // suggestion.go
+			if a.Agent == "claude" {
+				n.atRest(id, s.Status)
+			}
 		}
 		// textAt: when the transcript last had the agent's words; rollout: a Codex pane's rollout meta, for its effort.
 		var textAt, promptAt time.Time
@@ -572,6 +577,9 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		}
 		if a.Agent == "claude" {
 			n.adoptClaudeTerminalModel(&s, rollout, pass) // a /model confirmed in it (#34074)
+		}
+		if !onList[id] {
+			n.terminalModelQueueRow(&s)
 		}
 		if a.Agent == "codex" && !isCodexWaitID(id) && pass != nil && !pass.unavailable[id] {
 			if pass.liveRows == nil {
@@ -924,7 +932,6 @@ func (n *Node) decorateIn(s *proto.Session, pass *codexListPass) {
 	st, hasState := n.decorateState(s, true)
 	if hasState {
 		s.Compaction = st.Compaction
-		s.PendingSwitch = st.PendingSwitch   // launcher_switch.go
 		s.SetEngineHistory(st.EngineHistory) // engine_switch.go
 	}
 	n.decorateModelRecovery(s) // node-owned recovery marker, and the shipped fallback-card projection (#7824)
@@ -932,12 +939,21 @@ func (n *Node) decorateIn(s *proto.Session, pass *codexListPass) {
 	if hasState && st.TaskExecution {
 		classifyTaskTurnFailure(s)
 	}
-	if s.PendingSwitch == nil {
-		s.PendingSwitch = n.unrecordedSwitch(s.SessionID)
+	ps := s.PendingSwitchValue()
+	if hasState {
+		ps = st.PendingSwitch
 	}
-	if ps := s.PendingSwitch; ps != nil && time.Since(ps.At) > switchMaxAge {
-		s.PendingSwitch = nil // dropped by the next message that would carry it out: not shown as waiting meanwhile
+	if ps == nil {
+		ps = n.unrecordedSwitch(s.SessionID)
 	}
+	if ps != nil && time.Since(ps.At) > switchMaxAge {
+		ps = nil // dropped by the next message that would carry it out: not shown as waiting meanwhile
+	}
+	var model *proto.QueuedModel
+	if ps == nil {
+		model = n.queuedModelRow(s.SessionID)
+	}
+	s.SetPendingChanges(ps, model)
 	if s.Launcher == "" {
 		s.Launcher = n.inferLauncher(s.SessionID)
 	}

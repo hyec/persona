@@ -387,8 +387,8 @@
   --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-spring: cubic-bezier(0.22, 1.16, 0.36, 1);
   --ease-link: cubic-bezier(0.16, 1, 0.3, 1);
-  --sidebar-fold-open: 250ms;
-  --sidebar-fold-close: 200ms;
+  --sidebar-fold-open: 150ms;
+  --sidebar-fold-close: 120ms;
   --sidebar-fold-open-ease: ease-out;
   --sidebar-fold-close-ease: ease-in;
 
@@ -426,14 +426,14 @@ body {
 @layer components {
   .button-press {
     /* Tailwind v4 sets scale independently of transform. */
-    transition: scale var(--press, 220ms var(--ease-spring)),
-      background-color 150ms var(--default-transition-timing-function), color 150ms var(--default-transition-timing-function),
-      opacity 150ms var(--default-transition-timing-function), filter 150ms var(--default-transition-timing-function),
-      transform 150ms var(--default-transition-timing-function);
+    transition: scale var(--press, 110ms var(--ease-out-strong)),
+      background-color 80ms var(--default-transition-timing-function), color 80ms var(--default-transition-timing-function),
+      opacity 80ms var(--default-transition-timing-function), filter 80ms var(--default-transition-timing-function),
+      transform 80ms var(--default-transition-timing-function);
   }
 }
-.button-press:active { --press: 80ms var(--ease-out-strong); }
-.card-interactive { transition: box-shadow .15s, background-color .15s, transform .15s var(--ease-out-strong); }
+.button-press:active { --press: 60ms var(--ease-out-strong); }
+.card-interactive { transition: box-shadow 90ms, background-color 90ms, transform 90ms var(--ease-out-strong); }
 @media (hover: hover) {
   .card-interactive:hover:not(:focus-visible,:has(:focus-visible),:has(a:focus-visible)) { box-shadow: var(--shadow-btn); }
   .dark .card-interactive:hover { background-color: var(--hover); }
@@ -1406,7 +1406,7 @@ select:not([multiple], [size], .appearance-none) {
   --mark-glow: 6px; --mark-glow-mix: 50%; --mark-ring-gap: 1.5px; --mark-ring-mix: 40%; --mark-hollow: 1.5px;
   --mark-spin-dur: .9s;
   --status-offline: var(--ink-3);
-  --seg-track: color-mix(in srgb, var(--ink) 7%, transparent); --seg-dur: 220ms;
+  --seg-track: color-mix(in srgb, var(--ink) 7%, transparent); --seg-dur: 130ms;
 }
 @theme inline { --color-seg-track: var(--seg-track); }
 @theme inline { --color-switch-on: var(--switch-on); --color-switch-off: var(--switch-off); --shadow-knob: var(--shadow-knob); }

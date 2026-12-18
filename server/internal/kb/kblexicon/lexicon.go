@@ -220,6 +220,12 @@ func buildLexicon(equivalents [][]string, domains []Domain) *Lexicon {
 				break
 			}
 			seen[key] = true
+			if _, duplicate := l.classByKey[key]; duplicate {
+				// Keep the first class and do not leave the duplicate in this later class: expanding another
+				// term here must not suggest a term owned by a different equivalence class.
+				l.duplicateTerms++
+				continue
+			}
 			terms = append(terms, term)
 		}
 		if len(terms) < 2 {
@@ -228,12 +234,7 @@ func buildLexicon(equivalents [][]string, domains []Domain) *Lexicon {
 		class := len(l.classes)
 		l.classes = append(l.classes, terms)
 		for _, term := range terms {
-			key := NormName(term)
-			if previous, exists := l.classByKey[key]; exists && previous != class {
-				l.duplicateTerms++
-				continue
-			}
-			l.classByKey[key] = class
+			l.classByKey[NormName(term)] = class
 		}
 	}
 	for _, domain := range domains {

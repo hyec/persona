@@ -85,7 +85,7 @@ func TestClaudeStatusBlockedRequestsPreventRecovery(t *testing.T) {
 			t.Cleanup(func() { leave() })
 		},
 		"plugin permission": func(n *Node) {
-			n.ccPlugins.perms = map[ccPluginPermID]*ccPluginPerm{{sessionID: sidA}: {sessionID: sidA}}
+			n.ccPlugins.seedActivePermForTest(sidA)
 		},
 		"allow dialog":  func(n *Node) { n.allowed.m = map[string]*allowWatch{sidA: {head: "Permission required"}} },
 		"cached dialog": func(n *Node) { n.dialogs.m = map[string]*paneDialog{"w1:p1": {at: now, head: "Choose an option"}} },

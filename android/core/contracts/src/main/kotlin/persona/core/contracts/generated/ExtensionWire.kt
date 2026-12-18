@@ -3448,6 +3448,39 @@ data class ExtensionErrorFrame(
      * Persona's own code, not a library's or the system's.
      */
     @SerialName("in_app") val inApp: Boolean? = null,
+    /**
+     * A native frame's instruction address, lowercase hexadecimal: with the report's images, a backend that has the
+     * debug symbols symbolicates it.
+     */
+    val address: String? = null,
+)
+
+/**
+ * A binary image a native stack ran through: which build of it (its UUID, by which debug symbols such as a dSYM are
+ * found) and where it was loaded.
+ */
+@Serializable
+data class ExtensionErrorImage(
+    /**
+     * The image's file name, never a path.
+     */
+    val name: String? = null,
+    /**
+     * The image's build UUID (Mach-O LC_UUID), lowercase.
+     */
+    val uuid: String = "",
+    /**
+     * Where the image was loaded, lowercase hexadecimal.
+     */
+    val address: String = "",
+    /**
+     * The image's size in bytes, when known.
+     */
+    val size: Int? = null,
+    /**
+     * The CPU architecture, such as arm64e.
+     */
+    val arch: String? = null,
 )
 
 /**
@@ -3507,6 +3540,10 @@ data class ExtensionErrorReport(
      * It happened in an earlier run of the app and is sent now.
      */
     @SerialName("previous_launch") val previousLaunch: Boolean? = null,
+    /**
+     * The binary images the frames' addresses fall in, for symbolication.
+     */
+    val images: List<ExtensionErrorImage>? = null,
     /**
      * Set by the manager: reports with the same one are the same problem.
      */

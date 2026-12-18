@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
+	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -130,19 +131,9 @@ func addNoProxy(ours string, lookup func(string) string) (upper, lower string) {
 }
 
 // mergeNoProxy is two bypass lists as one, each host once (the first's order first); "*" in either is all of them.
+// The canonical rule lives in node/netdiag so the proxy core and the launcher env builder share one implementation.
 func mergeNoProxy(a, b string) string {
-	var out []string
-	seen := map[string]bool{}
-	for _, h := range strings.FieldsFunc(a+","+b, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
-		if h == "*" {
-			return "*"
-		}
-		if k := strings.ToLower(h); !seen[k] {
-			seen[k] = true
-			out = append(out, h)
-		}
-	}
-	return strings.Join(out, ",")
+	return netdiag.MergeNoProxy(a, b)
 }
 
 // otherSpelling is k's other spelling when k is one of proxyNames in either case, none otherwise.

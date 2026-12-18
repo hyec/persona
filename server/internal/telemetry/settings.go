@@ -1,7 +1,10 @@
 package telemetry
 
 import (
+	"encoding/json"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +32,23 @@ const (
 	defaultRatio    = 0.1
 	defaultInterval = time.Minute
 )
+
+// HubBlock is the "telemetry" object of the hub.json in home (the same names as the environment's), for a program
+// that reads no hub.json of its own: the manager, which runs beside the hub, and a node on the hub's machine. nil
+// when there is none or it cannot be read.
+func HubBlock(home string) map[string]string {
+	b, err := os.ReadFile(filepath.Join(home, "hub.json"))
+	if err != nil {
+		return nil
+	}
+	var cfg struct {
+		Telemetry map[string]string `json:"telemetry"`
+	}
+	if json.Unmarshal(b, &cfg) != nil {
+		return nil
+	}
+	return cfg.Telemetry
+}
 
 // signal is one kind of data sent: its name in the per-signal settings (OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
 // OTEL_TRACES_EXPORTER) and the path appended to the shared endpoint.

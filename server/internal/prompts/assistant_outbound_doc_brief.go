@@ -1,5 +1,13 @@
 package prompts
 
+// OutboundComposeSnippet is one privacy-filtered decoding snippet rendered into an outbound
+// prompt payload. It is shared by the Decision Brief payload; the legacy IM composer payload was
+// removed with Tracking #34534 (the style extension owns IM rewriting now).
+type OutboundComposeSnippet struct {
+	Source string
+	Text   string
+}
+
 // OutboundDocBriefSystem configures the pure-English system prompt for single-pass proposal
 // Decision Brief generation (assistant/outbound_doc_brief).
 type OutboundDocBriefSystem struct {

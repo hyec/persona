@@ -3,6 +3,8 @@
   "sidebar_terminals_off": "关闭后，每台电脑下面只列出 Agent。",
   "sidebar_shell": "在侧栏添加「终端」入口",
   "sidebar_shell_hint": "开启后在「历史记录」旁增加一个「终端」入口，可以继续使用电脑上的命令行。关闭后侧栏收起这个入口。仅当前浏览器。",
+  "hide_background_unread": "仅折叠后台任务",
+  "hide_background_unread_hint": "在「完成未看」中折叠已完成的子任务和定时任务，点「显示」可展开。交接和需要你处理的会话保留。关闭后恢复原筛选，通知设置不变。",
   "turn_changes_hint": "开启后，Agent 某次回答修改了文件，就会在回复末尾显示改动文件卡。关闭后省略这张卡。设定会跨设备同步。",
   "preview_agent_title": "更新登录页面",
   "preview_agent_details": "上下文 {percent}% · Claude · {minutes} 分钟前 · app",

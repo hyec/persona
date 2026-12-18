@@ -32,6 +32,7 @@ func TestClassifyCodedStarts(t *testing.T) {
 		{proto.CodeLauncherMissing, KindLauncherMissing(), ScopeLauncher(), Persistent(), CommandLauncher(), false},
 		{proto.CodeClaudeNotLoggedIn, KindSignedOut(), ScopeLauncher(), Persistent(), CommandClaude(), false},
 		{proto.CodeCodexNotLoggedIn, KindSignedOut(), ScopeLauncher(), Persistent(), CommandCodex(), false},
+		{proto.CodeAgyNotLoggedIn, KindSignedOut(), ScopeLauncher(), Persistent(), CommandAgy(), false},
 		{DirectoryMissing, KindDirectoryMissing(), ScopeRequest(), AttemptOnly(), CommandUnknown(), false},
 		{proto.CodeDirectoryUntypable, KindRequestRejected(), ScopeRequest(), AttemptOnly(), CommandUnknown(), false},
 		{proto.CodeLauncherKindMissing, KindRequestRejected(), ScopeRequest(), AttemptOnly(), CommandUnknown(), false},

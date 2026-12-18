@@ -50,6 +50,8 @@
   "draft_decision_undo": "この下書きに対応しない決定を取り消し、返信を送信せず対応待ちに戻す。",
   "plan_waiting": "{n}件のタスクが開始を待っています",
   "plan_waiting_single": "1件のタスクが開始を待っています",
+  "worker_plan_covered": "この作業は進行中またはレビュー待ちです。元のタスクを確認してください。",
+  "worker_plan_rejected": "この作業依頼はチェックを通過しませんでした。もう一度依頼してください。",
   "automatic_start_overlap": "既存のタスクと作業が重複しています。Persona にそのタスクを続けるよう頼むか、別に進める作業を説明してください。",
   "plan_start_overlap_suspected": "この作業はすでに「{title}」で進めている可能性があります。",
   "plan_start_overlap_suspected_untitled": "この作業はすでに別のタスクで進めている可能性があります。",

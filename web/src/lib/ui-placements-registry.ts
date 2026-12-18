@@ -402,7 +402,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
   "inbox.detail-toolbar-and-reply": [
     {
       ...items("core/inbox.detail-toolbar", "core/inbox.link-task", "core/inbox.create-todo", "core/inbox.open-source",
-        "core/inbox.hand-off", "core/inbox.detail-status", "core/inbox.reply-quote"),
+        "core/inbox.hand-off", "core/inbox.detail-status", "core/inbox.reply-quote", "core/inbox.handoff-images"),
       pendingEntries: ["core/inbox.knowledge", "core/inbox.reply-attachment", "core/inbox.reply-mention"],
       migratedHosts: [
         "web/src/views/inbox/InboxBar.tsx",

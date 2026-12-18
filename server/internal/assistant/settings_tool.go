@@ -28,7 +28,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
-	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/outboundcompose"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -489,11 +488,6 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 		{Setting: settings.ManagerEntry("assistant.leaders", getSet),
 			get: s.getLeaders,
 			set: s.setLeaders},
-		bindModuleSetting(s, settings.BriefingWaitsKey),
-		bindModuleSetting(s, settings.WeeklyReviewKey),
-		bindModuleSetting(s, modapi.OwnerWordsProgressAwayKey),
-		bindModuleSetting(s, modapi.OwnerWordsTriageEnabledKey),
-		bindModuleSetting(s, modapi.OwnerWordsTriageEveryKey),
 		{Setting: settings.ManagerEntry("assistant.interject_background", getSet),
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.interjectBackground(ctx)), nil },
 			set: s.setInterjectBackground},
@@ -686,6 +680,10 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 			set: s.setMemoryHandoffStanding},
 		s.trustSetting(),
 	}
+	for _, key := range settings.ModuleSettingKeys {
+		own = append(own, bindModuleSetting(s, key))
+	}
+	own = append(own, ownSetting{Setting: settings.ManagerEntry(settings.RecordingDayAudioUploadKey, getSet), get: settings.RecordingDayAudioUploadGet(s.Store), set: settings.RecordingDayAudioUploadSet(s.Store, adaptSettingsChange, s.settingsChanged)})
 	own = append(own, s.inboxRunSettings()...)
 	if layout := s.layoutSetting(); layout.Available(ctx) {
 		own = append(own, ownSetting{Setting: settings.ManagerEntry(settings.UIPlacementsKey, []string{"get", "set", "reset"}), get: layout.Get,

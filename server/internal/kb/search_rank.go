@@ -50,22 +50,9 @@ func fieldWeight(rel, line string, terms []string) float64 {
 }
 
 func fieldWeightAlias(rel, line string, groups [][]string) float64 {
-	return fieldWeightMatch(rel, line, func(raw string) bool {
-		lowered := fold(raw)
-		for _, group := range groups {
-			matched := false
-			for _, term := range group {
-				if strings.Contains(lowered, term) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				return false
-			}
-		}
-		return true
-	})
+	// Score a field with exactly the same original-word and alternative boundary rules as line matching.
+	query := aliasQuery{groups: groups}
+	return fieldWeightMatch(rel, line, func(raw string) bool { return query.hasAll(fold(raw)) })
 }
 
 func fieldWeightMatch(rel, line string, fieldMatches func(string) bool) float64 {

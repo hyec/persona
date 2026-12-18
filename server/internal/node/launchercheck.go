@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec"
+	"github.com/nwverse/persona/server/internal/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -295,6 +297,14 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 // agyRuntimeGOOS is overridden in tests to exercise macOS Keychain behavior on Linux.
 var agyRuntimeGOOS = runtime.GOOS
 
+// agyEffectiveSignInStamp resolves the AGY sign-in stamp with the node package's
+// overridable GOOS seam and the leaf keychain seam. The account/parsing logic
+// lives in agentexec/agy; this is the node-only composition that injects the
+// GOOS the native-login precheck probes.
+func agyEffectiveSignInStamp(tokenPath string, env []string) string {
+	return agy.EffectiveSignInStampWith(tokenPath, env, agyRuntimeGOOS, agy.KeychainStampFn)
+}
+
 // nativeLoginPrecheck checks local sign-in state for native channels (claude, codex, agy) without sending any model
 // request. It only short-circuits when local credentials are definitely absent; unknown/ambiguous states fail open to
 // the normal check.
@@ -390,10 +400,10 @@ func (n *Node) cursorACPHealthCheck(ctx context.Context, dir, model string) (pro
 	if n.home != "" {
 		extraEnv["HOME"] = n.home
 	}
-	proc, initRes, err := startCursorACPProc(checkCtx, dir, model, n.Version, extraEnv, nil, nil, nil)
+	proc, initRes, err := cursor.EStartCursorACPProc(checkCtx, dir, model, n.Version, extraEnv, nil, nil, nil)
 	millis := int(time.Since(start).Milliseconds())
 	if err != nil {
-		if errors.Is(err, errCursorACPAuthRequired) {
+		if errors.Is(err, cursor.EErrCursorACPAuthRequired) {
 			return proto.LauncherCheck{
 				OK:          false,
 				Agent:       cursorAgent,
@@ -402,7 +412,7 @@ func (n *Node) cursorACPHealthCheck(ctx context.Context, dir, model string) (pro
 				Error:       "not logged in",
 			}, true
 		}
-		if errors.Is(err, errCursorACPUnavailable) {
+		if errors.Is(err, cursor.EErrCursorACPUnavailable) {
 			return proto.LauncherCheck{}, false
 		}
 		return proto.LauncherCheck{
@@ -431,12 +441,12 @@ func (n *Node) removeCursorCheckArtifacts(dir string) {
 	if dir == "" {
 		return
 	}
-	cursorRoot := strings.TrimSpace(os.Getenv("CURSOR_CONFIG_DIR"))
-	if cursorRoot == "" {
+	cursorDir := strings.TrimSpace(os.Getenv("CURSOR_CONFIG_DIR"))
+	if cursorDir == "" {
 		if n.home == "" {
 			return
 		}
-		cursorRoot = filepath.Join(n.home, ".cursor")
+		cursorDir = filepath.Join(n.home, ".cursor")
 	}
 	dirs := []string{dir}
 	if real, err := filepath.EvalSymlinks(dir); err == nil && real != "" && real != dir {
@@ -444,11 +454,11 @@ func (n *Node) removeCursorCheckArtifacts(dir string) {
 	}
 	for _, d := range dirs {
 		sum := md5.Sum([]byte(d))
-		_ = os.RemoveAll(filepath.Join(cursorRoot, "chats", hex.EncodeToString(sum[:])))
+		_ = os.RemoveAll(filepath.Join(cursorDir, "chats", hex.EncodeToString(sum[:])))
 		slug := nonAlnum.ReplaceAllString(d, "-")
-		_ = os.RemoveAll(filepath.Join(cursorRoot, "projects", slug))
+		_ = os.RemoveAll(filepath.Join(cursorDir, "projects", slug))
 		if trimmed := strings.TrimLeft(slug, "-"); trimmed != "" && trimmed != slug {
-			_ = os.RemoveAll(filepath.Join(cursorRoot, "projects", trimmed))
+			_ = os.RemoveAll(filepath.Join(cursorDir, "projects", trimmed))
 		}
 	}
 }
@@ -468,7 +478,7 @@ func (n *Node) agyNativeNotLoggedIn() bool {
 		}
 		agyDir = filepath.Join(n.home, ".gemini", "antigravity-cli")
 	}
-	info, err := os.Stat(agyActiveTokenPath(agyDir))
+	info, err := os.Stat(agy.ActiveTokenPath(agyDir))
 	if err == nil && info.Size() > 0 {
 		return false
 	}
@@ -476,7 +486,7 @@ func (n *Node) agyNativeNotLoggedIn() bool {
 		return false
 	}
 	if agyRuntimeGOOS == "darwin" {
-		return agyKeychainStampFn() == "keychain:none"
+		return agy.KeychainStampFn() == "keychain:none"
 	}
 	return false
 }
@@ -764,13 +774,9 @@ func claudeResultJSON(body string) (claudeOut, bool) {
 	return c, true
 }
 
-func clipText(s string, n int) string {
-	r := []rune(strings.TrimSpace(s))
-	if len(r) > n {
-		return string(r[:n]) + "…"
-	}
-	return string(r)
-}
+// clipText truncates a note to n runes. The shared implementation is in nodekit so the computer-use browser fill
+// refusals format text identically.
+func clipText(s string, n int) string { return nodekit.ClipText(s, n) }
 
 // removeCheckProject removes the projects directory Claude Code keeps for the check's temp directory dir: it makes one
 // (holding an empty memory directory) even under --no-session-persistence, and a claude without the flag writes the

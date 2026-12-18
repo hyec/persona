@@ -268,6 +268,11 @@ type SendParams struct {
 	// ShareTurnToken is a center-hub-issued short-lived token bound to this
 	// conversation turn for pending-claim delegation verification.
 	ShareTurnToken string `json:"share_turn_token,omitempty"`
+	// ChannelOwner is internal-only: the manager authenticated an inbound channel
+	// message as the owner's (ChannelReceive rejects non-owners). It lets the
+	// restart-recovery ledger vouch for channel-originated turns. Never accepted
+	// from a request body; the channel call sites set it in-process.
+	ChannelOwner bool `json:"-"`
 }
 
 // KeepUndeliveredParams is assistant.keep_undelivered's params. Params are the app's message as it came (text, images,
@@ -281,6 +286,7 @@ type KeepUndeliveredParams struct {
 	Lang           string           `json:"lang,omitempty"`
 	Code           string           `json:"code,omitempty"`
 	Error          string           `json:"error,omitempty"`
+	Launcher       string           `json:"launcher,omitempty"`
 	CredentialID   string           `json:"credential_id,omitempty"`
 	OriginDeviceID wireids.DeviceID `json:"origin_device_id,omitempty"`
 	// TriedAt is when the first send began for CodeDeliveryUnknown: its line is looked for from then on. Zero means

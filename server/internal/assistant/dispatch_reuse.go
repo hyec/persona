@@ -91,7 +91,7 @@ func (s *Service) checkDispatchReuseAt(ctx context.Context, self, excludePlanID 
 			continue
 		}
 		certainty := assistantwire.PlanOverlapCertaintySuspected
-		if sameTitle && todo.DoneAt == nil && sameOriginOrDirection(self, task, todo) && s.effectiveScopeMatches(ctx, self, task, todo) {
+		if sameTitle && todo.DoneAt == nil && dispatchmatch.SameOriginOrDirection(self, task.DirectionID, todo.Origin, todo.DirectionID) && s.effectiveScopeMatches(ctx, self, task, todo) {
 			certainty = assistantwire.PlanOverlapCertaintyConfirmed
 		}
 		if err := s.checkMatchedDispatchReuseAt(ctx, self, taskIndex, task, todo, false, certainty, false, strictReadonly); err != nil {

@@ -100,8 +100,10 @@ open ports, or a Tailscale account; the hub tries ssh first and falls back to ta
 
    For a faster build, use `./scripts/deploy/deploy.sh --platforms host <machine id>` for the computer running the
    script, or `--platforms auto` for the distinct platforms of reachable targets. You can also pass an explicit list
-   such as `--platforms=linux-amd64,darwin-arm64`. The flag overrides `PERSONA_DEPLOY_PLATFORMS`. Each reachable target
-   must be covered. With `auto`, at least one target must be reachable. The hub must always be reachable when targeted.
+   such as `--platforms=linux-amd64,darwin-arm64`. The flag overrides `PERSONA_DEPLOY_PLATFORMS`. Add `--skip-web`
+   (or `PERSONA_DEPLOY_SKIP_WEB=1`) on server-only hub deploys to keep the hub's existing web assets without rebuilding
+   `web/`, and `--go-jobs N` (or `PERSONA_DEPLOY_GO_JOBS`, default `5`, `1` for serial) to tune concurrent Go builds.
+   Each reachable target must be covered. With `auto`, at least one target must be reachable. The hub must always be reachable when targeted.
    Deploying a subset to the hub removes omitted platforms from its local Redeploy cache. Run a full hub deploy to
    restore all six. A release-managed cache symlink requires a full deploy.
 

@@ -134,7 +134,7 @@ func TestSentLedgerRecordsWhatWentOut(t *testing.T) {
 	if origin := objectOf(t, row.Origin); origin["machine_id"] != "box" || origin["session_id"] != "conv1" || len(origin) != 2 {
 		t.Fatalf("origin %s", row.Origin)
 	}
-	if through["kind"] != "card" || through["interaction_id"] != cards[0].ID || through["answered_by"] != nil || len(through) != 2 {
+	if through["kind"] != "card" || through["interaction_id"] != cards[0].ID || through["answered_by"] != nil || !hasValidSentEventID(through) || len(through) != 3 {
 		t.Fatalf("let through %s, the card was %s", row.LetThrough, cards[0].ID)
 	}
 

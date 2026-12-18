@@ -362,14 +362,14 @@ func (b *inboxBook) applyConnectorTerminalEntityLocked(rc entityReconCtx, id str
 		}
 	}
 	if src != nil {
-		if rc.itemExcludedLocked(b, src) || mutedBy(b.mutes, src) != nil {
+		if rc.itemExcludedLocked(b, src) || b.mutedBy(src) != nil {
 			return changed
 		}
 	} else {
 		if ti == nil {
 			ti = inboxVisibilityThingItem(id, t)
 		}
-		if rc.providerAllowed == nil || !rc.providerAllowed(id) || inboxVisibilityExcluded(ti, rc.visCfg) || mutedBy(b.mutes, ti) != nil {
+		if rc.providerAllowed == nil || !rc.providerAllowed(id) || inboxVisibilityExcluded(ti, rc.visCfg) || b.mutedBy(ti) != nil {
 			return changed
 		}
 	}

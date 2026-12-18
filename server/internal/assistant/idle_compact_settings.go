@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 )
@@ -224,7 +225,7 @@ func (s *Service) agyNodeConfigureCall(ctx context.Context, machine string) (dev
 		return devicewire.NodeCall{}, false
 	}
 	pending := s.pendingInteractionSessionsFor(machine)
-	wbc := cfg.WorktreeBuildCache != nil && *cfg.WorktreeBuildCache
+	wbc := cfg.on(featurechannel.FeatureWorktreeBuildCache())
 	raw, err := json.Marshal(map[string]any{
 		"agy_idle_compaction":          json.RawMessage(encoded),
 		"pending_interaction_sessions": pending,
@@ -259,7 +260,7 @@ func (s *Service) syncAgyIdleCompactionToNodes(ctx context.Context) {
 	cfg := s.effective(ctx, saved)
 	policy := s.agyIdleCompactionPolicy(ctx, cfg)
 	sessions := s.agyMainCompactSessions(ctx, cfg)
-	wbc := cfg.WorktreeBuildCache != nil && *cfg.WorktreeBuildCache
+	wbc := cfg.on(featurechannel.FeatureWorktreeBuildCache())
 	wbcTag := "0"
 	if wbc {
 		wbcTag = "1"

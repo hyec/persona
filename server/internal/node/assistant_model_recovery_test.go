@@ -380,7 +380,8 @@ func TestRecoveryMarkerOnlyForMainAndLeaders(t *testing.T) {
 				t.Fatalf("worker recovered on %q", e.Model)
 			}
 			n.mu.Lock()
-			done := n.recoveryReg().Lookup(id).done
+			reg := n.recoveryReg()
+			done := turnRecoveryDone(reg, reg.Lookup(id))
 			n.mu.Unlock()
 			if done != nil {
 				<-done
@@ -776,11 +777,7 @@ func TestActiveHoldIsNotReleasedEarly(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	n, _ := recoveryTestNode(t, id, true, false)
 	n.putModelRecovery(id, &proto.ModelRecovery{From: "primary-model", To: "fallback-model", Reason: proto.ModelRecoveryReasonQuota})
-	n.fallbacks = map[string]*assistantFallback{id: {launcher: "claude",
-		from:  modelExecution{Model: "primary-model"},
-		to:    modelExecution{Model: "fallback-model"},
-		at:    time.Now(),
-		until: time.Now().Add(assistantFallbackHold)}}
+	n.fallbacks = map[string]*assistantFallback{id: {launcher: "claude", from: modelExecution{Model: "primary-model"}, to: modelExecution{Model: "fallback-model"}, at: time.Now(), until: time.Now().Add(assistantFallbackHold)}}
 	asked := modelExecution{Model: "primary-model"}
 	got := n.heldFallback(id, "claude", asked)
 	if got.Model != "fallback-model" {
@@ -976,11 +973,9 @@ func TestProtectedStrictTaskKeepsOneSameModelRetry(t *testing.T) {
 				t.Fatalf("strict retry changed execution: %+v", retry)
 			}
 			n.mu.Lock()
-			r := n.recoveryReg().Lookup(id)
-			var done chan struct{}
-			if r != nil {
-				done = r.done
-			}
+			reg := n.recoveryReg()
+			r := reg.Lookup(id)
+			done := turnRecoveryDone(reg, r)
 			n.mu.Unlock()
 			if r == nil {
 				t.Fatal("strict retry lost its budget")

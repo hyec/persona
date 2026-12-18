@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -214,6 +215,15 @@ type Tee struct {
 	mu   sync.Mutex
 	part []byte
 }
+
+// Stderr is the process's standard error as a Tee: what is written passes on as it is, and ObserveLines sees each
+// line. A program's loggers that write to it are observed without reporting anything themselves.
+var Stderr io.Writer = &Tee{W: stderr{}}
+
+// stderr writes to os.Stderr as it is at each write: a program or a test may replace it after this package starts.
+type stderr struct{}
+
+func (stderr) Write(p []byte) (int, error) { return os.Stderr.Write(p) }
 
 // observer gets every message a Tee writes, nil while none is to (ObserveLines).
 var observer atomic.Pointer[func(message string)]

@@ -11,7 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/execpolicy"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
-	"github.com/nwverse/persona/server/internal/node/readonlyguard"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 	"github.com/nwverse/persona/server/internal/shellread"
@@ -1900,7 +1900,7 @@ func IsSafeFilterInvocation(base string, args []string) bool {
 		writesFile, runsProgram := InspectSortArgs(args)
 		return !writesFile && !runsProgram
 	case "date":
-		return readonlyguard.SafeDateArgs(args)
+		return secgate.SafeDateArgs(args)
 	case "uniq":
 		return larkgateport.SafeUniqArgs(args)
 	default:

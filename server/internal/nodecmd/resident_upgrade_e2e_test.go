@@ -18,6 +18,7 @@ package nodecmd
 // and is also driven by scripts/test/node_upgrade_handover_e2e.py.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -27,6 +28,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,10 +36,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -311,6 +315,12 @@ func (r *w64Root) baseEnv() []string {
 		"TMPDIR=/tmp",
 		"PATH=" + r.binHome + ":/usr/local/bin:/usr/bin:/bin",
 		"W64_E2E_ROOT=" + r.dir,
+		// The per-scenario Codex home is under the short /tmp root (unix socket
+		// length). The node's temporary-home guard (#34815) otherwise rejects an
+		// explicitly attested fixture thread; this marks the binary as the controlled
+		// E2E fixture so the existing allowTempCodexHomes seam admits it. Production
+		// leaves the variable unset and keeps the protection.
+		"PERSONA_NODE_E2E_ALLOW_TEMP_CODEX_HOMES=1",
 	}
 	return env
 }
@@ -378,12 +388,26 @@ type w64Interaction struct {
 type w64Hub struct {
 	mu            sync.Mutex
 	interactions  []proto.Interaction
+	answers       []w64HubAnswer
 	hold          bool
 	allow         bool
 	release       chan struct{}
 	releaseOnce   sync.Once
 	state         map[string]json.RawMessage
 	onInteraction func(proto.Interaction) (proto.Resolution, bool)
+	// occurrenceViolations records every interaction.create whose occurrence
+	// identity (id + machine + session + exact non-zero CreatedAt) differs from
+	// the first create for the same id. The fake hub applies the same
+	// askround.SameOccurrence rule the real hub uses before reattaching a
+	// pending card; E6 fails on any entry here.
+	occurrenceViolations []string
+}
+
+// w64HubAnswer records one resolution the fake manager returned for an
+// interaction.create, so E6 can assert the human answer was delivered once.
+type w64HubAnswer struct {
+	InteractionID string
+	Allow         bool
 }
 
 type w64Node struct {
@@ -551,6 +575,22 @@ func (n *w64Node) handleRequest(ctx context.Context, method string, raw json.Raw
 			return nil, err
 		}
 		n.hub.mu.Lock()
+		// Enforce the hub's occurrence contract for re-asks of the same id: the
+		// first create is the authoritative occurrence; a changed non-zero
+		// CreatedAt (or machine/session) makes the hub reject reattach to the
+		// pending card and the human decision would be lost to passthrough.
+		for _, prev := range n.hub.interactions {
+			if prev.ID != p.Interaction.ID {
+				continue
+			}
+			if !askround.SameOccurrence(prev, p.Interaction) {
+				n.hub.occurrenceViolations = append(n.hub.occurrenceViolations, fmt.Sprintf(
+					"interaction %s re-asked with a different occurrence: first={machine=%q session=%q created=%v detachable=%v} reask={machine=%q session=%q created=%v detachable=%v}",
+					p.Interaction.ID, prev.MachineID, prev.SessionID, prev.CreatedAt, prev.Detachable,
+					p.Interaction.MachineID, p.Interaction.SessionID, p.Interaction.CreatedAt, p.Interaction.Detachable))
+			}
+			break
+		}
 		n.hub.interactions = append(n.hub.interactions, p.Interaction)
 		hold := n.hub.hold
 		allow := n.hub.allow
@@ -560,6 +600,7 @@ func (n *w64Node) handleRequest(ctx context.Context, method string, raw json.Raw
 		if custom != nil {
 			res, ok := custom(p.Interaction)
 			if ok {
+				n.hub.recordAnswer(p.Interaction.ID, res)
 				return res, nil
 			}
 		}
@@ -574,7 +615,9 @@ func (n *w64Node) handleRequest(ctx context.Context, method string, raw json.Raw
 			n.hub.mu.Unlock()
 		}
 		yes := allow
-		return proto.Resolution{Allow: &yes}, nil
+		res := proto.Resolution{Allow: &yes}
+		n.hub.recordAnswer(p.Interaction.ID, res)
+		return res, nil
 	default:
 		// The resident reload barrier and every routine node->manager call get a
 		// benign ack; the scenarios assert on the node side, not these replies.
@@ -943,6 +986,19 @@ func w64Reconnect(t *testing.T, r *w64Root, hub *w64Hub, expectedVersion string)
 	return nil
 }
 
+// recordAnswer appends the fake manager's resolution for E6's exactly-once
+// assertion. It must be called with the hub lock independent of the caller's
+// section so a held interaction still records the eventual answer.
+func (h *w64Hub) recordAnswer(id string, res proto.Resolution) {
+	if h == nil {
+		return
+	}
+	allow := res.Allow != nil && *res.Allow
+	h.mu.Lock()
+	h.answers = append(h.answers, w64HubAnswer{InteractionID: id, Allow: allow})
+	h.mu.Unlock()
+}
+
 // w64WaitInteraction waits for the hub to record an interaction create.
 func w64WaitInteraction(t *testing.T, hub *w64Hub, timeout time.Duration) proto.Interaction {
 	t.Helper()
@@ -959,6 +1015,14 @@ func w64WaitInteraction(t *testing.T, hub *w64Hub, timeout time.Duration) proto.
 	}
 	t.Fatal("no interaction.create reached the isolated manager")
 	return proto.Interaction{}
+}
+
+// w64HubOccurrenceViolations returns a copy of the hub's SameOccurrence
+// violations for test assertions.
+func w64HubOccurrenceViolations(hub *w64Hub) []string {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	return append([]string(nil), hub.occurrenceViolations...)
 }
 
 // w64StartAssistant opens one runner-hosted Claude conversation via assistant.send.
@@ -1998,4 +2062,402 @@ func TestResidentUpgradeRecoveryState(t *testing.T) {
 		strings.Contains(string(logBytes), "owner mismatch") {
 		t.Fatalf("orphan-owner error in node log:\n%s", w64Tail(filepath.Join(r.dir, "node.log"), 2000))
 	}
+}
+
+// ---- E6: Claude plugin permission pending across reconnect/dual-binary upgrade ----
+
+// w64PluginDriver drives the real /claude-plugin/v1/permission long-poll loop
+// over the node.sock HTTP endpoint, exactly as the Claude Code plugin's
+// bridge does: renewable waits, transient 503 retry and one final decide.
+type w64PluginDriver struct {
+	t        *testing.T
+	r        *w64Root
+	client   *http.Client
+	session  string
+	pid      int
+	reqID    string
+	decision map[string]any
+	decided  atomic.Bool
+	mu       sync.Mutex
+	started  chan struct{}
+	finish   chan struct{}
+	done     chan struct{}
+	statuses []int
+}
+
+func w64NewPluginDriver(t *testing.T, r *w64Root, session string) *w64PluginDriver {
+	t.Helper()
+	// The node.sock lives under PERSONA_HOME (identity.SocketDir == DataDir).
+	sock := filepath.Join(r.state, "node.sock")
+	d := &w64PluginDriver{
+		t: t,
+		r: r,
+		client: &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var dialer net.Dialer
+			return dialer.DialContext(ctx, "unix", sock)
+		}}},
+		session: session,
+		pid:     os.Getpid(),
+		reqID:   "w6e6-req-1",
+		started: make(chan struct{}),
+		finish:  make(chan struct{}),
+		done:    make(chan struct{}),
+	}
+	return d
+}
+
+// post once performs one permission exchange.
+func (d *w64PluginDriver) post(waitMS int64) (int, map[string]any) {
+	body := map[string]any{
+		"session_id":  d.session,
+		"req_id":      d.reqID,
+		"tool_name":   "Bash",
+		"tool_use_id": "toolu-e6-1",
+		"tool_input":  map[string]any{"command": "echo w6-e6-approved"},
+		"wait_ms":     waitMS,
+	}
+	b, _ := json.Marshal(body)
+	req, err := http.NewRequest(http.MethodPost, "http://persona/claude-plugin/v1/permission", bytes.NewReader(b))
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := d.client.Do(req)
+	if err != nil {
+		return 0, map[string]any{"error": err.Error()}
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	out := map[string]any{}
+	_ = json.Unmarshal(raw, &out)
+	return res.StatusCode, out
+}
+
+// start runs the renewable loop until a decide/passthrough or finish closes it.
+// It records every HTTP status so the test can prove a 503 retry occurred.
+func (d *w64PluginDriver) start() {
+	go func() {
+		defer close(d.done)
+		close(d.started)
+		for {
+			select {
+			case <-d.finish:
+				return
+			default:
+			}
+			status, out := d.post(1000)
+			d.mu.Lock()
+			d.statuses = append(d.statuses, status)
+			d.mu.Unlock()
+			switch status {
+			case http.StatusOK:
+				switch out["action"] {
+				case "decide":
+					if dec, ok := out["decision"].(map[string]any); ok {
+						d.mu.Lock()
+						d.decision = dec
+						d.mu.Unlock()
+					}
+					d.decided.Store(true)
+					return
+				case "passthrough":
+					d.decided.Store(true)
+					return
+				case "renew":
+					continue
+				}
+			case http.StatusServiceUnavailable:
+				// node_restarting: the plugin backs off and retries the same req.
+				time.Sleep(200 * time.Millisecond) // sleep-ok: E6 plugin 503 retry backoff
+				continue
+			default:
+				time.Sleep(200 * time.Millisecond) // sleep-ok: E6 plugin transport retry backoff
+				continue
+			}
+		}
+	}()
+}
+
+func (d *w64PluginDriver) waitDone(t *testing.T, timeout time.Duration) {
+	t.Helper()
+	select {
+	case <-d.done:
+	case <-time.After(timeout):
+		d.mu.Lock()
+		st := append([]int(nil), d.statuses...)
+		d.mu.Unlock()
+		t.Fatalf("plugin permission loop did not finish within %s; statuses=%v", timeout, st)
+	}
+}
+
+func (d *w64PluginDriver) statusSnapshot() []int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]int(nil), d.statuses...)
+}
+
+// w64WriteE6ClaudeProc writes the sessions/<driver-pid>.json identity the node
+// uses to authenticate the plugin's peer PID. The driver process is this test
+// binary, which is alive for the whole scenario, so the pid is live.
+func w64WriteE6ClaudeProc(t *testing.T, r *w64Root, session string, pid int) {
+	t.Helper()
+	dir := filepath.Join(r.home, ".claude", "sessions")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]any{
+		"sessionId": session, "pid": pid, "cwd": r.cwd, "kind": "interactive",
+		"entrypoint": "claude-desktop-3p", "status": "waiting", "version": "2.1.308",
+	}
+	b, _ := json.Marshal(fields)
+	if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(pid)+".json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestResidentUpgradeClaudePluginApproval E6: a Claude plugin permission request
+// stays pending across the v1->v2 dual-binary exec and the manager reconnect
+// window. It is never auto-allowed, keeps one interaction id, the human allow
+// reaches the plugin exactly once, and the session completes with no orphans.
+func TestResidentUpgradeClaudePluginApproval(t *testing.T) {
+	w64Skip(t)
+	v1, v2 := w64BuildBins(t)
+	r := w64NewRoot(t, "e6-ccplugin")
+	session := "e6000000-0000-4000-8000-000000000006"
+	w64WriteE6ClaudeProc(t, r, session, os.Getpid())
+
+	installed := filepath.Join(r.install, "personad")
+	if err := copyFileForTest(v1, installed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	node := w64StartNode(t, r, installed)
+	info := w64Info(t, node)
+	if info.Version != "w64v1" {
+		t.Fatalf("initial version = %q want w64v1", info.Version)
+	}
+	if info.Instance == nil || info.Instance.PID < 2 {
+		t.Fatalf("initial instance missing: %+v", info.Instance)
+	}
+
+	// Hold the first interaction open until after the upgrade/reconnect. The
+	// fake manager records the interaction but does not resolve it yet, proving
+	// the node never auto-allows.
+	node.hub.mu.Lock()
+	node.hub.hold = true
+	node.hub.release = make(chan struct{})
+	node.hub.mu.Unlock()
+
+	driver := w64NewPluginDriver(t, r, session)
+	t.Cleanup(func() {
+		select {
+		case <-driver.finish:
+		default:
+			close(driver.finish)
+		}
+		select {
+		case <-driver.done:
+		case <-time.After(5 * time.Second): // sleep-ok: E6 driver cleanup wait
+		}
+	})
+	driver.start()
+	<-driver.started
+
+	// The plugin must be authorized for permission bridging: drive one poll
+	// with the permissions capability before the permission request.
+	pollBody := map[string]any{
+		"session_id": session, "plugin_version": "w6e6",
+		"capabilities": []string{"permissions"}, "wait_ms": 500,
+	}
+	pollResp, pollOut := w64PluginHTTP(t, r, "poll", pollBody)
+	if pollResp != http.StatusOK || pollOut["permissions"] != true {
+		t.Fatalf("plugin permission poll authorization: %d %v", pollResp, pollOut)
+	}
+
+	// The first permission request reaches the held manager card.
+	ix1 := w64WaitInteraction(t, node.hub, 40*time.Second)
+	if ix1.ID == "" || ix1.SessionID != session {
+		t.Fatalf("empty/wrong first interaction: %+v", ix1)
+	}
+	if ix1.ToolName != "Bash" {
+		t.Fatalf("tool = %q want Bash", ix1.ToolName)
+	}
+	// While held, no answer may have been recorded and the driver must still be
+	// renewing (no decide delivered).
+	if !w64Eventually(3*time.Second, func() bool {
+		node.hub.mu.Lock()
+		defer node.hub.mu.Unlock()
+		return len(node.hub.answers) == 0
+	}) {
+		node.hub.mu.Lock()
+		answers := append([]w64HubAnswer(nil), node.hub.answers...)
+		node.hub.mu.Unlock()
+		t.Fatalf("held interaction was answered before the human decision: %+v", answers)
+	}
+
+	preUpgradeCount := len(node.hub.interactions)
+
+	// Upgrade while the permission is unanswered: commit swaps the binary and
+	// the resident process execs v2 with the same PID and retained sockets.
+	// The v1-held interaction RPC is killed by the exec without an answer,
+	// exactly like E5; do not release its channel here (the exec cancels it).
+	oldNodePID := info.Instance.PID
+	node.updateUpload(t, v2, "w64v2")
+	w64WaitFor(t, 40*time.Second, func() bool {
+		sha, err := w64InstalledSHA(r)
+		return err == nil && sha == w64SHA256File(t, v2)
+	})
+
+	// Reconnect the manager as v2 with the human allow already set. The shared
+	// hub resolves the re-asked interaction on arrival; the first (v1) create
+	// stays held until the exec kills its connection.
+	node.hub.mu.Lock()
+	node.hub.hold = false
+	node.hub.allow = true
+	node.hub.mu.Unlock()
+	node2 := w64Reconnect(t, r, node.hub, "w64v2")
+	info2 := w64Info(t, node2)
+	if info2.Instance == nil || info2.Instance.PID != oldNodePID {
+		t.Fatalf("E6 node PID changed across exec: %d -> %+v", oldNodePID, info2.Instance)
+	}
+
+	// The same interaction id must be re-asked by v2 as a NEW interaction
+	// entry after the pre-upgrade baseline (the v1 entry is at/before it).
+	reasked := w64Eventually(45*time.Second, func() bool {
+		node.hub.mu.Lock()
+		defer node.hub.mu.Unlock()
+		for _, ix := range node.hub.interactions[preUpgradeCount:] {
+			if ix.ID == ix1.ID {
+				return true
+			}
+		}
+		return false
+	})
+	if !reasked {
+		node.hub.mu.Lock()
+		all := append([]proto.Interaction(nil), node.hub.interactions...)
+		node.hub.mu.Unlock()
+		t.Fatalf("interaction %s not re-asked after upgrade (baseline %d): %+v", ix1.ID, preUpgradeCount, all)
+	}
+	// The hardened fake hub applies askround.SameOccurrence to every re-ask.
+	// Fail as soon as the post-exec occurrence differs from the v1 occurrence;
+	// this is the regression the occurrence hint prevents.
+	if violations := w64HubOccurrenceViolations(node.hub); len(violations) > 0 {
+		t.Fatalf("re-asked interaction %s broke SameOccurrence:\n%s", ix1.ID, strings.Join(violations, "\n"))
+	}
+
+	// Exactly one allow resolution per interaction id may be recorded by the
+	// fake manager once the human answer lands.
+	w64WaitFor(t, 40*time.Second, func() bool {
+		node.hub.mu.Lock()
+		defer node.hub.mu.Unlock()
+		for _, a := range node.hub.answers {
+			if a.InteractionID == ix1.ID && a.Allow {
+				return true
+			}
+		}
+		return false
+	})
+	driver.waitDone(t, 40*time.Second)
+	if !driver.decided.Load() {
+		t.Fatal("plugin driver loop ended without a decide/passthrough answer")
+	}
+	driver.mu.Lock()
+	decision := driver.decision
+	driver.mu.Unlock()
+	if decision == nil || decision["behavior"] != "allow" {
+		t.Fatalf("plugin decision = %v want behavior=allow", decision)
+	}
+
+	// Settle window: count resolutions for the id must stay exactly one even
+	// with delayed renewals/re-asks.
+	time.Sleep(5 * time.Second) // sleep-ok: E6 delayed duplicate-delivery settle window
+	node.hub.mu.Lock()
+	allows := 0
+	for _, a := range node.hub.answers {
+		if a.InteractionID == ix1.ID && a.Allow {
+			allows++
+		}
+	}
+	node.hub.mu.Unlock()
+	if allows != 1 {
+		t.Fatalf("human allow resolutions for %s = %d want exactly 1", ix1.ID, allows)
+	}
+	// Every re-ask across the whole scenario (including delayed renewals after
+	// the answer) must keep the original occurrence identity.
+	if violations := w64HubOccurrenceViolations(node.hub); len(violations) > 0 {
+		t.Fatalf("interaction %s occurrence identity changed across re-asks:\n%s", ix1.ID, strings.Join(violations, "\n"))
+	}
+	if len(driver.statusSnapshot()) == 0 {
+		t.Fatal("driver recorded no permission HTTP statuses")
+	}
+
+	// Confirm the upgrade so the marker is cleaned and the node stays healthy.
+	node2.confirm(t, "w64v2")
+	info = w64Info(t, node2)
+	if info.Version != "w64v2" {
+		t.Fatalf("post-confirm version = %q want w64v2", info.Version)
+	}
+
+	// The only process naming the scenario root is the resident node itself
+	// (its executable path is under the root install dir). The fake Claude is a
+	// session-file identity in the test process, not a child; the driver loop
+	// has exited. Any other root-referencing PID is an orphan.
+	w64WaitFor(t, 10*time.Second, func() bool {
+		for _, pid := range w64RootProcesses(r) {
+			if pid != oldNodePID {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// w64RootProcesses returns every live PID whose cmdline references r.dir.
+func w64RootProcesses(r *w64Root) []int {
+	var out []int
+	entries, _ := os.ReadDir("/proc")
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid == os.Getpid() {
+			continue
+		}
+		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+		if err != nil {
+			continue
+		}
+		if strings.Contains(string(raw), r.dir) {
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
+// w64OrphanPIDs is kept for the shared driver's process-tree checks and returns
+// root-referencing PIDs other than the current test process.
+func w64OrphanPIDs(r *w64Root) []int { return w64RootProcesses(r) }
+
+// w64PluginHTTP performs one raw plugin HTTP call against the scenario's
+// node.sock and returns the status plus decoded JSON body.
+func w64PluginHTTP(t *testing.T, r *w64Root, what string, body map[string]any) (int, map[string]any) {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	sock := filepath.Join(r.state, "node.sock")
+	dialer := &net.Dialer{}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, "unix", sock)
+	}}}
+	req, err := http.NewRequest(http.MethodPost, "http://persona/claude-plugin/v1/"+what, bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("plugin %s: %v", what, err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	out := map[string]any{}
+	_ = json.Unmarshal(raw, &out)
+	return res.StatusCode, out
 }

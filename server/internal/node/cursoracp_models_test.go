@@ -7,18 +7,19 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func readCursorACPStateFile(t *testing.T, cursorHome, uuid string) cursorACPState {
+func readCursorACPStateFile(t *testing.T, cursorHome, uuid string) cursor.ECursorACPState {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(cursorHome, "acp-sessions", uuid, cursorACPStateName))
+	raw, err := os.ReadFile(filepath.Join(cursorHome, "acp-sessions", uuid, cursor.ECursorACPStateName))
 	if err != nil {
-		t.Fatalf("read %s: %v", cursorACPStateName, err)
+		t.Fatalf("read %s: %v", cursor.ECursorACPStateName, err)
 	}
-	var st cursorACPState
+	var st cursor.ECursorACPState
 	if err := json.Unmarshal(raw, &st); err != nil {
-		t.Fatalf("unmarshal %s: %v", cursorACPStateName, err)
+		t.Fatalf("unmarshal %s: %v", cursor.ECursorACPStateName, err)
 	}
 	return st
 }
@@ -434,7 +435,7 @@ func TestCursorACPResumeReloadAndLegacyRecovery(t *testing.T) {
 	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
 		t.Fatalf("mkdir legacy: %v", err)
 	}
-	metaRaw, _ := json.Marshal(cursorACPMeta{SchemaVersion: 1, Cwd: workDir, Title: "Legacy Cursor Session"})
+	metaRaw, _ := json.Marshal(cursor.ECursorACPMeta{SchemaVersion: 1, Cwd: workDir, Title: "Legacy Cursor Session"})
 	if err := os.WriteFile(filepath.Join(legacyDir, "meta.json"), metaRaw, 0o600); err != nil {
 		t.Fatalf("write legacy meta: %v", err)
 	}

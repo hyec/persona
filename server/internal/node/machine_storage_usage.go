@@ -20,8 +20,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/node/diskmap"
-	"github.com/nwverse/persona/server/internal/node/machdiag"
+	"github.com/nwverse/persona/server/internal/node/netdiag"
+	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -46,7 +46,7 @@ const trashSizingMost = 20 * time.Second
 // memory only, so after the node restarts a purge answers missing and the user empties the trash themselves.
 type usageMapState struct {
 	once sync.Once
-	m    *diskmap.Map
+	m    *workspace.Map
 
 	mu      sync.Mutex
 	trashed map[string]trashedItem
@@ -59,7 +59,7 @@ type trashedItem struct {
 }
 
 // diskMap is the node's usage map, made on first use.
-func (n *Node) diskMap() *diskmap.Map {
+func (n *Node) diskMap() *workspace.Map {
 	s := &n.usageMap
 	s.once.Do(func() {
 		var agents []string
@@ -72,8 +72,8 @@ func (n *Node) diskMap() *diskmap.Map {
 		if n.home != "" {
 			persona = append(persona, identity.DataDir(n.home))
 		}
-		s.m = diskmap.New(diskmap.Options{Home: n.home, Caches: machdiag.CacheFolders(runtime.GOOS, n.home, os.Getenv),
-			CachesInUse: machdiag.CachesInUse, AgentDirs: agents, PersonaDirs: persona})
+		s.m = workspace.New(workspace.Options{Home: n.home, Caches: netdiag.CacheFolders(runtime.GOOS, n.home, os.Getenv),
+			CachesInUse: netdiag.CachesInUse, AgentDirs: agents, PersonaDirs: persona})
 	})
 	return s.m
 }
@@ -86,7 +86,7 @@ func (n *Node) storageUsage(ctx context.Context, p proto.StorageUsageParams) (pr
 		return proto.StorageUsageReport{}, errors.New("no home folder")
 	}
 	r, err := n.diskMap().Usage(ctx, p)
-	if errors.Is(err, diskmap.ErrBadPath) {
+	if errors.Is(err, workspace.ErrBadPath) {
 		return r, storageBadRequest("not a folder the map opens")
 	}
 	return r, err
@@ -143,10 +143,10 @@ func (n *Node) storageTrash(_ context.Context, p proto.StorageTrashParams) (prot
 }
 
 // volumeFree is the home volume's free bytes, read now.
-func (n *Node) volumeFree(m *diskmap.Map) int64 { return m.Free() }
+func (n *Node) volumeFree(m *workspace.Map) int64 { return m.Free() }
 
 // trashOne checks and (unless dryRun) trashes one path, sizing it within sizeFor.
-func (n *Node) trashOne(m *diskmap.Map, path string, dryRun bool, seen *[]string, sizeFor time.Duration) proto.StorageTrashItem {
+func (n *Node) trashOne(m *workspace.Map, path string, dryRun bool, seen *[]string, sizeFor time.Duration) proto.StorageTrashItem {
 	it := proto.StorageTrashItem{Path: path, Display: path}
 	real, err := m.Resolve(path)
 	if err != nil {

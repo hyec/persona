@@ -1754,7 +1754,7 @@
       "path_tokens": [],
       "external_refs": []
     },
-    "server/internal/assistant/notified_snapshot_test.go": {
+    "server/internal/assistant/notifylog/snapshot_list_test.go": {
       "reason": "The notified-snapshot title-injection test uses the previous product runtime context tag as a hostile fixture and asserts it stays inside the quoted snapshot structure.",
       "tokens": [
         "jarvis-context"

@@ -179,6 +179,7 @@ func (n *Node) stopIdleAssistant(id string, p *assistantProc) bool {
 		return false
 	}
 	n.takeAssistantLocked(id)
+	n.retireAuthority(true, p, false)
 	n.mu.Unlock()
 	p.stop()
 	return true

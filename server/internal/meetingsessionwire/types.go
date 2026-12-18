@@ -11,6 +11,7 @@
 package meetingsessionwire
 
 import (
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -79,15 +80,101 @@ type RoomBinding struct {
 	Kind     RoomKind   `json:"kind,omitempty"`
 }
 
+// AttendanceRole is the closed vocabulary of the role the assistant attends an active capture in. The zero value is
+// no known role; only the constants below name one. It is a named string so the wire contract never carries a bare
+// "Role" string, while its JSON value stays the capture source's historical literal.
+type AttendanceRole string
+
+const (
+	// AttendanceParticipant means the assistant may speak and take part in the meeting.
+	AttendanceParticipant AttendanceRole = "participant"
+	// AttendanceListener means the assistant hears and transcribes but does not speak.
+	AttendanceListener AttendanceRole = "listener"
+)
+
+// Valid reports whether r is one of the closed attendance roles.
+func (r AttendanceRole) Valid() bool {
+	return r == AttendanceParticipant || r == AttendanceListener
+}
+
+// ParseAttendanceRole normalizes a raw attendance role read from a capture source into the closed neutral set. It
+// trims surrounding space and case; an empty value or a role this contract does not enumerate (for example a
+// room-only notes role or "off") reports ok=false so callers keep the projection they already have.
+func ParseAttendanceRole(raw string) (AttendanceRole, bool) {
+	role := AttendanceRole(strings.ToLower(strings.TrimSpace(raw)))
+	switch role {
+	case AttendanceParticipant, AttendanceListener:
+		return role, true
+	default:
+		return "", false
+	}
+}
+
+// CaptureState is the closed lifecycle state of one projected capture.
+type CaptureState string
+
+const (
+	// CaptureStateActive is a meeting capture still in progress.
+	CaptureStateActive CaptureState = "active"
+	// CaptureStateEnded is a capture that has finished and left the active set.
+	CaptureStateEnded CaptureState = "ended"
+)
+
+// Valid reports whether s is one of the closed capture states.
+func (s CaptureState) Valid() bool {
+	return s == CaptureStateActive || s == CaptureStateEnded
+}
+
+// CaptureSource is the neutral identifier of the capture source that owns a projection. It is an open named string:
+// each capture adapter maps its own source kind into this type, and the contract names no provider. It is named so a
+// source discriminator is never a bare "Kind" string.
+type CaptureSource string
+
+// CaptureExternalID is the external platform's identifier for a captured meeting (for example its meeting id). It is
+// a named id rather than a bare string so the wire ratchet keeps ids typed.
+type CaptureExternalID string
+
+// CaptureProjection is the domain-neutral hot read model of one in-progress meeting capture, projected one way from
+// the capture port's lifecycle events and authoritative lists into the resident session book. It names no provider
+// or recorder: Source and ExternalID carry the adapter's own identifiers opaquely.
+type CaptureProjection struct {
+	// DomainID is the neutral reference to the durable recording document the capture belongs to.
+	DomainID DomainID `json:"domain_id"`
+	// Source is the adapter-owned capture source identifier.
+	Source CaptureSource `json:"source,omitempty"`
+	// ExternalID is the source platform's meeting identifier, when known.
+	ExternalID CaptureExternalID `json:"external_id,omitempty"`
+	// Title is the meeting's current title.
+	Title string `json:"title,omitempty"`
+	// Attendance is the role the assistant attends in; the zero value is unknown.
+	Attendance AttendanceRole `json:"attendance,omitempty"`
+	// State is the projection's lifecycle state; active entries live in the active set.
+	State CaptureState `json:"state"`
+	// LiveLineCount is the latest projected live-line position.
+	LiveLineCount int `json:"live_line_count,omitempty"`
+	// TopicCount is the last authoritative live-snapshot topic count.
+	TopicCount int `json:"topic_count,omitempty"`
+	// HighlightCount is the last authoritative live-snapshot highlight count.
+	HighlightCount int `json:"highlight_count,omitempty"`
+	// ArtifactCount is the projected shared-artifact count.
+	ArtifactCount int `json:"artifact_count,omitempty"`
+	// UpdatedAt is when the projection last changed.
+	UpdatedAt time.Time `json:"updated_at,omitzero"`
+	// Revision is the resident book's monotonic projection revision at the last change.
+	Revision int64 `json:"revision"`
+}
+
 // Snapshot is one session's aggregate hot state for a read. A nil Turn/JustMe/Room means that mark is absent.
 type Snapshot struct {
-	Key      SessionKey   `json:"key"`
-	Phase    Phase        `json:"phase"`
-	Turn     *TurnMark    `json:"turn,omitempty"`
-	JustMe   *JustMeMark  `json:"just_me,omitempty"`
-	Room     *RoomBinding `json:"room,omitempty"`
-	DomainID DomainID     `json:"domain_id,omitempty"`
-	Revision int64        `json:"revision"`
+	Key        SessionKey         `json:"key"`
+	Phase      Phase              `json:"phase"`
+	Turn       *TurnMark          `json:"turn,omitempty"`
+	JustMe     *JustMeMark        `json:"just_me,omitempty"`
+	Room       *RoomBinding       `json:"room,omitempty"`
+	DomainID   DomainID           `json:"domain_id,omitempty"`
+	Attendance AttendanceRole     `json:"attendance,omitempty"`
+	Capture    *CaptureProjection `json:"capture,omitempty"`
+	Revision   int64              `json:"revision"`
 }
 
 // TurnRecord is the frozen assistant.meeting_turns map value. Its tags are the historical JSON shape and must stay

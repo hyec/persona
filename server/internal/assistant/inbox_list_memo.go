@@ -16,6 +16,9 @@ import (
 // and before intervening calls (chainAdd, putEvent, startInboxAgents). All invalidate both
 // the row bytes and the ordered list, including a list still encoding outside the lock.
 func (b *inboxBook) publishItem(id string, it *InboxItem) {
+	if prev := b.items[id]; prev != nil && prev != it {
+		b.closing.Finish(prev, false, nil)
+	}
 	b.items[id] = it
 	b.listMemo.forget(id)
 }
@@ -235,6 +238,7 @@ type inboxListResponse struct {
 	Items         []InboxItem                       `json:"items"`
 	StoredSources *assistantwire.InboxStoredSources `json:"stored_sources,omitempty"`
 	Triage        InboxTriage                       `json:"triage"`
+	AIVisible     bool                              `json:"ai_visible,omitempty"`
 }
 
 // writeInboxList writes GET /api/v1/inbox's answer for all (and POST /api/v1/inbox/refresh's): the bytes

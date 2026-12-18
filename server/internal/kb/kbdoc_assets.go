@@ -231,20 +231,25 @@ func (k *KBDoc) getAsset(ctx context.Context, rid string, id kbdoc.AssetID, offs
 }
 
 // listAssetRefs returns every asset reference for a snapshot, in manifest order is not
-// guaranteed; callers only need the set. The caller does not hold a lock.
-func (k *KBDoc) listAssetRefs(rid string) []kbdoc.AssetRef {
+// guaranteed; callers only need the set. The caller does not hold a lock. A
+// missing manifest is an empty set; any other read or decode failure is returned
+// so ReadSnapshot fails closed rather than presenting an empty asset set.
+func (k *KBDoc) listAssetRefs(rid string) ([]kbdoc.AssetRef, error) {
 	st := k.e.Store
 	st.recFilesMu.RLock()
 	defer st.recFilesMu.RUnlock()
 	manifest, err := readAssetManifestLocked(st, rid)
-	if err != nil || len(manifest.Assets) == 0 {
-		return nil
+	if err != nil {
+		return nil, kbdocStoreError(err)
+	}
+	if len(manifest.Assets) == 0 {
+		return nil, nil
 	}
 	out := make([]kbdoc.AssetRef, 0, len(manifest.Assets))
 	for id, rec := range manifest.Assets {
 		out = append(out, assetRef(kbdoc.AssetID(id), rec))
 	}
-	return out
+	return out, nil
 }
 
 func kbdocDigest(data []byte) (string, error) {

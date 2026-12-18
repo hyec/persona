@@ -24,6 +24,7 @@ import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.SessionReviewRequest
+import persona.core.contracts.TerminalControlEvent
 import persona.core.contracts.TerminalEvent
 import persona.core.contracts.api.AgentLauncher
 import persona.core.contracts.api.AssistantSearchResult
@@ -39,6 +40,7 @@ import persona.core.contracts.api.ReviewApi
 import persona.core.contracts.api.SshHostKey
 import persona.core.contracts.api.TasksApi
 import persona.core.contracts.api.TerminalSize
+import persona.core.contracts.api.TerminalTransport
 import persona.core.contracts.api.UsageDay
 import persona.core.domain.answer.AnswerAction
 import persona.core.domain.answer.AnswerDraft
@@ -220,12 +222,103 @@ class SpatialAppController(
                 connectionCoordinator.requestLiveSnapshotRefresh(hubGen, onComplete)
             }
         },
-        onOpenForkedSession = { hubGen, key -> sessionStreamCoordinator.openAgentInSubwindow(key, SubwindowTab.Chat, expectedHubGen = hubGen) },
-        onSessionRemoved = { hubGen, key -> sessionStreamCoordinator.closeSubwindowIfInspecting(hubGen, key) },
+        onOpenForkedSession = { hubGen, key ->
+            sessionStreamCoordinator.openAgentInSubwindow(key, SubwindowTab.Chat, expectedHubGen = hubGen)
+        },
+        onSessionRemoved = { hubGen, key ->
+            sessionStreamCoordinator.closeSubwindowIfInspecting(hubGen, key)
+            swarmBoardCoordinator.reconcileVisibility()
+        },
         onClearPreservedSessionStubLocked = { key -> runtime.searchOpenedSessions.remove(key) },
         isPreservedStubLocked = { key -> key in runtime.searchOpenedSessions },
         onRegisterDemoSyntheticSessionLocked = { key, items ->
             runtime.demoSyntheticItems[key] = items.toMutableList()
+        },
+        onUpdatePreservedSessionTitleLocked = { key, title ->
+            runtime.searchOpenedSessions[key]?.let { existing ->
+                runtime.searchOpenedSessions[key] = existing.copy(title = title)
+            }
+        },
+        stubGenerationLocked = { key -> runtime.readOnlyStubGenerationLocked(key) },
+    )
+
+    private val agentModesCoordinator: SpatialAgentModesCoordinator = SpatialAgentModesCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        activeHubScopeLocked = { runtime.activeHubScope },
+        activeTokenLocked = { runtime.activeToken },
+        activeHubUrlLocked = { runtime.activeHubUrl },
+        isCurrentHubGen = runtime::isCurrentHubGen,
+        onRequestSnapshotRefresh = { hubGen, onComplete ->
+            val testOverride = snapshotRefreshOverrideForTest
+            if (testOverride != null) {
+                testOverride(hubGen, onComplete)
+            } else {
+                connectionCoordinator.requestLiveSnapshotRefresh(hubGen, onComplete)
+            }
+        },
+        isPreservedStubLocked = { key -> key in runtime.searchOpenedSessions },
+    )
+
+    private val terminalPanesCoordinator: SpatialTerminalPanesCoordinator = SpatialTerminalPanesCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        isCurrentHubGen = runtime::isCurrentHubGen,
+        advanceNavTokenLocked = { sessionStreamCoordinator.advanceTerminalNavigationTokenLocked() },
+        onOpenAgentTerminal = { hubGen, key ->
+            sessionStreamCoordinator.openAgentInSubwindow(
+                sessionKey = key,
+                tab = SubwindowTab.Terminal,
+                expectedHubGen = hubGen,
+                returnWebDestination = HubWebDestination.Machines,
+            )
+        },
+        onOpenStandaloneTerminal = { hubGen, paneKey, title, hostKind, workspaceId, tabId, paneId, isHomeSpace, onlyIfStillOnMachinesOrTerminal, expectedNavigationToken ->
+            sessionStreamCoordinator.openStandaloneTerminalPane(
+                paneKey = paneKey,
+                title = title,
+                hostKind = hostKind,
+                workspaceId = workspaceId,
+                tabId = tabId,
+                paneId = paneId,
+                isHomeSpace = isHomeSpace,
+                expectedHubGen = hubGen,
+                onlyIfStillOnMachinesOrTerminal = onlyIfStillOnMachinesOrTerminal,
+                expectedNavigationToken = expectedNavigationToken,
+            )
+        },
+        onCloseStandaloneTerminals = { hubGen, paneKeys ->
+            sessionStreamCoordinator.closeStandaloneTerminalsIfInspecting(hubGen, paneKeys)
+        },
+    )
+
+    private val swarmBoardCoordinator: SpatialSwarmBoardCoordinator = SpatialSwarmBoardCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        isCurrentHubGen = runtime::isCurrentHubGen,
+        attachedDetachedWindowKeysLocked = { sessionStreamCoordinator.attachedDetachedWindowKeysLocked() },
+        onOpenWorkerSession = { hubGen, workerKey, title ->
+            sessionStreamCoordinator.openAgentWorkerSession(
+                sessionKey = workerKey,
+                title = title,
+                tab = SubwindowTab.Chat,
+                expectedHubGen = hubGen,
+            )
         },
     )
 
@@ -279,7 +372,12 @@ class SpatialAppController(
                 reloadResolvedSession = true,
             )
         },
+        stubGenerationLocked = { key -> runtime.readOnlyStubGenerationLocked(key) },
     )
+
+    internal var hasLiveConnectionOverrideForTest: (() -> Boolean)? = null
+    internal var socketGenOverrideForTest: (() -> Long?)? = null
+    internal var barrierPingOverrideForTest: ((String) -> Boolean)? = null
 
     private val terminalCoordinator = SpatialTerminalCoordinator(
         hubStorageLock = runtime.hubStorageLock,
@@ -290,6 +388,19 @@ class SpatialAppController(
         activeScopeLocked = { runtime.hubCoroutineScope },
         activeHubScopeLocked = { runtime.activeHubScope },
         activeTerminalTransportLocked = { runtime.activeTerminalTransport },
+        hasLiveConnectionLocked = { hasLiveConnectionOverrideForTest?.invoke() ?: (runtime.activeLiveConnection != null) },
+        activeHelloLocked = { runtime.activeLiveConnection?.currentHello?.value },
+        activeSocketGenLocked = { socketGenOverrideForTest?.invoke() ?: runtime.activeLiveConnection?.currentHello?.value?.generation },
+        sendBarrierPingLocked = { barrierId ->
+            barrierPingOverrideForTest?.invoke(barrierId) ?: (
+                runtime.activeLiveConnection?.send(
+                    kotlinx.serialization.json.buildJsonObject {
+                        put("type", kotlinx.serialization.json.JsonPrimitive("ping"))
+                        put("id", kotlinx.serialization.json.JsonPrimitive(barrierId))
+                    },
+                ) == true
+                )
+        },
         isTerminalInUseLocked = { ui, key -> sessionStreamCoordinator.isTerminalInUseLocked(ui, key) },
         isTerminalTrackedLocked = { key -> sessionStreamCoordinator.isTerminalTrackedLocked(key) },
         markTerminalTrackedLocked = { key -> sessionStreamCoordinator.markTerminalTrackedLocked(key) },
@@ -301,15 +412,35 @@ class SpatialAppController(
                 sessionKey = sessionKey,
             )
         },
+        stubGenerationLocked = { key -> runtime.readOnlyStubGenerationLocked(key) },
     )
 
     private val sessionStreamCoordinator: SpatialSessionStreamCoordinator = SpatialSessionStreamCoordinator(
         runtime = runtime,
         state = _state,
         defaultScope = scope,
-        onSubscribeTerminalAtCurrentSize = { transport, key -> terminalCoordinator.subscribeAtCurrentSize(transport, key) },
+        onSubscribeTerminalAtCurrentSize = { transport, key, isReconnect ->
+            terminalCoordinator.subscribeAtCurrentSize(
+                transport = transport,
+                sessionKey = key,
+                takeover = false,
+                isReconnect = isReconnect,
+                skipIfAlreadySubscribedOnCurrentSocket = true,
+            )
+        },
         onApplyTerminalEvent = { event, expectedHubGen -> terminalCoordinator.applyTerminalEvent(event, expectedHubGen) },
-        onEnsureTerminalPreview = { key -> terminalCoordinator.ensureTerminalPreview(key) },
+        onApplyTerminalControlEvent = { event, expectedHubGen -> terminalCoordinator.applyTerminalControlEvent(event, expectedHubGen) },
+        onEventStreamHello = { hello, expectedHubGen -> terminalCoordinator.onEventStreamHello(hello, expectedHubGen) },
+        onEventStreamPong = { pongId, expectedHubGen -> terminalCoordinator.onEventStreamPong(pongId, expectedHubGen) },
+        onRecordTerminalUnsubscribeBarrier = { key, expectedHubGen -> terminalCoordinator.recordUnsubscribeBarrier(key, expectedHubGen) },
+        onClearTerminalControlLocked = { key -> terminalCoordinator.clearTerminalControlLocked(key) },
+        onEnsureTerminalPreview = { key, expectedHubGen, requireMountedConsumer ->
+            terminalCoordinator.ensureTerminalPreview(
+                sessionKey = key,
+                expectedHubGen = expectedHubGen,
+                requireMountedConsumer = requireMountedConsumer,
+            )
+        },
         onRefreshSessionFiles = { key -> knowledgeAndFilesCoordinator.refreshSessionFiles(key) },
         onRefreshSessionReview = { key -> approvalCoordinator.refreshSessionReview(key) },
         onRecordWorkspaceUpdate = { ctx, transform -> recordWorkspaceUpdate(ctx ?: runtime.appContext, transform) },
@@ -331,12 +462,17 @@ class SpatialAppController(
         onActiveAssistantChanged = {
             savedPromptsCoordinator.onActiveAssistantChanged()
             starredMessagesCoordinator.onActiveAssistantChanged()
+            swarmBoardCoordinator.reconcileVisibility()
         },
         onSavedPromptsEvent = { manager, hubGen -> savedPromptsCoordinator.onSavedPromptsEvent(manager, hubGen) },
         onStarredMessagesEvent = { manager, hubGen -> starredMessagesCoordinator.onStarredMessagesEvent(manager, hubGen) },
         onReconcileSessionsLocked = { incoming, complete, machineId ->
+            agentModesCoordinator.reconcileSessionsLocked(incoming, complete, machineId)
             agentLifecycleCoordinator.reconcileSessionsLocked(incoming, complete, machineId)
         },
+        onVisibilityChanged = { swarmBoardCoordinator.reconcileVisibility() },
+        onLiveSessionActivity = { hubGen -> swarmBoardCoordinator.reprobeVisibleSessions(hubGen, force = false) },
+        onInvalidateReadOnlyStubLocked = { key -> terminalCoordinator.invalidateReadOnlyStubLocked(key) },
     )
 
     private val messageSendCoordinator = SpatialMessageSendCoordinator(
@@ -354,7 +490,8 @@ class SpatialAppController(
             )
         },
         onOpenAgentInSubwindow = ::openAgentInSubwindow,
-        onSendTerminalKeys = ::sendTerminalKeys,
+        onSendTerminalKeys = { key, keys, text -> val _ = sendTerminalKeys(key, keys, text) },
+        onNavigateToAssistantForVoice = { sessionStreamCoordinator.navigateToAssistantForVoice() },
     )
 
     private val connectionCoordinator: SpatialConnectionCoordinator = SpatialConnectionCoordinator(
@@ -370,10 +507,19 @@ class SpatialAppController(
         savedPromptsCoordinator = savedPromptsCoordinator,
         starredMessagesCoordinator = starredMessagesCoordinator,
         agentLifecycleCoordinator = agentLifecycleCoordinator,
+        agentModesCoordinator = agentModesCoordinator,
+        terminalPanesCoordinator = terminalPanesCoordinator,
+        swarmBoardCoordinator = swarmBoardCoordinator,
         messageSendCoordinator = messageSendCoordinator,
         sessionStreamCoordinator = sessionStreamCoordinator,
         onCancelVoiceListening = ::cancelVoiceListening,
-        onEnsureTerminalPreview = { key -> terminalCoordinator.ensureTerminalPreview(key) },
+        onEnsureTerminalPreview = { key, expectedHubGen, requireMountedConsumer ->
+            terminalCoordinator.ensureTerminalPreview(
+                sessionKey = key,
+                expectedHubGen = expectedHubGen,
+                requireMountedConsumer = requireMountedConsumer,
+            )
+        },
         onRefreshSessionReview = ::refreshSessionReview,
     )
 
@@ -404,7 +550,10 @@ class SpatialAppController(
     }
 
     fun selectPrimaryDestination(destination: PrimaryDestination) {
-        if (_state.value.subwindowMode is SubwindowMode.AgentInspector) closeSubwindow()
+        sessionStreamCoordinator.bumpTerminalNavigationToken()
+        if (_state.value.subwindowMode is SubwindowMode.AgentInspector ||
+            _state.value.subwindowMode is SubwindowMode.TerminalPane
+        ) closeSubwindow()
         _state.update {
             it.copy(
                 primaryDestination = destination,
@@ -413,9 +562,12 @@ class SpatialAppController(
                 forceWebParity = false,
             )
         }
+        swarmBoardCoordinator.reconcileVisibility()
     }
 
     fun openHubWebDestination(destination: HubWebDestination?, forceWeb: Boolean = false) {
+        sessionStreamCoordinator.bumpTerminalNavigationToken()
+        if (_state.value.subwindowMode is SubwindowMode.TerminalPane) closeSubwindow()
         _state.update {
             it.copy(
                 activeWebDestination = destination,
@@ -423,6 +575,7 @@ class SpatialAppController(
                 settingsOpen = false,
             )
         }
+        swarmBoardCoordinator.reconcileVisibility()
         if (destination != null && !forceWeb && destination in NativeSpatialWorkbenchDestinations) {
             if (destination == HubWebDestination.Knowledge) {
                 knowledgeAndFilesCoordinator.refreshKnowledge()
@@ -498,13 +651,131 @@ class SpatialAppController(
     // ---- Settings, Quick Switcher, Workspace Restore & Back Navigation ----
 
     fun openSettings(section: SettingsSection = SettingsSection.Connection) {
-        if (_state.value.subwindowMode is SubwindowMode.AgentInspector) closeSubwindow()
+        sessionStreamCoordinator.bumpTerminalNavigationToken()
+        if (_state.value.subwindowMode is SubwindowMode.AgentInspector ||
+            _state.value.subwindowMode is SubwindowMode.TerminalPane
+        ) closeSubwindow()
         _state.update { it.copy(settingsOpen = true, settingsSection = section, activeWebDestination = null) }
+        swarmBoardCoordinator.reconcileVisibility()
     }
 
     fun closeSettings() {
         _state.update { it.copy(settingsOpen = false) }
+        swarmBoardCoordinator.reconcileVisibility()
     }
+
+    // ---- Native Agent Mode Controls (Wave 15, strictly Agents surfaces) ----
+
+    internal var chatActionsOverrideForTest: persona.core.contracts.api.ChatActions?
+        get() = agentModesCoordinator.chatActionsOverride
+        set(value) { agentModesCoordinator.chatActionsOverride = value }
+
+    internal var creationServiceOverrideForTest: persona.core.contracts.api.AgentCreationService?
+        get() = agentModesCoordinator.creationServiceOverride
+        set(value) { agentModesCoordinator.creationServiceOverride = value }
+
+    fun prepareAgentModes(sessionKey: SessionKey, forceRefresh: Boolean = false) =
+        agentModesCoordinator.prepareForSession(sessionKey, forceRefresh)
+
+    fun setAgentPermissionMode(sessionKey: SessionKey, mode: String) =
+        agentModesCoordinator.setPermissionMode(sessionKey, mode)
+
+    fun setAgentModelAndEffort(sessionKey: SessionKey, modelId: String, effort: String?) =
+        agentModesCoordinator.setModelAndEffort(sessionKey, modelId, effort)
+
+    fun setAgentEffortOnly(sessionKey: SessionKey, effort: String) =
+        agentModesCoordinator.setEffortOnly(sessionKey, effort)
+
+    fun setAgentSpeedTier(sessionKey: SessionKey, speedId: String) =
+        agentModesCoordinator.setSpeedTier(sessionKey, speedId)
+
+    fun setAgentUltracode(sessionKey: SessionKey, enabled: Boolean) =
+        agentModesCoordinator.setUltracode(sessionKey, enabled)
+
+    fun dismissAgentUltracodeLost(sessionKey: SessionKey) =
+        agentModesCoordinator.dismissUltracodeLost(sessionKey)
+
+    fun attachAgentSession(sessionKey: SessionKey) =
+        agentModesCoordinator.attachSession(sessionKey)
+
+    fun verifyUncertainAgentMode(sessionKey: SessionKey) =
+        agentModesCoordinator.verifyUncertainModeChange(sessionKey)
+
+    fun dismissAgentModeError(sessionKey: SessionKey) =
+        agentModesCoordinator.dismissError(sessionKey)
+
+    // ---- Native Live Swarm Board Monitor (Wave 17) ----
+
+    internal var swarmBoardApiOverrideForTest: persona.core.contracts.api.SwarmBoardApi?
+        get() = swarmBoardCoordinator.swarmBoardApiOverride
+        set(value) { swarmBoardCoordinator.swarmBoardApiOverride = value }
+
+    internal fun setSwarmPollDelaysForTest(activeMs: Long, catchupMs: Long) {
+        swarmBoardCoordinator.pollActiveDelayMs = activeMs
+        swarmBoardCoordinator.pollCatchupDelayMs = catchupMs
+    }
+
+    internal fun setSwarmProbeClockForTest(cooldownMs: Long, clockMs: () -> Long) {
+        swarmBoardCoordinator.probeCooldownMs = cooldownMs
+        swarmBoardCoordinator.clockMs = clockMs
+    }
+
+    internal fun simulateSwarmHubReconnectedForTest(expectedHubGen: Long? = null) {
+        val gen = expectedHubGen ?: synchronized(runtime.hubStorageLock) { runtime.lifecycleGen }
+        swarmBoardCoordinator.onHubReconnected(gen)
+    }
+
+    internal fun simulateSwarmLiveActivityForTest(expectedHubGen: Long? = null) {
+        val gen = expectedHubGen ?: synchronized(runtime.hubStorageLock) { runtime.lifecycleGen }
+        swarmBoardCoordinator.reprobeVisibleSessions(gen, force = false)
+    }
+
+    internal fun currentHubGenForTest(): Long = synchronized(runtime.hubStorageLock) { runtime.lifecycleGen }
+
+    internal fun openWorkerSessionWithGenForTest(
+        sessionKey: SessionKey,
+        title: String,
+        expectedHubGen: Long,
+    ): Boolean = sessionStreamCoordinator.openAgentWorkerSession(
+        sessionKey = sessionKey,
+        title = title,
+        tab = SubwindowTab.Chat,
+        expectedHubGen = expectedHubGen,
+    )
+
+    internal fun probeSwarmSummaryWithGenForTest(session: Session, force: Boolean = false, expectedHubGen: Long) =
+        swarmBoardCoordinator.probeSummary(session, force = force, expectedHubGen = expectedHubGen)
+
+    internal fun ensureStarredStubForTest(sessionKey: SessionKey, title: String) =
+        sessionStreamCoordinator.ensureAgentSessionStub(sessionKey, title)
+
+    fun probeSwarmSummary(session: Session, force: Boolean = false, expectedHubGen: Long? = null) =
+        swarmBoardCoordinator.probeSummary(session, force = force, expectedHubGen = expectedHubGen)
+
+    fun openSwarmBoard(session: Session, initialMember: String? = null, expectedHubGen: Long? = null) =
+        swarmBoardCoordinator.openBoard(session, initialMember = initialMember, expectedHubGen = expectedHubGen)
+
+    fun closeSwarmBoard() = swarmBoardCoordinator.closeBoard()
+
+    fun reconcileSwarmBoardVisibility() = swarmBoardCoordinator.reconcileVisibility()
+    fun setMainCockpitSwarmVisible(visible: Boolean) = swarmBoardCoordinator.setMainCockpitVisible(visible)
+
+    fun refreshSwarmBoard() = swarmBoardCoordinator.refreshOpenBoard()
+
+    fun selectSwarmMemberFilter(memberName: String?) =
+        swarmBoardCoordinator.selectMemberFilter(memberName)
+
+    fun selectSwarmThreadFilter(threadKey: String?) =
+        swarmBoardCoordinator.selectThreadFilter(threadKey)
+
+    fun toggleSwarmOnlyNew() = swarmBoardCoordinator.toggleOnlyNew()
+
+    fun toggleSwarmGoalExpanded() = swarmBoardCoordinator.toggleGoalExpanded()
+
+    fun openSwarmMemberSession(
+        member: persona.core.contracts.SwarmMember,
+        expectedOpenGeneration: Long? = null,
+    ): Boolean = swarmBoardCoordinator.openMemberSession(member, expectedOpenGeneration)
 
     fun openQuickSwitcher() {
         var opened = false
@@ -539,6 +810,7 @@ class SpatialAppController(
 
     fun focusComputerAgents(machineId: String) {
         if (machineId.isBlank()) return
+        sessionStreamCoordinator.bumpTerminalNavigationToken()
         if (_state.value.subwindowMode != SubwindowMode.None) closeSubwindow()
         _state.update {
             it.copy(
@@ -550,6 +822,7 @@ class SpatialAppController(
                 quickSwitcherOpen = false,
             )
         }
+        swarmBoardCoordinator.reconcileVisibility()
     }
 
     fun restoreSavedWorkspace(context: Context): Boolean {
@@ -597,6 +870,10 @@ class SpatialAppController(
             closeQuickSwitcher()
             return true
         }
+        if (SpatialSwarmBoardModel.isOpenInMainCockpit(current)) {
+            closeSwarmBoard()
+            return true
+        }
         if (current.subwindowMode != SubwindowMode.None) {
             closeSubwindow()
             return true
@@ -617,7 +894,9 @@ class SpatialAppController(
     }
 
     fun openManualPairingSettings() {
+        sessionStreamCoordinator.bumpTerminalNavigationToken()
         _state.update { it.copy(settingsOpen = true, settingsSection = SettingsSection.Connection, activeWebDestination = null) }
+        swarmBoardCoordinator.reconcileVisibility()
     }
 
     fun updatePairingLinkInput(value: String) {
@@ -659,7 +938,8 @@ class SpatialAppController(
 
     // ---- Session Selection, Companion Windows, and Multi-Window Lifecycle ----
 
-    fun selectAssistantSession(sessionKey: SessionKey) = sessionStreamCoordinator.selectAssistantSession(sessionKey)
+    fun selectAssistantSession(sessionKey: SessionKey) =
+        sessionStreamCoordinator.selectAssistantSession(sessionKey)
     fun openAssistantSearchResult(
         sessionKey: SessionKey,
         title: String,
@@ -668,7 +948,10 @@ class SpatialAppController(
     ) = sessionStreamCoordinator.openAssistantSearchResult(sessionKey, title, updatedAt, manager)
 
     fun selectMachineFilter(machineId: String?) {
-        if (_state.value.subwindowMode is SubwindowMode.AgentInspector) closeSubwindow()
+        sessionStreamCoordinator.bumpTerminalNavigationToken()
+        if (_state.value.subwindowMode is SubwindowMode.AgentInspector ||
+            _state.value.subwindowMode is SubwindowMode.TerminalPane
+        ) closeSubwindow()
         _state.update { it.copy(selectedMachineFilterId = machineId) }
         recordWorkspaceUpdate { it.copy(selectedMachineId = machineId) }
     }
@@ -824,15 +1107,82 @@ class SpatialAppController(
     fun renameAgentSession(sessionKey: SessionKey, title: String) =
         agentLifecycleCoordinator.renameAgentSession(sessionKey, title)
     fun forkAgentSession(sessionKey: SessionKey) = agentLifecycleCoordinator.forkAgentSession(sessionKey)
-    fun closeAgentSession(sessionKey: SessionKey) = agentLifecycleCoordinator.closeAgentSession(sessionKey)
-    fun deleteAgentSession(sessionKey: SessionKey) = agentLifecycleCoordinator.deleteAgentSession(sessionKey)
-    fun archiveAgentSession(sessionKey: SessionKey) = agentLifecycleCoordinator.archiveAgentSession(sessionKey)
+    fun closeAgentSession(sessionKey: SessionKey) {
+        agentLifecycleCoordinator.closeAgentSession(sessionKey)
+        swarmBoardCoordinator.reconcileVisibility()
+    }
+    fun deleteAgentSession(sessionKey: SessionKey) {
+        agentLifecycleCoordinator.deleteAgentSession(sessionKey)
+        swarmBoardCoordinator.reconcileVisibility()
+    }
+    fun archiveAgentSession(sessionKey: SessionKey) {
+        agentLifecycleCoordinator.archiveAgentSession(sessionKey)
+        swarmBoardCoordinator.reconcileVisibility()
+    }
     fun restoreArchivedAgentSession(sessionKey: SessionKey) =
         agentLifecycleCoordinator.restoreArchivedSession(sessionKey)
     fun verifyUncertainAgentSession(sessionKey: SessionKey) =
         agentLifecycleCoordinator.verifyUncertainSession(sessionKey)
     fun dismissAgentLifecycleError(sessionKey: SessionKey? = null) =
         agentLifecycleCoordinator.dismissError(sessionKey)
+
+    // ---- Native Standalone Terminal Panes & Home Shell (Wave 16) ----
+
+    internal var terminalPanesOverrideForTest: persona.core.contracts.api.TerminalPanes?
+        get() = terminalPanesCoordinator.terminalPanesOverride
+        set(value) { terminalPanesCoordinator.terminalPanesOverride = value }
+
+    fun refreshMachineTerminalPanes(machineId: String) =
+        terminalPanesCoordinator.refreshMachinePanes(machineId)
+
+    fun openMachineHomeShell(machineId: String, reuse: Boolean = true, hostKind: String? = null) =
+        terminalPanesCoordinator.openHomeShell(machineId, reuse = reuse, kind = hostKind)
+
+    fun openTerminalPaneItem(machineId: String, pane: persona.core.contracts.api.PaneItem, hostKind: String? = null) =
+        terminalPanesCoordinator.openPane(machineId, pane, hostKind = hostKind)
+
+    fun openNewTerminalTab(machineId: String, workspaceId: String, hostKind: String? = null, cwd: String? = null) =
+        terminalPanesCoordinator.openNewTab(machineId, workspaceId, kind = hostKind, cwd = cwd)
+
+    fun splitTerminalPane(
+        machineId: String,
+        pane: String,
+        direction: persona.core.contracts.api.PaneSplitDirection,
+        hostKind: String? = null,
+    ) = terminalPanesCoordinator.splitPane(machineId, pane, direction, hostKind = hostKind)
+
+    fun renameTerminalTab(machineId: String, tabId: String, label: String, hostKind: String? = null) =
+        terminalPanesCoordinator.renameTab(machineId, tabId, label, hostKind = hostKind)
+
+    fun closeTerminalPane(machineId: String, pane: String, terminalAddress: String? = null, hostKind: String? = null) =
+        terminalPanesCoordinator.closePane(machineId, pane, terminalAddress = terminalAddress, hostKind = hostKind)
+
+    fun closeTerminalTab(
+        machineId: String,
+        tabId: String,
+        hostKind: String? = null,
+        paneTerminals: List<String> = emptyList(),
+    ) = terminalPanesCoordinator.closeTab(machineId, tabId, hostKind = hostKind, paneTerminalsInTab = paneTerminals)
+
+    fun previewCloseFinishedPanes(machineId: String) =
+        terminalPanesCoordinator.previewCloseFinished(machineId)
+
+    fun confirmCloseFinishedPanes(machineId: String, paneIds: List<String>) =
+        terminalPanesCoordinator.confirmCloseFinished(machineId, paneIds)
+
+    fun dismissCloseFinishedPreview(machineId: String) =
+        terminalPanesCoordinator.dismissFinishedPreview(machineId)
+
+    fun dismissTerminalPanesError(machineId: String) =
+        terminalPanesCoordinator.dismissMachineError(machineId)
+
+    internal fun simulateHubFeaturesForTest(features: Set<String>) {
+        val hubGen = synchronized(runtime.hubStorageLock) {
+            _state.update { it.copy(hubFeatures = features) }
+            runtime.lifecycleGen
+        }
+        terminalPanesCoordinator.onHubFeaturesChanged(features, hubGen)
+    }
 
     // ---- Connection, Pairing, Demo, SSH Tunnel & WebView Auth ----
 
@@ -911,14 +1261,41 @@ class SpatialAppController(
         draft: AnswerDraft = AnswerDraft(),
     ) = approvalCoordinator.resolveInteraction(interaction, action, draft)
 
-    fun sendTerminalKeys(sessionKey: SessionKey, keys: List<String>, text: String = "") =
+    fun sendTerminalKeys(sessionKey: SessionKey, keys: List<String>, text: String = ""): Boolean =
         terminalCoordinator.sendTerminalKeys(sessionKey, keys, text)
+    fun takeOverTerminal(sessionKey: SessionKey): Boolean =
+        terminalCoordinator.takeOverTerminal(sessionKey)
     fun setTerminalViewport(sessionKey: SessionKey, role: TerminalPanelRole, size: TerminalSize) =
         terminalCoordinator.setTerminalViewport(sessionKey, role, size)
     fun releaseTerminalViewport(sessionKey: SessionKey, role: TerminalPanelRole) =
         terminalCoordinator.releaseTerminalViewport(sessionKey, role)
     internal fun applyTerminalEvent(event: TerminalEvent, expectedHubGen: Long? = null) =
         terminalCoordinator.applyTerminalEvent(event, expectedHubGen)
+    internal fun applyTerminalControlEvent(event: TerminalControlEvent, expectedHubGen: Long? = null) =
+        terminalCoordinator.applyTerminalControlEvent(event, expectedHubGen)
+    internal fun onTerminalSocketReconnectForTest(preserveSocketGen: Long? = null) {
+        val hubGen = synchronized(runtime.hubStorageLock) { runtime.lifecycleGen }
+        terminalCoordinator.onSocketReconnectReset(hubGen, preserveSocketGen = preserveSocketGen)
+    }
+    internal fun simulateEventStreamHelloForTest(socketGen: Long?) {
+        terminalCoordinator.setEventStreamSocketGenForTest(socketGen)
+    }
+    internal fun simulateEventStreamPongForTest(pongId: String?) {
+        terminalCoordinator.onEventStreamPong(pongId)
+    }
+    internal fun resubscribeTerminalForTest(sessionKey: SessionKey, isReconnect: Boolean): Boolean {
+        if (!isReconnect && terminalCoordinator.isSubscribedOnCurrentSocket(sessionKey)) return true
+        val (hubGen, terminal) = synchronized(runtime.hubStorageLock) {
+            runtime.lifecycleGen to (runtime.activeTerminalTransport ?: return false)
+        }
+        return sessionStreamCoordinator.subscribeTerminalIfStillTracked(
+            hubGen = hubGen,
+            connection = null,
+            terminalTransport = terminal,
+            sessionKey = sessionKey,
+            isReconnect = isReconnect,
+        )
+    }
 
     fun loadSessionItems(sessionKey: SessionKey) = sessionStreamCoordinator.loadSessionItems(sessionKey)
     fun retrySessionItems(sessionKey: SessionKey) = sessionStreamCoordinator.retrySessionItems(sessionKey)
@@ -970,11 +1347,15 @@ class SpatialAppController(
         inboxTransport: InboxAssistantTransport? = null,
         tasksApi: TasksApi? = null,
         hubParity: HubParitySnapshot? = null,
+        terminalTransport: TerminalTransport? = null,
     ) {
         synchronized(runtime.hubStorageLock) {
             runtime.activeHubScope = hubScope
             runtime.activeMessageTransport = transport
             runtime.activeComposerService = composer
+            if (terminalTransport != null) {
+                runtime.activeTerminalTransport = terminalTransport
+            }
             if (chatTransport != null) runtime.activeChatTransport = chatTransport
             if (inboxTransport != null) runtime.activeInboxTransport = inboxTransport
             if (tasksApi != null) runtime.activeTasksApi = tasksApi
@@ -998,6 +1379,12 @@ class SpatialAppController(
     internal fun activeTerminalSessionsSnapshot(): Set<SessionKey> = sessionStreamCoordinator.activeTerminalSessionsSnapshot()
     internal fun subscribedSessionsSnapshot(): Set<SessionKey> = sessionStreamCoordinator.subscribedSessionsSnapshot()
     internal fun currentLifecycleGenForTest(): Long = synchronized(runtime.hubStorageLock) { runtime.lifecycleGen }
+
+    internal fun teardownActiveHubForTest() {
+        val prev = synchronized(runtime.hubStorageLock) { connectionCoordinator.teardownActiveHubLocked() }
+        prev.first?.close()
+        prev.second?.close()
+    }
 
     internal fun seedTestStateForTest(
         state: SpatialUiState,
@@ -1027,37 +1414,92 @@ class SpatialAppController(
         interactions: List<Interaction>? = null,
         mainAssistantId: String? = null,
     ) {
-        val (hubGen, confirmedRemovals) = synchronized(runtime.hubStorageLock) {
+        val (hubGen, confirmedRemovals, promotedTerminals) = synchronized(runtime.hubStorageLock) {
             val res = connectionCoordinator.reconcileLiveSnapshotLocked(
                 machines = machines,
                 sessions = sessions,
                 interactions = interactions,
                 mainAssistantId = mainAssistantId,
             )
-            runtime.lifecycleGen to res.confirmedRemovalKeys
+            Triple(runtime.lifecycleGen, res.confirmedRemovalKeys, res.promotedTerminalKeys)
         }
         confirmedRemovals.forEach { key ->
             sessionStreamCoordinator.closeSubwindowIfInspecting(hubGen, key)
         }
+        if (runtime.isCurrentHubGen(hubGen)) {
+            promotedTerminals.forEach { key ->
+                terminalCoordinator.ensureTerminalPreview(
+                    sessionKey = key,
+                    expectedHubGen = hubGen,
+                    requireMountedConsumer = true,
+                )
+            }
+        }
     }
 
     internal fun reconcileMachineSessionsForTest(machineId: String, sessions: List<Session>) {
-        val (hubGen, confirmedRemovals) = synchronized(runtime.hubStorageLock) {
+        val (hubGen, confirmedRemovals, promotedTerminals) = synchronized(runtime.hubStorageLock) {
+            val previousSessions = _state.value.sessions
             runtime.recordSessionsEventLocked(machineId, sessions)
+            agentModesCoordinator.reconcileSessionsLocked(sessions, complete = false, machineId = machineId)
             val removals = agentLifecycleCoordinator.reconcileSessionsLocked(sessions, complete = false, machineId = machineId)
             removals.forEach { runtime.searchOpenedSessions.remove(it) }
             _state.update { current ->
                 current.copy(sessions = runtime.mergeMachineSessionsEventLocked(current.sessions, machineId, sessions))
             }
-            runtime.lifecycleGen to removals
+            val promoted = sessionStreamCoordinator.findPromotedStubTerminalsLocked(previousSessions)
+            Triple(runtime.lifecycleGen, removals, promoted)
         }
         confirmedRemovals.forEach { key ->
             sessionStreamCoordinator.closeSubwindowIfInspecting(hubGen, key)
+        }
+        if (runtime.isCurrentHubGen(hubGen)) {
+            promotedTerminals.forEach { key ->
+                terminalCoordinator.ensureTerminalPreview(
+                    sessionKey = key,
+                    expectedHubGen = hubGen,
+                    requireMountedConsumer = true,
+                )
+            }
         }
     }
 
     internal fun ensureAgentSessionStubForTest(sessionKey: SessionKey, title: String) {
         sessionStreamCoordinator.ensureAgentSessionStub(sessionKey, title)
+    }
+
+    internal fun seedPreservedSessionStubForTest(session: Session) {
+        synchronized(runtime.hubStorageLock) {
+            runtime.searchOpenedSessions[session.key] = session
+            _state.update { current ->
+                current.copy(sessions = current.sessions.filterNot { it.key == session.key } + session)
+            }
+        }
+    }
+
+    internal fun ensureTerminalPreviewForTest(
+        sessionKey: SessionKey,
+        expectedHubGen: Long? = null,
+        requireMountedConsumer: Boolean = false,
+    ) {
+        terminalCoordinator.ensureTerminalPreview(
+            sessionKey = sessionKey,
+            expectedHubGen = expectedHubGen,
+            requireMountedConsumer = requireMountedConsumer,
+        )
+    }
+
+    internal fun simulateHubRouteChangeForTest(newUrl: String) {
+        synchronized(runtime.hubStorageLock) {
+            agentModesCoordinator.onHubRouteChangedLocked(runtime.lifecycleGen, newUrl)
+        }
+    }
+
+    internal fun simulateSocketHelloDropForTest(expectedHubGen: Long? = null) {
+        terminalCoordinator.onSocketReconnectReset(
+            expectedHubGen = expectedHubGen ?: currentLifecycleGenForTest(),
+            onlyIfDisconnected = true,
+        )
     }
 
     companion object {

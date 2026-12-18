@@ -19657,7 +19657,7 @@ def sessions_reads(reset):
 
 
 def summary_row(s):
-    """A summary=1 row as the hub's runtimeSummary (server/internal/hub/sessions_list.go) writes it: no background,
+    """A summary=1 row as sessionlist.RuntimeSummary (server/internal/sessionlist/runtime_summary.go) writes it: no background,
     subagents or workflows arrays; counts and the newest running run's progress, without its agents and phases."""
     runs = [w for w in s.get("workflows") or [] if w.get("running")]
     bg = s.get("background") or []

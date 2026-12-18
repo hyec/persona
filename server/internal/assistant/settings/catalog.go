@@ -457,6 +457,13 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			Value: `{"chat_min_interval":"3h","chat_min_lines":50,"project_cooldown":"4h","distill_cooldown":"6h",` +
 				`"merge_batch":20,"merge_wait":"12h"}; omitted fields take their defaults`,
 		},
+		RecordingDayAudioUploadKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_recording_day_audio_upload"),
+			About: "Allow compatible phones to upload all-day recording audio to this hub's temporary staging area. " +
+				"false (the default) leaves audio on the phone; true enables upload only on hubs that also opt into " +
+				"day-audio staging. Staged audio keeps the existing retention and acknowledgement rules",
+			Value: "true or false",
+		},
 		QuotaRoutingKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_quota_routing"),
 			About: "How quota weighs on which candidate of a role a dispatch runs on. mode shadow (default) keeps the " +
@@ -1369,6 +1376,7 @@ var CardTitleKeys = map[string]string{
 	ReworkEscalationKey:                             "title_rework_escalation",
 	TerminalCooldownKey:                             "title_terminal_cooldown",
 	KBRewritePacingKey:                              "title_kb_rewrite_pacing",
+	RecordingDayAudioUploadKey:                      "title_recording_day_audio_upload",
 	ReportLinesKey:                                  "title_report_lines",
 	QuotaRoutingKey:                                 "title_quota_routing",
 	"assistant.approval_plain_explain":              "title_approval_plain_explain",

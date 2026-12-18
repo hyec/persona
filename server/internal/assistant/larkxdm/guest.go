@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/answerlang"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -49,6 +50,7 @@ type record struct {
 	// note); it is passed to the review model as data and can only relax business-boundary judgments.
 	OwnerBoundary string `json:"owner_boundary,omitempty"`
 	ReviewPrompt  string `json:"review_prompt,omitempty"`
+	GuestPrompt   string `json:"guest_prompt,omitempty"`
 	HoldNotice    string `json:"hold_notice,omitempty"`
 	// HoldNoticeSent records that the one-time visitor placeholder for this request was durably sent.
 	HoldNoticeSent bool      `json:"hold_notice_sent,omitempty"`
@@ -176,6 +178,7 @@ func (s *Service) Start(ctx context.Context, turn assistantwire.LarkxDMGuestTurn
 	rec.Review, rec.OnReviewError = turn.Review, turn.OnReviewError
 	rec.OwnerBoundary = clipRunes(ownerNote, 4000)
 	rec.ReviewPrompt = clipRunes(strings.TrimSpace(turn.ReviewPrompt), 4000)
+	rec.GuestPrompt = clipRunes(strings.TrimSpace(turn.GuestPrompt), 4000)
 	rec.HoldNotice = clipRunes(strings.TrimSpace(turn.HoldNotice), 500)
 	rec.HoldNoticeSent = false
 	rec.ReadOnly = turn.ReadOnlyTools
@@ -205,12 +208,18 @@ func (s *Service) Start(ctx context.Context, turn assistantwire.LarkxDMGuestTurn
 	}
 
 	// ownerNote was resolved above and stored on the record; the prompt render uses the same value.
+	empty := emptyQuestion(turn.Question)
+	emptyBody := ""
+	if empty {
+		emptyBody = i18n.T(noticeLangFromQuestion(turn.Question, h.Lang(ctx)), "assistant-feishu.larkx_dm_empty_question_body")
+	}
 	var prompt string
 	var err error
 	if fullSession {
 		prompt = prompts.RenderLarkxDMFullTurn(prompts.LarkxDMFullTurn{Owner: h.Owner(ctx),
 			Language: answerlang.Of(h.Locale(ctx)), Max: turn.MaxAnswer, RequestID: requestID,
-			Question: turn.Question, Empty: emptyQuestion(turn.Question), OwnerNote: ownerNote})
+			Question: turn.Question, Empty: empty, EmptyBody: emptyBody, OwnerNote: ownerNote,
+			Continuing: !isNew, CustomPrompt: rec.GuestPrompt})
 	} else {
 		ref, refErr := s.loadReference(ctx, turn)
 		if refErr != nil {
@@ -219,8 +228,9 @@ func (s *Service) Start(ctx context.Context, turn assistantwire.LarkxDMGuestTurn
 		}
 		prompt = prompts.RenderLarkxDMGuestTurn(prompts.LarkxDMGuestTurn{Owner: h.Owner(ctx),
 			Language: answerlang.Of(h.Locale(ctx)), Max: turn.MaxAnswer, Sender: "visitor", RequestID: requestID,
-			Question: turn.Question, Empty: emptyQuestion(turn.Question), Projects: ref.projects,
+			Question: turn.Question, Empty: empty, EmptyBody: emptyBody, Projects: ref.projects,
 			Memories: ref.memories, Published: ref.published, OwnerNote: ownerNote,
+			Continuing: !isNew, CustomPrompt: rec.GuestPrompt,
 			ReadOnlyTools: turn.ReadOnlyTools, ReadOnlyToolNames: ReadOnlyToolNames,
 			Workspace: turn.WorkspaceRevision != "", WorkspaceTools: turn.WorkspaceTools})
 	}

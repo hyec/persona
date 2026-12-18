@@ -1,6 +1,8 @@
 package models
 
 import (
+	"cmp"
+	"context"
 	"slices"
 	"strings"
 
@@ -216,4 +218,45 @@ func SelectReplacementCandidates[T any](items []T, key func(T) (name, agent stri
 		}
 	}
 	return out
+}
+
+// MachineFallbackCandidates orders the owner's preferred and configured launchers
+// before compatible launchers discovered on the destination.
+func (c *Component) MachineFallbackCandidates(ctx context.Context, machine, preferred, configured string, alternatives []string) []string {
+	var candidates []string
+	add := func(name string) {
+		name = strings.TrimSpace(name)
+		if name == "" || proto.IsExternalLauncher(name) || slices.Contains(candidates, name) {
+			return
+		}
+		candidates = append(candidates, name)
+	}
+	add(preferred)
+	add(configured)
+	add(c.host.LauncherNow(ctx))
+	for _, fb := range alternatives {
+		add(fb)
+	}
+	type discoveredFallback struct {
+		name  string
+		agent string
+	}
+	var discovered []discoveredFallback
+	if list, known := c.LaunchersHere(ctx, machine); known {
+		agentOf := c.CandidateAgentLookup(ctx, machine, list, known)
+		for _, l := range list {
+			if l.Source != proto.ExternalLauncherSource && !l.IsAgyProfile() {
+				discovered = append(discovered, discoveredFallback{name: l.Name, agent: cmp.Or(l.Agent, agentOf(l.Name))})
+			}
+		}
+	}
+	discovered = append(discovered, discoveredFallback{name: "claude", agent: "claude"})
+	SortReplacementOrder(discovered, func(d discoveredFallback) (string, string) {
+		return d.name, d.agent
+	})
+	for _, d := range discovered {
+		add(d.name)
+	}
+
+	return candidates
 }

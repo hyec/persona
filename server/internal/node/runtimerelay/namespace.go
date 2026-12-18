@@ -4,8 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"regexp"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // NamespacePrefix prefixes runtime ids that reach the host through a relay but
@@ -26,7 +27,7 @@ const namespaceHashLength = 16
 // runtimeIDPattern is the package-local mirror of the node runtime id grammar.
 // The host re-checks the resolved id with its own runtimeIDRe; this copy lets
 // the namespace builder prove its output is already legal.
-var runtimeIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+var runtimeIDPattern = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
 // reservedFamilies are the canonical identities only a verified ticket (or a
 // direct, lineage-checked built-in runtime) may claim. The set is the closed

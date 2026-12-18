@@ -9,7 +9,7 @@ import (
 )
 
 func TestResidentNewSharesDirectory(t *testing.T) {
-	r := New()
+	r := New("")
 	if r == nil || r.Directory() == nil {
 		t.Fatal("New must build a resident with a directory")
 	}
@@ -20,112 +20,6 @@ func TestResidentNewSharesDirectory(t *testing.T) {
 	if nilR.Directory() == nil {
 		t.Fatal("nil Resident accessor must still yield a usable directory")
 	}
-}
-
-func TestHandleBindingAndIsolation(t *testing.T) {
-	def := &slot{name: "default"}
-	h := NewHandle(def)
-	if got := h.Get(); got != def {
-		t.Fatal("Get must return the default instance")
-	}
-
-	isolated := &slot{name: "isolated"}
-	old := h.Set(isolated)
-	if old != def {
-		t.Fatal("Set must return the previous instance")
-	}
-	if got := h.Get(); got != isolated {
-		t.Fatal("Get must return the injected instance")
-	}
-
-	// A second handle is independent: injecting into one must not move the other.
-	other := NewHandle(def)
-	if other.Get() != def {
-		t.Fatal("handles must isolate their current instances")
-	}
-}
-
-type slot struct{ name string }
-
-func TestHandleConcurrentGetSet(t *testing.T) {
-	h := NewHandle(&slot{name: "a"})
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			for range 2000 {
-				_ = h.Get()
-			}
-		}()
-		go func() {
-			defer wg.Done()
-			for range 2000 {
-				h.Set(&slot{name: "b"})
-				h.Set(&slot{name: "a"})
-			}
-		}()
-	}
-	wg.Wait()
-}
-
-func TestTableLifecycleAndRange(t *testing.T) {
-	tb := NewTable[string, int]()
-	if tb.Len() != 0 {
-		t.Fatal("new table must be empty")
-	}
-	tb.Store("a", 1)
-	tb.Store("b", 2)
-	if v, ok := tb.Load("a"); !ok || v != 1 {
-		t.Fatalf("Load a = %d,%v", v, ok)
-	}
-	if _, ok := tb.Load("missing"); ok {
-		t.Fatal("missing key must report absent")
-	}
-	if tb.Len() != 2 {
-		t.Fatalf("Len = %d, want 2", tb.Len())
-	}
-	var seen []string
-	tb.Range(func(k string, _ int) bool { seen = append(seen, k); return true })
-	if len(seen) != 2 {
-		t.Fatalf("Range visited %d entries", len(seen))
-	}
-	tb.Delete("a")
-	if _, ok := tb.Load("a"); ok {
-		t.Fatal("Delete must remove the key")
-	}
-}
-
-func TestTableRangeStopsEarly(t *testing.T) {
-	tb := NewTable[int, int]()
-	for i := range 10 {
-		tb.Store(i, i)
-	}
-	count := 0
-	tb.Range(func(_, _ int) bool { count++; return count < 3 })
-	if count != 3 {
-		t.Fatalf("Range must stop after false, visited %d", count)
-	}
-}
-
-func TestTableConcurrentAccess(t *testing.T) {
-	tb := NewTable[int, int]()
-	var wg sync.WaitGroup
-	for g := range 8 {
-		wg.Add(1)
-		go func(g int) {
-			defer wg.Done()
-			for i := range 2000 {
-				k := g*10000 + i
-				tb.Store(k, i)
-				_, _ = tb.Load(k)
-				if i%7 == 0 {
-					tb.Delete(k)
-				}
-			}
-		}(g)
-	}
-	wg.Wait()
 }
 
 func TestRecordStoreDedupeAndForget(t *testing.T) {

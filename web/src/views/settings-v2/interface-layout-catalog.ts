@@ -1632,6 +1632,7 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "core/inbox.hand-off", titleKey: "settings-ui-layout.item_inbox_hand_off", descKey: "settings-ui-layout.item_inbox_hand_off_desc", icon: "hand", defaultVisibility: "more" },
       { id: "core/inbox.detail-status", titleKey: "settings-ui-layout.item_inbox_detail_status", descKey: "settings-ui-layout.item_inbox_detail_status_desc", icon: "flag", defaultVisibility: "pinned" },
       { id: "core/inbox.reply-quote", titleKey: "settings-ui-layout.item_inbox_reply_quote", descKey: "settings-ui-layout.item_inbox_reply_quote_desc", icon: "quote", defaultVisibility: "pinned" },
+      { id: "core/inbox.handoff-images", titleKey: "settings-ui-layout.item_inbox_handoff_images", descKey: "settings-ui-layout.item_inbox_handoff_images_desc", icon: "clip", defaultVisibility: "hidden" },
       {
         id: "protected/inbox.reply-delivery",
         hostProtected: true,

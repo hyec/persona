@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
@@ -292,7 +293,7 @@ func (c *codexRemote) run() {
 	target, client, err := validateCodexEndpoint(c.spec.Endpoint)
 	if err != nil {
 		diag := codexDiagEndpointInvalid
-		if c.spec.Endpoint == codexControlEndpoint(c.spec.Home) && codexDaemonSocketGone(c.spec.Home) != nil {
+		if c.spec.Endpoint == codexhome.ControlEndpoint(c.spec.Home) && codexDaemonSocketGone(c.spec.Home) != nil {
 			diag = codexDiagSocketGone
 		}
 		c.n.codices.setRemoteDiag(c.spec.Endpoint, diag)
@@ -309,7 +310,7 @@ func (c *codexRemote) run() {
 			}
 		}
 		diag := codexDiagUnreachable
-		if c.spec.Endpoint == codexControlEndpoint(c.spec.Home) && codexDaemonSocketGone(c.spec.Home) != nil {
+		if c.spec.Endpoint == codexhome.ControlEndpoint(c.spec.Home) && codexDaemonSocketGone(c.spec.Home) != nil {
 			diag = codexDiagSocketGone
 		}
 		c.n.codices.setRemoteDiag(c.spec.Endpoint, diag)
@@ -998,7 +999,7 @@ func (n *Node) codexSharedRemoteIn(home string, pass *codexListPass) *codexRemot
 	if home == "" {
 		return nil
 	}
-	controlEndpoint := codexControlEndpoint(home)
+	controlEndpoint := codexhome.ControlEndpoint(home)
 	n.codices.mu.Lock()
 	var candidates []*codexRemote
 	for _, c := range n.codices.remotes {

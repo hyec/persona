@@ -87,8 +87,12 @@ func (m *Machine) callBuiltinProgram(ctx context.Context, id, method string, par
 }
 
 // builtinProgramModules are the built-in node programs a module provides (internal/modules/all/node): the program's id
-// in node.info's builtin_programs and the module's id. cua and ego are the core's.
-var builtinProgramModules = map[string]string{iphoneExtensionID: "phone-extra", imessageExtensionID: "imessage"}
+// in node.info's builtin_programs and the module's id. cua is still the core's; ego moved to computer-use (W8-2a).
+var builtinProgramModules = map[string]string{
+	egoExtensionID:      computerUseModule,
+	iphoneExtensionID:   "phone-extra",
+	imessageExtensionID: "imessage",
+}
 
 // switchedInfo is a node's node.info as the manager uses it: without the built-in programs of the modules its
 // `modules` setting switched off (moduleswitch), so it offers and calls none of them, as for a node built without

@@ -102,7 +102,7 @@ func deliveryPRURLsExcept(t Todo, bound []repository.TaskRepository, excluded ma
 
 func deliveryPRURLs(t Todo, links []repository.TaskLink, excluded map[string]bool) []string {
 	return taskapp.DeliveryPRs(links, append([]string{t.PRURL}, t.PRs...), excluded, normalizePRKey, func(url string) bool {
-		return ciPRURL.MatchString(url) || otherReviewLink(url) || taskapp.PRKey(url) != ""
+		return ciPRURL.MatchString(url) || repository.OtherReviewLink(url) || taskapp.PRKey(url) != ""
 	})
 }
 
@@ -474,23 +474,16 @@ func (s *Service) todoReadySupervisor(ctx context.Context, cfg Settings, candida
 		return false
 	}
 
-	if sup := supervisorOf(candidate); sup != "" {
-		if s.isLeaderRef(sup) {
-			return ""
-		}
-		if isLiveConversation(sup) {
-			return sup
-		}
-		if sup == cfg.Main {
-			return cfg.Main
-		}
+	supervisor := supervisorOf(candidate)
+	if supervisor != "" && s.isLeaderRef(supervisor) {
+		return "" // leaderRoute delivers to the task leader Agent.
 	}
-	if orig := candidate.Origin; orig != "" {
-		if isLiveConversation(orig) {
-			return orig
-		}
-		if orig == cfg.Main {
-			return cfg.Main
+	// Supervisor, direction and origin are independent fallbacks: an inactive
+	// direction cannot swallow a valid origin/main, and an invalid supervisor
+	// cannot prevent direction routing.
+	for _, id := range []string{supervisor, candidate.DirectionID, candidate.Origin} {
+		if id != "" && (isLiveConversation(id) || id == cfg.Main) {
+			return id
 		}
 	}
 	if undispatchedExternalWait(candidate) && (candidate.ConversationID == cfg.Main || isLiveConversation(candidate.ConversationID)) {

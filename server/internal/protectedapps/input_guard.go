@@ -3,6 +3,7 @@ package protectedapps
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ const (
 	defaultSafetySessionTTL  = 10 * time.Minute
 	defaultSafetyMaxSessions = 512
 	maxShellLineLen          = 2048
+	maxShellBuffers          = 8
 	maxRecentShellLines      = 16
 	maxShellVars             = 48
 	maxStagedScripts         = 16
@@ -32,7 +34,14 @@ type clipboardTaintState struct {
 }
 
 type safetySessionState struct {
-	lastSeen           time.Time
+	lastSeen  time.Time
+	clipboard clipboardTaintState
+	buffers   []shellBuffer
+}
+
+// A reset only affects pending input. Completed lines and their derived
+// state can differ between histories even after the next newline.
+type shellBuffer struct {
 	currentLine        string
 	continuationPrefix string
 	recentLines        []string
@@ -42,26 +51,60 @@ type safetySessionState struct {
 	heredocTarget      string
 	heredocLines       []string
 	stagedScripts      map[string]string
-	clipboard          clipboardTaintState
 }
 
 func (s *safetySessionState) clone() *safetySessionState {
 	c := *s
-	c.recentLines = slices.Clone(s.recentLines)
-	c.heredocLines = slices.Clone(s.heredocLines)
-	if s.shellVars != nil {
-		c.shellVars = make(map[string]string, len(s.shellVars))
-		for k, v := range s.shellVars {
-			c.shellVars[k] = v
-		}
-	}
-	if s.stagedScripts != nil {
-		c.stagedScripts = make(map[string]string, len(s.stagedScripts))
-		for k, v := range s.stagedScripts {
-			c.stagedScripts[k] = v
-		}
+	c.buffers = slices.Clone(s.buffers)
+	for i := range c.buffers {
+		c.buffers[i] = c.buffers[i].clone()
 	}
 	return &c
+}
+
+func (b shellBuffer) clone() shellBuffer {
+	b.recentLines = slices.Clone(b.recentLines)
+	b.heredocLines = slices.Clone(b.heredocLines)
+	b.shellVars = maps.Clone(b.shellVars)
+	b.stagedScripts = maps.Clone(b.stagedScripts)
+	return b
+}
+
+func (b shellBuffer) equal(other shellBuffer) bool {
+	return b.currentLine == other.currentLine && b.continuationPrefix == other.continuationPrefix &&
+		b.heredocActive == other.heredocActive && b.heredocDelimiter == other.heredocDelimiter &&
+		b.heredocTarget == other.heredocTarget && slices.Equal(b.heredocLines, other.heredocLines) &&
+		slices.Equal(b.recentLines, other.recentLines) && maps.Equal(b.shellVars, other.shellVars) &&
+		maps.Equal(b.stagedScripts, other.stagedScripts)
+}
+
+// If the target is unknown, the reset may have reached the terminal or
+// another app. Keep both outcomes. Never discard a possible history to fit.
+func (s *safetySessionState) resetLine(unknown bool) bool {
+	var next []shellBuffer
+	if unknown {
+		for _, b := range s.buffers {
+			if !slices.ContainsFunc(next, b.equal) {
+				next = append(next, b)
+			}
+		}
+	}
+	for _, b := range s.buffers {
+		b.currentLine, b.continuationPrefix = "", ""
+		b.heredocActive, b.heredocDelimiter, b.heredocTarget, b.heredocLines = false, "", "", nil
+		if slices.ContainsFunc(next, b.equal) {
+			continue
+		}
+		if len(next) >= maxShellBuffers {
+			return false
+		}
+		if unknown {
+			b = b.clone()
+		}
+		next = append(next, b)
+	}
+	s.buffers = next
+	return true
 }
 
 // InputGuard is a thread-safe, bounded input guard shared by extmgr and node/cua_gate.
@@ -161,6 +204,54 @@ func checkConfusableAppSpoof(where string, names ...string) Verdict {
 	return Verdict{}
 }
 
+// Match run_steps window selectors against the checked list. The driver
+// prefers app_name matches over list_apps fallback and ranks windows, but
+// we must not infer a safe destination from the order of ambiguous matches.
+func (l *Look) inputTitle(t target) App {
+	title, app := strings.ToLower(t.title), strings.ToLower(t.app)
+	inScope := func(w Window) bool { return len(t.pids) == 0 || t.pids[0] == w.PID }
+	byName := app != "" && slices.ContainsFunc(l.windows, func(w Window) bool {
+		return inScope(w) && strings.Contains(strings.ToLower(w.AppName), app)
+	})
+	var owner App
+	for _, w := range l.windows {
+		if !inScope(w) || len(t.wids) != 0 && w.ID != t.wids[0] || !strings.Contains(strings.ToLower(w.Title), title) {
+			continue
+		}
+		var a App
+		for _, candidate := range l.apps {
+			if candidate.PID == w.PID {
+				if a.PID != 0 {
+					return App{}
+				}
+				a = candidate
+			}
+		}
+		if byName {
+			if !strings.Contains(strings.ToLower(w.AppName), app) {
+				continue
+			}
+		} else if app != "" && !strings.EqualFold(a.BundleID, app) && !strings.Contains(strings.ToLower(a.Name), app) {
+			continue
+		}
+		if owner.PID != 0 || w.PID <= 0 || w.ID <= 0 {
+			return App{}
+		}
+		if a.Name != "" && w.AppName != "" && !strings.EqualFold(a.Name, w.AppName) {
+			return App{}
+		}
+		if slices.ContainsFunc(l.windows, func(other Window) bool { return other.ID == w.ID && other.PID != w.PID }) {
+			return App{}
+		}
+		if a.Name == "" {
+			a.Name = w.AppName
+		}
+		a.PID = w.PID
+		owner = a
+	}
+	return owner
+}
+
 // inputApp uses only metadata already read by Look.Check. An explicit target
 // with no known owner stays unresolved, never the frontmost application.
 func (l *Look) inputApp(t target) string {
@@ -180,6 +271,9 @@ func (l *Look) inputApp(t target) string {
 	}
 	if len(t.wids) > 1 || len(t.pids) > 1 {
 		return ""
+	}
+	if t.title != "" {
+		return name(l.inputTitle(t))
 	}
 	if len(t.wids) == 1 {
 		for _, w := range l.windows {
@@ -214,11 +308,9 @@ func (l *Look) inputApp(t target) string {
 		}
 		return t.app
 	}
-	if t.title == "" {
-		for _, a := range l.apps {
-			if a.Active {
-				return name(a)
-			}
+	for _, a := range l.apps {
+		if a.Active {
+			return name(a)
 		}
 	}
 	return ""
@@ -355,10 +447,12 @@ func (p *InputGuard) checkCall(where, sessionID, tool string, args json.RawMessa
 				}
 			}
 			if isLineResetHotkey(keys) && (act.app == "" || isTerminalApp("", act.app)) {
-				tentative.currentLine = ""
-				tentative.continuationPrefix = ""
-				tentative.heredocActive = false
-				tentative.heredocLines = tentative.heredocLines[:0]
+				if !tentative.resetLine(act.app == "") {
+					return Verdict{
+						Why:  fmt.Sprintf("Refused on %s: too many possible input histories. Specify the target window before clearing the line.", where),
+						Rule: "input_guard_ambiguous_reset",
+					}
+				}
 			}
 			if isCopyHotkey(keys) {
 				if clip := rawExactStringField(fields, "clipboard_text"); clip != "" {
@@ -464,17 +558,25 @@ func checkScript(where, script string) Verdict {
 func spoofedHost(text string) bool {
 	for _, raw := range rxHTTPURL.FindAllString(text, -1) {
 		scheme, rest, _ := strings.Cut(raw, "://")
-		if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = strings.TrimLeft(rest, `/\`)
+		if i := strings.IndexAny(rest, `/\?#`); i >= 0 {
 			rest = rest[:i]
 		}
 		if i := strings.LastIndexByte(rest, '@'); i >= 0 {
 			rest = rest[i+1:]
 		}
-		u, err := url.Parse(scheme + "://" + rest)
-		if err != nil {
-			continue
+		// Browsers also end HTTP(S) authority at a backslash. Even an
+		// invalid port or escape must not hide a lookalike hostname.
+		var hostname string
+		if u, err := url.Parse(scheme + "://" + rest); err == nil {
+			hostname = u.Hostname()
+		} else {
+			hostname, _, _ = strings.Cut(rest, ":")
+			if decoded, err := url.PathUnescape(hostname); err == nil {
+				hostname = decoded
+			}
 		}
-		host := normalizeUnicodeSecurity(u.Hostname())
+		host := normalizeUnicodeSecurity(hostname)
 		if host.HasMixedScript || host.ConfusableCount > 0 {
 			return true
 		}

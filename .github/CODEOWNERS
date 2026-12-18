@@ -79,6 +79,7 @@
 /server/extensions/openai-speech/
 /server/extensions/outbound-style/
 /server/extensions/proposal-brief/
+/server/extensions/recording/
 /server/extensions/second-opinion/
 /server/extensions/volc/
 /server/extensions/web-publishing/
@@ -86,6 +87,7 @@
 /server/internal/lark/
 /server/internal/protectedapps/
 /server/internal/knowledgeuihost/historyadapt/
+/server/internal/modules/computer-use/
 /server/internal/modules/engines-extra/
 /server/internal/modules/execution-pools/
 /server/internal/modules/health/

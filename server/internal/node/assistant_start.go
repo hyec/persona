@@ -436,7 +436,7 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	if err := n.prepareAssistantCwd(cwd, execution.Strict); err != nil {
 		return nil, err
 	}
-	catalog := n.launchCatalog(startCtx, id, cwd, round.toolSet, isGuest)
+	catalog := n.launchCatalog(startCtx, id, cwd, round.toolSet, isGuest, !isGuest && !execution.TurnResumeToolsDisabled)
 	guest := isGuest // a guest, a meeting's room too (assistant_guest.go)
 	var writePolicy proto.AssistantWriteBoundary
 	if !guest {
@@ -870,9 +870,7 @@ func (n *Node) watchClaudeExit(p *assistantProc, cmd *exec.Cmd, cacheProxy assis
 	releaseGates()
 	liveAssistants.Delete(p)
 	close(p.exited)
-	if n.keeper() != nil {
-		n.keeper().forget(p) // kept by a handover while its group was being swept
-	}
+	n.retireAuthority(true, p, false) // kept by a handover while its group was being swept
 	if wasSpare {
 		return
 	}

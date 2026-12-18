@@ -345,8 +345,8 @@ export interface Transcript {
   /** Cached items are older than the session list's rev/updated_at and the background sync has not settled yet. */
   cacheRefreshing?: boolean;
   reload: () => void;
-  /** Silent background page read (no spinner or WS resubscribe unless history changed). */
-  refresh?: () => Promise<void> | void;
+  /** Silent background page read (no spinner or WS resubscribe unless history changed). Resolves true only when a fresh non-fallback page committed. */
+  refresh?: () => Promise<boolean | void> | void;
 }
 
 /** One delta: the reply so far is throttled; "" (the turn's end) goes out at once and drops what was pending. */
@@ -437,7 +437,7 @@ export function useTranscript(mid: string, sid: string, opts: {
   const [retiredPreviews, setRetiredPreviews] = useState<Record<string, string>>();
   const [streamEndedThrough, setStreamEndedThrough] = useState<number>();
   const settleIdlePreview = useRef<((preview: string) => void) | undefined>(undefined);
-  const reread = useRef<(silent?: boolean) => Promise<void>>(() => Promise.resolve());
+  const reread = useRef<(silent?: boolean) => Promise<boolean>>(() => Promise.resolve(false));
   const replacing = useRef(false);
   const [isReplacing, setIsReplacing] = useState(false);
   const setReplacing = useCallback((next: boolean) => {
@@ -770,7 +770,7 @@ export function useTranscript(mid: string, sid: string, opts: {
     let tally: StaleTally = FRESH_TALLY;
     let lastArrival = Date.now();
     let visibleSince = 0;
-    let reloadInFlight: Promise<void> | null = null;
+    let reloadInFlight: Promise<boolean> | null = null;
     let emptyConfirmTimer: number | undefined;
     let emptyConfirmKey = "";
     let hasTailBranches = false;
@@ -1953,7 +1953,7 @@ export function useTranscript(mid: string, sid: string, opts: {
       }
     });
 
-    async function readPage(openWatch = true, options?: { forceResubscribe?: boolean; autoRetry?: boolean }) {
+    async function readPage(openWatch = true, options?: { forceResubscribe?: boolean; autoRetry?: boolean }): Promise<boolean> {
       const isFirstPageRead = firstPageRead;
       firstPageRead = false;
       const cachedCursor = isFirstPageRead && !options?.autoRetry && !replacing.current && seedPage?.history && seedPage.coveredSeq !== undefined
@@ -1995,11 +1995,12 @@ export function useTranscript(mid: string, sid: string, opts: {
         ctl.signal.removeEventListener("abort", onOuterAbort);
         if (activePageCtl === pageCtl) activePageCtl = undefined;
         if (autoRetryCtl === pageCtl) autoRetryCtl = undefined;
-        return;
+        return false;
       }
       if (replacing.current || history.current) void preloadReconcile();
       let autoAborted = false;
       let receivedItems = false;
+      let confirmed = false;
       pageHub.latestTicket = ticket;
       pageHub.reading.add(pageCtl.signal);
       try {
@@ -2028,12 +2029,12 @@ export function useTranscript(mid: string, sid: string, opts: {
         onNewestItemsRequested = undefined;
         requested?.();
         let p = await page;
-        if (dead || version !== pageRequest) return;
+        if (dead || version !== pageRequest) return false;
         if (reconciling && cachedCursor) {
           // Null is a durable fallback page; undefined means the lazy reconcile chunk failed to load.
           const verdict = await feedCacheRunner.run!(6, cachedCursor, p, clearFloor.current, latest, latestMore) as
             CachedDeltaVerdict | null | undefined;
-          if (dead || version !== pageRequest) return;
+          if (dead || version !== pageRequest) return false;
           if (verdict === null) {
             // Keep the fallback delta and let commitPage apply its partial semantics.
           } else if (verdict?.status === "merged") {
@@ -2055,20 +2056,21 @@ export function useTranscript(mid: string, sid: string, opts: {
               setReplacing(true);
             }
             p = await read();
-            if (dead || version !== pageRequest) return;
+            if (dead || version !== pageRequest) return false;
           }
         }
         if (ticket <= pageHub.invalidThrough) {
           if (openWatch && !subscribed) subscribe();
-          return;
+          return false;
         }
         receivedItems = Boolean(p.items?.length);
         publishPageRead(pageReadKey, ticket, p);
-        if (dead || version !== pageRequest) return;
+        if (dead || version !== pageRequest) return false;
         if (p.fallback || emptyConfirmTimer !== undefined) {
           setNotLive(true);
           if (p.fallback && hasPageError && autoRetryEligible && needsTailRecovery()) scheduleAutoRetry();
         } else {
+          confirmed = true;
           if (usedEarly) {
             // The early request may predate even the revision known at mount. Check it once regardless of timestamps.
             if (mountedRev !== undefined) revs.markUnread(Date.now());
@@ -2080,12 +2082,12 @@ export function useTranscript(mid: string, sid: string, opts: {
           setNotLive(false);
         }
       } catch (e) {
-        if (dead || version !== pageRequest) return;
+        if (dead || version !== pageRequest) return false;
         if (options?.autoRetry && pageCtl.signal.aborted) {
           autoAborted = true;
         } else if (e instanceof ApiError && e.code === "conversation_deleted") {
           if (!pageReadSuperseded(pageReadKey, ticket)) markConversationDeleted(mid, sid);
-          return;
+          return false;
         } else if (ticket > pageHub.invalidThrough && !pageReadSuperseded(pageReadKey, ticket)) {
           if (opts.starting) recovered();
           // A subscribe may already have supplied the page while the HTTP read was pending.
@@ -2149,17 +2151,18 @@ export function useTranscript(mid: string, sid: string, opts: {
         }
         subscribe();
       }
+      return confirmed;
     }
     let pendingSilent = false;
-    let pendingSilentPromise: Promise<void> | null = null;
-    let resolvePendingSilent: (() => void) | null = null;
+    let pendingSilentPromise: Promise<boolean> | null = null;
+    let resolvePendingSilent: ((ok: boolean) => void) | null = null;
     reread.current = (silent = false) => {
-      if (dead) return Promise.resolve();
+      if (dead) return Promise.resolve(false);
       if (reloadInFlight) {
         if (silent) {
           pendingSilent = true;
           if (!pendingSilentPromise) {
-            pendingSilentPromise = new Promise<void>((resolve) => {
+            pendingSilentPromise = new Promise<boolean>((resolve) => {
               resolvePendingSilent = resolve;
             });
           }
@@ -2180,12 +2183,12 @@ export function useTranscript(mid: string, sid: string, opts: {
           const done = resolvePendingSilent;
           pendingSilentPromise = null;
           resolvePendingSilent = null;
-          void reread.current(true).finally(() => done?.());
+          void reread.current(true).then((ok) => done?.(ok), () => done?.(false));
         } else if (resolvePendingSilent) {
           const done = resolvePendingSilent;
           pendingSilentPromise = null;
           resolvePendingSilent = null;
-          done();
+          done(false);
         }
       });
       reloadInFlight = run;
@@ -2231,7 +2234,7 @@ export function useTranscript(mid: string, sid: string, opts: {
       stopAutoRetry(true);
       clearTimeout(emptyConfirmTimer);
       emptyConfirmTimer = undefined;
-      resolvePendingSilent?.();
+      resolvePendingSilent?.(false);
       pendingSilentPromise = null;
       resolvePendingSilent = null;
       invalidateHistoryReads();

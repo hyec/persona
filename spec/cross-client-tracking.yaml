@@ -1,5 +1,37 @@
 schema_version: 1
 items:
+  - id: selective-background-unread
+    title: Selective background results in Agents Unread
+    priority: P2
+    kind: feature
+    client_changes:
+      - Use the manager's Unread group and count, with a per-visit reveal.
+      - Keep actual session origin for handoffs and ownership.
+    impact: People can inspect background results without losing human work in the same list.
+    rollout: Off by default. The previous filter and all read marks survive opting out.
+    clients:
+      server:
+        status: experiment
+        note: Local projection, bounded lists, counts and legacy display copies.
+      web:
+        status: experiment
+        note: Shared preference under Agents display settings and the existing reveal control.
+      ios:
+        status: gap
+        note: Existing quiet mode can consume the projected display group. No separate native switch.
+      android:
+        status: gap
+        note: The preference is set on Web. Independent native selection remains open.
+      harmony:
+        status: gap
+        note: The preference is set on Web. Independent native selection remains open.
+    exit_bar: Confirm opt-in use, owner takeovers and rollback on each client before wider rollout.
+    evidence:
+      issues: [34961]
+      paths:
+        - server/internal/assistant/fleetinventory/background_unread.go
+        - server/internal/hub/assistant_subagent_test.go
+        - web/src/views/settings/AgentsDisplayRow.tsx
   - id: extension-page-uploads
     title: Files from the user on extension pages
     priority: P2
@@ -2756,3 +2788,36 @@ items:
         - web/src/views/chat/SwarmBoardDialog.tsx
         - android/core/contracts/src/main/kotlin/persona/core/contracts/SwarmBoard.kt
         - android/feature/chat/src/main/kotlin/persona/feature/chat/SwarmBoardSheet.kt
+  - id: long-picture-slices
+    title: Long screenshots sent as ordered slices
+    priority: P2
+    kind: feature
+    client_changes:
+      - Cut a picture whose long side is more than twice its short side, and still past max_side at its own width, into ordered slices that keep the short side, are max_side long and overlap by 48 px.
+      - Fit the slices to per_message and request_bytes by lowering JPEG quality, then the short side (never under 720), then sending only the first slices with a notice.
+      - Show the long picture as one thumbnail with a slice-count badge and add a short note for the Agent after the words.
+    impact: A scrolling screenshot reaches the Agent with readable text instead of a strip about 205 px wide.
+    rollout: Automatic for long pictures only. Ordinary photos take the old path unchanged; older hubs need nothing new.
+    clients:
+      server:
+        status: n/a
+        note: The slices are ordinary pictures under the existing image limits; the hub is unchanged.
+      web:
+        status: shipped
+        note: "`lib/image-slices.ts` with `fitPicture`, the tray's slice-count label and the slice note (#35106)."
+      ios:
+        status: gap
+        note: "`MessagePhotos` still scales long pictures as a whole; follow-up with the same constants."
+      android:
+        status: shipped
+        note: "`LongImageSlices.kt` in the chat composer, the thumbnail badge and the slice note (#35106)."
+      harmony:
+        status: gap
+        note: Not yet implemented on HarmonyOS.
+    exit_bar: Every client that sends pictures in a message cuts long ones with the constants in docs/protocol/protocol.md "Pictures in a message".
+    evidence:
+      issues: [35106, 35218]
+      paths:
+        - android/feature/chat/src/main/kotlin/persona/feature/chat/LongImageSlices.kt
+        - web/src/lib/image-slices.ts
+        - docs/protocol/protocol.md

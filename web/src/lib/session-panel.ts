@@ -37,6 +37,7 @@ function rowEfforts(engine: string, m: AgentModel, listed: boolean, current: boo
 /** A row of the panel; `listed` false: the model the session runs, which its list doesn't name. */
 function panelModel(m: AgentModel, engine: string, current: boolean, s: Session, listed = true): PanelModel {
   const out: PanelModel = { id: m.id, name: modelName(m), efforts: rowEfforts(engine, m, listed, current, s) };
+  if (m.owned_by) out.owner = m.owned_by;
   const description = modelRowDescription(m);
   if (description) out.description = description;
   if (m.resolved) out.resolved = m.resolved;

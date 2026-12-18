@@ -3,6 +3,8 @@ package errreport
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"os"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -210,6 +212,59 @@ func TestScrubCrumbLevelAndTime(t *testing.T) {
 		if c := r.Breadcrumbs[i]; c.Level != w.level || c.Time != w.time {
 			t.Errorf("crumb %d: level %q time %q, want %q %q", i, c.Level, c.Time, w.level, w.time)
 		}
+	}
+}
+
+func TestScrubAddressesAndImages(t *testing.T) {
+	const id = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+	r := wire.ErrorReport{
+		Exceptions: []wire.ErrorException{{Type: "EXC_BAD_ACCESS (SIGSEGV)", Frames: []wire.ErrorFrame{
+			{Function: "Persona + 2000", Address: "0x1043F07D0"},
+			{Function: "Persona + 10", Address: " 0x104000010 "},
+			{Function: "x", Address: "4362012624"},
+			{Function: "y", Address: "0x" + strings.Repeat("f", 17)},
+			{Function: "z", Address: "token=abcdefghijk"},
+		}}},
+		Images: []wire.ErrorImage{
+			{Name: "/private/var/containers/Bundle/Application/1A2B3C4D-0000-4000-8000-000000000000/Persona.app/Persona",
+				Uuid: strings.ToUpper(id), Address: "0x104000000", Size: -1, Arch: "ARM64E"},
+			{Name: `C:\Users\alice\app\Persona.exe`, Uuid: id, Address: "0x1", Arch: "arm64 e"},
+			{Name: "studio-helper", Uuid: id, Address: "0x2"},
+			{Name: "bad uuid", Uuid: "0f1e2d3c4b5a69788796a5b4c3d2e1f0", Address: "0x3"},
+			{Name: "bad address", Uuid: id, Address: "104000000"},
+			{Name: "no uuid", Address: "0x4"},
+		},
+	}
+	NewScrubber("studio").Report(&r)
+	var got []string
+	for _, f := range r.Exceptions[0].Frames {
+		got = append(got, f.Address)
+	}
+	if want := []string{"0x1043f07d0", "0x104000010", "", "", ""}; !slices.Equal(got, want) {
+		t.Errorf("frame addresses %q, want %q", got, want)
+	}
+	want := []wire.ErrorImage{
+		{Name: "Persona", Uuid: id, Address: "0x104000000", Size: 0, Arch: "arm64e"},
+		{Name: "Persona.exe", Uuid: id, Address: "0x1"},
+		{Name: "<machine>-helper", Uuid: id, Address: "0x2"},
+	}
+	if !slices.Equal(r.Images, want) {
+		t.Errorf("images\n got %+v\nwant %+v", r.Images, want)
+	}
+
+	many := wire.ErrorReport{}
+	for i := range ImagesMost + 10 {
+		many.Images = append(many.Images, wire.ErrorImage{Uuid: id, Address: fmt.Sprintf("0x%x", i+1)})
+	}
+	NewScrubber().Report(&many)
+	if len(many.Images) != ImagesMost || many.Images[0].Address != "0x1" {
+		t.Errorf("images kept %d, first %q", len(many.Images), many.Images[0].Address)
+	}
+
+	none := wire.ErrorReport{Images: []wire.ErrorImage{{Name: "x", Uuid: "nope", Address: "0x1"}}}
+	NewScrubber().Report(&none)
+	if none.Images != nil {
+		t.Errorf("no valid image: %+v, want nil", none.Images)
 	}
 }
 
@@ -632,5 +687,22 @@ func TestObserveLines(t *testing.T) {
 	want := []string{"hub: one", "hub: two failed", "hub: three", Reported + " handler GET /x: boom"}
 	if !slices.Equal(got, want) {
 		t.Errorf("observed %q, want %q", got, want)
+	}
+}
+
+// Stderr writes to os.Stderr as it is when written to, so replacing os.Stderr later still catches the lines.
+func TestStderrFollowsOsStderr(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stderr
+	os.Stderr = w
+	_, _ = fmt.Fprint(Stderr, "node: hello\n")
+	os.Stderr = saved
+	_ = w.Close()
+	got, _ := io.ReadAll(r)
+	if string(got) != "node: hello\n" {
+		t.Errorf("os.Stderr got %q", got)
 	}
 }

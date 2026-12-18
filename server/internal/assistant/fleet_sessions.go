@@ -879,7 +879,9 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	s.decorateSubagents(context.Background(), machine, list)
 	fleetinventory.BackfillSpawnParents(machine, list, s.sameMachine, s.canonical)
 	s.decorateTodos(machine, list)
-	s.applySupervisedQuietUnread(machine, list)
+	if len(list) > 0 && s.supervisedQuietUnreadEnabled() {
+		fleetinventory.ApplySupervisedQuietUnread(machine, list, s.supervisedSessionDigested)
+	}
 	s.schedule().ApplyQuietRunUnread(list) // a scheduled run with nothing to report (schedule_quiet.go)
 	for i := range list {
 		if list[i].ForegroundStalledSince != 0 && taskprojection.ForegroundStallSince(&list[i], time.Now()).IsZero() {
@@ -1057,35 +1059,4 @@ func (s *Service) supervisedSessionDigested(machine, session string) bool {
 
 func clearStoppedAgentFromAssistant(row *proto.Session) {
 	fleetstate.ClearStoppedAgentFromAssistant(row)
-}
-
-// applySupervisedQuietUnread keeps opt-in supervisor-digested task sessions out of Unread while preserving Needs you escalations, awaiting-reply questions, and sessions the owner personally replied to.
-func (s *Service) applySupervisedQuietUnread(mid string, list []proto.Session) {
-	if len(list) == 0 || !s.supervisedQuietUnreadEnabled() {
-		return
-	}
-	for i := range list {
-		row := &list[i]
-		if row.Assistant || row.SessionID == "" {
-			continue
-		}
-		if row.State == proto.StateNeedsYou || row.PendingInteractions > 0 || row.Status == proto.StatusBlocked || row.AwaitsReply {
-			continue
-		}
-		if !s.supervisedSessionDigested(mid, row.SessionID) {
-			continue
-		}
-		if row.State == proto.StateUnread {
-			row.State = proto.StateIdle
-		}
-		if row.Todo != nil {
-			t := *row.Todo
-			t.Supervised = true
-			row.Todo = &t
-		} else if ct := row.CompletedTodo(); ct != nil {
-			t := *ct
-			t.Supervised = true
-			row.SetCompletedTodo(&t)
-		}
-	}
 }

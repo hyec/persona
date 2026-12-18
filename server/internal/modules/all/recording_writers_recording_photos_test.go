@@ -3,6 +3,8 @@
 package all_test
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/kbdoc"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/modules/recording/writers/writerstest"
@@ -596,13 +599,27 @@ func TestPhotosTrimProjectionFinished(t *testing.T) {
 	}
 	markTrimmed(t, e, bare, now)
 	st := e.core
-	b, err := st.PhotoBook(bare)
-	if err == nil {
-		b.Photos, b.Rev = nil, b.Rev+1
-		st.Locks().Files.Lock()
-		err = st.WriteDurable(e.Store.Path(recordingwire.KindRecording, bare, photosFile), []byte(jsonOf(t, b)))
-		st.Locks().Files.Unlock()
+	snap, err := st.KBDoc().ReadSnapshot(context.Background(), kbdoc.DomainID(bare))
+	if err != nil {
+		t.Fatal(err)
 	}
+	var b recordingwire.PhotoBook
+	var bookRaw []byte
+	for _, book := range snap.Books {
+		if book.Book == kbdoc.BookPhotos {
+			bookRaw = book.Data
+		}
+	}
+	if bookRaw == nil {
+		t.Fatalf("photos book for bare recording %s missing", bare)
+	}
+	if err := json.Unmarshal(bookRaw, &b); err != nil {
+		t.Fatal(err)
+	}
+	b.Photos, b.Rev = nil, b.Rev+1
+	st.Locks().Files.Lock()
+	err = st.WriteDurable(e.Store.Path(recordingwire.KindRecording, bare, photosFile), []byte(jsonOf(t, b)))
+	st.Locks().Files.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}

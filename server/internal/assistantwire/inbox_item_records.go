@@ -102,6 +102,9 @@ type InboxLark struct {
 	MentionPosition string `json:"mention_position,omitempty"` // the unread @me
 	AtAll           bool   `json:"at_all,omitempty"`
 	AtMe            bool   `json:"at_me,omitempty"` // an unread @me (not only @all): kept while the item is open
+	// ReplyToMePosition is where the newest unread message from someone else that quotes one of the owner's own
+	// messages is (the plugin tells: the owner's lines in its context carry no id). Kept while the item is open.
+	ReplyToMePosition string `json:"reply_to_me_position,omitempty"`
 	// ReplyTo is the newest message from someone else; ThreadKind says where it sits: "" in the chat, "topic" in a
 	// topic group's topic, "thread" in a thread of a normal group. A reply from the inbox goes there (the plugin's).
 	ReplyTo    string `json:"reply_to,omitempty"`

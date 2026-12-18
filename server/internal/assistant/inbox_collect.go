@@ -122,6 +122,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 		// mergeRounds): those things are applied; the failure is noted below either way.
 		changed = append(changed, s.collectSource(ctx, src)...)
 	}
+	syncExtRuleVis(ctx, s)
 	b.mu.Lock()
 	readsChanged := false
 	if !r.Replay {
@@ -215,7 +216,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	}
 	b.batch = nil
 	b.mu.Unlock()
-	failed := s.saveInboxRows(ctx, changed, silent, nil, s.undoWrites(ws, "what the round changed"))
+	failed := s.saveInboxRows(ctx, changed, silent, nil, s.undoWrites(ws, "what the round changed"), nil, r.Replay)
 	if r.Replay && len(failed) > 0 {
 		return fmt.Errorf("Inbox replay could not save %d item(s); inspect retained items before retrying", len(failed))
 	}

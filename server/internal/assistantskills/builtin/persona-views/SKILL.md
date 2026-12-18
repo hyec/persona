@@ -17,6 +17,10 @@ Help people understand an answer or explore a scenario in Assistant.
 | Native `persona-view` | Proactive visuals and local interactions that make an answer easier to understand or explore. |
 | Sandboxed HTML | A custom visual that Markdown and native components cannot express, on a host that declares support. Use only with non-sensitive data. |
 
+## Feishu / Lark delivery
+
+Feishu draws a `persona-view` fence in the final answer as a native Card 2.0 companion card for `chart` (bar/line/pie; donut→pie, area→line), `stat_grid`/`metric` KPI rows, and `table`. `html`, `diagram`, `control_bar`, `$expr`, actions, and pages have no Feishu renderer and keep only the `fallback` text. When the reader is on Feishu/Lark and a trend, comparison, or KPI helps, put ONE compact fence with those native components in the final message (a `view_show` live card alone never reaches Feishu); keep the conclusion and key numbers in prose and the `fallback` truthful. SVG/mechanism diagrams on Feishu use the image path, not a `diagram` component.
+
 ## Plan before building
 
 1. **Question** — What does the reader need to understand, compare, or change?
@@ -26,6 +30,7 @@ Help people understand an answer or explore a scenario in Assistant.
 
 ## Pick a reference
 
+- [Activation matrix and worked examples](references/activation.md) — choose chart, stat, table, diagram, or plain Markdown for the question, with compact patterns.
 - [Charts and diagrams](references/charts-and-diagrams.md) for trends, KPIs, labeled graphs with steps, tile comparisons, and sortable tables.
 - [Interactive views](references/ui-v14-interactive.md) for `View.model`, `control_bar`, `$expr`, and UI v15 `visible` in tabs, steppers, filters, calculators, and the assigned `todo_visual` canvas.
 - [Optional follow-ups and live cards](references/forms-and-live.md) for forms, detail pages, read-only `context_view`, and live updates.

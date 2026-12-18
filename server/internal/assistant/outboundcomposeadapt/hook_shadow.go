@@ -16,6 +16,7 @@ package outboundcomposeadapt
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -85,8 +86,24 @@ func (c *hookCounters) snapshot() hookCounterSnapshot {
 // components built without a provider source (tests, core-only) need no guard
 // at every call site beyond the receiver check.
 type HookShadow struct {
-	disp  *outboundhook.Dispatcher
-	stats hookCounters
+	disp          *outboundhook.Dispatcher
+	prepareBudget time.Duration
+	enforceBudget time.Duration
+	stats         hookCounters
+}
+
+func (h *HookShadow) shadowBudget() time.Duration {
+	if h != nil && h.prepareBudget > 0 {
+		return h.prepareBudget
+	}
+	return hookPrepareBudget
+}
+
+func (h *HookShadow) effectiveEnforceBudget() time.Duration {
+	if h != nil && h.enforceBudget > 0 {
+		return h.enforceBudget
+	}
+	return hookEnforceBudget
 }
 
 // newHookShadow builds the dispatcher with the live source and the default
@@ -115,6 +132,9 @@ func WithHookProviders(v any) ComponentOption {
 		if c == nil {
 			return
 		}
+		if cs, ok := v.(modeBridgeContributorSource); ok {
+			c.bridgeContributors = cs
+		}
 		var logf outboundhook.Logf
 		if c.host != nil {
 			logf = c.host.Logf
@@ -140,14 +160,11 @@ func (c *Component) RecordNodeDocWriteWithHook(ctx context.Context, params json.
 	c.RecordNodeDocWrite(params)
 }
 
-// ShadowInboxReplyWithHook runs the neutral provider prepare shadow for every
-// compose mode, then the legacy compose shadow only in ModeShadow, preserving
-// the pre-existing mode gate.
-func (c *Component) ShadowInboxReplyWithHook(ctx context.Context, mode outboundcompose.Mode, snap InboxShadowSnapshot) {
+// ShadowInboxReplyWithHook runs the neutral provider prepare shadow. The legacy
+// Core Composer shadow comparison was removed with the IM engine, so the
+// dispatcher fan-out is the only shadow path.
+func (c *Component) ShadowInboxReplyWithHook(ctx context.Context, _ outboundcompose.Mode, snap InboxShadowSnapshot) {
 	c.HookPrepareInbox(ctx, snap)
-	if mode == outboundcompose.ModeShadow {
-		c.RunShadowInboxReply(ctx, mode, snap)
-	}
 }
 
 // ShadowMessageSendWithHook runs the neutral provider prepare shadow unless the
@@ -160,47 +177,120 @@ func (c *Component) ShadowMessageSendWithHook(
 	identity string, protoOpts []proto.SenderOption, prepOptions []assistantwire.InboxOutboundOption,
 	defaultSender proto.SenderKey, privacyBlocked bool,
 	mentions []connectorwire.OutboundMention, replyTo string, replyInThread bool,
+	origin visiblewrite.Origin, eventID string,
 	ownerName ...string,
 ) bool {
-	if !privacyBlocked {
-		c.HookPrepareMessageSend(ctx, channel, accountScope, draft, ask, purpose, mentions,
-			c.hookMessageSendCoreScope(channel, target, chatTitle, ownerName, prepOptions, defaultSender))
+	effOrigin := normalizeOriginOrMain(origin)
+	effID := ResolveMessageSendIdentity(identity, prepOptions, defaultSender)
+	if privacyBlocked {
+		c.RecordFunnelEvent(NewFunnelEvent(
+			FunnelCheckerOutboundHook, FunnelStageSkipped,
+			WithFunnelEventID(eventID),
+			WithFunnelReason(FunnelReasonPrivacyBlocked),
+			WithFunnelChannel(channel),
+			WithFunnelOrigin(effOrigin.String()),
+			WithFunnelIdentity(effID),
+			WithFunnelMode(FunnelModeShadow),
+		))
+	} else {
+		c.hookPrepareMessageSend(ctx, channel, accountScope, draft, ask, purpose, mentions,
+			c.hookMessageSendCoreScope(channel, target, chatTitle, ownerName, prepOptions, defaultSender),
+			effOrigin, eventID, effID)
+	}
+	if mode == outboundcompose.ModeOff {
+		c.RecordFunnelEvent(NewFunnelEvent(
+			FunnelCheckerCompose, FunnelStageSkipped,
+			WithFunnelEventID(eventID),
+			WithFunnelReason(FunnelReasonModeOff),
+			WithFunnelChannel(channel),
+			WithFunnelOrigin(effOrigin.String()),
+			WithFunnelIdentity(effID),
+			WithFunnelMode(FunnelModeOff),
+		))
+		return false
 	}
 	if mode != outboundcompose.ModeShadow {
 		return false
 	}
-	return c.RunShadowMessageSend(ctx, mode, machine, session, actionID, channel, target, accountScope, chatTitle, draft, ask, identity, protoOpts, prepOptions, defaultSender, privacyBlocked, mentions, replyTo, replyInThread, ownerName...)
+	owner := ""
+	if len(ownerName) > 0 {
+		owner = ownerName[0]
+	}
+	ok, _, skipReason := c.messageSendComposeEligibility(identity, protoOpts, prepOptions, defaultSender, privacyBlocked, channel, target, chatTitle, owner)
+	if !ok {
+		c.RecordFunnelEvent(NewFunnelEvent(
+			FunnelCheckerCompose, FunnelStageSkipped,
+			WithFunnelEventID(eventID),
+			WithFunnelReason(skipReason),
+			WithFunnelChannel(channel),
+			WithFunnelOrigin(effOrigin.String()),
+			WithFunnelIdentity(effID),
+			WithFunnelMode(FunnelModeShadow),
+		))
+		return false
+	}
+	c.RecordFunnelEvent(NewFunnelEvent(
+		FunnelCheckerCompose, FunnelStageEligible,
+		WithFunnelEventID(eventID),
+		WithFunnelChannel(channel),
+		WithFunnelOrigin(effOrigin.String()),
+		WithFunnelIdentity(effID),
+		WithFunnelMode(FunnelModeShadow),
+	))
+	// The dispatcher prepare fan-out above is the only shadow run; the legacy
+	// Core Composer shadow comparison no longer exists.
+	return true
 }
 
 // PrepareMessageShadow runs the message-surface prepare shadow for one composed
 // draft. It is synchronous and bounded, discards every candidate and never
 // returns an error: the caller's send path is unaffected by providers.
 func (h *HookShadow) PrepareMessageShadow(ctx context.Context, req outboundhookwire.PrepareRequest) {
+	h.prepareMessageShadow(ctx, req)
+}
+
+func (h *HookShadow) prepareMessageShadow(ctx context.Context, req outboundhookwire.PrepareRequest) (ran bool, skipReason string, count, providerCount int, latency time.Duration, timedOut bool) {
 	if h == nil || h.disp == nil {
-		return
+		return false, FunnelReasonNoProvider, 0, 0, 0, false
 	}
 	if strings.TrimSpace(req.Text) == "" {
-		return
+		return false, FunnelReasonEmptyCandidate, 0, 0, 0, false
 	}
 	h.stats.prepareCalls.Add(1)
-	results := h.runPrepare(ctx, req)
+	results, latency, timedOut := h.runPrepareWithBudget(ctx, req)
 	h.stats.prepareCandidates.Add(int64(len(results)))
 	for _, res := range results {
 		if strings.TrimSpace(res.Text) != "" {
 			h.stats.prepareRewrites.Add(1)
 		}
 	}
+	if len(results) == 0 {
+		providerCount = h.ProviderCount()
+	} else {
+		providerCount = len(results)
+	}
+	return true, "", len(results), providerCount, latency, timedOut
 }
 
 // runPrepare applies the whole-snapshot budget and delegates to the
 // dispatcher's fail-open shadow call.
 func (h *HookShadow) runPrepare(ctx context.Context, req outboundhookwire.PrepareRequest) []outboundhookwire.PrepareResult {
+	results, _, _ := h.runPrepareWithBudget(ctx, req)
+	return results
+}
+
+func (h *HookShadow) runPrepareWithBudget(ctx context.Context, req outboundhookwire.PrepareRequest) ([]outboundhookwire.PrepareResult, time.Duration, bool) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	prepareCtx, cancel := context.WithTimeout(ctx, hookPrepareBudget)
+	budget := h.shadowBudget()
+	start := time.Now()
+	prepareCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	return h.disp.PrepareShadow(prepareCtx, req)
+	results := h.disp.PrepareShadow(prepareCtx, req)
+	latency := time.Since(start)
+	timedOut := len(results) == 0 && (errors.Is(prepareCtx.Err(), context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) || latency >= budget)
+	return results, latency, timedOut
 }
 
 // hookEnforceBudget is the whole-fan-out parent budget for an enforced prepare.
@@ -213,23 +303,32 @@ const hookEnforceBudget = outboundhook.DefaultEnforceTimeout
 // provider) and returns successful candidates in registration order. It never
 // returns an error: timeout/error/panic providers are skipped by the dispatcher.
 func (h *HookShadow) EnforcePrepare(ctx context.Context, req outboundhookwire.PrepareRequest) []outboundhookwire.PrepareResult {
+	results, _ := h.enforcePrepare(ctx, req)
+	return results
+}
+
+func (h *HookShadow) enforcePrepare(ctx context.Context, req outboundhookwire.PrepareRequest) ([]outboundhookwire.PrepareResult, bool) {
 	if h == nil || h.disp == nil {
-		return nil
+		return nil, false
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	prepareCtx, cancel := context.WithTimeout(ctx, hookEnforceBudget)
+	budget := h.effectiveEnforceBudget()
+	start := time.Now()
+	prepareCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	h.stats.prepareCalls.Add(1)
 	results := h.disp.Prepare(prepareCtx, req)
+	latency := time.Since(start)
 	h.stats.prepareCandidates.Add(int64(len(results)))
 	for _, res := range results {
 		if strings.TrimSpace(res.Text) != "" {
 			h.stats.prepareRewrites.Add(1)
 		}
 	}
-	return results
+	timedOut := len(results) == 0 && (errors.Is(prepareCtx.Err(), context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) || latency >= budget)
+	return results, timedOut
 }
 
 // ProviderCount returns the current live provider count (including sourced
@@ -297,7 +396,7 @@ func (c *Component) HookPrepareInbox(ctx context.Context, snap InboxShadowSnapsh
 	// carries the real Core PrivacyScope instead of an empty string.
 	_, internalWS := ResolveInboxShadowTarget(snap.source, snap.larkFeedID, snap.larkIsGroup, snap.connThread, snap.mailThread, snap.mailFrom)
 	_, coreScope := resolveShadowChannelAndScope(snap.source, internalWS)
-	c.hook.PrepareMessageShadow(ctx, outboundhookwire.PrepareRequest{
+	ran, skipReason, count, providers, latency, timedOut := c.hook.prepareMessageShadow(ctx, outboundhookwire.PrepareRequest{
 		Surface:      outboundhookwire.SurfaceMessage,
 		Purpose:      outboundhookwire.PurposeInform,
 		Channel:      HookChannel(snap.source),
@@ -308,6 +407,7 @@ func (c *Component) HookPrepareInbox(ctx context.Context, snap InboxShadowSnapsh
 		IsGroup:      snap.larkIsGroup,
 		Slots:        hookMentionSlots(snap.mentions),
 	})
+	c.recordHookPrepareShadowFunnel(snap.source, visiblewrite.OriginInboxAgent.String(), "", snap.eventID, ran, skipReason, count, providers, latency, timedOut)
 }
 
 // HookPrepareMessageSend builds the neutral message request for a message_send
@@ -321,21 +421,84 @@ func (c *Component) HookPrepareInbox(ctx context.Context, snap InboxShadowSnapsh
 // are structural slots only: their count is not the number of recipients, so
 // RecipientCount stays zero unless a real audience count is known and supplied
 // by a future caller.
-func (c *Component) HookPrepareMessageSend(ctx context.Context, channel, accountScope, text, ask, purpose string, mentions []connectorwire.OutboundMention, coreScope visiblewrite.PrivacyScope) {
+func (c *Component) HookPrepareMessageSend(ctx context.Context, channel, accountScope, text, ask, purpose string, mentions []connectorwire.OutboundMention, coreScope visiblewrite.PrivacyScope, origin visiblewrite.Origin, eventID ...string) {
+	eid := ""
+	if len(eventID) > 0 {
+		eid = eventID[0]
+	}
+	c.hookPrepareMessageSend(ctx, channel, accountScope, text, ask, purpose, mentions, coreScope, origin, eid, "")
+}
+
+func (c *Component) hookPrepareMessageSend(ctx context.Context, channel, accountScope, text, ask, purpose string, mentions []connectorwire.OutboundMention, coreScope visiblewrite.PrivacyScope, origin visiblewrite.Origin, eventID, identity string) {
 	if c == nil || c.hook == nil {
 		return
 	}
 	c.runModeBridge(ctx)
-	c.hook.PrepareMessageShadow(ctx, outboundhookwire.PrepareRequest{
+	effOrigin := normalizeOriginOrMain(origin)
+	ran, skipReason, count, providers, latency, timedOut := c.hook.prepareMessageShadow(ctx, outboundhookwire.PrepareRequest{
 		Surface:      outboundhookwire.SurfaceMessage,
 		Purpose:      HookPurpose(purpose),
 		Channel:      HookChannel(channel),
-		Origin:       outboundhookwire.OriginMain,
+		Origin:       hookEnforceOrigin(effOrigin),
 		PrivacyScope: hookPrivacyScope(coreScope),
 		Text:         text,
 		Ask:          ask,
 		Slots:        hookOutboundMentionSlots(mentions),
 	})
+	c.recordHookPrepareShadowFunnel(channel, effOrigin.String(), identity, eventID, ran, skipReason, count, providers, latency, timedOut)
+}
+
+func (c *Component) recordHookPrepareShadowFunnel(channel, origin, identity, eventID string, ran bool, skipReason string, count, providers int, latency time.Duration, timedOut bool) {
+	if !ran {
+		c.RecordFunnelEvent(NewFunnelEvent(
+			FunnelCheckerOutboundHook, FunnelStageSkipped,
+			WithFunnelEventID(eventID),
+			WithFunnelReason(skipReason),
+			WithFunnelChannel(channel),
+			WithFunnelOrigin(origin),
+			WithFunnelIdentity(identity),
+			WithFunnelMode(FunnelModeShadow),
+		))
+		return
+	}
+	if count == 0 && providers == 0 {
+		c.RecordFunnelEvent(NewFunnelEvent(
+			FunnelCheckerOutboundHook, FunnelStageSkipped,
+			WithFunnelEventID(eventID),
+			WithFunnelReason(FunnelReasonNoProvider),
+			WithFunnelChannel(channel),
+			WithFunnelOrigin(origin),
+			WithFunnelIdentity(identity),
+			WithFunnelMode(FunnelModeShadow),
+		))
+		return
+	}
+	latencyMS := latency.Milliseconds()
+	c.RecordFunnelEvent(NewFunnelEvent(
+		FunnelCheckerOutboundHook, FunnelStageInvoked,
+		WithFunnelEventID(eventID),
+		WithFunnelChannel(channel),
+		WithFunnelOrigin(origin),
+		WithFunnelIdentity(identity),
+		WithFunnelMode(FunnelModeShadow),
+		WithFunnelLatencyMS(latencyMS),
+	))
+	if count == 0 {
+		reason := FunnelReasonProviderError
+		if timedOut {
+			reason = FunnelReasonTimeout
+		}
+		c.RecordFunnelEvent(NewFunnelEvent(
+			FunnelCheckerOutboundHook, FunnelStageFailed,
+			WithFunnelEventID(eventID),
+			WithFunnelReason(reason),
+			WithFunnelChannel(channel),
+			WithFunnelOrigin(origin),
+			WithFunnelIdentity(identity),
+			WithFunnelMode(FunnelModeShadow),
+			WithFunnelLatencyMS(latencyMS),
+		))
+	}
 }
 
 // hookMessageSendCoreScope classifies a message-send draft with the same rules
@@ -353,6 +516,17 @@ func (c *Component) hookMessageSendCoreScope(channel, target, chatTitle string, 
 	}
 	_, scope := resolveShadowChannelAndScope(channel, false)
 	return scope
+}
+
+// MessageSendCoreScope is the root card-path entry point to
+// hookMessageSendCoreScope. The manual message-send card must use the same
+// target-derived scope as the shadow/enforce hook envelope so a self/Saved
+// Messages/self-DM target is classified PrivacyOwnerPrivate before the doc-link
+// provider fan-out instead of being hardcoded to ExternalShared.
+func (c *Component) MessageSendCoreScope(channel, target, chatTitle, ownerName string,
+	prepOptions []assistantwire.InboxOutboundOption, defaultSender proto.SenderKey,
+) visiblewrite.PrivacyScope {
+	return c.hookMessageSendCoreScope(channel, target, chatTitle, []string{ownerName}, prepOptions, defaultSender)
 }
 
 // hookPrivacyScope maps the Core visible-write travel boundary onto the
@@ -389,10 +563,33 @@ func HookPurpose(purpose string) outboundhookwire.Purpose {
 
 // HookObserveSent records a successful message send with anonymous metadata.
 func (c *Component) HookObserveSent(ctx context.Context, channel, accountScope string) {
+	c.hookObserveSent(ctx, channel, accountScope, "", "", "")
+}
+
+func (c *Component) hookObserveSent(ctx context.Context, channel, accountScope, eventID, origin, identity string) {
 	if c == nil || c.hook == nil {
 		return
 	}
+	hasProviders := c.hook.ProviderCount() > 0
 	c.hook.ObserveSentShadow(ctx, channel, accountScope)
+	if !hasProviders {
+		c.RecordFunnelEvent(NewFunnelEvent(
+			FunnelCheckerOutboundHook, FunnelStageSkipped,
+			WithFunnelEventID(eventID),
+			WithFunnelReason(FunnelReasonNoProvider),
+			WithFunnelChannel(channel),
+			WithFunnelOrigin(origin),
+			WithFunnelIdentity(identity),
+		))
+		return
+	}
+	c.RecordFunnelEvent(NewFunnelEvent(
+		FunnelCheckerOutboundHook, FunnelStageInvoked,
+		WithFunnelEventID(eventID),
+		WithFunnelChannel(channel),
+		WithFunnelOrigin(origin),
+		WithFunnelIdentity(identity),
+	))
 }
 
 // HookObserveDocWrite records a document write with hashed references.

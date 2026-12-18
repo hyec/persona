@@ -133,13 +133,14 @@ type managerInfo struct {
 	TasksSearchV1 bool `json:"tasks_search_v1,omitempty"`
 	// TasksSummaryV2: this manager's TaskSummary carries the quiet and priority scalars (assistantwire.CapabilityTaskSummaryV2).
 	TasksSummaryV2 bool `json:"tasks_summary_v2,omitempty"`
+	// TasksRoundsV1: this manager serves GET /api/v1/tasks/{id}/rounds (assistantwire.CapabilityTaskRounds).
+	TasksRoundsV1 bool `json:"tasks_rounds_v1,omitempty"`
 	// ExtensionInfoAccessScoped signals support for per-Assistant extension trust on the live connection.
 	ExtensionInfoAccessScoped bool `json:"extension_info_access_scoped,omitempty"`
 	// ModuleFeatures lists the connected assistant's "modules" marker and active "module.<id>" flags.
 	ModuleFeatures []string `json:"module_features,omitempty"`
-	// SessionsContentSearch: it is online and named devicewire.ContentSearchCapability in its hello, so
-	// GET /api/v1/sessions/content-search sent to this manager (named, or as the default) fans sessions.search out
-	// to its own computers (#757 step 2 PR D). Absent while it is offline or from before this PR.
+	// SessionsContentSearch: online and named devicewire.ContentSearchCapability, so this manager's
+	// GET /api/v1/sessions/content-search fans sessions.search out to its own computers (#757 step 2 PR D).
 	SessionsContentSearch bool `json:"sessions_content_search,omitempty"`
 }
 
@@ -198,8 +199,7 @@ func (h *Hub) managerList(ctx context.Context) ([]managerInfo, error) {
 			continue
 		}
 		builtin := h.builtinManager(b.ID)
-		// The built-in assistant's untouched seeded default follows the request language; an owner-chosen name
-		// (including an explicit choice of the seed literal, recorded by the rename marker) is kept.
+		// The built-in assistant's seeded default follows request language; an owner-chosen name (even the seed literal, recorded by the rename marker) is kept.
 		m := managerInfo{ID: b.ID, Name: managerDisplayName(h.contextLang(ctx), builtin, b.Name, builtinNameCustom), Default: b.ID == def, Builtin: builtin,
 			Host: b.Host, MachineUID: b.MachineUID, OS: b.OS, Arch: b.Arch, Deploy: b.Deploy, Version: b.Version, LastSeen: b.LastSeen}
 		if p, ok := live[b.ID]; ok {
@@ -225,6 +225,7 @@ func (h *Hub) managerList(ctx context.Context) ([]managerInfo, error) {
 			m.TasksDecisionLaterV1 = p.offersTaskDecisionLater()
 			m.TasksSearchV1 = p.offersTaskSearch()
 			m.TasksSummaryV2 = p.offersTaskSummaryV2()
+			m.TasksRoundsV1 = p.offersTaskRounds()
 			m.ExtensionInfoAccessScoped = slices.Contains(p.Capabilities, assistantwire.CapabilityExtensionInfoAccessScoped)
 			m.AssistantNewSegment = slices.Contains(p.Capabilities, assistantwire.CapabilityAssistantNewSegment)
 			m.AssistantSegments = slices.Contains(p.Capabilities, assistantwire.CapabilityAssistantSegments)

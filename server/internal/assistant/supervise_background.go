@@ -635,6 +635,9 @@ func (s *Service) backgroundReviewerAvailable(ctx context.Context, cfg Settings,
 	if id == "" || id == cfg.Main || s.isArchived(id) {
 		return false
 	}
+	if !s.backgroundOn(cfg) || slices.Contains(s.background.backgroundRetiredIDs(), id) {
+		return false
+	}
 	home := s.canonical(cfg.MachineID)
 	bgMachine := s.canonical(cmp.Or(cfg.BackgroundSupervisorMachineID, cfg.MachineID))
 	if bgMachine == "" {

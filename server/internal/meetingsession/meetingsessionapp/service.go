@@ -36,7 +36,6 @@ type Service struct {
 
 	canonicalMachine func(string) string
 	sameMachine      func(a, b string) bool
-	roomCheck        func(session string) bool
 	onSaveError      func(error)
 
 	// loadTimeout bounds a first settings read; NewService sets it to loadTimeout.
@@ -51,6 +50,17 @@ type Service struct {
 	turns  map[string]*meetingsessionwire.TurnRecord
 	justMe map[string]*meetingsessionwire.JustMeRecord
 	guests map[string]*meetingsessionwire.GuestRecord
+
+	// captures is the in-memory one-way projection of active capture sources, keyed by domain id. It is never
+	// persisted: the capture port's authoritative lists and lifecycle events rebuild it. captureRev is the monotonic
+	// revision assigned to every projection change.
+	captures   map[meetingsessionwire.DomainID]*meetingsessionwire.CaptureProjection
+	captureRev int64
+
+	// captureArtifacts records the stable artifact numbers already counted per domain. UpsertArtifact's bool is a
+	// material-change flag rather than a creation flag, so this set keeps repeated edits of one artifact from
+	// inflating ArtifactCount. It is aligned with each authoritative LiveSnapshot and dropped with the projection.
+	captureArtifacts map[meetingsessionwire.DomainID]map[int]struct{}
 }
 
 // NewService builds the resident book over store. A nil store keeps the marks in memory only (the previous books
@@ -62,6 +72,8 @@ func NewService(store SettingsStore, options ...Option) *Service {
 		loadTimeout:      loadTimeout,
 		canonicalMachine: func(machine string) string { return machine },
 		sameMachine:      func(a, b string) bool { return a == b },
+		captures:         map[meetingsessionwire.DomainID]*meetingsessionwire.CaptureProjection{},
+		captureArtifacts: map[meetingsessionwire.DomainID]map[int]struct{}{},
 	}
 	for _, option := range options {
 		option(s)

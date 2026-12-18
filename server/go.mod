@@ -69,6 +69,7 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	gvisor.dev/gvisor v0.0.0-20260915211658-a6f909f08a72
 	mvdan.cc/sh/v3 v3.7.0
+	pgregory.net/rapid v1.3.0
 	rsc.io/qr v0.2.0
 	tailscale.com v1.103.0-pre.0.20260916030321-a2263542f260
 )

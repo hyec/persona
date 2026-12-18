@@ -274,17 +274,11 @@
       "dp": 1,
       "icon": 3
     },
-    "android/feature/agents/src/main/kotlin/persona/feature/agents/TodoListControls.kt": {
-      "icon": 2
-    },
     "android/feature/agents/src/main/kotlin/persona/feature/agents/TodoPickerSheet.kt": {
       "icon": 3
     },
     "android/feature/agents/src/main/kotlin/persona/feature/agents/TodoStageBar.kt": {
       "alpha": 1
-    },
-    "android/feature/agents/src/main/kotlin/persona/feature/agents/TodosScreen.kt": {
-      "icon": 12
     },
     "android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantMenu.kt": {
       "style": 1

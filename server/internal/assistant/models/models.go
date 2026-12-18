@@ -177,6 +177,19 @@ func (c *Component) UnlockModels() { c.models.Mu.Unlock() }
 // SetModelsSecret is the key the models seal launcher keys and derive channel key fingerprints with (secret.key).
 func (c *Component) SetModelsSecret(k *secretkey.Box) { c.models.secret = k }
 
+// PVactSigningKey derives the Feishu pvact callback HMAC key from the models secret box; nil (fail closed) when
+// the box or the derivation is unavailable. Kept here so the assistant root needs no extra Service field.
+func (c *Component) PVactSigningKey() []byte {
+	if c == nil || c.models.secret == nil {
+		return nil
+	}
+	key, err := c.models.secret.Derive("persona pvact callback v1", 32)
+	if err != nil {
+		return nil
+	}
+	return key
+}
+
 // SettingsView is what the models read of the assistant's settings (the root's Settings, in effect): the root builds it
 // with NewSettingsView (modelSettings). Its fields are the models' own to read.
 type SettingsView struct {

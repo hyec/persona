@@ -108,10 +108,20 @@ func (s *Service) nodeCall(ctx context.Context, machine, method string, params, 
 
 // nodeSession is one of a machine's sessions as its node listed it.
 func (s *Service) nodeSession(machine, id string) (proto.Session, bool) {
+	row, found, err := s.readNodeSession(machine, id)
+	return row, found && err == nil
+}
+
+// readNodeSession returns an error when the logical conversation index cannot be read.
+func (s *Service) readNodeSession(machine, id string) (proto.Session, bool, error) {
 	if s.devs == nil {
-		return proto.Session{}, false
+		return proto.Session{}, false, nil
 	}
-	return s.devs.Session(machine, id)
+	if d, ok := s.devs.(*logicalDevices); ok {
+		return d.readSession(machine, id, false)
+	}
+	row, ok := s.devs.Session(machine, id)
+	return row, ok, nil
 }
 
 // assistantCwdConversation: machine's node lists session in this manager's assistant directory (isAssistant). The
@@ -243,17 +253,15 @@ func (s *Service) startedAssistantMatcher(ctx context.Context, m fleetMachine) s
 	if len(ids) == 0 {
 		return sessionauth.StartedMatcher{}
 	}
-	s.guests.mu.Lock()
-	if err := s.guestsLocked(ctx); err != nil {
-		s.guests.mu.Unlock()
-		return sessionauth.StartedMatcher{}
-	}
 	for id := range ids {
-		if s.guests.m[id] != nil {
+		isGuest, err := s.meetingSession().GuestExists(ctx, id)
+		if err != nil {
+			return sessionauth.StartedMatcher{}
+		}
+		if isGuest {
 			delete(ids, id)
 		}
 	}
-	s.guests.mu.Unlock()
 	return sessionauth.NewStartedMatcher(ids, s.id, m.Home, m.DataDir)
 }
 

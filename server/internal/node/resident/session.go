@@ -57,6 +57,18 @@ func (r *Router[C]) BindOnce(c C) *sessionexec.Binding[C] {
 	return r.ref.Snapshot()
 }
 
+// BindIfCurrent publishes c only when the router's current Connection is not
+// c. A startup-direct birth already bound its Node once, so the follow-up adopt
+// stays on that generation; a reconnect Node is a different value and receives
+// one fresh generation. C must be comparable to tell equal Connections apart.
+// A nil router is a no-op.
+func BindIfCurrent[C comparable](r *Router[C], c C) {
+	if r == nil || r.Load() == c {
+		return
+	}
+	r.Bind(c)
+}
+
 // Load returns the current Connection, or the zero value when unbound or r nil.
 func (r *Router[C]) Load() C {
 	if r == nil {

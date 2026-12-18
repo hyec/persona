@@ -158,8 +158,8 @@ func (ft *feedTest) sent() (chats, agents []map[string]any) {
 
 // turnDone plays the batch's turn in session running and ending, as the session lists would show it.
 func (ft *feedTest) turnDone(session string) {
-	ft.s.session.TurnStarted("server", session, false)
-	ft.s.session.TurnEnded("server", session)
+	ft.s.session.markTurnStarted("server", session)
+	ft.s.session.markTurnEnded("server", session)
 }
 
 func (ft *feedTest) setSession(id string, fn func(*proto.Session)) {
@@ -200,7 +200,7 @@ func TestMeetingFeedBatches(t *testing.T) {
 	if l.Fed != 2 || l.FedTo == nil || *l.FedTo != (recordingwire.SessionRef{MachineID: "server", SessionID: "main1"}) || !l.FedAt.Equal(ft.now) || l.Problem != "" {
 		t.Fatalf("live log after the first batch %+v", l)
 	}
-	if on, _ := ft.s.session.TurnRunning(context.Background(), "server", "main1"); !on {
+	if on, _ := ft.s.session.SessionTurnRunning(context.Background(), "server", "main1"); !on {
 		t.Fatal("the batch's turn is not marked a meeting turn")
 	}
 
@@ -271,7 +271,7 @@ func TestMeetingFeedProblems(t *testing.T) {
 	if next := ft.look(); !next.Equal(ft.now.Add(feedBusyPoll)) || ft.live().Problem != "" || ft.live().Fed != 0 {
 		t.Fatalf("a draft: next %v, %+v", next, ft.live())
 	}
-	if on, _ := ft.s.session.TurnRunning(context.Background(), "server", "agent1"); on {
+	if on, _ := ft.s.session.SessionTurnRunning(context.Background(), "server", "agent1"); on {
 		t.Fatal("a refused batch marked a meeting turn")
 	}
 	ft.f.mu.Lock()

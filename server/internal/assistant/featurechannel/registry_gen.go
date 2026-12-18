@@ -64,6 +64,12 @@ func FeatureTimelineHighlights() Feature {
 	return Feature{feature: "timeline_highlights"}
 }
 
+// FeatureHideBackgroundUnread is hide_background_unread: Fold finished background runs in Agents Unread while
+// keeping handoffs visible.
+func FeatureHideBackgroundUnread() Feature {
+	return Feature{feature: "hide_background_unread"}
+}
+
 // FeatureAgentsHighlights is agents_highlights: A Highlights tab in the Agents list ranked by what needs you.
 func FeatureAgentsHighlights() Feature {
 	return Feature{feature: "agents_highlights"}
@@ -111,9 +117,9 @@ func FeatureIntelligentUIV1() Feature {
 	return Feature{feature: "intelligent_ui_v1"}
 }
 
-// FeatureVisualAnswersLane2b is visual_answers_lane2b: Visual answers that are not sensitive, drawn in a sandboxed
+// FeatureVisualAnswersLane2B is visual_answers_lane2b: Visual answers that are not sensitive, drawn in a sandboxed
 // web frame.
-func FeatureVisualAnswersLane2b() Feature {
+func FeatureVisualAnswersLane2B() Feature {
 	return Feature{feature: "visual_answers_lane2b"}
 }
 
@@ -234,16 +240,17 @@ func RegistryAll() Registry {
 	r = r.With(NewEntry(FeatureHideLeaderViewBar(), StageBeta()))
 	r = r.With(NewEntry(FeatureHealthMainChat(), StageBeta()).NeedingModule(ModuleHealth()))
 	r = r.With(NewEntry(FeatureTimelineHighlights(), StageBeta()))
+	r = r.With(NewEntry(FeatureHideBackgroundUnread(), StageDev()))
 	r = r.With(NewEntry(FeatureAgentsHighlights(), StageBeta()))
 	r = r.With(NewEntry(FeatureCollaborationRoles(), StageBeta()))
 	r = r.With(NewEntry(FeatureWorkspaceCheckpointRewind(), StageBeta()))
 	r = r.With(NewEntry(FeatureWorktreeBuildCache(), StageBeta()))
 	r = r.With(NewEntry(FeatureReadableWorkRows(), StageBeta()))
 	r = r.With(NewEntry(FeatureCoveredByTask(), StageBeta()))
-	r = r.With(NewEntry(FeatureHealthStrengthAtlas(), StageBeta()))
+	r = r.With(NewEntry(FeatureHealthStrengthAtlas(), StageBeta()).NeedingModule(ModuleHealth()))
 	r = r.With(NewEntry(FeatureSidebarDerivedNav(), StageBeta()))
 	r = r.With(NewEntry(FeatureIntelligentUIV1(), StageBeta()))
-	r = r.With(NewEntry(FeatureVisualAnswersLane2b(), StageDev()))
+	r = r.With(NewEntry(FeatureVisualAnswersLane2B(), StageDev()))
 	r = r.With(NewEntry(FeatureTerminalWebGL(), StageStable()))
 	r = r.With(NewEntry(FeatureTerminalLocalOutput(), StageBeta()))
 	r = r.With(NewEntry(FeatureGraphNarrow(), StageBeta()))

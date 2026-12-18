@@ -1010,6 +1010,9 @@ func discoverProviderModels(ctx context.Context, t probeTarget, capabilities boo
 
 // mergeDiscoveredMetadata keeps the first value and fills gaps from a repeated model.
 func mergeDiscoveredMetadata(first, next proto.ProviderModel) proto.ProviderModel {
+	if first.OwnedBy == "" {
+		first.OwnedBy = next.OwnedBy
+	}
 	if first.Name == "" {
 		first.Name = next.Name
 	}
@@ -1071,6 +1074,7 @@ func parseModelsList(raw []byte) (models []proto.ProviderModel, guessed map[stri
 			if m.Name = cmp.Or(rawString(fields["display_name"]), rawString(fields["name"])); m.Name == id {
 				m.Name = ""
 			}
+			m.OwnedBy = discoveredOwner(fields["owned_by"])
 			m.ContextWindow = firstTokens(fields["max_model_len"], fields["context_length"], fields["context_window"],
 				fields["max_context_length"], fields["max_input_tokens"])
 			chat, guess := readModelMeta(fields, &m)

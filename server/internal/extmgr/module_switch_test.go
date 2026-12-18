@@ -10,8 +10,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// A node's built-in programs of a switched-off module (iphone of phone-extra, imessage of imessage) are not used: the
-// manager neither offers nor calls them, as for a node built without them. cua and ego are the core's.
+// A node's built-in programs of a switched-off module (ego of computer-use, iphone of phone-extra, imessage of
+// imessage) are not used: the manager neither offers nor calls them, as for a node built without them. cua is core's.
 func TestManagerDropsSwitchedOffNodePrograms(t *testing.T) {
 	info := proto.NodeInfo{BuiltinPrograms: []string{"cua", "ego", "imessage", "iphone"}}
 	for _, tt := range []struct {
@@ -19,8 +19,10 @@ func TestManagerDropsSwitchedOffNodePrograms(t *testing.T) {
 		want []string
 	}{
 		{nil, []string{"cua", "ego", "imessage", "iphone"}},
+		{[]string{"computer-use"}, []string{"cua", "imessage", "iphone"}},
 		{[]string{"phone-extra"}, []string{"cua", "ego", "imessage"}},
 		{[]string{"imessage", "phone-extra"}, []string{"cua", "ego"}},
+		{[]string{"computer-use", "phone-extra", "imessage"}, []string{"cua"}},
 		{[]string{"github", "voice"}, []string{"cua", "ego", "imessage", "iphone"}},
 	} {
 		h := New(Options{Dir: t.TempDir(), Modules: moduleswitch.Off(tt.off...)})

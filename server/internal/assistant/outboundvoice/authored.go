@@ -76,6 +76,12 @@ func LedgerAuthored(row connectorwire.SentAsUser) proto.SentAuthored {
 // pipeline's fields (StampSentVoiceMeta), the tone card is never kept for a bot's send, and a card or version the
 // ledger cannot keep is dropped (proto.ToneCardRef.Kept) rather than failing the send's record.
 func StampSentAuthorship(row *connectorwire.SentAsUser, identity, kind, surface, sent string, card proto.ToneCardRef, drafts ...string) {
+	StampSentAuthorshipWithMeta(row, identity, kind, surface, sent, card, nil, nil, drafts...)
+}
+
+// StampSentAuthorshipWithMeta is StampSentAuthorship with optional connector-declared handle prefixes
+// and autolink prefixes applied to deterministic entity-observation scans.
+func StampSentAuthorshipWithMeta(row *connectorwire.SentAsUser, identity, kind, surface, sent string, card proto.ToneCardRef, handlePrefixes, autolinks []string, drafts ...string) {
 	if row == nil {
 		return
 	}
@@ -86,23 +92,39 @@ func StampSentAuthorship(row *connectorwire.SentAsUser, identity, kind, surface,
 		}
 	}
 	row.Authored = AuthoredBy(kind, surface, draft, sent)
+	isBot := IsBotIdentity(identity, row)
+	scanText := sent
+	if strings.TrimSpace(scanText) == "" {
+		scanText = row.Text
+	}
+	row.ToneCard, row.ToneCardVersion = "", 0
+	if isBot {
+		status, includeObs, obs := scanBotObservations(row.Connector, scanText, handlePrefixes, autolinks)
+		stampLetThroughChecker(row, status, includeObs, obs)
+		return
+	}
 	if row.Authored == proto.SentAuthoredOwner {
 		if row.LintHits != nil && len(row.LintHits.Observations) > 0 {
 			cleared := CloneLintReport(row.LintHits)
 			cleared.Observations = nil
 			row.LintHits = CloneLintReport(cleared)
 		}
-	} else if row.Authored.ByModel() && !IsBotIdentity(identity, row) && (row.LintHits == nil || len(row.LintHits.Observations) == 0) {
-		scanText := sent
-		if strings.TrimSpace(scanText) == "" {
-			scanText = row.Text
+		stampLetThroughChecker(row, CheckerStatusSkippedOwnerAuthored, false, nil)
+	} else if row.Authored.ByModel() {
+		if (row.LintHits == nil || len(row.LintHits.Observations) == 0) && strings.TrimSpace(scanText) != "" {
+			row.LintHits = AttachObservationsWithMeta(row.LintHits, scanText, row.Connector, handlePrefixes, autolinks)
 		}
-		if strings.TrimSpace(scanText) != "" {
-			row.LintHits = AttachObservations(row.LintHits, scanText, entityOptionsForConnector(row.Connector)...)
+		if strings.TrimSpace(scanText) == "" && row.LintHits == nil {
+			stampLetThroughChecker(row, CheckerStatusSkippedEmpty, false, nil)
+		} else {
+			var obs []proto.VoiceLintObservation
+			if row.LintHits != nil {
+				obs = row.LintHits.Observations
+			}
+			stampLetThroughChecker(row, CheckerStatusChecked, true, obs)
 		}
 	}
-	row.ToneCard, row.ToneCardVersion = "", 0
-	if kept := card.Kept(); kept.ID != "" && !IsBotIdentity(identity, row) {
+	if kept := card.Kept(); kept.ID != "" {
 		row.ToneCard, row.ToneCardVersion = kept.ID, kept.Version
 	}
 }

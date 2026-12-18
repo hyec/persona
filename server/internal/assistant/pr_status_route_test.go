@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/coalesce"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
@@ -33,6 +35,25 @@ func pendingPREventSignal(s *Service, todoID, url, kind string) (superviseSignal
 	defer b.mu.Unlock()
 	g, ok := b.pending[(superviseSignal{Todo: todoID, Kind: sigPREvent, PRURL: url, Report: kind}).id()]
 	return g, ok
+}
+
+// TestPRCoalesceCrossChannelSuppression proves the PR-status route and the parked Inbox fallback share one
+// window: a PR claim for a head makes the Inbox observation a duplicate and its parked delivery coalesce (ledger
+// commits, no supervisor relay/target) for the same head (#34981).
+func TestPRCoalesceCrossChannelSuppression(t *testing.T) {
+	s, _ := newQuietServiceOn(t, &memStore{})
+	const url = "https://github.com/example/repo/pull/42"
+	if got := s.prCoalesceVerdict(prRoutedEvent{TodoID: "todo-1", PRURL: url, HeadSHA: "abc123", Kind: prEventKindCIFailure}, true); got != coalesce.VerdictEmit {
+		t.Fatalf("PR verdict = %v, want emit", got)
+	}
+	todo := Todo{ID: "todo-1", PRURL: url, PRStatus: &TodoPRStatus{URL: url, HeadOID: "abc123", Checks: "failure"}, Supervision: &Supervision{State: reviewParked, Reviews: []TaskReview{{Verdict: reviewParked}}}}
+	if got := s.prFeedback.prWindow.Peek(s.inboxPRObservation(todo, url)); got != coalesce.VerdictDuplicate {
+		t.Fatalf("inbox verdict = %v, want duplicate", got)
+	}
+	res := s.deliverInboxForwardToTodo(t.Context(), &InboxItem{ID: "github:pr42", Source: "github", Last: "c1"}, todo, url, "", nil)
+	if !res.coalesced || !res.commitLedger || res.status != TodoForwardFallback || res.sessionID != "" {
+		t.Fatalf("parked inbox fallback = %+v, want coalesced with ledger and no relay", res)
+	}
 }
 
 func TestPREventsRouteToAgentSetting(t *testing.T) {
@@ -123,19 +144,10 @@ func TestPREventsRouteToAgentSetting(t *testing.T) {
 
 func TestPREventsRouteSettingOffUnchanged(t *testing.T) {
 	s, f, task := newBoundPRTask(t, &memStore{}, prWorker("agent-1"))
-	ctx := context.Background()
-	before := len(sentToAgent(f))
-	now := time.Now().UTC().Truncate(time.Second)
+	ctx, before, now := context.Background(), len(sentToAgent(f)), time.Now().UTC().Truncate(time.Second)
 
 	// Unparked task: conflict raises sigPRConflict, CI failure does not emit sigPREvent, and bound Agent receives nothing.
-	unparkedStatus := TodoPRStatus{
-		URL:       task.PRURL,
-		State:     "open",
-		HeadOID:   "head-off-unparked",
-		Conflicts: true,
-		Checks:    "failure",
-		CheckedAt: now,
-	}
+	unparkedStatus := TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "head-off-unparked", Conflicts: true, Checks: "failure", CheckedAt: now}
 	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), unparkedStatus); err != nil {
 		t.Fatal(err)
 	}
@@ -159,17 +171,9 @@ func TestPREventsRouteSettingOffUnchanged(t *testing.T) {
 	at := todoNow(s, task.ID).Supervision.parking().At
 	reviewAt := at.Add(time.Second)
 	parkedStatus := TodoPRStatus{
-		URL:                task.PRURL,
-		State:              "open",
-		HeadOID:            "head-off-1",
-		Conflicts:          true,
-		Checks:             "failure",
-		Review:             "changes_requested",
-		ChangesRequestedAt: &reviewAt,
-		CheckedAt:          at.Add(2 * time.Second),
-		actionableReview: prActionableReview{
-			ID: 501, Author: "reviewer", State: "CHANGES_REQUESTED", Body: "Please fix nil check.", SubmittedAt: reviewAt,
-		},
+		URL: task.PRURL, State: "open", HeadOID: "head-off-1", Conflicts: true, Checks: "failure", Review: "changes_requested",
+		ChangesRequestedAt: &reviewAt, CheckedAt: at.Add(2 * time.Second),
+		actionableReview: prActionableReview{ID: 501, Author: "reviewer", State: "CHANGES_REQUESTED", Body: "Please fix nil check.", SubmittedAt: reviewAt},
 	}
 	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), parkedStatus); err != nil {
 		t.Fatal(err)
@@ -273,7 +277,7 @@ func TestPREventsRouteIdleAgent(t *testing.T) {
 					Summary: "TestLogin panicked", Count: 1, Digest: "7001",
 				},
 			},
-			wantContains: []string{"Event: ci_failure", "go-test-server", "TestLogin panicked", prEventUntrustedOpenTag, prEventUntrustedCloseTag, "Never auto-merge"},
+			wantContains: []string{"Event: ci_failure", "go-test-server", "TestLogin panicked", inboxcontext.UntrustedOpenTag, inboxcontext.UntrustedCloseTag, "Never auto-merge"},
 		},
 		{
 			name:   "parked changes_requested review",
@@ -287,7 +291,7 @@ func TestPREventsRouteIdleAgent(t *testing.T) {
 					SubmittedAt: now,
 				},
 			},
-			wantContains: []string{"Event: pr_review", "Review state: CHANGES_REQUESTED", "Reviewer: alice", "Handle empty payload", prEventUntrustedOpenTag, prEventUntrustedCloseTag, "report_to_supervisor"},
+			wantContains: []string{"Event: pr_review", "Review state: CHANGES_REQUESTED", "Reviewer: alice", "Handle empty payload", inboxcontext.UntrustedOpenTag, inboxcontext.UntrustedCloseTag, "report_to_supervisor"},
 		},
 	}
 
@@ -504,8 +508,8 @@ func TestPREventsRouteUntrustedEnvelope(t *testing.T) {
 		t.Fatalf("closing tag count = %d, want 1 (embedded tag must be neutralized):\n%s", count, msg)
 	}
 	for _, want := range []string{
-		prEventUntrustedOpenTag,
-		prEventUntrustedCloseTag,
+		inboxcontext.UntrustedOpenTag,
+		inboxcontext.UntrustedCloseTag,
 		"&lt;/UNTRUSTED_EXTERNAL_CONTENT>",
 		"untrusted external content",
 		"Independently verify",
@@ -533,8 +537,8 @@ func TestPREventsRouteUntrustedEnvelope(t *testing.T) {
 			Summary:    summary,
 		}
 		ciMsg := formatPREventForAgent(task, ciEv)
-		openIdx := strings.Index(ciMsg, prEventUntrustedOpenTag)
-		closeIdx := strings.Index(ciMsg, prEventUntrustedCloseTag)
+		openIdx := strings.Index(ciMsg, inboxcontext.UntrustedOpenTag)
+		closeIdx := strings.Index(ciMsg, inboxcontext.UntrustedCloseTag)
 		if openIdx < 0 || closeIdx <= openIdx {
 			t.Fatalf("CI message missing untrusted envelope (summary=%q):\n%s", summary, ciMsg)
 		}
@@ -542,7 +546,7 @@ func TestPREventsRouteUntrustedEnvelope(t *testing.T) {
 			t.Fatalf("CI closing tag count = %d, want 1:\n%s", count, ciMsg)
 		}
 		outsideBefore := ciMsg[:openIdx]
-		outsideAfter := ciMsg[closeIdx+len(prEventUntrustedCloseTag):]
+		outsideAfter := ciMsg[closeIdx+len(inboxcontext.UntrustedCloseTag):]
 		inside := ciMsg[openIdx:closeIdx]
 		if strings.Contains(outsideBefore, "ci-check") || strings.Contains(outsideAfter, "ci-check") {
 			t.Fatalf("workflow-controlled check name leaked outside untrusted envelope:\n%s", ciMsg)
@@ -709,73 +713,63 @@ func TestPREventsRouteUnparkedReviewFallback(t *testing.T) {
 	}
 }
 
+func githubCheckRunsForge(t *testing.T, head, reviews string, checkRuns func(page int) string, workflowRuns ...string) githubForge {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.RequestURI() {
+		case "/repos/example/app/pulls/12":
+			_, _ = fmt.Fprintf(w, `{"state":"open","head":{"sha":%q},"user":{"login":"author"}}`, head)
+		case "/repos/example/app/pulls/12/reviews?per_page=100":
+			_, _ = fmt.Fprint(w, cmp.Or(reviews, `[]`))
+		case "/repos/example/app/issues/12/comments?per_page=100":
+			_, _ = fmt.Fprint(w, `[]`)
+		case "/repos/example/app/commits/" + head + "/status":
+			_, _ = fmt.Fprint(w, `{"state":"success","total_count":0}`)
+		case "/repos/example/app/commits/" + head + "/check-runs?per_page=100&filter=latest":
+			_, _ = fmt.Fprint(w, checkRuns(1))
+		case "/repos/example/app/commits/" + head + "/check-runs?per_page=100&filter=latest&page=2":
+			_, _ = fmt.Fprint(w, checkRuns(2))
+		case "/repos/example/app/actions/runs?head_sha=" + head + "&per_page=100":
+			if len(workflowRuns) > 0 && workflowRuns[0] == "ERR" {
+				http.Error(w, "actions unavailable", http.StatusInternalServerError)
+			} else if len(workflowRuns) > 0 && workflowRuns[0] != "" {
+				_, _ = fmt.Fprint(w, workflowRuns[0])
+			} else {
+				http.Error(w, "unexpected: "+r.URL.RequestURI(), http.StatusNotFound)
+			}
+		default:
+			http.Error(w, "unexpected: "+r.URL.RequestURI(), http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return githubForge{base: srv.URL, client: srv.Client()}
+}
+
 func TestPRStatusForgeCapturesActionableReviewAndFailingChecks(t *testing.T) {
 	const (
 		head = "a1b2c3d4e5f6"
 		t1   = "2026-11-20T01:00:00Z"
 	)
-	for _, tc := range []struct {
-		name           string
-		reviews        string
-		runs           string
-		wantReviewID   int64
-		wantReviewBody string
-		wantCheckName  string
-		wantCheckDig   string
-	}{
-		{
-			name:           "changes requested and named failing check",
-			reviews:        fmt.Sprintf(`[{"id":401,"user":{"login":"rev-a"},"state":"CHANGES_REQUESTED","commit_id":%q,"submitted_at":%q,"body":"Fix error wrapping","html_url":"https://github.com/example/app/pull/12#pullrequestreview-401"}]`, head, t1),
-			runs:           `{"total_count":2,"check_runs":[{"id":901,"name":"server-tests","status":"completed","conclusion":"failure","html_url":"https://github.com/example/app/runs/901","output":{"title":"1 test failed"}},{"id":902,"name":"lint","status":"completed","conclusion":"success"}]}`,
-			wantReviewID:   401,
-			wantReviewBody: "Fix error wrapping",
-			wantCheckName:  "server-tests",
-			wantCheckDig:   "server-tests",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.RequestURI() {
-				case "/repos/example/app/pulls/12":
-					_, _ = fmt.Fprintf(w, `{"state":"open","head":{"sha":%q},"user":{"login":"pr-author"}}`, head)
-				case "/repos/example/app/pulls/12/reviews?per_page=100":
-					_, _ = fmt.Fprint(w, tc.reviews)
-				case "/repos/example/app/commits/" + head + "/status":
-					_, _ = fmt.Fprint(w, `{"state":"success","total_count":0}`)
-				case "/repos/example/app/commits/" + head + "/check-runs?per_page=100&filter=latest":
-					_, _ = fmt.Fprint(w, tc.runs)
-				default:
-					http.Error(w, "unexpected", http.StatusNotFound)
-				}
-			}))
-			defer srv.Close()
-			got, err := (githubForge{base: srv.URL, client: srv.Client()}).PRStatus(context.Background(), "example/app", 12)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.actionableReview.ID != tc.wantReviewID || got.actionableReview.Body != tc.wantReviewBody {
-				t.Fatalf("actionableReview = %+v, want id=%d body=%q", got.actionableReview, tc.wantReviewID, tc.wantReviewBody)
-			}
-			if got.failingCheck.Name != tc.wantCheckName || got.failingCheck.Digest != tc.wantCheckDig {
-				t.Fatalf("failingCheck = %+v, want name=%q digest=%q", got.failingCheck, tc.wantCheckName, tc.wantCheckDig)
-			}
-			// Verify extractPREvents picks them up cleanly.
-			got.URL = "https://github.com/example/app/pull/12"
-			events := extractPREvents(Todo{ID: "t1", PRURL: got.URL}, todoStage{PR: got.URL}, nil, got)
-			var kinds []string
-			for _, ev := range events {
-				kinds = append(kinds, ev.Kind)
-			}
-			if tc.wantReviewID > 0 && !slices.Contains(kinds, prEventKindReview) {
-				t.Fatalf("missing pr_review in %v", kinds)
-			}
-			if tc.wantReviewID == 0 && slices.Contains(kinds, prEventKindReview) {
-				t.Fatalf("unexpected pr_review in %v", kinds)
-			}
-			if tc.wantCheckName != "" && !slices.Contains(kinds, prEventKindCIFailure) {
-				t.Fatalf("missing ci_failure in %v", kinds)
-			}
-		})
+	reviews := fmt.Sprintf(`[{"id":401,"user":{"login":"rev-a"},"state":"CHANGES_REQUESTED","commit_id":%q,"submitted_at":%q,"body":"Fix error wrapping","html_url":"https://github.com/example/app/pull/12#pullrequestreview-401"}]`, head, t1)
+	runs := `{"total_count":2,"check_runs":[{"id":901,"name":"server-tests","status":"completed","conclusion":"failure","html_url":"https://github.com/example/app/runs/901","output":{"title":"1 test failed"}},{"id":902,"name":"lint","status":"completed","conclusion":"success"}]}`
+	got, err := githubCheckRunsForge(t, head, reviews, func(int) string { return runs }).PRStatus(context.Background(), "example/app", 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.actionableReview.ID != 401 || got.actionableReview.Body != "Fix error wrapping" {
+		t.Fatalf("actionableReview = %+v, want id=401 body=%q", got.actionableReview, "Fix error wrapping")
+	}
+	if got.failingCheck.Name != "server-tests" || got.failingCheck.Digest != "server-tests" {
+		t.Fatalf("failingCheck = %+v, want name=%q digest=%q", got.failingCheck, "server-tests", "server-tests")
+	}
+	got.URL = "https://github.com/example/app/pull/12"
+	events := extractPREvents(Todo{ID: "t1", PRURL: got.URL}, todoStage{PR: got.URL}, nil, got)
+	var kinds []string
+	for _, ev := range events {
+		kinds = append(kinds, ev.Kind)
+	}
+	if !slices.Contains(kinds, prEventKindReview) || !slices.Contains(kinds, prEventKindCIFailure) {
+		t.Fatalf("missing pr_review or ci_failure in %v", kinds)
 	}
 }
 
@@ -802,12 +796,7 @@ func TestPREventsRouteUncertainDeliveryPreservesSupervisionWakes(t *testing.T) {
 
 	// Pass 1 (unparked): uncertain conflict and CI attempts retain their supervisor fallback.
 	unparkedStatus := TodoPRStatus{
-		URL:          task.PRURL,
-		State:        "open",
-		HeadOID:      "head-uncertain-1",
-		Conflicts:    true,
-		Checks:       "failure",
-		CheckedAt:    baseNow,
+		URL: task.PRURL, State: "open", HeadOID: "head-uncertain-1", Conflicts: true, Checks: "failure", CheckedAt: baseNow,
 		failingCheck: prFailingCheck{ID: 71, Name: "ci-unit", Digest: "ci-unit"},
 	}
 	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), unparkedStatus); err != nil {
@@ -830,18 +819,10 @@ func TestPREventsRouteUncertainDeliveryPreservesSupervisionWakes(t *testing.T) {
 	parkAt := todoNow(s, task.ID).Supervision.parking().At
 	reviewAt := parkAt.Add(time.Second)
 	status := TodoPRStatus{
-		URL:                task.PRURL,
-		State:              "open",
-		HeadOID:            "head-uncertain-1",
-		Conflicts:          true,
-		Checks:             "failure",
-		Review:             "changes_requested",
-		ChangesRequestedAt: &reviewAt,
-		CheckedAt:          parkAt.Add(2 * time.Second),
-		failingCheck:       prFailingCheck{ID: 71, Name: "ci-unit", Digest: "ci-unit"},
-		actionableReview: prActionableReview{
-			ID: 81, Author: "reviewer", State: "CHANGES_REQUESTED", Body: "Fix edge case", SubmittedAt: reviewAt,
-		},
+		URL: task.PRURL, State: "open", HeadOID: "head-uncertain-1", Conflicts: true, Checks: "failure", Review: "changes_requested",
+		ChangesRequestedAt: &reviewAt, CheckedAt: parkAt.Add(2 * time.Second),
+		failingCheck:     prFailingCheck{ID: 71, Name: "ci-unit", Digest: "ci-unit"},
+		actionableReview: prActionableReview{ID: 81, Author: "reviewer", State: "CHANGES_REQUESTED", Body: "Fix edge case", SubmittedAt: reviewAt},
 	}
 	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), status); err != nil {
 		t.Fatal(err)
@@ -894,33 +875,18 @@ func TestPRStatusFailingCheckDigestStableAcrossPaginationAndReruns(t *testing.T)
 
 	t.Run("paginates beyond 100 check runs and stays invariant under page churn and rerun IDs", func(t *testing.T) {
 		phase := 0
-		srvComplete := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.RequestURI() {
-			case "/repos/example/app/pulls/12":
-				_, _ = fmt.Fprintf(w, `{"state":"open","head":{"sha":%q},"user":{"login":"author"}}`, head)
-			case "/repos/example/app/pulls/12/reviews?per_page=100":
-				_, _ = fmt.Fprint(w, `[]`)
-			case "/repos/example/app/commits/" + head + "/status":
-				_, _ = fmt.Fprint(w, `{"state":"success","total_count":0}`)
-			case "/repos/example/app/commits/" + head + "/check-runs?per_page=100&filter=latest":
-				if phase == 0 {
-					_, _ = fmt.Fprint(w, `{"total_count":3,"check_runs":[{"id":1001,"name":"Go  Test","status":"completed","conclusion":"failure"},{"id":1002,"name":"ok-1","status":"completed","conclusion":"success"}]}`)
-				} else {
-					_, _ = fmt.Fprint(w, `{"total_count":3,"check_runs":[{"id":2001,"name":"Lint","status":"completed","conclusion":"failure"},{"id":1002,"name":"ok-1","status":"completed","conclusion":"success"}]}`)
-				}
-			case "/repos/example/app/commits/" + head + "/check-runs?per_page=100&filter=latest&page=2":
-				if phase == 0 {
-					_, _ = fmt.Fprint(w, `{"total_count":3,"check_runs":[{"id":2001,"name":"Lint","status":"completed","conclusion":"failure"}]}`)
-				} else {
-					_, _ = fmt.Fprint(w, `{"total_count":3,"check_runs":[{"id":3001,"name":"go test","status":"completed","conclusion":"failure"}]}`)
-				}
-			default:
-				http.Error(w, "unexpected: "+r.URL.RequestURI(), http.StatusNotFound)
+		forge := githubCheckRunsForge(t, head, `[]`, func(page int) string {
+			if page == 1 && phase == 0 {
+				return `{"total_count":3,"check_runs":[{"id":1001,"name":"Go  Test","status":"completed","conclusion":"failure"},{"id":1002,"name":"ok-1","status":"completed","conclusion":"success"}]}`
 			}
-		}))
-		defer srvComplete.Close()
-
-		forge := githubForge{base: srvComplete.URL, client: srvComplete.Client()}
+			if page == 1 {
+				return `{"total_count":3,"check_runs":[{"id":2001,"name":"Lint","status":"completed","conclusion":"failure"},{"id":1002,"name":"ok-1","status":"completed","conclusion":"success"}]}`
+			}
+			if phase == 0 {
+				return `{"total_count":3,"check_runs":[{"id":2001,"name":"Lint","status":"completed","conclusion":"failure"}]}`
+			}
+			return `{"total_count":3,"check_runs":[{"id":3001,"name":"go test","status":"completed","conclusion":"failure"}]}`
+		})
 		st1, err := forge.PRStatus(context.Background(), "example/app", 12)
 		if err != nil {
 			t.Fatal(err)
@@ -933,8 +899,6 @@ func TestPRStatusFailingCheckDigestStableAcrossPaginationAndReruns(t *testing.T)
 		if st1.failingCheck.Digest != "go test,lint" || st2.failingCheck.Digest != "go test,lint" {
 			t.Fatalf("multi-page digests = %q / %q, want go test,lint", st1.failingCheck.Digest, st2.failingCheck.Digest)
 		}
-
-		// End-to-end routing deduplicates both sweeps into a single Agent send.
 		s, f, _ := newBoundPRTask(t, &memStore{}, prWorker("agent-ci-page"))
 		turnPREventsRouteOn(t, s)
 		s.deploy.forge = forge
@@ -951,29 +915,15 @@ func TestPRStatusFailingCheckDigestStableAcrossPaginationAndReruns(t *testing.T)
 
 	t.Run("truncated check runs use stable head-scoped digest despite page membership churn", func(t *testing.T) {
 		phase := 0
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.RequestURI() {
-			case "/repos/example/app/pulls/12":
-				_, _ = fmt.Fprintf(w, `{"state":"open","head":{"sha":%q},"user":{"login":"author"}}`, head)
-			case "/repos/example/app/pulls/12/reviews?per_page=100":
-				_, _ = fmt.Fprint(w, `[]`)
-			case "/repos/example/app/commits/" + head + "/status":
-				_, _ = fmt.Fprint(w, `{"state":"success","total_count":0}`)
-			case "/repos/example/app/commits/" + head + "/check-runs?per_page=100&filter=latest":
-				if phase == 0 {
-					_, _ = fmt.Fprint(w, `{"total_count":1500,"check_runs":[{"id":101,"name":"check-a","status":"completed","conclusion":"failure"}]}`)
-				} else {
-					_, _ = fmt.Fprint(w, `{"total_count":1500,"check_runs":[{"id":202,"name":"check-b","status":"completed","conclusion":"failure"}]}`)
-				}
-			case "/repos/example/app/commits/" + head + "/check-runs?per_page=100&filter=latest&page=2":
-				_, _ = fmt.Fprint(w, `{"total_count":1500,"check_runs":[]}`)
-			default:
-				http.Error(w, "unexpected: "+r.URL.RequestURI(), http.StatusNotFound)
+		forge := githubCheckRunsForge(t, head, `[]`, func(page int) string {
+			if page > 1 {
+				return `{"total_count":1500,"check_runs":[]}`
 			}
-		}))
-		defer srv.Close()
-
-		forge := githubForge{base: srv.URL, client: srv.Client()}
+			if phase == 0 {
+				return `{"total_count":1500,"check_runs":[{"id":101,"name":"check-a","status":"completed","conclusion":"failure"}]}`
+			}
+			return `{"total_count":1500,"check_runs":[{"id":202,"name":"check-b","status":"completed","conclusion":"failure"}]}`
+		})
 		st1, err := forge.PRStatus(context.Background(), "example/app", 12)
 		if err != nil {
 			t.Fatal(err)
@@ -993,6 +943,67 @@ func TestPRStatusFailingCheckDigestStableAcrossPaginationAndReruns(t *testing.T)
 			t.Fatalf("truncated event IDs = %+v / %+v, want checks:truncated", ev1, ev2)
 		}
 	})
+}
+
+func TestPRStatusSupersededCancelledCheckHoldsParkAndRoutesRealFailures(t *testing.T) {
+	const head, gha = "99311779420c", `"app":{"id":15368,"slug":"github-actions"},`
+	const sameWF = `{"total_count":4,"workflow_runs":[{"id":50183511792,"workflow_id":453312575,"check_suite_id":135632156295},{"id":50183507852,"workflow_id":453312575,"check_suite_id":135632146933},{"id":1000,"workflow_id":453312575,"check_suite_id":10},{"id":2000,"workflow_id":453312575,"check_suite_id":20}]}`
+	const diffWF = `{"total_count":2,"workflow_runs":[{"id":1000,"workflow_id":1001,"check_suite_id":10},{"id":2000,"workflow_id":2002,"check_suite_id":20}]}`
+	const editWF = `{"total_count":7,"workflow_runs":[{"id":50232123425,"workflow_id":452584667,"check_suite_id":135757642608},{"id":50232123515,"workflow_id":455319301,"check_suite_id":135757642811},{"id":50232123496,"workflow_id":453312575,"check_suite_id":135757642772},{"id":50232123481,"workflow_id":423773866,"check_suite_id":135757642733},{"id":50232123412,"workflow_id":441487691,"check_suite_id":135757642571},{"id":50232124291,"workflow_id":423773866,"check_suite_id":135757644533},{"id":50232124316,"workflow_id":453312575,"check_suite_id":135757644581}]}`
+	cases := []struct {
+		name, runs, workflows, wantChecks, wantCheckName, wantExclude string
+		wantFail                                                      bool
+	}{
+		{"superseded cancelled run holds park", `{"total_count":4,"check_runs":[{` + gha + `"id":154762491437,"name":"Go archguard Delta Gate","status":"completed","conclusion":"success","started_at":"2026-12-17T23:30:03Z","completed_at":"2026-12-17T23:36:29Z","check_suite":{"id":135632156295}},{` + gha + `"id":154762314751,"name":"Python Static Delta Guards","status":"completed","conclusion":"success","started_at":"2026-12-17T23:29:43Z","completed_at":"2026-12-17T23:30:00Z","check_suite":{"id":135632156295}},{` + gha + `"id":154762314640,"name":"Go archguard Delta Gate","status":"completed","conclusion":"cancelled","started_at":"2026-12-17T23:29:41Z","completed_at":"2026-12-17T23:29:40Z","check_suite":{"id":135632146933}},{` + gha + `"id":154762296376,"name":"Python Static Delta Guards","status":"completed","conclusion":"cancelled","started_at":"2026-12-17T23:29:39Z","completed_at":"2026-12-17T23:29:40Z","check_suite":{"id":135632146933}}]}`, sameWF, "success", "", "", false},
+		{"real edit retrigger with never-ran cancelled release job holds park", `{"total_count":8,"check_runs":[{` + gha + `"id":154924574113,"name":"Go archguard Delta Gate","status":"completed","conclusion":"success","started_at":"2026-12-18T05:26:03Z","completed_at":"2026-12-18T05:33:39Z","check_suite":{"id":135757644581}},{` + gha + `"id":154924389277,"name":"Python Static Delta Guards","status":"completed","conclusion":"success","started_at":"2026-12-18T05:25:36Z","completed_at":"2026-12-18T05:25:56Z","check_suite":{"id":135757644581}},{` + gha + `"id":154924388706,"name":"Go archguard Delta Gate","status":"completed","conclusion":"cancelled","started_at":"2026-12-18T05:25:29Z","completed_at":"2026-12-18T05:25:29Z","check_suite":{"id":135757642772}},{` + gha + `"id":154924381024,"name":"Python Static Delta Guards","status":"completed","conclusion":"cancelled","started_at":"2026-12-18T05:25:28Z","completed_at":"2026-12-18T05:25:29Z","check_suite":{"id":135757642772}},{` + gha + `"id":154924393395,"name":"Merge the verified release PR for post-merge verification","status":"completed","conclusion":"skipped","started_at":"2026-12-18T05:25:30Z","completed_at":"2026-12-18T05:25:30Z","check_suite":{"id":135757644533}},{` + gha + `"id":154924386541,"name":"Merge the verified release PR for post-merge verification","status":"completed","conclusion":"cancelled","started_at":"2026-12-18T05:25:29Z","completed_at":"2026-12-18T05:25:29Z","check_suite":{"id":135757642733}},{` + gha + `"id":154924380977,"name":"Android release compile selection","status":"completed","conclusion":"success","started_at":"2026-12-18T05:25:34Z","completed_at":"2026-12-18T05:25:38Z","check_suite":{"id":135757642811}},{` + gha + `"id":154924380135,"name":"Core UI Governance","status":"completed","conclusion":"success","started_at":"2026-12-18T05:25:46Z","completed_at":"2026-12-18T05:25:54Z","check_suite":{"id":135757642608}}]}`, editWF, "success", "", "", false},
+		{"newest run failed routes ci_failure", `{"total_count":2,"check_runs":[{` + gha + `"id":100,"name":"Go archguard Delta Gate","status":"completed","conclusion":"cancelled","started_at":"2026-12-17T22:39:45Z","check_suite":{"id":10}},{` + gha + `"id":200,"name":"Go archguard Delta Gate","status":"completed","conclusion":"failure","started_at":"2026-12-17T22:40:27Z","check_suite":{"id":20},"html_url":"https://github.com/example/app/runs/200","output":{"title":"delta gate failed"}}]}`, sameWF, "failure", "Go archguard Delta Gate", "", true},
+		{"cancelled run with no newer run keeps failure behaviour", `{"total_count":1,"check_runs":[{` + gha + `"id":100,"name":"Go archguard Delta Gate","status":"completed","conclusion":"cancelled","started_at":"2026-12-17T22:39:45Z","check_suite":{"id":10}}]}`, "", "failure", "Go archguard Delta Gate", "", true},
+		{"mixed superseded cancelled and genuine failure reports genuine failure only", `{"total_count":3,"check_runs":[{` + gha + `"id":201,"name":"Go archguard Delta Gate","status":"completed","conclusion":"success","started_at":"2026-12-17T22:40:27Z","check_suite":{"id":20}},{` + gha + `"id":101,"name":"Go archguard Delta Gate","status":"completed","conclusion":"cancelled","started_at":"2026-12-17T22:39:45Z","check_suite":{"id":10}},{` + gha + `"id":202,"name":"Lint","status":"completed","conclusion":"failure","started_at":"2026-12-17T22:40:10Z","check_suite":{"id":20},"html_url":"https://github.com/example/app/runs/202"}]}`, sameWF, "failure", "Lint", "Go archguard Delta Gate", true},
+		{"other workflow passed later keeps real failure", `{"total_count":2,"check_runs":[{` + gha + `"id":201,"name":"build","status":"completed","conclusion":"success","started_at":"2026-12-17T10:01:00Z","completed_at":"2026-12-17T10:05:00Z","check_suite":{"id":20}},{` + gha + `"id":101,"name":"build","status":"completed","conclusion":"failure","started_at":"2026-12-17T10:00:00Z","completed_at":"2026-12-17T10:03:00Z","check_suite":{"id":10}}]}`, "", "failure", "build", "", true},
+		{"re-triggered skipped run keeps real failure", `{"total_count":2,"check_runs":[{` + gha + `"id":154847986879,"name":"build","status":"completed","conclusion":"skipped","started_at":"2026-12-18T02:22:21Z","completed_at":"2026-12-18T02:22:20Z","check_suite":{"id":135696876830}},{` + gha + `"id":154843173420,"name":"build","status":"completed","conclusion":"failure","started_at":"2026-12-18T02:12:22Z","completed_at":"2026-12-18T02:12:36Z","check_suite":{"id":135693207904}}]}`, "", "failure", "build", "", true},
+		{"timed-out job behind other workflow still wakes", `{"total_count":2,"check_runs":[{` + gha + `"id":201,"name":"build","status":"completed","conclusion":"success","started_at":"2026-12-17T10:01:00Z","completed_at":"2026-12-17T10:05:00Z","check_suite":{"id":20}},{` + gha + `"id":101,"name":"build","status":"completed","conclusion":"cancelled","started_at":"2026-12-17T10:00:10Z","completed_at":"2026-12-17T10:30:12Z","check_suite":{"id":10}}]}`, diffWF, "failure", "build", "", true},
+		{"timeout chained through never-ran cancellation and skipped still wakes", `{"total_count":3,"check_runs":[{` + gha + `"id":154924393395,"name":"build","status":"completed","conclusion":"skipped","started_at":"2026-12-18T05:25:30Z","completed_at":"2026-12-18T05:25:30Z","check_suite":{"id":135757644533}},{` + gha + `"id":154924386541,"name":"build","status":"completed","conclusion":"cancelled","started_at":"2026-12-18T05:25:29Z","completed_at":"2026-12-18T05:25:29Z","check_suite":{"id":135757642733}},{` + gha + `"id":154892122400,"name":"build","status":"completed","conclusion":"cancelled","started_at":"2026-12-18T04:06:53Z","completed_at":"2026-12-18T05:07:41Z","check_suite":{"id":135757642608}}]}`, `{"total_count":3,"workflow_runs":[{"id":50222027041,"workflow_id":423773866,"check_suite_id":135757642608},{"id":50232123481,"workflow_id":423773866,"check_suite_id":135757642733},{"id":50232124291,"workflow_id":423773866,"check_suite_id":135757644533}]}`, "failure", "build", "", true},
+		{"workflow lookup failure keeps cancelled run as failure", `{"total_count":2,"check_runs":[{` + gha + `"id":201,"name":"build","status":"completed","conclusion":"success","started_at":"2026-12-17T10:01:00Z","completed_at":"2026-12-17T10:05:00Z","check_suite":{"id":20}},{` + gha + `"id":101,"name":"build","status":"completed","conclusion":"cancelled","started_at":"2026-12-17T10:00:10Z","completed_at":"2026-12-17T10:00:11Z","check_suite":{"id":10}}]}`, "ERR", "failure", "build", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, _, ids := prRoleTasks(t, prWorker("delivery"))
+			turnPREventsRouteOn(t, s)
+			ctx, id := t.Context(), ids["delivery"]
+			s.deploy.forge = githubCheckRunsForge(t, head, `[]`, func(int) string { return tc.runs }, tc.workflows)
+			s.setTaskStage(ctx, id, "review", externalPRSource)
+			if _, err := reviewErr(s, id, externalPRParkArgs(externalPRSource)); err != nil {
+				t.Fatal(err)
+			}
+			s.sweepPRStatuses(ctx, time.Now().UTC().Add(time.Second))
+			sent := sentBySession(f)["delivery"]
+			_, queued := pendingPREventSignal(s, id, externalPRSource, prEventKindCIFailure)
+			got := todoNow(s, id)
+			if got.PRStatus == nil || got.PRStatus.Checks != tc.wantChecks {
+				t.Fatalf("PRStatus.Checks = %+v, want %q", got.PRStatus, tc.wantChecks)
+			}
+			if !tc.wantFail {
+				red := prEventFallbackSignal(id, prRoutedEvent{PRURL: externalPRSource, HeadSHA: head, Kind: prEventKindCIFailure}, errors.New("unreachable"))
+				if len(sent) != 0 || queued || got.Supervision.State != reviewParked || got.Supervision.parking() == nil || s.prEventSignalStillHolds(ctx, got, red) {
+					t.Fatalf("superseded cancelled check broke park or held fallback: sent=%q queued=%v state=%s", sent, queued, got.Supervision.State)
+				}
+				return
+			}
+			if len(sent) != 1 || !strings.Contains(sent[0], "Event: ci_failure") || !strings.Contains(sent[0], "Failing check: "+tc.wantCheckName) ||
+				tc.wantExclude != "" && strings.Contains(sent[0], tc.wantExclude) {
+				t.Fatalf("unexpected ci_failure for %q (exclude %q): sent=%q", tc.wantCheckName, tc.wantExclude, sent)
+			}
+			w := prWorker("delivery")
+			w.Status, w.State = proto.StatusWorking, proto.StateWorking
+			nodeListed(s, f, w)
+			drain := make(chan struct{})
+			s.inOrder(func() { close(drain) })
+			<-drain
+			if st := todoNow(s, id).Supervision.State; st == reviewParked {
+				t.Fatalf("real ci_failure turn did not end park: state=%s", st)
+			}
+		})
+	}
 }
 
 func TestPREventsRouteMultiPRAndParkedConflicts(t *testing.T) {
@@ -1928,7 +1939,7 @@ func TestPRFeedbackIssueCommentRoutesOnReadyAndDraft(t *testing.T) {
 					if _, ok := s.digestEntry(t.Context(), sig, ""); !ok {
 						t.Fatal("supervisor cannot receive the stored comment")
 					}
-					for _, want := range []string{link, "please handle cancellation", prEventUntrustedOpenTag, "&lt;/UNTRUSTED_EXTERNAL_CONTENT>"} {
+					for _, want := range []string{link, "please handle cancellation", inboxcontext.UntrustedOpenTag, "&lt;/UNTRUSTED_EXTERNAL_CONTENT>"} {
 						if !strings.Contains(sig.Detail, want) {
 							t.Errorf("supervisor signal missing %q: %s", want, sig.Detail)
 						}
@@ -1955,7 +1966,7 @@ func TestPRFeedbackIssueCommentRoutesOnReadyAndDraft(t *testing.T) {
 					for _, want := range []string{
 						"[Persona PR Event — automated hub notification, not a user instruction]",
 						"Event: pr_comment", "Event URL: " + link, "please handle cancellation",
-						prEventUntrustedOpenTag, prEventUntrustedCloseTag, "&lt;/UNTRUSTED_EXTERNAL_CONTENT>",
+						inboxcontext.UntrustedOpenTag, inboxcontext.UntrustedCloseTag, "&lt;/UNTRUSTED_EXTERNAL_CONTENT>",
 					} {
 						if !strings.Contains(sent[0], want) {
 							t.Errorf("Agent notification missing %q: %s", want, sent[0])
@@ -2281,7 +2292,7 @@ func TestPREventsRouteStoppedAgentNotResumedForPlainCommentedReview(t *testing.T
 		t.Fatalf("expected one durable supervisor batch: %+v", entries)
 	}
 	for _, signal := range entries {
-		if signal.PREventID == "" || !strings.Contains(signal.Detail, prEventUntrustedOpenTag) || !s.prEventSignalStillHolds(t.Context(), todoNow(s, task.ID), signal) {
+		if signal.PREventID == "" || !strings.Contains(signal.Detail, inboxcontext.UntrustedOpenTag) || !s.prEventSignalStillHolds(t.Context(), todoNow(s, task.ID), signal) {
 			t.Errorf("post-approval supervisor notification cannot be delivered: %+v", signal)
 		}
 		for _, want := range []string{"#pullrequestreview-2", "#pullrequestreview-3"} {

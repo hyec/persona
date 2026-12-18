@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -105,6 +106,8 @@ func RelayInDoubt(err error) bool {
 		errors.As(err, &re) && retryableStartup(re.Code) && callerror.Delivered(err) == "yes"
 }
 
+var relayAuthRequiredRe = lazyre.New(`(?i)\bauth(?:entication)?[ _-]required\b`)
+
 // ClassifyRelayFailure classifies a non-nil relay send error into one of the Failure* classes.
 func ClassifyRelayFailure(err error, code string, coded bool, switchingReason, machineOfflineCode, nodeClosedCode string) int {
 	if RelayInDoubt(err) {
@@ -133,6 +136,8 @@ func ClassifyRelayFailure(err error, code string, coded bool, switchingReason, m
 		return FailureLocal
 	case code == "not_found":
 		return FailureGone
+	case proto.IsAgySignInRefusal(code) || (code == "" && relayAuthRequiredRe.MatchString(err.Error())):
+		return FailureSetup
 	case code == "" || code == "internal" || code == machineOfflineCode || code == devicewire.CodeNodeReconnecting || code == nodeClosedCode:
 		return FailureNotNow
 	case slices.Contains(RelayBusyCodes, code):
@@ -189,6 +194,81 @@ func RelayMsgIDText(to, from, tool, state string, at time.Time, text string) str
 		h.Write([]byte{0})
 	}
 	return "relay-" + hex.EncodeToString(h.Sum(nil)[:12])
+}
+
+// QueuedReceiptCompletesSupervision requires an explicit handoff to a replayable queue.
+// Older nodes and process-local holds must still prove delivery in the transcript.
+func QueuedReceiptCompletesSupervision(isSupervise, queued, durable, inDoubt bool) bool {
+	return isSupervise && queued && durable && !inDoubt
+}
+
+// CheckTranscript checks once immediately. Only an ordinary successful send gets
+// short follow-up checks while its transcript catches up.
+func CheckTranscript(ctx context.Context, delays []time.Duration, check func() (bool, error)) (bool, error) {
+	landed, err := check()
+	for _, wait := range delays {
+		if landed || err != nil {
+			break
+		}
+		if wait > 0 {
+			select {
+			case <-ctx.Done():
+				return false, ctx.Err()
+			case <-time.After(wait):
+			}
+		}
+		landed, err = check()
+	}
+	return landed, err
+}
+
+// TranscriptCutoffSince returns the earliest non-zero attempt timestamp so refreshing TriedAt on retry
+// never narrows the transcript scan window past an earlier in-doubt try.
+func TranscriptCutoffSince(triedAt, doubtedAt time.Time) time.Time {
+	switch {
+	case !doubtedAt.IsZero() && (triedAt.IsZero() || doubtedAt.Before(triedAt)):
+		return doubtedAt
+	default:
+		return triedAt
+	}
+}
+
+// PrepareRetryAttempt advances triedAt to now while preserving the earliest try in doubtedAt.
+// It reports whether this call is a retry of a prior attempt.
+func PrepareRetryAttempt(triedAt, doubtedAt *time.Time, now time.Time) bool {
+	isRetry := !triedAt.IsZero()
+	if isRetry && doubtedAt.IsZero() {
+		*doubtedAt = *triedAt
+	}
+	*triedAt = now
+	return isRetry
+}
+
+// AdvanceRelayLook advances a relay's poll schedule after an unconfirmed transcript check.
+// When an accepted DeliveryQueued wait exceeds maxWait, it clears DeliveryQueued and returns released=true.
+func AdvanceRelayLook(
+	deliveryQueued *bool,
+	looks *int,
+	lookAfter *time.Time,
+	triedAt, doubtedAt, queuedAt, at, now time.Time,
+	lookGap, maxWait time.Duration,
+	lookLimit int,
+) (wait time.Duration, releasedElapsed time.Duration, released bool) {
+	if *deliveryQueued {
+		since := DeliveryQueuedSince(triedAt, doubtedAt, queuedAt, at)
+		elapsed := DeliveryQueuedElapsed(since, now, maxWait)
+		if !DeliveryQueuedExpired(since, now, maxWait) {
+			wait = DeliveryQueuedGap(elapsed, lookGap, maxWait)
+			*lookAfter = now.Add(wait)
+			return wait, 0, false
+		}
+		*deliveryQueued = false
+		released = true
+		releasedElapsed = elapsed
+	}
+	*looks = min(*looks+1, lookLimit)
+	*lookAfter = now.Add(lookGap)
+	return lookGap, releasedElapsed, released
 }
 
 // DeliveryQueuedSince returns the earliest relevant timestamp for a queued delivery wait.

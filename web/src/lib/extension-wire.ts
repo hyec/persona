@@ -2493,6 +2493,28 @@ export interface ErrorFrame {
   column?: number;
   /** Persona's own code, not a library's or the system's. */
   in_app?: boolean;
+  /**
+   * A native frame's instruction address, lowercase hexadecimal: with the report's images, a backend that has the
+   * debug symbols symbolicates it.
+   */
+  address?: string;
+}
+
+/**
+ * A binary image a native stack ran through: which build of it (its UUID, by which debug symbols such as a dSYM are
+ * found) and where it was loaded.
+ */
+export interface ErrorImage {
+  /** The image's file name, never a path. */
+  name?: string;
+  /** The image's build UUID (Mach-O LC_UUID), lowercase. */
+  uuid: string;
+  /** Where the image was loaded, lowercase hexadecimal. */
+  address: string;
+  /** The image's size in bytes, when known. */
+  size?: number;
+  /** The CPU architecture, such as arm64e. */
+  arch?: string;
 }
 
 /**
@@ -2541,6 +2563,8 @@ export interface ErrorReport {
   tags?: Record<string, string>;
   /** It happened in an earlier run of the app and is sent now. */
   previous_launch?: boolean;
+  /** The binary images the frames' addresses fall in, for symbolication. */
+  images?: ErrorImage[];
   /** Set by the manager: reports with the same one are the same problem. */
   fingerprint?: string;
   /** Set by the manager: how many of this fingerprint it folded into this one (1 or more). */

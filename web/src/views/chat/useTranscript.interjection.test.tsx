@@ -278,7 +278,7 @@ describe("useTranscript boundary fold recovery on history reload (#32887)", () =
     }
     expect(calls.filter((c) => c.path.includes("from_seq="))).toHaveLength(0);
 
-    let refresh: Promise<void> | void;
+    let refresh: Promise<boolean | void> | void;
     act(() => {
       refresh = shown.refresh!();
     });
@@ -321,7 +321,7 @@ describe("useTranscript boundary fold recovery on history reload (#32887)", () =
     expect(shown.items.some((item) => item.id === blankThinkingFold.id && item.kind === "fold")).toBe(true);
     expect(shown.items.some((item) => item.id === "th4#0")).toBe(false);
 
-    let refresh: Promise<void> | void;
+    let refresh: Promise<boolean | void> | void;
     act(() => {
       refresh = shown.refresh!();
     });

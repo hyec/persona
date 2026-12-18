@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
@@ -121,10 +122,10 @@ func localCallableCommand(command string) string {
 }
 
 func powerShellAgyFileSignIn(dataDir, command string) string {
-	if !agyKeepsFileSignIn(nil, dataDir) {
+	if !agy.KeepsFileSignIn(nil, dataDir) {
 		return command
 	}
-	return "if (-not (Test-Path Env:" + agyFileSignInEnv + ")) { $env:" + agyFileSignInEnv + " = '1' }; " + command
+	return "if (-not (Test-Path Env:" + agy.FileSignInEnv + ")) { $env:" + agy.FileSignInEnv + " = '1' }; " + command
 }
 
 func localEnvironmentRead(name, marker string) string {

@@ -742,8 +742,7 @@ func TestMeetingPhotoNoteTool(t *testing.T) {
 	}
 
 	// A room started before the tool existed keeps the tools it started with: not listed, refused.
-	if err := r.s.guestPut(context.Background(), other, &guestConv{MachineID: "server", Tools: []string{"meeting_lines", "meeting_earlier"},
-		Kind: guestKindMeeting, Recording: meetingOther}); err != nil {
+	if err := r.s.guestSetRoom(context.Background(), "server", other, meetingOther, "meeting_lines", "meeting_earlier"); err != nil {
 		t.Fatal(err)
 	}
 	var names []string

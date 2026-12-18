@@ -314,6 +314,7 @@ func (n *Node) stopSettled(ctx context.Context, p *assistantProc) bool {
 			}
 		}
 		p.mu.Unlock()
+		n.retireAuthority(stop && current, p, false) // p released: n->k, not p->k (#33387)
 		n.mu.Unlock()
 		if stop && alive {
 			p.stop()

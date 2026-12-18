@@ -334,6 +334,26 @@ func TestFoldGroupVocabularyAlignedWithPrompt(t *testing.T) {
 	if foldGroup("phone_reminders_create") != "phone" || foldGroup("todo_create") != "todo" || foldGroup("a2a_send") != "a2a" {
 		t.Fatal("prefix grouping regressed")
 	}
+	if foldGroup("browser_run") != "browser" || foldGroup("browser_look") != "browser" {
+		t.Fatal("browser tools must group under browser")
+	}
+}
+
+func TestAssistantFoldedGroupHintForBrowser(t *testing.T) {
+	browserFold := newFoldState([]toolfold.Entry{toolfold.NewEntry("browser_run", "browser", "run", []byte(`{"type":"object"}`))}, nil)
+	computerFold := newFoldState([]toolfold.Entry{toolfold.NewEntry("computer_state", "computer", "state", []byte(`{"type":"object"}`))}, nil)
+
+	t.Setenv("PERSONA_ASSISTANT", "1")
+	if got := assistantFoldedGroupHint(browserFold); !strings.Contains(got, `"browser"`) || !strings.Contains(got, "persona_tools_search") {
+		t.Fatalf("assistant with folded browser tool = %q, want browser discovery hint", got)
+	}
+	if got := assistantFoldedGroupHint(computerFold); got != "" {
+		t.Fatalf("assistant without folded browser tool = %q, want empty", got)
+	}
+	t.Setenv("PERSONA_ASSISTANT", "0")
+	if got := assistantFoldedGroupHint(browserFold); got != "" {
+		t.Fatalf("non-assistant leaked browser hint: %q", got)
+	}
 }
 
 // --- Matrix 3: fingerprint covers only the advertised list; watch notifies only on core change. ---

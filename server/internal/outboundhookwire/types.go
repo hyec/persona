@@ -153,6 +153,23 @@ type Annotation struct {
 	Message  string
 }
 
+// AnnotationHint is a domain-neutral advisory card category Core's presentation
+// knows how to render. A provider's proprietary annotation Code is bound to one
+// of these by composition-root wiring for the optional module that owns the
+// code; the Core adapter itself never names a provider code namespace. The
+// values are internal presentation categories, not wire protocol identifiers:
+// the provider Code stays free-form and unchanged on the wire.
+type AnnotationHint string
+
+const (
+	// AnnotationHintMissingDecisionAsk: the message may be missing the decision
+	// or confirmation its recipients need.
+	AnnotationHintMissingDecisionAsk AnnotationHint = "missing_decision_ask"
+	// AnnotationHintDialectResidual: flagged internal shorthand may still
+	// appear in the rewritten text.
+	AnnotationHintDialectResidual AnnotationHint = "dialect_residual"
+)
+
 // PrepareRequest is the neutral input to a provider's prepare step.
 //
 // The text and optional ask are model-facing content. The dispatcher never logs
@@ -233,4 +250,28 @@ type Provider interface {
 	Prepare(ctx context.Context, req PrepareRequest) (PrepareResult, error)
 	// Observe records a delivery event. It must respect ctx.
 	Observe(ctx context.Context, ev ObserveEvent) error
+}
+
+// ContributorID identifies one installed extension in the neutral discovery
+// shape. It is a named type rather than a bare string so contract-bare-id
+// keeps the identifier strongly typed on the wire.
+type ContributorID string
+
+// Contributor describes one installed extension that declares an outbound
+// contribution, independent of whether its process is currently live. It is the
+// generic discovery shape Core uses to map a neutral outbound domain to the
+// extension that owns it when no composition-root registration exists (for
+// example a trimmed/core-only build with the same extension installed from the
+// marketplace). Surfaces are the manifest-declared domains the extension
+// handles.
+type Contributor struct {
+	ID ContributorID
+	// StorageKey is the extension's stable storage identity, which never changes
+	// across an identity-preserving public-id rename. Model configuration and
+	// model.complete purposes are keyed by this identity (see
+	// assistantwire.ModelExtension.StorageKey); ID is the current public id used
+	// for the runtime switch and display. Empty means the record has no distinct
+	// storage key and callers fall back to ID.
+	StorageKey ContributorID
+	Surfaces   []Surface
 }

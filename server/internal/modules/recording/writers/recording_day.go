@@ -388,11 +388,11 @@ func (e *engine) AppendRecording(rawID string, a RecordingAppend) (RecordingAppe
 	return out, nil
 }
 
-// daySegments are day recording r's stored segments (segments.json, read through a pending undo journal like every
-// read), refused when they cannot be read, do not parse, or are not as many as r says it holds: an append must never
-// commit its own batch as the whole day.
+// daySegments are day recording r's stored segments (segments.json, read through the domain-neutral selective
+// ReadPart so a pending undo journal is honored), refused when they cannot be read, do not parse, or are not as many
+// as r says it holds: an append must never commit its own batch as the whole day.
 func (s *store) daySegments(r *Recording) ([]RecordingSegment, error) {
-	raw, err := s.recordingRead(string(r.ID), "segments.json")
+	raw, err := s.readSegments(string(r.ID))
 	if err != nil {
 		return nil, fmt.Errorf("recording %s: segments: %w", r.ID, err)
 	}

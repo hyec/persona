@@ -99,8 +99,10 @@ type InboxSuggestion struct {
 	ReplyPublicationFailed bool `json:"reply_publication_failed,omitempty"`
 	// OnDemand identifies model text returned by /draft. ReplyPublicationPending remains true in the first persisted
 	// row and is cleared only by a separate successful commit, so a restart in the publication gap fails closed.
-	OnDemand                bool `json:"on_demand,omitempty"`
-	ReplyPublicationPending bool `json:"reply_publication_pending,omitempty"`
+	OnDemand                 bool   `json:"on_demand,omitempty"`
+	PublishedByExtension     string `json:"published_by_extension,omitempty"`
+	PublishedByExtensionName string `json:"published_by_extension_name,omitempty"`
+	ReplyPublicationPending  bool   `json:"reply_publication_pending,omitempty"`
 	// ReplyPolicy binds an accepted reply suggestion to the compiled upstream policy snapshot; persisted, not listed.
 	ReplyPolicy *InboxReplyPolicySnapshot `json:"reply_policy,omitempty"`
 	// LintReport holds deterministic outbound voice-gate diagnostics for reply suggestions when non-empty.

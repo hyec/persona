@@ -21,7 +21,7 @@ type inboxTaskLinkResult struct {
 
 func (s *Service) inboxTaskLinkRoutes() {
 	s.handle("POST /api/v1/inbox/{id}/task-link/recheck", func(w http.ResponseWriter, r *http.Request) {
-		if !s.inboxUp(w, r) {
+		if !inboxItemUp(s, w, r) {
 			return
 		}
 		out, code, err := s.recheckInboxTask(r.Context(), r.PathValue("id"))

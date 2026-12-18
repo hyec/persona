@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -152,9 +153,9 @@ type inboxSecretEntry struct {
 // agySecretNames are the credential/configuration files inside an Antigravity CLI data directory that must never be
 // read or modified by an Inbox conversation.
 var agySecretNames = []string{
-	agyLegacyTokenFile,
-	agyUnifiedTokenFile,
-	agyUnifiedSessionFile,
+	agy.LegacyTokenFile,
+	agy.UnifiedTokenFile,
+	agy.UnifiedSessionFile,
 	"settings.json",
 	"mcp_config.json",
 	"hooks.json",

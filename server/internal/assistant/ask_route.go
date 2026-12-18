@@ -236,6 +236,15 @@ func (s *Service) escalatedCardOf(ctx context.Context, ix proto.Interaction) (es
 	}
 	return escalatedCard{}, false
 }
+
+// escalatedByID: card id itself went to the owner as an escalation (a fingerprint match is a recreated card).
+func (s *Service) escalatedByID(ctx context.Context, id string) bool {
+	s.ensureEscalatedLoaded(ctx)
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	c, ok := s.askUp.escalated[id]
+	return ok && time.Since(c.at) <= escalatedKeep
+}
 func (s *Service) wasEscalated(ctx context.Context, ix proto.Interaction) bool {
 	_, ok := s.escalatedCardOf(ctx, ix)
 	return ok
@@ -503,6 +512,13 @@ func (s *Service) askLadder(ctx context.Context, ix proto.Interaction) (ladder [
 	return []string{own}, t.ID, homeFor(own), true
 }
 
+// ladderRoutable is routable for a supervised task's ladder (routeAsk, restoreRoute, waitingCards). A work card that
+// only states what its agent waits for goes up too: its supervisor can act on it, and the ladder holds and reminds,
+// where handNonOwnerCard would hold it until it expires. A custody chain keeps routable.
+func ladderRoutable(ix proto.Interaction) bool {
+	return routable(ix) || ix.Kind == proto.IxQuestion && ix.ToolName == workCardTool && len(ix.Questions) > 0
+}
+
 // sideAskSupervisor reports whether lead is a side conversation that can supervise non-screen interaction cards
 func (s *Service) sideAskSupervisor(ctx context.Context, cfg Settings, t Todo, lead string) bool {
 	machine := s.directionMachine(ctx, cfg, lead)
@@ -556,18 +572,36 @@ func (s *Service) routeAsk(ix proto.Interaction) bool {
 	if s.activeInternalCard(ix) {
 		return s.handNonOwnerCard(ix)
 	}
-	if !routable(ix) {
+	if !ladderRoutable(ix) {
 		return false
+	}
+	forget := func() {}
+	if !routable(ix) { // the same statement again after its supervisor had it: the owner's, not another wake (claimDelegate)
+		lookup, done := context.WithTimeout(context.Background(), 3*time.Second)
+		if s.escalatedByID(lookup, ix.ID) { // announced again after a restart: the owner's still, on the app only
+			done()
+			s.tellApps(ix)
+			return true
+		}
+		f, fresh := s.claimDelegate(lookup, ix)
+		done()
+		if !fresh {
+			s.repeatToOwner(ix)
+			return true
+		}
+		forget = f
 	}
 	s.supervise.routingMu.Lock()
 	defer s.supervise.routingMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if s.wasEscalated(ctx, ix) {
+		forget()
 		return false
 	}
 	ladder, todo, home, ok := s.askLadder(ctx, ix)
 	if !ok {
+		forget()
 		return false
 	}
 	machines := s.askLadderMachines(ctx, ladder, home)
@@ -575,6 +609,7 @@ func (s *Service) routeAsk(ix proto.Interaction) bool {
 	p := s.fleet.interactions[ix.ID]
 	if p == nil || p.claimed || p.told || !p.ix.CreatedAt.Equal(ix.CreatedAt) {
 		s.fleet.mu.Unlock()
+		forget()
 		return true
 	}
 	now := time.Now()
@@ -585,12 +620,26 @@ func (s *Service) routeAsk(ix proto.Interaction) bool {
 	shown.Delegating = true
 	s.show(shown)
 	s.workEvent(ix.MachineID, ix.SessionID, "ask_routed", map[string]any{"to": ladder[0], "kind": ix.Kind, "todo": todo, "id": ix.ID})
+	if !routable(ix) {
+		s.rememberDelegated(ix) // a restart keeps the statement as the supervisor's, so its repeat still goes to the owner
+	}
 	if v, suppressed := s.cardBurstTracker().ShouldSuppressNotification(ix.ID); suppressed {
 		s.noteCardBurstCoalesced(ix, v, "supervisor_route")
 	} else {
 		s.signalAsk(todo, ladder[0], ix, 0)
 	}
 	return true
+}
+
+// repeatToOwner gives the owner a statement work card its session raised again after its supervisor had it. It is
+// recorded as an escalation is (ringAsks), so the needs-you watch, the supervision signals and a restart leave it there.
+func (s *Service) repeatToOwner(ix proto.Interaction) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	s.ensureEscalatedLoaded(ctx) // ringAsks saves the whole record
+	t, _ := s.cardTask(ctx, ix)
+	s.workEvent(ix.MachineID, ix.SessionID, "ask_repeat_to_owner", map[string]any{"id": ix.ID, "todo": t.ID})
+	s.ringAsks(t.ID, []string{ix.ID}, nil, escalation{level: assistantwire.LevelP1})
 }
 
 // signalAsk tells conversation to that task todo's card ix (step: the rung it reached) waits for it: in its turn at its
@@ -686,10 +735,10 @@ func (s *Service) escalatedUserSessions() map[[2]string]bool {
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
 	for _, p := range s.fleet.interactions {
-		if p.claimed || !p.told {
+		_, wasEsc := s.askUp.escalated[p.ix.ID]
+		if p.claimed || !p.told && !wasEsc { // one restored after a restart is not told again, and still the owner's
 			continue
 		}
-		_, wasEsc := s.askUp.escalated[p.ix.ID]
 		if p.ix.Delegate != nil || wasEsc {
 			out[[2]string{p.ix.MachineID, p.ix.SessionID}] = true
 			if s.devs != nil {
@@ -944,7 +993,7 @@ func (s *Service) waitingCards(t Todo, terminalOnly bool) []string {
 		if terminalOnly && p.ix.Kind != proto.IxScreen || p.ix.Kind == proto.IxScreen && p.route == nil {
 			continue
 		}
-		if p.claimed || p.told || !routable(p.ix) || p.route == nil && p.ix.Delegating {
+		if p.claimed || p.told || !ladderRoutable(p.ix) || p.route == nil && p.ix.Delegating {
 			continue // the user's already, or the assistant deciding on it for them (fleet_delegate.go): it tells the user itself
 		}
 		mid := p.ix.MachineID

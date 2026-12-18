@@ -29,21 +29,13 @@ import (
 // the queue) or Delete through the undelivered routes (logicalOwnerAction).
 
 // logicalInputDeliveryDeadline is how long an attempt may wait for its receipt before it expires. A var so tests
-// shorten it; PERSONA_INPUT_DELIVERY_DEADLINE overrides it within logicalInputDeadlineMin..Max (main.go).
-var logicalInputDeliveryDeadline = 150 * time.Second
+// shorten it; PERSONA_INPUT_DELIVERY_DEADLINE overrides it within logicalrow.InputDeadlineMin..Max (main.go).
+var logicalInputDeliveryDeadline = logicalrow.InputDeadlineDefault
 
-const (
-	logicalInputDeadlineMin = 30 * time.Second
-	logicalInputDeadlineMax = 30 * time.Minute
-)
-
-// logicalInputDeadlineFrom parses the override; ok=false keeps the default.
+// logicalInputDeadlineFrom parses the override; ok=false keeps the default. The bounds and parser
+// live in logicalrow.ParseInputDeadline (#34788, Lane C); this is the root forwarder.
 func logicalInputDeadlineFrom(v string) (time.Duration, bool) {
-	d, err := time.ParseDuration(v)
-	if err != nil || d < logicalInputDeadlineMin || d > logicalInputDeadlineMax {
-		return 0, false
-	}
-	return d, true
+	return logicalrow.ParseInputDeadline(v)
 }
 
 // logicalUndeliveredLimit bounds the inputs one snapshot reads across all conversations.
@@ -206,11 +198,12 @@ const logicalDeliveredLater = "later"
 // logicalQueuedReply answers a send the logical queue took (or had already). Delivered and Undelivered are set while
 // it has not gone in: the bubble the sender draws at once.
 type logicalQueuedReply struct {
-	OK          bool                      `json:"ok"`
-	Queued      bool                      `json:"queued"`
-	Duplicate   bool                      `json:"duplicate"`
-	SessionID   wireids.SessionID         `json:"session_id"`
-	ClientMsgID wireids.ClientMsgID       `json:"client_msg_id"`
-	Delivered   string                    `json:"delivered,omitempty"`
-	Undelivered *proto.UndeliveredMessage `json:"undelivered,omitempty"`
+	OK            bool                      `json:"ok"`
+	Queued        bool                      `json:"queued"`
+	QueuedDurable bool                      `json:"queued_durable,omitempty"`
+	Duplicate     bool                      `json:"duplicate"`
+	SessionID     wireids.SessionID         `json:"session_id"`
+	ClientMsgID   wireids.ClientMsgID       `json:"client_msg_id"`
+	Delivered     string                    `json:"delivered,omitempty"`
+	Undelivered   *proto.UndeliveredMessage `json:"undelivered,omitempty"`
 }

@@ -128,6 +128,9 @@ func TestAttributesLeaveOnlyAsListed(t *testing.T) {
 		{"user.email", mailAddr, false},
 		{"gen_ai.input.messages", chatEnglish, false},
 		{"url.full", "https://" + hostName + "/x", false},
+		{"persona.extension.method", "HTTP /models", true}, // what an extension relays (extmgr's httpRoute)
+		{"persona.extension.method", "HTTP /", true},
+		{"persona.extension.method", "HTTP /Users/" + userName, false},
 	}
 	for _, c := range strs {
 		if got := e.String(c.key, c.value); got != c.ok {

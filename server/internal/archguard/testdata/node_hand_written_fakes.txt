@@ -33,8 +33,6 @@ assistant_supervision_test.go 2
 assistant_tool_search_test.go 1
 assistant_tui_test.go 8
 awake_test.go 3
-browser_fill_test.go 1
-browser_test.go 13
 categories_env_test.go 1
 checkpoint_test.go 1
 cindybridge_test.go 1

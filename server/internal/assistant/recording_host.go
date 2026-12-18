@@ -245,17 +245,6 @@ func (h recordingHost) LastSeq(ctx context.Context, machine, sid string) int {
 	return h.s.lastSeq(ctx, machine, sid)
 }
 
-func (h recordingHost) GuestOf(ctx context.Context, machine, session string) ([]string, bool, error) {
-	return h.s.guestOf(ctx, machine, session)
-}
-func (h recordingHost) RoomOf(ctx context.Context, machine, session string) (string, bool, error) {
-	return h.s.roomOf(ctx, machine, session)
-}
-func (h recordingHost) GuestSetRoom(ctx context.Context, machine, id, recording string, tools ...string) error {
-	return h.s.guestSetRoom(ctx, machine, id, recording, tools...)
-}
-func (h recordingHost) GuestDrop(ctx context.Context, id string) error { return h.s.guestDrop(ctx, id) }
-func (h recordingHost) IsRoom(session string) bool                     { return h.s.isRoom(session) }
 func (h recordingHost) ConversationOrigins() (map[string]recordinghost.Origin, bool) {
 	m, ok := h.s.conversationOrigins()
 	if !ok {

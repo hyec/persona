@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec/codex/codexask"
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -801,7 +802,7 @@ func (n *Node) codexAnswerAtDelivery(ctx context.Context, session, id string, cr
 	if strings.HasPrefix(id, proto.CommandInputPrefix) {
 		return n.commandInputAnswer(ctx, session, id, r) // a command waiting for input in an agy pane
 	}
-	if strings.HasPrefix(id, cursorApprovalPrefix) {
+	if strings.HasPrefix(id, cursor.ECursorApprovalPrefix) {
 		return n.cursorAnswer(ctx, session, id, createdAt, r) // an approval box in a Cursor pane (cursorask.go)
 	}
 	if r.Cancel {

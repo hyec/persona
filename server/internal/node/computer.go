@@ -238,7 +238,7 @@ func computerCall(ctx context.Context, params json.RawMessage) (*proto.ComputerR
 		playClicks(p.ClickSound, p.Tool, args)
 		res, err = driver.Call(ctx, bin, p.Session, p.Tool, args, p.Diff, p.ZoomRegion)
 	}
-	if scrub := computerFillMemory.scrubber(p.Session); scrub != nil {
+	if scrub := computerFillMemory.Scrubber(p.Session); scrub != nil {
 		scrubComputer(scrub, res)
 		if err != nil {
 			err = errors.New(scrubText(scrub, err.Error()))
@@ -266,7 +266,7 @@ func computerFillCall(ctx context.Context, bin, session, sound string, sec proto
 	// hidden from here on, in this call's answer and the conversation's next ones, failures included, also as JSON
 	// writes them inside a string (Cua Driver's errors quote its input)
 	for _, v := range slices.Concat(fill.values, fill.used) {
-		computerFillMemory.remember(session, fillForms(v)...)
+		computerFillMemory.Remember(session, fillForms(v)...)
 	}
 	playClicks(sound, "run_steps", args)
 	return fill.run(func(tool string, input []byte) (*proto.ComputerResult, error) {
@@ -315,7 +315,7 @@ func computerInspect(ctx context.Context, params json.RawMessage) (*proto.Comput
 		return nil, &rpc.Error{Code: "not_installed", Message: "Cua Driver is not installed on this Mac"}
 	}
 	res, err := driver.Inspect(ctx, bin, req)
-	if scrub := computerFillMemory.scrubber(req.Session); scrub != nil {
+	if scrub := computerFillMemory.Scrubber(req.Session); scrub != nil {
 		scrubComputer(scrub, res)
 		if res != nil && res.Ambiguous != nil {
 			for i := range res.Ambiguous.Candidates {

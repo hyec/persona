@@ -59,6 +59,10 @@ func (c *Component) pageReadingCommitted(ctx context.Context, p *db.AssistantPag
 	if runID := c.pages.events.refresh.runForWrite(p.ClearedRefresh); runID != 0 {
 		c.completePageRefresh(ctx, p.ID, p.ContentAt, runID)
 	}
+	if !pageOwnerSupported(p) {
+		c.pageReadingChanged(p)
+		return
+	}
 	st, ok := c.PageStore()
 	if !ok {
 		return

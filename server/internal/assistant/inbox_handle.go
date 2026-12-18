@@ -286,14 +286,16 @@ func (b *inboxBook) closeHandling(it *InboxItem, why string, now time.Time) bool
 		it.Suggestion.AutoStartAt = nil
 	}
 	a := it.Agent
-	if a == nil || it.Handling == nil {
-		if a != nil {
-			a.DebounceUntil = time.Time{}
-		}
+	if a == nil {
 		return false
 	}
-	active := it.handled() && !(it.Suggestion != nil && it.Suggestion.Kind == SuggestConclusion && it.Handling.State == HandlingDone)
+	active := it.Handling != nil && it.handled() && !(it.Suggestion != nil && it.Suggestion.Kind == SuggestConclusion && it.Handling.State == HandlingDone)
 	if b.items[it.ID] == it {
+		if b.closing.Decision(it) == nil && !it.open() {
+			// Reconstruct only the pre-close fields used for admission.
+			prev := InboxItem{Agent: a, Handling: it.Handling}
+			b.closing.Begin(it, inboxConversationRunning(&prev))
+		}
 		var am, as, lm, ls string
 		if a.AutoAgentNotify != nil {
 			am, as = a.AutoAgentNotify.MachineID, a.AutoAgentNotify.SessionID
@@ -303,9 +305,13 @@ func (b *inboxBook) closeHandling(it *InboxItem, why string, now time.Time) bool
 		}
 		if t, ok := inboxautoagent.ExtractCloseHardBrakeTarget(it.ID, why, a.MachineID, a.SessionID,
 			a.AutoAgentNotify != nil, a.AutoAgentNotify != nil && a.AutoAgentNotify.AgentStopped,
-			am, as, it.Handling.State == HandlingAgent, lm, ls); ok {
-			b.hardBrakes.Enqueue(t)
+			am, as, it.Handling != nil && it.Handling.State == HandlingAgent, lm, ls); ok {
+			b.closing.Stage(it, t)
 		}
+	}
+	if it.Handling == nil {
+		it.retireTurn(false)
+		return false
 	}
 	it.Suggestion = nil
 	clearClosedAgent(a)
@@ -321,9 +327,45 @@ func clearClosedAgent(a *InboxAgent) {
 	if a == nil {
 		return
 	}
-	a.Wake, a.Back, a.Pending, a.Lost, a.RecoveryAttempts, a.TurnRetries = false, "", nil, nil, 0, 0
+	a.Wake, a.Back, a.Pending, a.RecoveryAttempts, a.TurnRetries = false, "", nil, 0, 0
+	a.RetryAfter, a.Attempts, a.InterruptedByDisable = nil, 0, false
+	if a.State == AgentRunning || a.State == AgentQueued {
+		a.State = AgentSkipped
+	}
 	a.StartedAt, a.DeferredAt, a.WakeSlot, a.AutoAgentNotify = nil, nil, false, nil
 	a.DebounceUntil, a.deliveryFails, a.deliveryAfter = time.Time{}, 0, time.Time{}
+}
+
+// detachTurn isolates every mutable record touched by closure from a rollback snapshot.
+func (it *InboxItem) detachTurn() {
+	it.Handling = inboxreconcile.CopyRecord(it.Handling)
+	it.Suggestion = inboxreconcile.CopyRecord(it.Suggestion)
+	it.Agent = inboxreconcile.CopyRecord(it.Agent)
+	if a := it.Agent; a != nil {
+		a.Pending = slices.Clone(a.Pending)
+	}
+}
+
+// retireTurn preserves history, drafts, send receipts and the session for a future
+// real wake. Reopening must not authorize a delayed result from the old prompt.
+func (it *InboxItem) retireTurn(reopening bool) {
+	if it.Suggestion != nil {
+		it.Suggestion.AutoStartAt = nil
+	}
+	a := it.Agent
+	if a == nil {
+		return
+	}
+	notes, _ := inboxreconcile.FilterClosedPendingNotes(a.Pending, func(n inboxNote) bool { return n.Name == prompts.NoteClosed })
+	clearClosedAgent(a)
+	if reopening {
+		a.Of, a.ProcessingTurn = it.Last, rand.Text()
+	} else {
+		a.Pending = notes
+	}
+	if h := it.Handling; h != nil && (h.State == HandlingLooking || h.State == HandlingAgent) {
+		h.State = HandlingDone
+	}
 }
 
 func inboxChatCooldownKey(it *InboxItem) string {
@@ -557,7 +599,7 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 		return
 	}
 	a, nowCheck := it.Agent, time.Now()
-	if !it.open() && b.filing[it.ID] != nil && b.holdsFiling(b.filing[it.ID]) {
+	if b.filing[it.ID] != nil && b.holdsFiling(b.filing[it.ID]) {
 		b.mu.Unlock()
 		return
 	}
@@ -593,7 +635,7 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 		b.mu.Unlock()
 		return
 	}
-	turn := ""
+	turn, told := "", a.told
 	if it.open() {
 		turn = rand.Text()
 		a.ProcessingTurn = turn
@@ -619,12 +661,17 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 	now := time.Now()
 	retryNow := false
 	b.mu.Lock()
-	if it.Agent == a && a.SessionID == sid {
+	// A successful delivery can still acknowledge its notes during an optimistic
+	// filing. A committed closure, replacement or newer turn owns all other state.
+	filing := b.filing[it.ID]
+	pending := filing != nil && filing.close && b.holdsFiling(filing) && err == nil
+	current := turn != "" && a.ProcessingTurn == turn && (it.open() || pending)
+	if b.items[it.ID] == it && it.Agent == a && a.SessionID == sid && (current || turn == "" && !it.open()) {
 		switch {
 		case err == nil:
 			a.deliveryFails, a.deliveryAfter, a.RecoveryAttempts, a.DebounceUntil = 0, time.Time{}, 0, time.Time{}
 			a.keepToldOthers(notes) // notes queued while it was sent, including held ones, go next time
-			if wake {
+			if wake && a.told == told {
 				a.Wake = false
 				if it.Handling == nil || it.Handling.State != HandlingAgent {
 					t := now.UTC()
@@ -656,23 +703,6 @@ func (s *Service) tellSoon(ctx context.Context, it *InboxItem) {
 		s.deliverNotes(ctx, it)
 		s.handInbox(ctx) // one without a conversation is started
 	}()
-}
-
-func flushInboxHardBrakes(ctx context.Context, s *Service, changed []*InboxItem, failed map[string]bool) {
-	b := &s.inbox
-	b.mu.Lock()
-	plans := inboxautoagent.FlushHardBrakes(&b.hardBrakes, changed,
-		func(it *InboxItem) string {
-			if it == nil {
-				return ""
-			}
-			return it.ID
-		},
-		func(id string) bool { cur := b.items[id]; return cur == nil || cur.open() }, failed, time.Now())
-	b.mu.Unlock()
-	if len(plans) > 0 {
-		go executeInboxHardBrakes(context.WithoutCancel(ctx), s, plans)
-	}
 }
 
 func executeInboxHardBrakes(ctx context.Context, s *Service, plans []inboxautoagent.HardBrakeTarget) {

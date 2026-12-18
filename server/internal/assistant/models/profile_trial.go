@@ -247,7 +247,7 @@ func (s *Component) ModelProfileCandidates(ctx context.Context, id string, machi
 			}
 			aliases := s.LauncherModelAliases(ctx, machine, c.Launcher, effModel)
 			obsOpt := s.recoveryOptForHealth(ctx, health, c.Launcher, effModel)
-			bad := known && health.Unusable() && !health.AgyQuota() && !multiModelUsageIgnored(multiModel, health, effModel, aliases)
+			bad := known && health.Unusable() && !health.AgyQuota() && !multiModelUsageIgnored(multiModel, health, effModel, aliases) // known=false: a missing record is not a confirmed sign-out
 			limited := !s.cachedQuota(ctx, machine, c.Launcher, target.QuotaScope, effModel, aliases, multiModel, health, obsOpt, avail.now).Reset.IsZero()
 			if health.AgyQuota() {
 				_, limited = s.agyModelQuotaUnavailable(ctx, machine, c.Launcher, c.Model, health)

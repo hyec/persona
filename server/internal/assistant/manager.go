@@ -19,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/errreport"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/link"
@@ -202,12 +203,11 @@ func SameDatabase(a, b string) bool {
 }
 
 // RunManagerWith is `personad manager run`: the manager whose manager.json is in dir, until ctx ends. Its data
-// directory is dir (PERSONA_HOME too, for what it starts); its database is manager.json's database_url (made when it
-// is missing on that server), which the launcher checks before use. When the hub refuses its
-// token (removed in the app, or installed again elsewhere) it says so once and returns bus.ErrRevoked, not trying
-// again with it.
+// directory is dir (PERSONA_HOME too, for what it starts); its database is manager.json's database_url (made when it is
+// missing on that server), which the launcher checks before use. When the hub refuses its token (removed in the app, or
+// installed again elsewhere) it says so once and returns bus.ErrRevoked, not trying again with it.
 func RunManagerWith(ctx context.Context, build update.Build, dir string, h MainHooks) error {
-	logger := log.New(os.Stderr, "manager: ", log.LstdFlags)
+	logger := log.New(errreport.Stderr, "manager: ", log.LstdFlags) // its lines observed too (internal/telemetry)
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return err

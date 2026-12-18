@@ -188,7 +188,8 @@ func (s *Service) interactionSpacePolicyBlocked(ctx context.Context, hintMachine
 		if !ok {
 			return proto.Session{}, false
 		}
-		return s.fleetSessionRow(ctx, m, sid)
+		sess, ok, _ := s.fleetSessionRow(ctx, m, sid)
+		return sess, ok
 	}
 	seen := map[string]bool{}
 	checkMachine := func(mid string) bool {

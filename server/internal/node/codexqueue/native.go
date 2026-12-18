@@ -39,6 +39,14 @@ func (c *NativeCache) Delete(homes ...string) {
 	c.mu.Unlock()
 }
 
+// Has reports whether a cached entry exists for home.
+func (c *NativeCache) Has(home string) bool {
+	c.mu.Lock()
+	_, ok := c.byHome[home]
+	c.mu.Unlock()
+	return ok
+}
+
 // LatestDB returns the highest-numbered queue_*.sqlite path inside home.
 func LatestDB(home string) string {
 	paths, _ := filepath.Glob(filepath.Join(home, "queue_*.sqlite"))

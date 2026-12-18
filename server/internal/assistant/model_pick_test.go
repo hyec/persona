@@ -254,10 +254,9 @@ func TestModelPickRefusals(t *testing.T) {
 	}
 
 	// A guest conversation is an assistant conversation like the others, and being a guest changes nothing.
-	if err := s.models().PutSetting(context.Background(), guestsKey, map[string]*guestConv{"side": {MachineID: "server", Tools: []string{"x"}, At: time.Now()}}); err != nil {
+	if err := s.guestSet(context.Background(), "server", "side", []string{"x"}); err != nil {
 		t.Fatal(err)
 	}
-	s.guests = guestBook{}
 	if r := putPick(t, s, "side", `{"launcher":"claude"}`); r.Code != 200 {
 		t.Fatalf("guest: %d %s", r.Code, r.Body.String())
 	}

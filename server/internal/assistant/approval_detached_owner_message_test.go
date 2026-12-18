@@ -556,7 +556,7 @@ func TestFeishuOwnerSendDetachesPendingCommandApproval(t *testing.T) {
 		machine: "mac",
 		session: proto.Session{MachineID: "mac", SessionID: "s1", Assistant: true},
 	}
-	if err := ft.s.startBotRun(context.Background(), rt, botTarget{Kind: targetMain}, "om_owner_1", "飞书发来的新消息", nil, "", "", nil, nil); err != nil {
+	if err := ft.s.startBotRun(context.Background(), rt, botTarget{Kind: targetMain}, "om_owner_1", "om_owner_1", "飞书发来的新消息", nil, "", "", nil, nil); err != nil {
 		t.Fatalf("startBotRun: %v", err)
 	}
 	select {

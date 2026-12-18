@@ -1,5 +1,6 @@
 // Wires the page's error reporter (lib/error-reports.ts) to the hub: reports go to POST /api/v1/error-reports, and the
-// hello's `features` say whether to send them at all. A frozen page (lib/freeze-watch.ts) uses the same gate.
+// hello's `features` say whether to send them at all. A frozen page (lib/freeze-watch.ts) uses the same gate, and the
+// page's own timings (lib/web-telemetry.ts) the hello's `telemetry`.
 import { api, ApiError } from "./api";
 import { ERROR_REPORTS_FEATURE, reportFreeze, setFreezeDropListener, startErrorReports, type SendResult } from "./error-reports";
 import { startFreezeWatch } from "./freeze-watch";
@@ -36,6 +37,26 @@ export function startDiagnostics() {
     report: reportFreeze,
   });
   setFreezeDropListener(() => watchFreezes.rearm());
+
+  // The page's own timings, only while the hello says `telemetry` (lib/web-telemetry.ts, loaded then and not before).
+  let telemetry = false;
+  const startTelemetry = () => {
+    if (telemetry || !getState().features.includes("telemetry")) return;
+    telemetry = true;
+    void import("./web-telemetry")
+      .then((m) =>
+        m.startWebTelemetry({
+          send: async (measures) => {
+            const r = await api<{ enabled?: boolean }>("/telemetry/web", { method: "POST", json: { measures } });
+            return r.enabled !== false;
+          },
+          enabled: () => getState().features.includes(m.TELEMETRY_FEATURE),
+        }),
+      )
+      .catch(() => {});
+  };
+  startTelemetry();
+  subscribe(startTelemetry);
 
   // Developing Persona (docs/operations/developing-persona.md): wrap the socket before the app opens it and load the recorder.
   if (devModeSince()) {

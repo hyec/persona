@@ -34,7 +34,8 @@ const (
 	collabEnabledKey = "collab.enabled"
 	collabStateKey   = "collab.state"
 	// collabOwnerID is the owner's participant id in every group: the Messages tab sends as it.
-	collabOwnerID collabwire.ParticipantID = "owner"
+	// The literal's single definition is the neutral port constant the moved Lark rules share.
+	collabOwnerID collabwire.ParticipantID = collabport.OwnerParticipantID
 	// collabDetailMessages is how many of a group's latest messages its detail carries.
 	collabDetailMessages = 200
 )

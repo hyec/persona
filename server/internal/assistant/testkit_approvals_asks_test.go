@@ -801,9 +801,9 @@ func (st *outboundMemoryStore) SetSentAsUserSettlement(_ context.Context, id int
 	if st.failOutcome {
 		return errors.New("outcome write failed")
 	}
-	var through map[string]string
+	through := map[string]any{}
 	_ = json.Unmarshal(st.audit[id-1].LetThrough, &through)
-	wasPending := through["outcome"] == "" || through["outcome"] == "pending"
+	wasPending := through["outcome"] == nil || through["outcome"] == "" || through["outcome"] == "pending"
 	through["outcome"] = outcome
 	st.audit[id-1].LetThrough, _ = json.Marshal(through)
 	if ref := proto.CleanMessageRef(messageRef); ref != "" && st.audit[id-1].MessageRef == "" {

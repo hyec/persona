@@ -137,7 +137,7 @@ export function heldCounts(counts: ListCounts, rows: readonly Session[], marks: 
     const counted = foldedStateWith(s);
     if (counted === "unread" && foldedStateWith(own, sides && countSides(sides)) !== "unread") {
       unread++;
-      if (s.agent_introduced || s.is_subagent) agentIntroducedUnread++;
+      if (s.background_unread ?? (s.agent_introduced || s.is_subagent)) agentIntroducedUnread++;
     } else if (own !== s && counted !== "unread" && s.work?.just_finished) finished++;
   }
   if (!unread && !finished) return counts;

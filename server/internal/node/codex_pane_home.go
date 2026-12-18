@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/localpath"
 )
 
 // Herdr names the raw thread. A running process identifies its home; without one
@@ -204,7 +205,7 @@ func (n *Node) codexPaneIdentity(a host.Agent, bound string, waiting bool, taken
 		}()
 	}
 	p.Unlock()
-	if !waitCodexScan(read.done, read.started, deadline) {
+	if !localpath.WaitWithin(read.done, read.started, deadline, codexHomeScanWait) {
 		return codexPaneMatch{}, false
 	}
 	p.Lock()

@@ -453,7 +453,7 @@ func (s *Component) readiness(item *ConversationSwitchItem, row proto.Session) (
 		switch {
 		case row.State == proto.StateNeedsYou || needsYou:
 			return Refused, ReasonNeedsYou
-		case row.PendingSwitch != nil:
+		case row.PendingSwitchValue() != nil:
 			return Refused, ReasonPendingSwitch
 		case row.State == proto.StateUnknown:
 			return Refused, ReasonUnknown

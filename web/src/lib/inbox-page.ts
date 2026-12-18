@@ -211,9 +211,12 @@ export function contextXML(kind: string, title: string, url: string, text: strin
 export const HANDOFF_PRESETS = [t("lib-inbox-page.handoff_summarize"), t("lib-inbox-page.handoff_research"), t("lib-inbox-page.handoff_handle")];
 
 /** The item as context the chat shows as a chip, then what to do with it (InboxHandOffSheet.message). */
-export function handOffMessage(it: InboxItem, ask: string): string {
+export function handOffMessage(it: InboxItem, ask: string, hasImages = false): string {
   const ref = handOffContext(it);
-  return `${contextXML(ref.kind, ref.title, ref.url, ref.text)}\n\n${ask.trim() || HANDOFF_PRESETS[0]}`;
+  const xml = contextXML(ref.kind, ref.title, ref.url, ref.text);
+  const body = ask.trim();
+  if (!body && hasImages) return xml;
+  return `${xml}\n\n${body || HANDOFF_PRESETS[0]}`;
 }
 
 /** The item as a `<persona-context kind="context">` (InboxHandOffSheet.contextRef): where it came from, its words, and how

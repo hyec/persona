@@ -26,7 +26,15 @@ func TestProjectRoleHeadingMatchesKnowledgeMaps(t *testing.T) {
 		"android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/KnowledgeMap.kt",
 		"harmony/entry/src/main/ets/core/KnowledgeMapOutline.ts",
 	} {
-		raw, err := os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(path)))
+		repoRoot := filepath.Join("..", "..", "..")
+		clientRoot := strings.Split(filepath.ToSlash(path), "/")[0]
+		if _, err := os.Stat(filepath.Join(repoRoot, clientRoot)); err != nil {
+			if os.IsNotExist(err) {
+				t.Skipf("client root %s/ is not checked out, so the cross-client heading contract cannot run", clientRoot)
+			}
+			t.Fatalf("stat client root %s/: %v", clientRoot, err)
+		}
+		raw, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(path)))
 		if err != nil {
 			t.Fatalf("read knowledge map contract %s: %v", path, err)
 		}

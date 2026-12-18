@@ -199,7 +199,7 @@ func (s *Service) spaceStateRefusal(ctx context.Context, machine, self string) s
 	if !ok {
 		return refused
 	}
-	if k, ok := kindOf(s.trackKinds(ctx), e.Kind); !ok || !k.Extension || k.Owner == "" || k.Owner != o.Ext {
+	if k, ok := s.trackKinds(ctx).Find(e.Kind); !ok || !k.OwnedBy(o.Ext) {
 		return refused
 	}
 	return ""

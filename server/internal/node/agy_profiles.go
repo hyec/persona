@@ -269,12 +269,14 @@ func (n *Node) withAgyProfileLaunchers(list []proto.Launcher) []proto.Launcher {
 	out := slices.DeleteFunc(slices.Clone(list), func(l proto.Launcher) bool {
 		return strings.HasPrefix(l.Name, agyProfilePrefix)
 	})
+	canEnforceReadonly := n.runtimes != nil && n.runtimes.supportsEnforcedReadonly(agyAgent)
 	for _, profile := range profiles {
 		if profile.Enabled {
 			out = append(out, proto.Launcher{
 				Name: agyProfilePrefix + profile.ID, Agent: agyAgent, Source: agyProfileSource,
 				DisplayName: profile.DisplayName, ProfileID: proto.AgyProfileID(profile.ID), IsolationMode: "file",
 				QuotaScope: agyProfileScope(profile.ID), Assistant: true, SupervisionPolicy: true, ModelRun: true,
+				EnforceReadonly: canEnforceReadonly,
 			})
 		}
 	}

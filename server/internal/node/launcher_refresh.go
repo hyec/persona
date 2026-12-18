@@ -225,7 +225,8 @@ func (n *Node) refreshManagedLauncher(ctx context.Context, id, pane string) (boo
 	}
 	r := n.resumeWith(id, sendOpts{})
 	row := proto.Session{SessionID: id, Cwd: cwd, Launcher: name, Agent: "claude", Status: proto.StatusIdle,
-		Starting: true, StartedByPersona: had, UpdatedAt: time.Now().UTC(), WorkspaceID: a.WorkspaceID, PendingSwitch: n.pendingSwitch(id)}
+		Starting: true, StartedByPersona: had, UpdatedAt: time.Now().UTC(), WorkspaceID: a.WorkspaceID}
+	row.SetPendingChanges(n.pendingSwitch(id), nil)
 	if !n.switches().begin(id, row) {
 		return false, switchUnderWay()
 	}

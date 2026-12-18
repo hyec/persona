@@ -106,8 +106,8 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 			t.Fatal("asideRefusal should refuse runtime non-assistant row without panicking")
 		}
 		_ = n.agyPlanModeAllowed(plainID, proto.ModeDefault)
-		_ = n.setModel(context.Background(), plainID, "claude-opus-4-6")
-		_, _, _, _ = n.setModelAndModes(context.Background(), plainID, "claude-opus-4-6", "", "", false)
+		_ = n.setModel(context.Background(), plainID, "claude-opus-4-6", nil)
+		_, _, _, _ = n.setModelAndModes(context.Background(), plainID, "claude-opus-4-6", "", "", false, nil)
 		_, _ = n.rewind(context.Background(), plainID, rewindOpts{Prompt: "hi", Occurrence: 1, Restore: RestoreConversation})
 		_, _, _ = n.forkWith(context.Background(), "cccccccc-dddd-4eee-8fff-111111111111", "", forkOptions{})
 	})
@@ -448,7 +448,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 		if saved, _, err := n.saveStoppedClaudeMode(context.Background(), claudeGuestID, proto.ModeBypass); err != nil || saved {
 			t.Fatalf("saveStoppedClaudeMode persisted escalation on stopped Claude guest: saved=%v err=%v", saved, err)
 		}
-		if _, _, _, err := n.setModelAndModes(context.Background(), claudeGuestID, "claude-opus-4-6", "", "", false); err == nil || !strings.Contains(strings.ToLower(err.Error()), "guest") {
+		if _, _, _, err := n.setModelAndModes(context.Background(), claudeGuestID, "claude-opus-4-6", "", "", false, nil); err == nil || !strings.Contains(strings.ToLower(err.Error()), "guest") {
 			t.Fatalf("setModelAndModes on stopped Claude guest err = %v, want guest refusal", err)
 		}
 		st, _ := n.state.get(claudeGuestID)

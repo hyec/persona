@@ -32,7 +32,7 @@ type recordingLayer = recordinghost.Layer
 // (the port asks the switch, moduleswitch, as every provider seam does), before the kernel loads, since the module's
 // routes are registered with the knowledge base's (kbRoutes).
 func (s *Service) loadRecording() {
-	host := recordingHost{s: s, Port: meetingbook.NewPort(s.meetingSession)}
+	host := recordingHost{s: s, Port: meetingbook.NewPort(s.meetingSession, s.defaultRoomTools)}
 	if rec, ok := recordinghost.New(s.moduleSwitch, host, s.recOpts); ok {
 		s.rec = rec
 	}
@@ -121,7 +121,7 @@ func (s *Service) RecordingCapture() recordinghost.Capture {
 	if s == nil {
 		return nil
 	}
-	return recordinghost.CaptureOf(s.rec)
+	return meetingbook.ProjectCapture(recordinghost.CaptureOf(s.rec), s.meetingSession)
 }
 
 func (s *Service) finalPasses(ctx context.Context) {
@@ -134,7 +134,7 @@ func (s *Service) finalPasses(ctx context.Context) {
 func (s *Service) meetingSession() *meetingsessionapp.Service {
 	return meetingbook.LazyService(&s.backgroundComponents.meetingSession, meetingbook.NewDeps(
 		recordingHost{s: s}, meetingbook.NowFunc(s.recOpts),
-		meetingbook.CanonicalMachine(s.devs), s.sameMachine, s.isRoom,
+		meetingbook.CanonicalMachine(s.devs), s.sameMachine,
 		meetingbook.SaveError(s.logf)))
 }
 

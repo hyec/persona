@@ -19,6 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [selective-background-unread](#selective-background-unread) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [extension-page-uploads](#extension-page-uploads) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [extension-side-panel](#extension-side-panel) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [scheduled-run-outcomes](#scheduled-run-outcomes) | `P1` | `sync-fix` | `experiment` | `experiment` | `experiment` | `experiment` | `experiment` |
@@ -83,8 +84,29 @@
 | [meetings-auto-join-rules](#meetings-auto-join-rules) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [lark-meeting-join](#lark-meeting-join) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `experiment` |
 | [live-swarm-board](#live-swarm-board) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
+| [long-picture-slices](#long-picture-slices) | `P2` | `feature` | `n/a` | `shipped` | `gap` | `shipped` | `gap` |
 
 ## Item profiles
+
+### selective-background-unread
+
+**Title:** Selective background results in Agents Unread · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Use the manager's Unread group and count, with a per-visit reveal.
+   - Keep actual session origin for handoffs and ownership.
+2. **Impact**: People can inspect background results without losing human work in the same list.
+3. **Rollout**: Off by default. The previous filter and all read marks survive opting out.
+4. **Client status**:
+   - **Server** (`experiment`): Local projection, bounded lists, counts and legacy display copies.
+   - **Web** (`experiment`): Shared preference under Agents display settings and the existing reveal control.
+   - **iOS** (`gap`): Existing quiet mode can consume the projected display group. No separate native switch.
+   - **Android** (`gap`): The preference is set on Web. Independent native selection remains open.
+   - **Harmony** (`gap`): The preference is set on Web. Independent native selection remains open.
+5. **Exit bar**: Confirm opt-in use, owner takeovers and rollback on each client before wider rollout.
+6. **Evidence**:
+   - Issues: [#34961](https://github.com/nwverse/persona/issues/34961)
+   - Paths: `server/internal/assistant/fleetinventory/background_unread.go`, `server/internal/hub/assistant_subagent_test.go`, `web/src/views/settings/AgentsDisplayRow.tsx`
 
 ### extension-page-uploads
 
@@ -1402,3 +1424,24 @@
 6. **Evidence**:
    - Issues: [#34448](https://github.com/nwverse/persona/issues/34448)
    - Paths: `server/internal/proto/swarm.go`, `server/internal/node/agyswarm/swarm.go`, `server/internal/hub/swarmhttp/swarmhttp.go`, `server/internal/assistant/swarmboard/routes.go`, `web/src/lib/swarm-board.ts`, `web/src/views/chat/SwarmBoardDialog.tsx`, `android/core/contracts/src/main/kotlin/persona/core/contracts/SwarmBoard.kt`, `android/feature/chat/src/main/kotlin/persona/feature/chat/SwarmBoardSheet.kt`
+
+### long-picture-slices
+
+**Title:** Long screenshots sent as ordered slices · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Cut a picture whose long side is more than twice its short side, and still past max_side at its own width, into ordered slices that keep the short side, are max_side long and overlap by 48 px.
+   - Fit the slices to per_message and request_bytes by lowering JPEG quality, then the short side (never under 720), then sending only the first slices with a notice.
+   - Show the long picture as one thumbnail with a slice-count badge and add a short note for the Agent after the words.
+2. **Impact**: A scrolling screenshot reaches the Agent with readable text instead of a strip about 205 px wide.
+3. **Rollout**: Automatic for long pictures only. Ordinary photos take the old path unchanged; older hubs need nothing new.
+4. **Client status**:
+   - **Server** (`n/a`): The slices are ordinary pictures under the existing image limits; the hub is unchanged.
+   - **Web** (`shipped`): `lib/image-slices.ts` with `fitPicture`, the tray's slice-count label and the slice note (#35106).
+   - **iOS** (`gap`): `MessagePhotos` still scales long pictures as a whole; follow-up with the same constants.
+   - **Android** (`shipped`): `LongImageSlices.kt` in the chat composer, the thumbnail badge and the slice note (#35106).
+   - **Harmony** (`gap`): Not yet implemented on HarmonyOS.
+5. **Exit bar**: Every client that sends pictures in a message cuts long ones with the constants in docs/protocol/protocol.md "Pictures in a message".
+6. **Evidence**:
+   - Issues: [#35106](https://github.com/nwverse/persona/issues/35106), [#35218](https://github.com/nwverse/persona/issues/35218)
+   - Paths: `android/feature/chat/src/main/kotlin/persona/feature/chat/LongImageSlices.kt`, `web/src/lib/image-slices.ts`, `docs/protocol/protocol.md`

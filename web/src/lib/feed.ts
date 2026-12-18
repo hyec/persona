@@ -1187,12 +1187,14 @@ export interface QuickResult {
   place?: string;
 }
 
+export type AutoSectionKind = "auto" | "reference" | "summary" | "none";
+
 export type DisplayLine =
   | { kind: "chat"; id: string; line: ChatLine }
   | { kind: "feed"; id: string; item: FeedItem }
   | { kind: "quick"; id: string; result: QuickResult }
   | { kind: "day"; id: string; date: Date }
-  | { kind: "auto_section"; id: string; divider: ReactElement };
+  | { kind: "auto_section"; id: string; divider: ReactElement; sectionKind?: AutoSectionKind };
 
 /** When the user sent the line's message (feed items go before the first message sent after them). */
 function inputTime(line: ChatLine): number | undefined {

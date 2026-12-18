@@ -635,6 +635,27 @@ func TestNoBackgroundSupervisorIsAnnounced(t *testing.T) {
 		t.Fatalf("a background supervisor was announced:\n%s", first.Text)
 	}
 }
+
+func TestBackgroundJobRouteAndCallerShareActiveSeatEligibility(t *testing.T) {
+	s, f, _ := newBackgroundService(t)
+	ctx := context.Background()
+	off, old := false, time.Now().Add(-time.Hour)
+	setSettings(t, s, func(v *Settings) {
+		v.MainSupervisesOwnTasks = &off
+		v.BackgroundSupervisor, v.BackgroundSupervisorMachineID, v.BackgroundSupervisorAt = "bg1", "server", &old
+	})
+	f.setSessions("server", proto.Session{SessionID: "bg1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+	main, _, private, allowed := s.JobRoute(ctx, "bg1")
+	failSupervisionIf(t, main != "conv1" || private || !allowed, "background route: main=%q private=%v allowed=%v", main, private, allowed)
+	cctx := context.WithValue(ctx, toolCallerKey{}, toolCaller{machine: "server", conversation: "bg1"})
+	c := s.JobCaller(cctx)
+	failSupervisionIf(t, !c.Background || c.Session == "", "background caller rejected: %+v", c)
+	s.background.markBackgroundRetired("bg1")
+	_, _, private, _ = s.JobRoute(ctx, "bg1")
+	failSupervisionIf(t, !private, "retired background remained routable")
+	failSupervisionIf(t, s.JobCaller(cctx).Session != "", "retired background caller accepted")
+}
+
 func TestMainSupervisesOwnTasksDescriptionMatchesCompatibilityRoute(t *testing.T) {
 	s, f, todo := newBackgroundService(t)
 	cfg := s.settings(context.Background())

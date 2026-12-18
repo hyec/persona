@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { intercepted, probeEdge, reloadForSignIn, RELOAD_GUARD_MS } from "./edge-auth";
 import { dropImportLink, holdImportLink } from "./import-link";
 
-const res = (status: number, type = "basic", ct = "application/json", redirected = false) => ({ status, type, redirected, headers: new Headers({ "Content-Type": ct }) }) as unknown as Response;
+const res = (status: number, type = "basic", ct = "application/json", redirected = false, extra: Record<string, string> = {}) => ({ status, type, redirected, headers: new Headers({ "Content-Type": ct, ...extra }) }) as unknown as Response;
 const store = () => {
   const m = new Map<string, string>();
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
@@ -15,12 +15,19 @@ describe("what a layer in front of the hub answers with", () => {
     expect(intercepted(res(302))).toBe(true);
     expect(intercepted(res(200, "basic", "text/html; charset=utf-8"))).toBe(true);
     expect(intercepted(res(401, "basic", "text/html"))).toBe(true);
+    expect(intercepted(res(401, "basic", "text/plain; charset=utf-8"))).toBe(true);
+    expect(intercepted(res(401, "basic", ""))).toBe(true); // an empty body has no JSON content type either
+    expect(intercepted(res(403, "basic", "text/plain"))).toBe(true);
+    expect(intercepted(res(407, "basic", "text/plain"))).toBe(true);
+    expect(intercepted(res(511, "basic", ""))).toBe(true);
     expect(intercepted(res(200, "basic", "application/json", true))).toBe(true);
     expect(intercepted(res(511, "basic", "text/html"))).toBe(true);
   });
   it("leaves the hub's own answers alone", () => {
     expect(intercepted(res(200))).toBe(false);
     expect(intercepted(res(401))).toBe(false); // the hub's JSON 401 is the token's business
+    expect(intercepted(res(401, "basic", "application/problem+json"))).toBe(false);
+    expect(intercepted(res(401, "basic", "text/plain", false, { "X-Persona-Auth": "rejected" }))).toBe(false);
     expect(intercepted(res(500, "basic", "text/plain"))).toBe(false);
   });
 });

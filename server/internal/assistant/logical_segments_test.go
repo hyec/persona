@@ -1355,6 +1355,17 @@ func TestLogicalPreDispatchRestoreFailureRecoversSourceAndUnsentQueue(t *testing
 	}
 }
 
+func TestLogicalQueueSettlesSupervision(t *testing.T) {
+	s, _, st, _ := logicalPair(t, "codex")
+	msg := relayMsg{Tool: superviseTool, Text: "Task completed", OnceID: "relay-x", At: time.Now().UTC()}
+	if err := s.tryDirectRelay(t.Context(), "server", "side-chat", &msg); err != nil || msg.DeliveryQueued {
+		t.Fatalf("supervision still awaiting confirmation: %v, %+v", err, msg)
+	}
+	if pending, err := st.ConversationInputPending(t.Context(), "server", "side-chat"); err != nil || !pending {
+		t.Fatalf("missing persistent handoff: pending=%v, err=%v", pending, err)
+	}
+}
+
 func TestLogicalQueuePersistsOnePayloadAndAuthenticatedProvenance(t *testing.T) {
 	s, _, st, _ := logicalPair(t, "codex")
 	request := devicewire.NodeCall{MachineID: "server", Method: DeviceSessionSend, Params: json.RawMessage(`{"text":"duplicate body"}`), Request: "ephemeral-request", Caller: &devicewire.Caller{Kind: "device", CredentialID: "test-device"}, Submission: &devicewire.Submission{ID: "submission", Kind: "owner", OriginalText: "continue"}, Fallback: &devicewire.NodeCall{MachineID: "retired", Method: DeviceSessionSend}}

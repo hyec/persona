@@ -132,6 +132,11 @@ func (w *Writers) AudioClosed(id recordingwire.ID) { w.store().audioFileClosed(s
 // AskMinutes has recording id's minutes (a day recording's recap) made again at the next round.
 func (w *Writers) AskMinutes(id string) error { return w.engine().AskMinutes(id) }
 
+// AskMinutesSilent asks for a recap refresh with the optional no-new-push flag.
+func (w *Writers) AskMinutesSilent(id string, silent bool) error {
+	return w.engine().AskMinutesSilent(id, silent)
+}
+
 // SetMinutesTodos records the to-dos made of the actions of version of recording id's minutes.
 func (w *Writers) SetMinutesTodos(id string, version int, todos, byTask map[string]string) (*Minutes, error) {
 	return w.engine().SetMinutesTodos(id, version, todos, byTask)

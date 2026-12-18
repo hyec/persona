@@ -271,7 +271,7 @@ func (c capturePort) LiveSnapshot(ctx context.Context, id string) (recordingwire
 		}
 	}
 	if rec.MinutesState == recordingwire.MinutesReady {
-		if m, merr := e.RecordingCore().ReadMinutes(rec.ID); merr == nil && m != nil {
+		if m, merr := writers.ReadMinutesDoc(e.RecordingCore().KBDoc(), rec.ID); merr == nil && m != nil {
 			cp := *m
 			snap.Minutes = &cp
 		}

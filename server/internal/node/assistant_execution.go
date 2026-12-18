@@ -62,12 +62,7 @@ func runtimeAssistantExecution(ctx context.Context, id string, row proto.Session
 	out := proto.AssistantExecution{
 		State: proto.ExecutionUnknown, Source: "runtime", Harness: row.Agent, HarnessLabel: row.AgentLabel,
 	}
-	switch row.Status {
-	case proto.StatusWorking, proto.StatusBlocked:
-		out.State = proto.ExecutionRunning
-	case proto.StatusOffline:
-		out.State = proto.ExecutionOffline
-	}
+	out.State = proto.ExecutionStateForSessionStatus(row.Status)
 	if row.Starting {
 		out.State = proto.ExecutionStarting
 	}

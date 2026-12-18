@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
 	"github.com/nwverse/persona/server/internal/assistant/prwait"
+	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 )
 
@@ -68,7 +69,7 @@ func externalParkPRURL(r *TaskReview) string {
 		return source
 	}
 	source := triageNormalizePRURL(r.Evidence.URL)
-	if parkwatch.SourceURL(source) && otherReviewLink(source) {
+	if parkwatch.SourceURL(source) && repository.OtherReviewLink(source) {
 		return source
 	}
 	return ""

@@ -689,6 +689,74 @@ func (e *Engine) SearchTieredText(query string, messages bool, limit int, skipPa
 	return FormatSearchReport(e.searchTiered(query, messages, limit, skipPath, skip...))
 }
 
+// SearchTieredResults runs the same tiered search as SearchTieredText (CJK segmentation, paragraph proximity AND, and
+// relaxed OR fallback) and groups the matching lines into ranked Result entries (existing exported Result type) for
+// callers such as GET /api/v1/kb-search?results=1&tiered=1.
+func (e *Engine) SearchTieredResults(query, kind string, messages bool, limit int, skipPath func(rel string) bool,
+	skip ...func(line string) bool,
+) []Result {
+	if limit <= 0 || strings.TrimSpace(query) == "" {
+		return nil
+	}
+	hitLimit := max(limit*hitsPerResult, 24)
+	rep := e.searchTieredScoped(query, kind, messages, hitLimit, skipPath, skip...)
+	if len(rep.Hits) == 0 {
+		return nil
+	}
+	known := map[string]Entry{}
+	listKind := func(k string) {
+		for _, en := range e.List(k, "") {
+			known[k+"/"+en.ID] = en
+		}
+	}
+	if kind != "" {
+		listKind(kind)
+	} else {
+		for _, k := range []string{KindProject, KindChat, KindPerson, KindDoc, KindMeeting, KindEvent, KindRecording, KindTopic} {
+			listKind(k)
+		}
+	}
+	byKey := map[string]*Result{}
+	var order []*Result
+	for _, h := range rep.Hits {
+		ek, eid, ok := entryOf(h.Path)
+		if !ok {
+			parts := strings.Split(filepath.ToSlash(h.Path), "/")
+			if len(parts) == 2 && parts[0] == KindDoc {
+				if id, trimmed := strings.CutSuffix(parts[1], ".md"); trimmed && id != "" {
+					ek, eid, ok = KindDoc, id, true
+				}
+			}
+		}
+		key := h.Path
+		if ok {
+			key = ek + "/" + eid
+		}
+		r := byKey[key]
+		if r == nil {
+			if len(order) >= limit {
+				continue
+			}
+			en, found := known[key]
+			if !found && ok {
+				en = Entry{Kind: ek, ID: eid, Name: eid}
+			}
+			r = &Result{Entry: en}
+			byKey[key] = r
+			order = append(order, r)
+		}
+		r.Count = min(foundCap, r.Count+1)
+		if len(r.Hits) < hitsPerResult {
+			r.Hits = append(r.Hits, Found{Path: h.Path, Line: h.Line})
+		}
+	}
+	out := make([]Result, 0, len(order))
+	for _, r := range order {
+		out = append(out, *r)
+	}
+	return out
+}
+
 // SearchKindText preserves the plain path and line format for strict hits.
 func (e *Engine) SearchKindText(query, kind string, messages bool, limit int, skipPath func(rel string) bool,
 	skip ...func(line string) bool,

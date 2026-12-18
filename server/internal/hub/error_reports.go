@@ -14,6 +14,8 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/errreport"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	"github.com/nwverse/persona/server/internal/hub/publicshare"
 )
 
 // The hub's own errors (docs/extensions/extensions.md "Error reports"): its log's error lines and the panics of its handlers
@@ -130,7 +132,7 @@ func recoverPanics(h *Hub, next http.Handler) http.Handler {
 			if strings.HasPrefix(r.URL.Path, "/share/") || strings.HasPrefix(r.URL.Path, publicSharePrefix) || strings.Contains(r.URL.Path, "/agent-shares") {
 				// A panic value or captured stack can contain a bearer or prepared
 				// content. Sharing never sends either to logs or error telemetry.
-				shareHeaders(w)
+				publicshare.ShareHeaders(w)
 				h.logf("sharing handler failed on %s", routeOf(r))
 				h.shareTransportError(w, r, http.StatusInternalServerError, "internal")
 				return
@@ -164,7 +166,7 @@ func isArtifactPublicPath(p string) bool {
 	for _, prefix := range []string{"/s/", "/p/"} {
 		if rest, ok := strings.CutPrefix(p, prefix); ok {
 			tok, _, _ := strings.Cut(rest, "/")
-			if isWellFormedArtifactToken(tok) {
+			if artifactrules.WellFormedToken(tok) {
 				return true
 			}
 		}

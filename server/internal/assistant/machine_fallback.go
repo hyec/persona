@@ -211,43 +211,16 @@ func (s *Service) machineFallbackConversations(ctx context.Context) [][2]string 
 
 // Prefer the current launcher, then the configured and discovered alternatives.
 func (s *Service) machineFallbackLauncher(ctx context.Context, machine, preferred string, cfg Settings) (launcher, passed string) {
-	var candidates []string
-	add := func(name string) {
-		name = strings.TrimSpace(name)
-		if name == "" || proto.IsExternalLauncher(name) || slices.Contains(candidates, name) {
-			return
-		}
-		candidates = append(candidates, name)
-	}
-	add(preferred)
-	add(cfg.Launcher)
-	add(s.launcherNow(ctx))
-	for _, fb := range limitFallbacksOf(cfg) {
-		add(fb)
-	}
-	type discoveredFallback struct {
-		name  string
-		agent string
-	}
-	var discovered []discoveredFallback
-	if list, known := s.models().LaunchersHere(ctx, machine); known {
-		agentOf := s.models().CandidateAgentLookup(ctx, machine, list, known)
-		for _, l := range list {
-			if l.Source != proto.ExternalLauncherSource && !l.IsAgyProfile() {
-				discovered = append(discovered, discoveredFallback{name: l.Name, agent: cmp.Or(l.Agent, agentOf(l.Name))})
-			}
-		}
-	}
-	discovered = append(discovered, discoveredFallback{name: "claude", agent: "claude"})
-	models.SortReplacementOrder(discovered, func(d discoveredFallback) (string, string) {
-		return d.name, d.agent
-	})
-	for _, d := range discovered {
-		add(d.name)
-	}
+	candidates := s.models().MachineFallbackCandidates(ctx, machine, preferred, cfg.Launcher, limitFallbacksOf(cfg))
+	return s.compatibleFallbackLauncher(ctx, machine, candidates, false)
+}
 
+func (s *Service) compatibleFallbackLauncher(ctx context.Context, machine string, candidates []string, newSpace bool) (launcher, passed string) {
 	var skipped []string
 	for _, name := range candidates {
+		if name == "" || proto.IsExternalLauncher(name) || newSpace && s.models().ModelPickRefusal(ctx, machine, name, s.lang(ctx), true) != nil {
+			continue
+		}
 		if h, found := s.models().LauncherHealth(ctx, machine, name); found && h.Unusable() {
 			skipped = append(skipped, name+": "+cmp.Or(h.Kind, h.State))
 			continue

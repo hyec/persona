@@ -19,7 +19,7 @@ import (
 
 // Store is the narrow KB surface the recording extension needs. The Core owns
 // the locks, the undo journal, recovery and all durable writes; the caller
-// holds no lock and never sees a path. The six methods map one-to-one onto the
+// holds no lock and never sees a path. The eight methods map one-to-one onto the
 // coarse kbdoc use cases of *kb.KBDoc.
 type Store interface {
 	// Commit is the single atomic multi-part write entry point. The Core takes
@@ -39,9 +39,20 @@ type Store interface {
 	// and max bounds the slice; the chunk's Next advances a paged read.
 	GetAsset(ctx context.Context, id kbdoc.DomainID, assetID kbdoc.AssetID, offset, max int64) (kbdoc.AssetChunk, error)
 
-	// ReadSnapshot aggregates one domain record's requested document parts.
-	// With no kinds the Core returns the metadata-only snapshot.
+	// ReadSnapshot aggregates one domain record's requested document parts
+	// together with its books and asset references. With no kinds the Core
+	// returns the metadata-only snapshot.
 	ReadSnapshot(ctx context.Context, id kbdoc.DomainID, parts ...kbdoc.DocKind) (kbdoc.Snapshot, error)
+
+	// ReadPart reads exactly one document part without aggregating the books
+	// or assets. A missing domain or part is kbdoc.CodeNotFound; a real I/O
+	// failure is kbdoc.CodeUnavailable and never an empty part.
+	ReadPart(ctx context.Context, id kbdoc.DomainID, kind kbdoc.DocKind) (kbdoc.DocPart, error)
+
+	// ReadBook reads exactly one structured book without touching the other
+	// books or the asset manifest. A missing domain or book is
+	// kbdoc.CodeNotFound; a real I/O failure is kbdoc.CodeUnavailable.
+	ReadBook(ctx context.Context, id kbdoc.DomainID, book kbdoc.BookName) (kbdoc.BookPatch, error)
 
 	// List pages through domain records newest-first.
 	List(ctx context.Context, q kbdoc.ListQuery) (kbdoc.ListPage, error)

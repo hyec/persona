@@ -2653,6 +2653,24 @@ type ErrorFrame struct {
 	Column   int    `json:"column,omitempty"`
 	// Persona's own code, not a library's or the system's.
 	InApp bool `json:"in_app,omitempty"`
+	// A native frame's instruction address, lowercase hexadecimal: with the report's images, a backend that has the
+	// debug symbols symbolicates it.
+	Address string `json:"address,omitempty"`
+}
+
+// ErrorImage: A binary image a native stack ran through: which build of it (its UUID, by which debug symbols such as
+// a dSYM are found) and where it was loaded.
+type ErrorImage struct {
+	// The image's file name, never a path.
+	Name string `json:"name,omitempty"`
+	// The image's build UUID (Mach-O LC_UUID), lowercase.
+	Uuid string `json:"uuid"`
+	// Where the image was loaded, lowercase hexadecimal.
+	Address string `json:"address"`
+	// The image's size in bytes, when known.
+	Size int `json:"size,omitempty"`
+	// The CPU architecture, such as arm64e.
+	Arch string `json:"arch,omitempty"`
 }
 
 // ErrorException: one exception of a report; frames innermost last (the order Sentry uses).
@@ -2695,6 +2713,8 @@ type ErrorReport struct {
 	Tags        map[string]string `json:"tags,omitempty"`
 	// It happened in an earlier run of the app and is sent now.
 	PreviousLaunch bool `json:"previous_launch,omitempty"`
+	// The binary images the frames' addresses fall in, for symbolication.
+	Images []ErrorImage `json:"images,omitempty"`
 	// Set by the manager: reports with the same one are the same problem.
 	Fingerprint string `json:"fingerprint,omitempty"`
 	// Set by the manager: how many of this fingerprint it folded into this one (1 or more).
@@ -9395,7 +9415,7 @@ func (v KBRecordingMeetingID) String() string { return string(v) }
 
 // KBRawSpeakerTurn: one engine-labelled speaking interval encoded as [start_seconds, end_seconds, cluster]. The hub
 // validates the finite, nonnegative times and nonempty cluster, then assigns its own speaker ids; no names or
-// voiceprints are accepted.
+// biometric profiles are accepted.
 // It stays opaque: Heterogeneous JSON tuple [start, end, cluster].
 type KBRawSpeakerTurn json.RawMessage
 
@@ -9407,11 +9427,40 @@ func (v *KBRawSpeakerTurn) UnmarshalJSON(data []byte) error {
 	return (*json.RawMessage)(v).UnmarshalJSON(data)
 }
 
+// KBSpeakerRole: A generic role hint for one raw speaker cluster. The hub uses owner only for its existing
+// owner-speaker mark and never stores a name, biometric profile or extension-specific profile.
+// A value this side does not know keeps its raw string and is not Valid.
+type KBSpeakerRole string
+
+const (
+	KBSpeakerRoleOwner   KBSpeakerRole = "owner"
+	KBSpeakerRoleOther   KBSpeakerRole = "other"
+	KBSpeakerRoleUnknown KBSpeakerRole = "unknown"
+)
+
+// KBSpeakerRoles are the values of KBSpeakerRole, in order.
+var KBSpeakerRoles = []KBSpeakerRole{KBSpeakerRoleOwner, KBSpeakerRoleOther, KBSpeakerRoleUnknown}
+
+// Valid reports whether v is one of KBSpeakerRoles.
+func (v KBSpeakerRole) Valid() bool {
+	switch v {
+	case KBSpeakerRoleOwner, KBSpeakerRoleOther, KBSpeakerRoleUnknown:
+		return true
+	}
+	return false
+}
+
+type KBSpeakerRoleHint struct {
+	Role KBSpeakerRole `json:"role"`
+	// Optional finite confidence in the role, from 0 to 1.
+	Confidence *float64 `json:"confidence,omitempty"`
+}
+
 // KBPutSpeakerTurnsParams: kb.put_speaker_turns (permission kb.put_speaker_turns, granted by name only): import a
 // generic raw speaker timeline into a day recording or a meeting accepted by the existing speaker layer. run
 // identifies this attempt for idempotent retries: the same run and body change nothing, and the same run with another
 // body returns run_reused. engine names the producing tool. covered optionally lists the analyzed spans in recording
-// seconds. Only times and raw cluster labels are accepted; the hub never stores embeddings, voiceprint vectors,
+// seconds. Only times and raw cluster labels are accepted; the hub never stores embeddings, biometric profiles,
 // speaker names or extension-specific profile fields. A cleared roster, expired transcript, unsupported recording,
 // deleted recording or read-only knowledge base is refused with a structured code.
 type KBPutSpeakerTurnsParams struct {
@@ -9423,6 +9472,10 @@ type KBPutSpeakerTurnsParams struct {
 	// Analyzed [start, end] spans in recording seconds; omitted when unknown.
 	Covered [][]float64        `json:"covered,omitempty"`
 	Turns   []KBRawSpeakerTurn `json:"turns"`
+	// Optional role hints keyed by a cluster label appearing in turns. At most one cluster may be owner. The hints join
+	// the import idempotency digest. The hub applies owner to its existing owner-speaker mark only while the user has
+	// not manually edited speaker identity.
+	Speakers map[string]KBSpeakerRoleHint `json:"speakers,omitempty"`
 }
 
 type KBPutSpeakerTurnsResult struct {
@@ -9474,6 +9527,13 @@ type KBReadRecordingAudioResult struct {
 	// The next position to request: the current position while more contiguous audio may remain, or the next held span
 	// after a gap. Absent when no held audio remains at or after this read.
 	NextFromSeconds *float64 `json:"next_from_seconds,omitempty"`
+	// Present for an active day-audio staging window: whether the uploader marked the set complete. Absent for meetings
+	// and after the window closes or expires.
+	AudioUploadComplete *bool `json:"audio_upload_complete,omitempty"`
+	// RFC 3339 time of the first completion mark; present only when audio_upload_complete is true.
+	AudioSealedAt string `json:"audio_sealed_at,omitempty"`
+	// RFC 3339 deadline of the active day-audio staging window; absent for meetings and after closure or expiry.
+	AudioUntil string `json:"audio_until,omitempty"`
 }
 
 // KBRegenerateRecapParams: kb.regenerate_recap (permission kb.regenerate_recap, granted by name only): ask the
@@ -9482,6 +9542,9 @@ type KBReadRecordingAudioResult struct {
 // neither writes the recap directly nor waits for the model.
 type KBRegenerateRecapParams struct {
 	ID KBRecordingID `json:"id"`
+	// When true, refreshing a day recap does not arm a new historical or next-day push. An already waiting normal
+	// evening push remains armed. Ignored for meeting minutes.
+	Silent bool `json:"silent,omitempty"`
 }
 
 type KBRegenerateRecapResult struct {
@@ -15779,6 +15842,7 @@ var newDef = map[string]func() any{
 	"NotifyAction":                        func() any { return new(NotifyAction) },
 	"NotifyActionInput":                   func() any { return new(NotifyActionInput) },
 	"ErrorFrame":                          func() any { return new(ErrorFrame) },
+	"ErrorImage":                          func() any { return new(ErrorImage) },
 	"ErrorException":                      func() any { return new(ErrorException) },
 	"ErrorBreadcrumb":                     func() any { return new(ErrorBreadcrumb) },
 	"ErrorReport":                         func() any { return new(ErrorReport) },
@@ -16150,6 +16214,7 @@ var newDef = map[string]func() any{
 	"KBHit":                               func() any { return new(KBHit) },
 	"KBUpdateParams":                      func() any { return new(KBUpdateParams) },
 	"KBUpdateResult":                      func() any { return new(KBUpdateResult) },
+	"KBSpeakerRoleHint":                   func() any { return new(KBSpeakerRoleHint) },
 	"KBPutSpeakerTurnsParams":             func() any { return new(KBPutSpeakerTurnsParams) },
 	"KBPutSpeakerTurnsResult":             func() any { return new(KBPutSpeakerTurnsResult) },
 	"KBAckRecordingAudioParams":           func() any { return new(KBAckRecordingAudioParams) },

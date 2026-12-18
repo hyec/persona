@@ -175,12 +175,17 @@ func (s *Service) postToInbox(ctx context.Context, machine, session string, a in
 		if a.folder != "" {
 			row.Folder, row.FolderBy, row.FolderOf = a.folder, FolderByUser, ""
 		}
+		if row.DoneAt != nil {
+			row.detachTurn()
+			row.retireTurn(false)
+		}
 		row.DoneAt, row.DoneBy, row.Read = nil, "", false
 		b.noteReceived(row, prev, said)
 		row.Summary, row.Body, row.TriagedBy, row.Urgent = summary, body, "rules", false
 		b.noteTriaged(row)
 		b.applyPolicyTier(row)
 	}
+	syncExtRuleVis(ctx, s)
 	writeCtx := context.WithValue(ctx, inboxPostConversation{}, [2]string{machine, session})
 	failed := s.saveInboxPrepared(writeCtx, []*InboxItem{it}, func(row *InboxItem) *InboxItem {
 		// Saving is serialized before selecting the target, so concurrent posts

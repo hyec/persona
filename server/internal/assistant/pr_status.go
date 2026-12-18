@@ -1003,7 +1003,7 @@ func parkWaitsOnPR(r *TaskReview, urls ...string) bool {
 			return false
 		}
 		source := taskapp.PRObjectURL(e.URL)
-		if source == "" || ciPRURL.FindString(source) != source && !otherReviewLink(source) { // the PR itself (#24499); other hosts: code_host.go
+		if source == "" || ciPRURL.FindString(source) != source && !repository.OtherReviewLink(source) { // the PR itself (#24499); other hosts: code_host.go
 			return false
 		}
 		return slices.ContainsFunc(urls, func(u string) bool { return triageNormalizePRURL(u) == source })

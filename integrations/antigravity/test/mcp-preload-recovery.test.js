@@ -603,11 +603,101 @@ describe('warm reconnect with an unreadable or missing proxy pid (#33248)', () =
     await client.prompt('s-warm-stale', [{ type: 'text', text: 'next send' }])
   })
 
-  it('does not mark a cold worker when its first discovery never confirms', TIMEOUT, async (t) => {
-    const { dir, client } = makeHarness(t, {}, { verifyPersonaMcp: true, mcpPreloadRetryLimit: 0 })
+  it('marks a cold worker stale after an unconfirmed first discovery so it cannot be reused forever', TIMEOUT, async (t) => {
+    // Regression for the 2026-12-18 14:56 incident: after a cutover the cold worker failed every bounded confirmation
+    // but was neither warm nor plugin-skipped, so it was never flagged and two sends 9 s apart hit the same process.
+    const { dir, client, logs } = makeHarness(t, {}, { verifyPersonaMcp: true, mcpPreloadRetryLimit: 0 })
     await assert.rejects(client.ensureSessionLoaded('s-cold', dir, MCP_SERVERS), { code: 'agy_mcp_unavailable' })
-    assert.ok(!client.mcpStaleFor)
-    assert.equal(client.mcpDiscoveryStaleReason(), '')
+    assert.equal(client.mcpStale, 'discovery_unconfirmed')
+    assert.match(client.mcpDiscoveryStaleReason(), /unconfirmed/)
+    assert.deepEqual(preloadLogs(logs).at(-2), {
+      event: 'agy_mcp_preload', method: 'session/resume', outcome: 'worker_marked_stale',
+      reason: 'discovery_unconfirmed', cause: 'cold_discovery_unconfirmed', coldGenerations: 1,
+    })
+  })
+
+  it('withholds the cold marker when another healthy session is already loaded on the shared worker', TIMEOUT, async () => {
+    // ma-review P2: a pool worker is shared by channel+cwd across sessions. A brand-new session failing discovery on a
+    // worker that already serves a loaded session must not be flagged/replaced (that would drop the healthy session's
+    // live MCP connection). The failing session itself is still cold (it is recorded only after recovery succeeds).
+    const logs = []
+    const client = new AgyAcpClient({ verifyPersonaMcp: true, mcpPreloadRetryLimit: 0, mcpReceiptWaitMs: 0, log: (m) => logs.push(m) })
+    client.loadedSessions.set('s-healthy-other', { loadedAt: Date.now() - 1000, inspectOnly: false })
+    await assert.rejects(
+      client._recoverMcpPreload({
+        sessionId: 's-new-cold', params: { cwd: process.cwd() }, originMethod: 'session/resume',
+        probe: { child: {}, receipt: undefined }, seq: 1, signal: undefined, timeoutMs: 30000,
+        reason: 'discovery_unconfirmed', previousResult: {},
+      }),
+      { code: 'agy_mcp_unavailable' },
+    )
+    assert.equal(client.mcpStale, null, 'a shared worker with a healthy loaded session is not flagged cold')
+    assert.equal(client.mcpColdMarkedGenerations, 0)
+    assert.deepEqual(preloadLogs(logs).at(-2), {
+      event: 'agy_mcp_preload', method: 'session/resume', outcome: 'cold_stale_held',
+      reason: 'discovery_unconfirmed', cause: 'shared_worker_sessions', loadedSessions: 1,
+    })
+  })
+
+  it('keeps one cold marker for the same bad child across repeated sends and spends no extra generation', TIMEOUT, async (t) => {
+    const { dir, client } = makeHarness(t, {}, { verifyPersonaMcp: true, mcpPreloadRetryLimit: 0 })
+    const servers = MCP_SERVERS
+    for (let i = 0; i < 2; i++) {
+      await assert.rejects(client.ensureSessionLoaded(`s-cold-repeat-${i}`, dir, servers), { code: 'agy_mcp_unavailable' })
+    }
+    assert.equal(client.mcpStale, 'discovery_unconfirmed')
+    assert.equal(client.mcpColdMarkedGenerations, 1, 'the same child failing twice is one replacement generation')
+    assert.equal(client.mcpColdMarkedChild, client.proc)
+  })
+
+  it('caps cold-worker replacement generations and retries only after the cooldown', TIMEOUT, async (t) => {
+    const { dir, client } = makeHarness(
+      t, {}, { verifyPersonaMcp: true, mcpPreloadRetryLimit: 0, mcpColdStaleReplaceLimit: 2, mcpColdStaleCooldownMs: 1000 },
+    )
+    const child = {}
+    assert.equal(client._markColdWorkerStale(child, 0), true)
+    assert.equal(client._markColdWorkerStale({}), true)
+    assert.equal(client._markColdWorkerStale({}, 10), false, 'third distinct generation is held until cooldown')
+    assert.equal(client.mcpColdCooldownUntil, 1010)
+    // A new generation inside the cooldown stays unflagged.
+    assert.equal(client._markColdWorkerStale({}, 500), false)
+    // After the cooldown the budget resets and one round is allowed again.
+    assert.equal(client._markColdWorkerStale({}, 1010), true)
+    assert.equal(client.mcpColdMarkedGenerations, 1)
+  })
+
+  it('resets the cold replacement budget once discovery confirms', TIMEOUT, async (t) => {
+    const { dir, client } = makeHarness(t, {}, { verifyPersonaMcp: true, mcpPreloadRetryLimit: 0 })
+    await assert.rejects(client.ensureSessionLoaded('s-cold-budget', dir, MCP_SERVERS), { code: 'agy_mcp_unavailable' })
+    assert.ok(client.mcpColdMarkedGenerations > 0)
+    client._resetColdStaleBudget()
+    assert.equal(client.mcpColdMarkedGenerations, 0)
+    assert.equal(client.mcpColdMarkedChild, null)
+    assert.equal(client.mcpColdCooldownUntil, 0)
+  })
+
+  it('replaces the flagged cold worker and rediscovers on the fresh process (#12-18 incident)', TIMEOUT, async (t) => {
+    const { dir, client, setCfg } = makeHarness(t, {}, { verifyPersonaMcp: true, mcpPreloadRetryLimit: 0 })
+    const servers = proxiedMcp(dir, [{ name: 'agents_list', inputSchema: { type: 'object' } }])
+    await assert.rejects(client.ensureSessionLoaded('s-cold-replace', dir, servers), { code: 'agy_mcp_unavailable' })
+    const firstChild = client.proc
+    assert.equal(client.mcpStale, 'discovery_unconfirmed')
+
+    // The runtime guard recycles the idle flagged worker; the fresh child gets a working proxy.
+    client.replaceStaleWorker = async (worker) => {
+      assert.equal(worker, client)
+      await worker.recycle('idle cold discovery replacement')
+      return true
+    }
+    const replaced = await client.replaceStaleBeforeReuse()
+    assert.equal(replaced, true)
+    assert.notEqual(client.proc, firstChild)
+    assert.equal(client.mcpStale, null)
+
+    setCfg({ preload: true })
+    await client.ensureSessionLoaded('s-cold-replace', dir, servers)
+    assert.equal(client.mcpPromptIssue('s-cold-replace'), undefined)
+    assert.equal(client.mcpColdMarkedGenerations, 0, 'a successful discovery resets the cold budget')
   })
 
   it('marks a cold worker whose agy skipped plugins while offline once it allows them again', TIMEOUT, async (t) => {
@@ -697,6 +787,18 @@ describe('warm reconnect with an unreadable or missing proxy pid (#33248)', () =
     assert.ok(gaps[0] >= 240 && gaps[0] < 400, `first backoff ~250 ms, got ${gaps[0]}`)
     assert.ok(gaps[1] >= 490 && gaps[1] < 700, `second backoff ~500 ms, got ${gaps[1]}`)
     assert.ok(gaps[2] >= 990 && gaps[2] < 1_300, `third backoff ~1000 ms, got ${gaps[2]}`)
+  })
+
+  it('uses the enlarged cold-start confirmation window and backoff table by default', () => {
+    // The 2026-12-18 high-load cutover incident exhausted two retries in ~1.6 s because the default receipt window
+    // was only 500 ms and the backoff table started at 250 ms. Pin the enlarged cold-start budget.
+    const client = new AgyAcpClient({ verifyPersonaMcp: true })
+    assert.equal(client.mcpReceiptWaitMs, 2_000)
+    assert.deepEqual(client.mcpDiscoveryBackoffMs, [500, 1_000, 2_000])
+    assert.equal(client.mcpPreloadRetryLimit, 2)
+    assert.ok(client.mcpPreloadRecoveryBudgetMs >= 15_000)
+    assert.equal(client.mcpColdStaleReplaceLimit, 2)
+    assert.equal(client.mcpColdStaleCooldownMs, 10 * 60_000)
   })
 
   it('caps the discovery backoff at the remaining recovery budget and repeats the last table entry', () => {

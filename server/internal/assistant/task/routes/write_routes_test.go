@@ -334,7 +334,7 @@ func TestWriteLinkError(t *testing.T) {
 func TestCapabilitiesAreTheCoreTaskContracts(t *testing.T) {
 	want := []string{assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskReadRoutes,
 		assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskInbox, assistantwire.CapabilityTaskSearch,
-		assistantwire.CapabilityTaskSummaryV2}
+		assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskRounds}
 	if got := Capabilities(); !slices.Equal(got, want) {
 		t.Fatalf("capabilities %v, want %v", got, want)
 	}

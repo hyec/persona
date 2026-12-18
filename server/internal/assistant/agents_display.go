@@ -30,8 +30,17 @@ type agentPrefsHost struct {
 }
 
 func (h agentPrefsHost) FleetOn() bool                 { return h.s.fleetOn() }
-func (h agentPrefsHost) LiveChanged()                  { h.s.fleetLive().LiveChanged(false) }
 func (h agentPrefsHost) BotmuxOwner() agentprefs.Owner { return h.s.botmuxOwner() }
+
+func (h agentPrefsHost) UnreadChanged(list bool) {
+	if !list {
+		h.s.fleetLive().LiveChanged(false)
+		return
+	}
+	for _, machine := range h.s.fleetMachines() {
+		h.s.publishSessions(machine.ID)
+	}
+}
 
 // The component's names under the root's, for the root files that still call them.
 func (s *Service) useHerdrTabName(ctx context.Context) bool {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec"
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -285,10 +286,10 @@ func workAgentResume(kind, cmd, id string) string {
 		return cmd + " --conversation " + id
 	}
 	if kind == cursorAgent {
-		if native, ok := cursorNativeID(id); ok {
+		if native, ok := cursor.ECursorNativeID(id); ok {
 			return cmd + " --resume " + native
 		}
-		if cursorUUID.MatchString(id) {
+		if cursor.ECursorUUID.MatchString(id) {
 			return cmd + " --resume " + strings.ToLower(id)
 		}
 	}

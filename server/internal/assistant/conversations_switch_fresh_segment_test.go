@@ -263,7 +263,7 @@ func TestConversationSwitchFreshSegmentRefusesPendingInteraction(t *testing.T) {
 		want          bool
 	}{{"connected", "server", true}, {"", "", false}} {
 		r.s.fleet.mu.Lock()
-		r.s.fleet.interactions["ix_alias"] = &pending{ix: proto.Interaction{ID: "ix_alias", SessionID: "busy-chat", MachineID: tc.card}}
+		r.s.fleet.interactions = map[string]*pending{"ix_alias": {ix: proto.Interaction{ID: "ix_alias", SessionID: "busy-chat", MachineID: tc.card}}}
 		r.s.fleet.mu.Unlock()
 		ordinaryBlocked := r.s.conversationSwitchBlocked(tc.machine, "busy-chat", proto.Session{})
 		hostBlocked, _ := (convswitchHost{s: r.s}).ConversationSwitchBlocked(tc.machine, "busy-chat", proto.Session{}, false)

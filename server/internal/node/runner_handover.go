@@ -121,9 +121,11 @@ type runnerRecord struct {
 }
 
 // runnerRecords serializes record writes and removals in this process, and remembers what was last written.
-// It is the injectable default handle for the resident.RecordStore extracted in issue-33387 Wave6-1; the
-// process hot-upgrade container (processHotUpgrade) binds the same handle for assembly and tests.
-var runnerRecords = resident.NewHandle(resident.NewRecordStore())
+// It is the process-long RecordStore for runner handover records. The startup handover entrypoints run before
+// a Node/Resident kernel is attached and are reached from the node process entry, so this remains a package
+// singleton like the other process-lifecycle handover tables; tests reset it with Clear. W6-5 removed the
+// transitional resident.Handle slot and the unused processHotUpgrade injection container around it.
+var runnerRecords = resident.NewRecordStore()
 
 // writeRunnerRecord writes rec unless it is what was written last, or still (when given) says it no longer holds.
 func writeRunnerRecord(dataDir string, rec runnerRecord, still func() bool) error {
@@ -131,12 +133,12 @@ func writeRunnerRecord(dataDir string, rec runnerRecord, still func() bool) erro
 	if err != nil {
 		return err
 	}
-	return runnerRecords.Get().Write(string(rec.Conv), runnerRecordPath(dataDir, rec.Conv), data, still)
+	return runnerRecords.Write(string(rec.Conv), runnerRecordPath(dataDir, rec.Conv), data, still)
 }
 
 // retireRunnerRecord removes conv's record, a conversation's or a companion's: its runner ended in this process.
 func retireRunnerRecord(dataDir, conv string) {
-	runnerRecords.Get().Retire([]string{conv, companionRecordKey(conv)}, func() {
+	runnerRecords.Retire([]string{conv, companionRecordKey(conv)}, func() {
 		_ = os.Remove(runnerRecordPath(dataDir, conv))
 		_ = os.Remove(companionRecordPath(dataDir, conv))
 	})
@@ -177,32 +179,6 @@ type runnerHandoverState struct {
 }
 
 var runnerHandover = runnerHandoverState{}
-
-// processHotUpgrade is the injectable transitional container for the eight process-long hot-upgrade tables
-// (issue-33387 Wave6-1): strongly typed resident.Handle slots bound to the package defaults existing call
-// sites still use, so no call site or behavior changes. Set isolates an instance; W6-5 routes through it.
-type processHotUpgrade struct {
-	slots      *resident.Handle[*runnerSlotTable]
-	inputs     *resident.Handle[*handover.InSeqTracker]
-	handover   *resident.Handle[*runnerHandoverState]
-	records    *resident.Handle[*resident.RecordStore]
-	herdr      *resident.Handle[*atomic.Pointer[herdrHost]]
-	assistants *resident.Handle[*sync.Map]
-	companions *resident.Handle[*sync.Map]
-	ledgers    *resident.Handle[*sync.Map]
-}
-
-// defaultHotUpgrade binds the container's handles to the package-level default instances.
-var defaultHotUpgrade = &processHotUpgrade{
-	slots:      resident.NewHandle(runnerSlots),
-	inputs:     resident.NewHandle(runnerInputs),
-	handover:   resident.NewHandle(&runnerHandover),
-	records:    runnerRecords,
-	herdr:      resident.NewHandle(&handoverHerdr),
-	assistants: resident.NewHandle(&liveAssistants),
-	companions: resident.NewHandle(&liveCompanions),
-	ledgers:    resident.NewHandle(&codexLedgers),
-}
 
 // stopRunnerExit ends the hot exit's handover state machine this process left waiting in its spawn stage, and waits
 // until it returned. A real exit never gets here (the process is replaced); a process that goes on as another node,

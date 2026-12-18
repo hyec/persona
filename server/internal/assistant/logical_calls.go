@@ -455,6 +455,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 					s.notesSendOutcome(ctx, activeCarry, false)
 					reply := logicalQueuedReply{OK: true, Queued: seen != "accepted" && seen != "rejected" && seen != db.ConversationInputDismissed, Duplicate: seen != "", SessionID: wireids.SessionID(id), ClientMsgID: wireids.ClientMsgID(client)}
 					if reply.Queued {
+						reply.QueuedDurable = true // EnqueueConversationInput succeeded or the store found the pending receipt.
 						// Not gone in yet: the sender sees its bubble with why at once (logical_undelivered.go), and so does
 						// every other device from the next snapshot. Never a bare success that then vanishes.
 						kept := s.logicalQueuedMessage(ctx, machine, id, client)

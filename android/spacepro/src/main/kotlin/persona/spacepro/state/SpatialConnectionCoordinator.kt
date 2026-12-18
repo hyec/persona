@@ -89,10 +89,13 @@ internal class SpatialConnectionCoordinator(
     private val savedPromptsCoordinator: SpatialSavedPromptsCoordinator,
     private val starredMessagesCoordinator: SpatialStarredMessagesCoordinator,
     private val agentLifecycleCoordinator: SpatialAgentLifecycleCoordinator,
+    private val agentModesCoordinator: SpatialAgentModesCoordinator,
+    private val terminalPanesCoordinator: SpatialTerminalPanesCoordinator,
+    private val swarmBoardCoordinator: SpatialSwarmBoardCoordinator,
     private val messageSendCoordinator: SpatialMessageSendCoordinator,
     private val sessionStreamCoordinator: SpatialSessionStreamCoordinator,
     private val onCancelVoiceListening: () -> Unit,
-    private val onEnsureTerminalPreview: (SessionKey) -> Unit,
+    private val onEnsureTerminalPreview: (SessionKey, Long?, Boolean) -> Unit,
     private val onRefreshSessionReview: (SessionKey) -> Unit,
 ) {
     private val pairing = PairingJobs(runtime.hubStorageLock)
@@ -100,6 +103,7 @@ internal class SpatialConnectionCoordinator(
     private var localProbeJob: Job? = null
     private var noticeCollectorJob: Job? = null
     private var connectionStateJob: Job? = null
+    private var socketHelloJob: Job? = null
     private var routeStateJob: Job? = null
     private var featureStateJob: Job? = null
     private var tunnelStatusJob: Job? = null
@@ -131,6 +135,7 @@ internal class SpatialConnectionCoordinator(
         val sessionsToSubscribe: List<SessionKey>,
         val terminalsToResubscribe: List<SessionKey>,
         val confirmedRemovalKeys: List<SessionKey> = emptyList(),
+        val promotedTerminalKeys: List<SessionKey> = emptyList(),
     )
 
     fun reconnectHub() {
@@ -149,7 +154,7 @@ internal class SpatialConnectionCoordinator(
             val childScope = runtime.hubCoroutineScope ?: defaultScope
             val chatTransport = runtime.activeChatTransport ?: return@synchronized false
             val messageTransport = runtime.activeMessageTransport as? HttpMessageTransport ?: return@synchronized false
-            val terminalTransport = runtime.activeTerminalTransport ?: return@synchronized false
+            val terminalTransport = runtime.activeTerminalTransport as? HubTerminalTransport ?: return@synchronized false
             val inboxTransport = runtime.activeInboxTransport as? HttpInboxAssistantTransport ?: return@synchronized false
             snapshotRefreshJob?.cancel()
             snapshotRefreshJob = childScope.launch {
@@ -432,6 +437,7 @@ internal class SpatialConnectionCoordinator(
                         remoteScreenTargets = initialScreen?.let { mapOf(it.machineId to it) }.orEmpty(),
                         remoteScreenCredentials = RemoteScreenTargets.demoCredentials,
                         activeRemoteScreenMachineId = initialScreen?.machineId,
+                        swarmBoard = SpatialSwarmBoardState(hubGeneration = demoGen),
                         hubParity = HubParitySnapshot(
                             inboxItems = demoInbox,
                             todos = demoTodos,
@@ -455,8 +461,16 @@ internal class SpatialConnectionCoordinator(
                             archivedSessions = SpatialAgentLifecycleModel.demoArchivedSessions(machines, localizedContext),
                             archivesLoaded = true,
                         ),
+                        terminalPanes = SpatialTerminalPanesState(
+                            available = true,
+                            homeSpaceAvailable = true,
+                            openInFolderAvailable = true,
+                            newSpaceAvailable = true,
+                            canWrite = true,
+                        ),
                     )
                 }
+                swarmBoardCoordinator.seedDemoSummariesLocked()
                 sessionStreamCoordinator.attachHubCollectorsLocked(
                     connection = demo,
                     hubGen = demoGen,
@@ -480,7 +494,7 @@ internal class SpatialConnectionCoordinator(
             }
             initialAgent?.key?.let { key ->
                 sessionStreamCoordinator.loadSessionItemsFor(key, demoGen, demo, demo.hubScope, childScope)
-                onEnsureTerminalPreview(key)
+                onEnsureTerminalPreview(key, demoGen, false)
             }
 
             if (runtime.isCurrentHubGen(demoGen)) {
@@ -500,6 +514,7 @@ internal class SpatialConnectionCoordinator(
                     overviewWindowOpen = it.overviewWindowOpen,
                     savedWorkspace = null,
                     workspaceMode = WorkspaceMode.Unpaired,
+                    swarmBoard = SpatialSwarmBoardState(hubGeneration = runtime.lifecycleGen),
                 )
             }
             resources
@@ -746,6 +761,7 @@ internal class SpatialConnectionCoordinator(
                     overviewWindowOpen = it.overviewWindowOpen,
                     savedWorkspace = null,
                     workspaceMode = WorkspaceMode.Unpaired,
+                    swarmBoard = SpatialSwarmBoardState(hubGeneration = runtime.lifecycleGen),
                 )
             }
             resources
@@ -796,6 +812,23 @@ internal class SpatialConnectionCoordinator(
             config = config,
             initialNetwork = HubNetwork(id = "spacepro", available = true),
             onReady = { conn ->
+                // Reset any stale prior-socket grants ONCE while preserving terminals already subscribed on this
+                // exact socket generation, and immediately resubscribe remaining tracked terminals BEFORE HTTP
+                // hydration starts so slow HTTP calls or the 8s onReady timeout never strand terminal streams.
+                val readySockGen = conn.currentHello.value?.generation
+                terminalCoordinator.onSocketReconnectReset(hubGen, preserveSocketGen = readySockGen)
+                for (key in sessionStreamCoordinator.trackedTerminalsSnapshot()) {
+                    if (!runtime.isCurrentLiveConnection(hubGen, conn)) break
+                    if (terminalCoordinator.isSubscribedOnCurrentSocket(key)) continue
+                    sessionStreamCoordinator.subscribeTerminalIfStillTracked(
+                        hubGen = hubGen,
+                        connection = conn,
+                        terminalTransport = terminalTransport,
+                        sessionKey = key,
+                        isReconnect = true,
+                    )
+                }
+                swarmBoardCoordinator.onHubReconnected(hubGen)
                 refreshLiveSnapshot(
                     hubGen = hubGen,
                     connection = conn,
@@ -861,6 +894,7 @@ internal class SpatialConnectionCoordinator(
                 hubWebAccess = initialWebAccess,
                 localHubProbe = current.localHubProbe.copy(probing = false),
                 remoteScreenCredentials = RemoteScreenTargets.credentialsFor(activeAddress, token, fingerprint, systemOrigins),
+                swarmBoard = SpatialSwarmBoardState(hubGeneration = hubGen),
             )
         }
 
@@ -905,6 +939,7 @@ internal class SpatialConnectionCoordinator(
                 }
                 starredMessagesCoordinator.onHubFeaturesChanged()
                 agentLifecycleCoordinator.onHubFeaturesChanged(features, hubGen)
+                terminalPanesCoordinator.onHubFeaturesChanged(features, hubGen)
             }
         }
         tunnelStatusJob?.cancel()
@@ -918,12 +953,23 @@ internal class SpatialConnectionCoordinator(
                 }
         }
         sshTunnel.show(hubId)
+        socketHelloJob?.cancel()
+        socketHelloJob = childScope.launch {
+            connection.currentHello.collect { hello ->
+                // Reset terminal grants ONLY when the underlying socket actually drops (`hello == null`),
+                // never on temporary slow-ping `Connecting` degradation of the same live socket.
+                if (hello == null) {
+                    terminalCoordinator.onSocketReconnectReset(hubGen, onlyIfDisconnected = true)
+                }
+            }
+        }
         routeStateJob?.cancel()
         routeStateJob = childScope.launch {
             connection.route.collect { route ->
                 val url = route?.endpoint?.url ?: return@collect
                 synchronized(runtime.hubStorageLock) {
                     if (runtime.lifecycleGen != hubGen || runtime.activeLiveConnection !== connection) return@collect
+                    agentModesCoordinator.onHubRouteChangedLocked(hubGen, url)
                     val refreshedWeb = runtime.resolveHubWebAccessLocked()
                     state.update { current ->
                         val mode = current.workspaceMode as? WorkspaceMode.Live ?: return@update current
@@ -954,8 +1000,10 @@ internal class SpatialConnectionCoordinator(
         var departedReviewerKey: SessionKey? = null
         var nextReviewerKey: SessionKey? = null
         var reviewerChanged = false
+        val previousSessions = state.value.sessions
         // Reconcile against RAW authoritative Hub sessions first so preserved Starred stubs cannot mask removals (P1-#5).
         val confirmedRemovals = if (sessions != null) {
+            agentModesCoordinator.reconcileSessionsLocked(sessions, complete = true)
             agentLifecycleCoordinator.reconcileSessionsLocked(sessions, complete = true)
         } else {
             emptyList()
@@ -985,6 +1033,11 @@ internal class SpatialConnectionCoordinator(
             updated
         }
         val departed = departedReviewerKey?.let { sessionStreamCoordinator.buildCleanupDeltaLocked(listOf(it)) }
+        val promotedTerminals = if (sessions != null) {
+            sessionStreamCoordinator.findPromotedStubTerminalsLocked(previousSessions)
+        } else {
+            emptyList()
+        }
         val subPair = synchronized(runtime.terminalGridsLock) {
             sessionStreamCoordinator.snapshotAndTrackReconnectLocked(
                 newlySelectedAssistant = newlySelectedAssistant,
@@ -1000,6 +1053,7 @@ internal class SpatialConnectionCoordinator(
             sessionsToSubscribe = subPair.first,
             terminalsToResubscribe = subPair.second,
             confirmedRemovalKeys = confirmedRemovals,
+            promotedTerminalKeys = promotedTerminals,
         )
     }
 
@@ -1010,7 +1064,7 @@ internal class SpatialConnectionCoordinator(
         childScope: CoroutineScope,
         chatTransport: ChatTransport,
         messageTransport: HttpMessageTransport,
-        terminalTransport: HubTerminalTransport,
+        terminalTransport: persona.core.contracts.api.TerminalTransport,
         inboxTransport: HttpInboxAssistantTransport,
         driftRetryAttempt: Int = 0,
     ): Boolean {
@@ -1109,17 +1163,25 @@ internal class SpatialConnectionCoordinator(
         }
         reconciled.terminalsToResubscribe.forEach { key ->
             if (!runtime.isCurrentLiveConnection(hubGen, connection)) return false
+            if (terminalCoordinator.isSubscribedOnCurrentSocket(key)) return@forEach
             sessionStreamCoordinator.subscribeTerminalIfStillTracked(
                 hubGen = hubGen,
                 connection = connection,
                 terminalTransport = terminalTransport,
                 sessionKey = key,
+                isReconnect = false,
             )
+        }
+        reconciled.promotedTerminalKeys.forEach { key ->
+            if (!runtime.isCurrentLiveConnection(hubGen, connection)) return false
+            onEnsureTerminalPreview(key, hubGen, true)
         }
         parityCoordinator.refreshHubParityFor(hubGen, connection, childScope)
         savedPromptsCoordinator.refreshSavedPrompts()
         starredMessagesCoordinator.refreshStarredOnReconnect()
         agentLifecycleCoordinator.refreshPreferences()
+        swarmBoardCoordinator.reconcileVisibility()
+        swarmBoardCoordinator.reprobeVisibleSessions(hubGen, force = false)
         if (needDriftRetry && driftRetryAttempt < 1) {
             return refreshLiveSnapshot(
                 hubGen = hubGen,
@@ -1147,6 +1209,7 @@ internal class SpatialConnectionCoordinator(
         parityCoordinator.clearLocked()
         noticeCollectorJob?.cancel()
         connectionStateJob?.cancel()
+        socketHelloJob?.cancel()
         routeStateJob?.cancel()
         featureStateJob?.cancel()
         tunnelStatusJob?.cancel()
@@ -1158,6 +1221,7 @@ internal class SpatialConnectionCoordinator(
         sshTunnel.show(null)
         noticeCollectorJob = null
         connectionStateJob = null
+        socketHelloJob = null
         routeStateJob = null
         featureStateJob = null
         // Clear decoded chat images so prior hub media never persists in RAM across disconnect/switch/demo exit.
@@ -1171,8 +1235,23 @@ internal class SpatialConnectionCoordinator(
         savedPromptsCoordinator.clearLocked()
         starredMessagesCoordinator.clearLocked()
         agentLifecycleCoordinator.clearLocked()
+        agentModesCoordinator.clearLocked()
+        terminalPanesCoordinator.clearLocked()
+        swarmBoardCoordinator.clearLocked()
         state.update {
             it.copy(
+                machines = emptyList(),
+                sessions = emptyList(),
+                mainAssistantSessionId = null,
+                selectedAssistantSessionKey = null,
+                selectedAgentSessionKey = null,
+                selectedMachineFilterId = null,
+                itemsBySession = emptyMap(),
+                itemsLoadBySession = emptyMap(),
+                pendingInteractions = emptyList(),
+                terminalSnapshots = emptyMap(),
+                subwindowMode = SubwindowMode.None,
+                poppedAgentWindowKey = null,
                 approvalReceipt = null,
                 hubFeatures = emptySet(),
                 sessionReviews = emptyMap(),
@@ -1181,6 +1260,9 @@ internal class SpatialConnectionCoordinator(
                 starredMessages = SpatialStarredMessagesState(),
                 highlightedMessageTarget = null,
                 agentLifecycle = SpatialAgentLifecycleState(),
+                agentModes = SpatialAgentModesState(),
+                terminalPanes = SpatialTerminalPanesState(),
+                swarmBoard = SpatialSwarmBoardState(hubGeneration = runtime.lifecycleGen),
                 inboxThreads = emptyMap(),
                 inboxDoneHistory = emptyList(),
                 inboxDoneHistoryLoading = false,

@@ -717,7 +717,41 @@ func TestDistBudget(t *testing.T) {
 	// while inbox/guest and real authority/content drift still require Edit. Merged normally onto
 	// the latest main (which already carries #34579); the merged tree with this fix measures
 	// 526,290 B packed, the exact ceiling below (Go 1.27.1).
-	const budget = 526_290
+	// Bounding cold-worker MCP discovery replacement with a generation budget/cooldown and enlarging the
+	// cold-start receipt/backoff windows (`integrations/antigravity/lib/acp.js`, cold discovery incident
+	// 2026-12-18) adds 369 B packed (526,290 B -> 526,659 B, exact measured size, Go 1.27.1).
+	// Follow-up to #34537 after its ma-review P0/P1 findings and the live context/write-generation
+	// review lock: accept both the original six-element and #34537 seven-element fingerprints, keep
+	// the enqueue review classification, and let an explicit owner Send Now clear opaque historical
+	// review/keyless markers only when the Node's persisted write-boundary record proves off;
+	// orchestrator overrides and active/unknown boundaries stay review-gated. The runtime.js state
+	// machine grows the packed tree 526,290 B -> 526,882 B (exact measured ceiling, Go 1.27.1).
+	// After #34785 landed on main, both Antigravity deltas coexist in one packed tree; the merged
+	// tree (cold discovery replacement/window change plus the Send-Now queue state machine) measures
+	// 527,250 B packed, the exact ceiling below (Go 1.27.1).
+	// Redacted Antigravity queue rejection and deduplicated reconciliation logs (#35019) add
+	// 714 B packed (526,868 B -> 527,582 B, exact measured ceiling, Go 1.27.1).
+	// Antigravity verifies transcoded JPEG receipts and tracks shifted dispatches (#34999).
+	// Main measured 527,578 B. This adds 205 B for an exact ceiling of 527,783 B (Go 1.27.1).
+	// Paseo reads timelines in bounded pages (tail/before for a whole read, after until caught up), retrying a
+	// page Paseo cannot send with fewer entries (#35026). Main measured 527,783 B; this adds 859 B for an exact
+	// ceiling of 528,642 B.
+	// The cold-MCP bounded replacement/window change plus the shared-worker (ma-review P2) guard coexist with all
+	// of the above; the combined tree measures 529,064 B packed, the exact ceiling below (Go 1.27.1).
+	// Bounded cold MCP discovery replacement widens cold-start window (#34899). Main measured 528,642 B -> 529,064 B.
+	// Antigravity enforced read-only gates companion sessions via runtime-sdk caps, hello readonly_sandbox,
+	// isolated ACP pool scope, and local write/dispatch guards (#34995). Main measured 529,064 B; this adds
+	// 3,372 B for an exact measured ceiling of 532,436 B.
+	// ARK review follow-up for #34785 (F2/F3): resolve the write-boundary seed through the shared
+	// state dir (PERSONA_HOME) and commit resume-key migrations atomically only after the whole queue
+	// validates. Exact combined ceiling 532,558 B as measured by CI (Go 1.27); the local Go 1.24
+	// toolchain packs the same tree at 532,504 B, which stays under the ceiling.
+	// Sanitizing pre-execution Antigravity sign-in refusals in integrations/antigravity/lib/runtime.js
+	// (#33481) adds 115 B packed (532,558 B -> 532,673 B, exact measured size with Go 1.27.1).
+	// The Antigravity foreground timeout changes (#35207) bring main to 533,085 B packed (Go 1.27.1).
+	// Journaled supervision relays, rollback-compatible receipts and separate client and relay
+	// send keys (#33163) add 617 B packed (533,085 B -> 533,702 B, exact measured size).
+	const budget = 533_702
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

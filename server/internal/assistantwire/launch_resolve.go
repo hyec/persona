@@ -489,6 +489,7 @@ type LaunchFactsSnapshot struct {
 	NotLoggedIn               []LaunchMachineFlagInput  `json:"not_logged_in,omitempty"`
 	Unhealthy                 []LaunchMachineFlagInput  `json:"unhealthy,omitempty"`
 	ReadonlyUnsupported       map[string][]string       `json:"readonly_unsupported,omitempty"`
+	ReadonlyEnforced          map[string][]string       `json:"readonly_enforced,omitempty"`
 	PairCatalogs              []LaunchPairCatalogInput  `json:"pair_catalogs,omitempty"`
 	Preset                    *LaunchPresetInput        `json:"preset,omitempty"`
 	SpaceDefaults             LaunchDefaultsInput       `json:"space_defaults"`

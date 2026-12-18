@@ -244,6 +244,7 @@ fun SpatialWorkbenchPane(
     onDismissTodoPlan: (planId: String, todoId: String) -> Unit = { _, _ -> },
     onAcceptTodoDelivery: (todoId: String, askedAt: String) -> Unit = { _, _ -> },
     onRequestSecondOpinion: (targetKey: String, request: SecondOpinionRequest) -> Unit = { _, _ -> },
+    terminalPaneCallbacks: TerminalPaneCallbacks = TerminalPaneCallbacks(),
     modifier: Modifier = Modifier,
 ) {
     val canOpenWeb = state.hubWebAccess != null && state.workspaceMode is WorkspaceMode.Live
@@ -304,6 +305,7 @@ fun SpatialWorkbenchPane(
                 onOpenComputerSessions = onOpenComputerSessions,
                 onOpenRemoteScreen = onOpenRemoteScreen,
                 onStartQuickAgentOnMachine = onStartQuickAgentOnMachine,
+                terminalPaneCallbacks = terminalPaneCallbacks,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
             HubWebDestination.TokenUsage -> SpatialTokenUsageWorkbench(
@@ -1369,12 +1371,14 @@ private fun SpatialMachinesWorkbench(
     onOpenComputerSessions: (machineId: String) -> Unit,
     onOpenRemoteScreen: (Machine) -> Unit,
     onStartQuickAgentOnMachine: (machineId: String) -> Unit,
+    terminalPaneCallbacks: TerminalPaneCallbacks = TerminalPaneCallbacks(),
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalSpatialPalette.current
     val cards = remember(state.machines, state.sessions, state.hubParity) {
         SpatialWorkbenchModel.buildMachineCards(state.machines, state.sessions, state.hubParity)
     }
+    var expandedTerminalsMachineId by rememberSaveable { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier,
@@ -1473,6 +1477,8 @@ private fun SpatialMachinesWorkbench(
                     )
                 }
 
+                val terminalsExpanded = expandedTerminalsMachineId == machine.id
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
@@ -1521,6 +1527,16 @@ private fun SpatialMachinesWorkbench(
                         }
                     }
                 }
+
+                SpatialMachineTerminalPanesSection(
+                    machine = machine,
+                    expanded = terminalsExpanded,
+                    onToggleExpanded = {
+                        expandedTerminalsMachineId = if (terminalsExpanded) null else machine.id
+                    },
+                    state = state,
+                    callbacks = terminalPaneCallbacks,
+                )
             }
         }
         }

@@ -86,6 +86,32 @@ func (k *KBDoc) requireDomain(id kbdoc.DomainID) (string, *Recording, error) {
 	return rid, r, nil
 }
 
+// requireSelectiveDomain is the lightweight resolution for the single-file
+// ReadPart/ReadBook paths. It applies the same id and tombstone checks as
+// requireDomain and confirms the domain by its meta.json (journal-aware), but it
+// never loads meeting.json: a selective read touches meta plus the one requested
+// file, not the meeting book or any other book/asset manifest. The revision is
+// the core record revision ReadSnapshot puts on a non-meeting part.
+func (k *KBDoc) requireSelectiveDomain(id kbdoc.DomainID) (string, *Recording, error) {
+	rid, err := k.domainID(id)
+	if err != nil {
+		return "", nil, err
+	}
+	st := k.e.Store
+	if _, gone := st.tombstones()[rid]; gone {
+		return rid, nil, kbdocNotFound("domain_id", "domain was deleted")
+	}
+	var r Recording
+	found, err := st.readEntityJSON(KindRecording, rid, &r)
+	if err != nil {
+		return rid, nil, kbdocStoreError(err)
+	}
+	if !found {
+		return rid, nil, kbdocNotFound("domain_id", "no such domain")
+	}
+	return rid, &r, nil
+}
+
 // --- CommitDomain -----------------------------------------------------------
 
 // CommitDomain is the single atomic multi-part write entry point. The core
@@ -953,24 +979,94 @@ func (k *KBDoc) ReadSnapshot(ctx context.Context, id kbdoc.DomainID, kinds ...kb
 			return kbdoc.Snapshot{}, kbdocStoreError(err)
 		}
 		if raw != nil {
-			partRev := r.Revision
-			if kind == kbdoc.DocMeeting {
-				// DocMeeting's CAS token is the meeting book's monotonic
-				// revision sum, not the core record revision: a meeting-only
-				// commit advances the former without advancing the latter. Use
-				// the same raw bytes read for this part so the content and the
-				// token come from one consistent snapshot, matching readBooks'
-				// BookMeeting revision and CommitDomain's CAS check.
-				var m Meeting
-				_ = json.Unmarshal(raw, &m)
-				partRev = meetingBookRevision(m)
-			}
-			snap.Parts = append(snap.Parts, kbdoc.DocPart{Kind: kind, Content: raw, Revision: partRev})
+			snap.Parts = append(snap.Parts, kbdoc.DocPart{Kind: kind, Content: raw, Revision: kbdocPartRevision(kind, raw, r.Revision)})
 		}
 	}
-	snap.Books = k.readBooks(rid)
-	snap.Assets = k.listAssetRefs(rid)
+	// Every book and the asset manifest are read fail-closed: an unreadable
+	// existing file must never collapse to an empty book/set that a later
+	// read-modify-write could overwrite (#34719 PR-B2-5a.5, P1).
+	books, err := k.readBooks(rid)
+	if err != nil {
+		return kbdoc.Snapshot{}, kbdocStoreError(err)
+	}
+	snap.Books = books
+	assets, err := k.listAssetRefs(rid)
+	if err != nil {
+		return kbdoc.Snapshot{}, err
+	}
+	snap.Assets = assets
 	return snap, nil
+}
+
+// ReadPart reads exactly one document part (for example minutes.json or
+// recap.json) for one domain. It is the selective counterpart of ReadSnapshot's
+// part loop: it never reads the books or the asset manifest, so a single-part
+// reader does not pay for the whole-domain aggregation. A missing part or
+// domain is CodeNotFound; a real read failure (permission, sharing violation,
+// EISDIR, transient I/O) is CodeUnavailable and never an empty part.
+func (k *KBDoc) ReadPart(ctx context.Context, id kbdoc.DomainID, kind kbdoc.DocKind) (kbdoc.DocPart, error) {
+	if err := ctx.Err(); err != nil {
+		return kbdoc.DocPart{}, err
+	}
+	if !validKBDocKind(kind) {
+		return kbdoc.DocPart{}, kbdocInvalid("kind", "unknown document kind")
+	}
+	rid, r, err := k.requireSelectiveDomain(id)
+	if err != nil {
+		return kbdoc.DocPart{}, err
+	}
+	raw, err := k.e.Store.recordingRead(rid, kbdocDocFile[kind])
+	if err != nil {
+		return kbdoc.DocPart{}, kbdocStoreError(err)
+	}
+	if raw == nil {
+		return kbdoc.DocPart{}, kbdocNotFound("part", fmt.Sprintf("%s part does not exist", kind))
+	}
+	return kbdoc.DocPart{Kind: kind, Content: raw, Revision: kbdocPartRevision(kind, raw, r.Revision)}, nil
+}
+
+// ReadBook reads exactly one structured book (photos, artifacts or meeting) for
+// one domain. It is the selective counterpart of ReadSnapshot's book aggregation:
+// under the files read lock it opens only the requested book file, never the
+// other two books or the asset manifest. A missing domain or book file is
+// CodeNotFound; any other read error is CodeUnavailable (fail closed). Corrupt
+// JSON is not a read error: the raw bytes are returned for the caller's decoder,
+// which owns the parse-error wrapping.
+func (k *KBDoc) ReadBook(ctx context.Context, id kbdoc.DomainID, book kbdoc.BookName) (kbdoc.BookPatch, error) {
+	if err := ctx.Err(); err != nil {
+		return kbdoc.BookPatch{}, err
+	}
+	if !validKBDocBook(book) {
+		return kbdoc.BookPatch{}, kbdocInvalid("book", "must be one of photos, artifacts or meeting")
+	}
+	rid, _, err := k.requireSelectiveDomain(id)
+	if err != nil {
+		return kbdoc.BookPatch{}, err
+	}
+	st := k.e.Store
+	st.recFilesMu.RLock()
+	defer st.recFilesMu.RUnlock()
+	patch, err := k.readBookLocked(rid, book)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return kbdoc.BookPatch{}, kbdocNotFound("book", fmt.Sprintf("%s book does not exist", book))
+		}
+		return kbdoc.BookPatch{}, kbdocStoreError(err)
+	}
+	return patch, nil
+}
+
+// kbdocPartRevision is the CAS token a part carries in a snapshot. Most parts
+// share the core record revision; the meeting part's token is the meeting
+// book's monotonic revision sum, computed from the same raw bytes so content and
+// token come from one read.
+func kbdocPartRevision(kind kbdoc.DocKind, raw []byte, coreRev int64) int64 {
+	if kind != kbdoc.DocMeeting {
+		return coreRev
+	}
+	var m Meeting
+	_ = json.Unmarshal(raw, &m)
+	return meetingBookRevision(m)
 }
 
 func validKBDocKind(k kbdoc.DocKind) bool {
@@ -982,30 +1078,75 @@ func validKBDocKind(k kbdoc.DocKind) bool {
 	return false
 }
 
+func validKBDocBook(b kbdoc.BookName) bool {
+	switch b {
+	case kbdoc.BookPhotos, kbdoc.BookArtifacts, kbdoc.BookMeeting:
+		return true
+	}
+	return false
+}
+
 // readBooks returns the three structured books as whole JSON patches with their
-// current CAS revisions.
-func (k *KBDoc) readBooks(rid string) []kbdoc.BookPatch {
+// current CAS revisions. A missing book is skipped; any other read failure is
+// returned so ReadSnapshot fails closed instead of silently dropping a book.
+func (k *KBDoc) readBooks(rid string) ([]kbdoc.BookPatch, error) {
 	st := k.e.Store
 	st.recFilesMu.RLock()
 	defer st.recFilesMu.RUnlock()
 	var books []kbdoc.BookPatch
+	for _, book := range []kbdoc.BookName{kbdoc.BookPhotos, kbdoc.BookArtifacts, kbdoc.BookMeeting} {
+		patch, err := k.readBookLocked(rid, book)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, err
+		}
+		books = append(books, patch)
+	}
+	return books, nil
+}
 
-	if raw, err := os.ReadFile(st.path(KindRecording, rid, photosFile)); err == nil {
+// readBookLocked reads exactly one book file and builds its patch with its CAS
+// revision. The caller holds recFilesMu (read or write). A missing file is
+// returned as the underlying os.ErrNotExist so callers can skip it (readBooks)
+// or map it to CodeNotFound (ReadBook); every other read error is returned
+// verbatim for fail-closed mapping. Corrupt JSON is not a read failure: the raw
+// bytes come back and the revision degrades to the zero value, matching the
+// historical snapshot behaviour where the caller's decoder reports parse errors.
+func (k *KBDoc) readBookLocked(rid string, book kbdoc.BookName) (kbdoc.BookPatch, error) {
+	st := k.e.Store
+	var name string
+	switch book {
+	case kbdoc.BookPhotos:
+		name = photosFile
+	case kbdoc.BookArtifacts:
+		name = artifactsFile
+	case kbdoc.BookMeeting:
+		name = meetingFile
+	default:
+		return kbdoc.BookPatch{}, kbdocInvalid("book", "must be one of photos, artifacts or meeting")
+	}
+	raw, err := os.ReadFile(st.path(KindRecording, rid, name))
+	if err != nil {
+		return kbdoc.BookPatch{}, err
+	}
+	patch := kbdoc.BookPatch{Book: book, Data: raw}
+	switch book {
+	case kbdoc.BookPhotos:
 		var b photoBook
 		_ = json.Unmarshal(raw, &b)
-		books = append(books, kbdoc.BookPatch{Book: kbdoc.BookPhotos, Revision: b.Rev, Data: raw})
-	}
-	if raw, err := os.ReadFile(st.path(KindRecording, rid, artifactsFile)); err == nil {
+		patch.Revision = b.Rev
+	case kbdoc.BookArtifacts:
 		var b artifactBook
 		_ = json.Unmarshal(raw, &b)
-		books = append(books, kbdoc.BookPatch{Book: kbdoc.BookArtifacts, Revision: b.Rev, Data: raw})
-	}
-	if raw, err := os.ReadFile(st.path(KindRecording, rid, meetingFile)); err == nil {
+		patch.Revision = b.Rev
+	case kbdoc.BookMeeting:
 		var m Meeting
 		_ = json.Unmarshal(raw, &m)
-		books = append(books, kbdoc.BookPatch{Book: kbdoc.BookMeeting, Revision: meetingBookRevision(m), Data: raw})
+		patch.Revision = meetingBookRevision(m)
 	}
-	return books
+	return patch, nil
 }
 
 // --- List -------------------------------------------------------------------

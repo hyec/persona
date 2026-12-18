@@ -146,6 +146,21 @@ Extraction is meant to reduce the root package's coupling, not to scatter it int
   pull request may modify the assistant root package at a time. The root `Service` is a large shared receiver with wide
   call edges, so two root-touching slices in the same domain merge into a compile-clean-but-wrong result more often than
   a textual conflict.
+- **Mechanical ceilings that only shrink.** The prose rules above are enforced by `server/internal/archguard`
+  (tracking #34788). Each long-growing root subtree has a static ceiling on its *admitted direct child production
+  packages* — a child counts only when it directly contains a non-test `.go` file, so grouping dirs and nested
+  `integration/` packages do not — plus a merge-base net-zero gate, so a PR cannot add a net new flat child even if
+  it also edits the ceiling. The ceilings are the measured counts on `main` when the guards landed:
+  `internal/assistant` 344 and `internal/hub` 31 (`internal/node` already has its own 50-child ceiling). A coarse
+  domain package is allowed only when it folds at least as many fragmented children; a convergence that lowers the
+  count is what lowers the ceiling.
+- **No new fat extracted package.** Every single production package (one directory's direct non-test `.go` files,
+  excluding the three root packages already held by the root-size ratchets) under `internal/assistant`,
+  `internal/hub` and `internal/node` is capped at 25 files / 6,000 lines, just above the measured P98. The existing
+  over-cap packages are the one-time frozen grandfather list `server/internal/archguard/testdata/subpackage_size.txt`
+  (11 rows at landing): a row may only shrink, a package may not grow above its merge-base size, a package that
+  reaches the cap must drop its row, and no new grandfather row is accepted. Regenerate rows with
+  `SUBPACKAGE_SIZE_UPDATE=1`.
 - **Carry violation baselines with the move.** A move that changes a package's recorded rule counts must not leave the
   baselines stale. Run `python3 scripts/test/name_freezes.py moves` to rewrite the source and target package lists along
   the packages moved since the merge base, and add a row to

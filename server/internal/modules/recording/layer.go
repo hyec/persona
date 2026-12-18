@@ -57,11 +57,14 @@ func transcriptionOf(e recordingwire.UploadStore) transcriptionStore {
 }
 
 func followupOf(e recordingwire.MeetingStore) followupStore {
+	core := e.RecordingCore()
 	return followupStore{
-		writers:     writersOf(e),
-		readMinutes: e.RecordingCore().ReadMinutes,
-		photoTexts:  e.PhotoTexts,
-		segments:    e.RecordingSegments,
+		writers: writersOf(e),
+		readMinutes: func(id recordingwire.ID) (*recordingwire.Minutes, error) {
+			return writers.ReadMinutesDoc(core.KBDoc(), id)
+		},
+		photoTexts: e.PhotoTexts,
+		segments:   e.RecordingSegments,
 	}
 }
 

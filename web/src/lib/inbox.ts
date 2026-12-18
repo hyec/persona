@@ -28,6 +28,7 @@ import type { ChainEntry, InboxHandling, InboxRelated, InboxStatus, InboxSuggest
 import { actedText, actOnSuggestion, statusOf, type AgentConfirmOptions } from "./inbox-suggestion"; // not inbox-events.ts: that one is the Inbox page's
 import { plainMarkdown } from "./plain-markdown";
 import type { MailAccount } from "./agent-settings";
+import type { OutboxImage } from "./outbox";
 import type { ExternalRef } from "../features/external-sources/api";
 import type { CoreTaskPhase, TaskID, TaskTitle } from "./task-core-wire";
 import type { InboxStoredSources } from "./inbox-sources-wire";
@@ -556,15 +557,27 @@ export function interactionAskLine(ix: Interaction): string {
  *  after a block naming the item, or starts the conversation with it, and the conversation may write back to the item.
  *  The same clientID again sends nothing more. Resolves to the conversation it went to. */
 const pendingHandoffs = new Map<string, Promise<InboxHandoff>>();
+const handoffImageIds = new WeakMap<OutboxImage, number>();
+let nextHandoffImageId = 0;
+function handoffImageKey(image: OutboxImage): [string, number, number] {
+  let id = handoffImageIds.get(image);
+  if (id === undefined) {
+    id = ++nextHandoffImageId;
+    handoffImageIds.set(image, id);
+  }
+  return [image.mime, image.data.length, id];
+}
 
-export function handOffToMain(item: InboxItem, text: string, clientID: string, reusePending = false): Promise<InboxHandoff> {
+export function handOffToMain(item: InboxItem, text: string, clientID: string, reusePending = false, images?: OutboxImage[]): Promise<InboxHandoff> {
   const snapshot = suggestionSnapshot(item);
   const observed = state.uncertainReplies;
-  const key = JSON.stringify([itemKey(snapshot), text, reusePending ? true : clientID]);
+  const key = JSON.stringify([itemKey(snapshot), text, reusePending ? true : clientID, ...(images?.length ? [images.map(handoffImageKey)] : [])]);
   const pending = pendingHandoffs.get(key);
   if (pending) return pending;
   const request = api<{ session: InboxHandoff; item?: InboxItem }>(`${itemPath(item.id)}/handoff`, {
-    method: "POST", json: { text, client_id: clientID, ...(reusePending ? { reuse_pending: true } : {}) }, headers: itemRequest(item),
+    method: "POST",
+    json: { text, client_id: clientID, ...(reusePending ? { reuse_pending: true } : {}), ...(images?.length ? { images } : {}) },
+    headers: itemRequest(item),
   }).then((r) => {
     if (r.item?.id === item.id) reconcileSuggestionItem(snapshot, r.item, observed);
     return r.session;

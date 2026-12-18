@@ -470,6 +470,10 @@ func newPlanTestHarness(t *testing.T, claudeVersion, cwd string) *planTestHarnes
 }
 
 func newPlanTestHarnessWithHub(t *testing.T, claudeVersion, cwd string, onReq func(context.Context, string, json.RawMessage) (any, error)) *planTestHarness {
+	return newPlanTestHarnessWithEvents(t, claudeVersion, cwd, onReq, nil)
+}
+
+func newPlanTestHarnessWithEvents(t *testing.T, claudeVersion, cwd string, onReq func(context.Context, string, json.RawMessage) (any, error), onEvent func(string, json.RawMessage)) *planTestHarness {
 	t.Helper()
 	rawHome := t.TempDir()
 	home, err := filepath.EvalSymlinks(rawHome)
@@ -536,6 +540,9 @@ func newPlanTestHarnessWithHub(t *testing.T, claudeVersion, cwd string, onReq fu
 		peer.OnRequest = func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
 			return map[string]any{"ok": true}, nil
 		}
+	}
+	if onEvent != nil {
+		peer.OnEvent = onEvent
 	}
 	hubDone := make(chan struct{})
 	go func() {
@@ -1561,8 +1568,7 @@ func TestReadonlyClaudeSecretTicketSessionClearAndFork(t *testing.T) {
 		sid := "14141414-1414-4141-8141-141414141414"
 		var mu sync.Mutex
 		puts := map[string]map[string]any{}
-		h := newPlanTestHarnessWithHub(t, "2.1.332", "", nil)
-		h.peer.OnEvent = func(event string, raw json.RawMessage) {
+		h := newPlanTestHarnessWithEvents(t, "2.1.332", "", nil, func(event string, raw json.RawMessage) {
 			if event == "state.put" {
 				var p struct {
 					SessionID string         `json:"session_id"`
@@ -1573,7 +1579,7 @@ func TestReadonlyClaudeSecretTicketSessionClearAndFork(t *testing.T) {
 				puts[p.SessionID] = p.State
 				mu.Unlock()
 			}
-		}
+		})
 		cwd := h.herdr.cwd
 
 		h.call(t, "session.start", map[string]any{
@@ -1685,8 +1691,7 @@ func TestReadonlyClaudeSecretTicketSessionClearAndFork(t *testing.T) {
 		codexSID := "16161616-1616-4161-8161-161616161616"
 		var putsMu sync.Mutex
 		puts := map[string]map[string]any{}
-		h := newPlanTestHarness(t, "2.1.332", "")
-		h.peer.OnEvent = func(method string, raw json.RawMessage) {
+		h := newPlanTestHarnessWithEvents(t, "2.1.332", "", nil, func(method string, raw json.RawMessage) {
 			if method == "state.put" {
 				var p struct {
 					SessionID string         `json:"session_id"`
@@ -1698,7 +1703,7 @@ func TestReadonlyClaudeSecretTicketSessionClearAndFork(t *testing.T) {
 					putsMu.Unlock()
 				}
 			}
-		}
+		})
 		cwd := h.herdr.cwd
 
 		// Install a fake codex binary alongside fake claude so engine switch validates the codex launcher.
@@ -1707,6 +1712,7 @@ func TestReadonlyClaudeSecretTicketSessionClearAndFork(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte(fakeCodex), 0o700); err != nil {
 			t.Fatal(err)
 		}
+		h.call(t, "launchers.list", map[string]any{"refresh": true})
 
 		// Simulate Codex starting up with a completed rollout when codex-start is typed, and Claude taking back over
 		// when switched back to Claude.

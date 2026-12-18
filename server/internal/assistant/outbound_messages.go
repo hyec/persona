@@ -28,7 +28,6 @@ import (
 	"github.com/nwverse/persona/server/internal/outboundcompose"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
 
 const (
@@ -105,7 +104,7 @@ func (s *Service) outboundComposers() *outboundcomposeadapt.Component {
 	if c := s.backgroundComponents.outboundCompose.Load(); c != nil {
 		return c
 	}
-	c := outboundcomposeadapt.New(outboundComposeHost{Base: s, s: s}, outboundcomposeadapt.WithHookProviders(s.ext))
+	c := outboundcomposeadapt.New(outboundComposeHost{Base: s, s: s}, outboundcomposeadapt.WithHookProviders(s.ext), outboundcomposeadapt.WithModuleSwitchOn(func(id string) bool { return s.moduleRuntime.Current().Switch().On(id) }))
 	if s.backgroundComponents.outboundCompose.CompareAndSwap(nil, c) {
 		return c
 	}
@@ -288,7 +287,7 @@ func (s *Service) messageGrant(ctx context.Context, channel, target, scenario, i
 
 type outboundApproval struct {
 	ID, Kind, Surface, Scenario, Identity, Machine, Session, Thread, EditedFrom, SelectedSender, Decision, Todo, ReplyTo, Recipient, Draft string
-	AccountScope, RendererVersion, DraftPayloadHash, ApprovedPayloadHash, SentPayloadHash                                                  string
+	AccountScope, RendererVersion, DraftPayloadHash, ApprovedPayloadHash, SentPayloadHash, EventID                                         string
 	UnresolvedEntityCount                                                                                                                  int
 	ReplyInThread, LegacyNoPayloadHash                                                                                                     bool
 	OriginKind                                                                                                                             connectorwire.SentOriginKind
@@ -308,6 +307,9 @@ func inboxDraftSent(ctx context.Context) *assistantwire.InboxDraftSent {
 	if _, automatic := ctx.Value(outboundApprovalKey{}).(outboundApproval); automatic || a == nil || a.Proposal == nil {
 		d, _ := ctx.Value(sentDraftKey{}).(*outboundvoice.SentDraft) // an automatic send never comes with one
 		return d.Sent()
+	}
+	if a.Proposal.PublishedByExtension != "" {
+		return nil
 	}
 	return outboundvoice.InboxDraftSent(assistantwire.InboxDraftSuggestion, a.Proposal.Text, a.Text, a.Proposal.ToneCard, a.Proposal.Owner)
 }
@@ -416,24 +418,11 @@ func (s *Service) auditedOutboundMessage(ctx context.Context, source, target, te
 		}
 		return false, errOutboundAlreadyAttempted
 	}
-	marshal := func(v any) json.RawMessage { raw, _ := json.Marshal(v); return raw }
-	through := outboundvoice.AuditThrough(a.Kind, a.ID, a.Surface, a.Scenario, a.SelectedSender, outboundvoice.AuditText(a.EditedFrom, connector.SentTextMost), a.Decision, a.Todo)
-	targetMeta := outboundvoice.AuditTarget(source, target, a.Identity, a.Recipient, a.Thread, a.SelectedSender, a.ReplyTo, a.ReplyInThread)
-	row := db.SentAsUser{Connector: source, Action: "message_send",
-		Text:       outboundvoice.AuditText(text, connector.SentTextMost),
-		Summary:    clipRunesTo(oneLine(text), 300),
-		Target:     marshal(targetMeta),
-		Origin:     marshal(map[string]string{"machine_id": a.Machine, "session_id": a.Session}),
-		LetThrough: marshal(through)}
-	if outboundvoice.StampThroughTelemetry(through, a.Identity, &row, a.DraftPayloadHash, a.ApprovedPayloadHash, a.SentPayloadHash, a.UnresolvedEntityCount) {
-		row.LetThrough = marshal(through)
-	}
 	originKind := a.OriginKind
 	if !originKind.Valid() {
 		originKind = classifySentOrigin(s, ctx, a.Kind, a.Scenario, a.Machine, a.Session)
 	}
-	outboundvoice.StampSentVoiceMeta(&row, a.Identity, originKind, a.Machine, a.VoiceTier, a.LintReport, a.EditReason)
-	outboundvoice.StampSentAuthorship(&row, a.Identity, a.Kind, a.Surface, text, a.ToneCard, a.Draft, a.EditedFrom)
+	row, auditMeta := outboundvoice.BuildAuditedSentRow(source, target, text, clipRunesTo(oneLine(text), 300), connector.SentTextMost, s.ext, a.EventID, a.ID, a.Kind, a.Surface, a.Scenario, a.Identity, a.Machine, a.Session, a.Thread, a.EditedFrom, a.SelectedSender, a.Decision, a.Todo, a.ReplyTo, a.Recipient, a.Draft, a.ReplyInThread, originKind, a.VoiceTier, a.LintReport, a.EditReason, a.ToneCard, a.DraftPayloadHash, a.ApprovedPayloadHash, a.SentPayloadHash, a.UnresolvedEntityCount)
 	id, err := st.RecordSentAsUser(ctx, row)
 	if err != nil {
 		relCtx, relCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -441,6 +430,7 @@ func (s *Service) auditedOutboundMessage(ctx context.Context, source, target, te
 		relCancel()
 		return false, fmt.Errorf("%w: %w", errOutboundAuditUnrecorded, err)
 	}
+	s.outboundComposers().RecordAuditedPreSend(source, a.Kind, a.Identity, originKind, outboundVoiceGateMode(s, ctx), a.LintReport, auditMeta)
 	settled, err := send()
 	outcome := "sent"
 	ref := ""
@@ -492,9 +482,7 @@ func (s *Service) auditedOutboundMessage(ctx context.Context, source, target, te
 		}
 		return false, fmt.Errorf("delivery may have occurred; inspect audit %d before retrying: %w", id, settleErr)
 	}
-	if err == nil && !settled.already {
-		s.outboundComposers().HookObserveSent(ctx, source, a.AccountScope)
-	}
+	s.outboundComposers().RecordAuditedSettlement(ctx, source, a.AccountScope, auditMeta, originKind, a.Identity, ref, settled.already, err, errOutboundSendRefused, errOutboundSendUnavailable)
 	return settled.already, err
 }
 
@@ -721,7 +709,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		s.standingMu.Unlock()
 		return "", err
 	}
-	a := outboundApproval{Scenario: "assistant_message", Identity: identity, Machine: machine, Session: session}
+	a := outboundApproval{Scenario: "assistant_message", Identity: identity, Machine: machine, Session: session, EventID: outboundvoice.NewOutboundEventID()}
 	// Serialize revocation and identity changes with the final grant check and send.
 	// Never hold this lock while waiting for a manual approval.
 	var grant *StandingAuthorization
@@ -733,6 +721,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		}
 	}
 	s.standingMu.Unlock()
+	a.OriginKind = classifySentOrigin(s, ctx, "", a.Scenario, machine, session)
 
 	var (
 		inboxCfg     assistantwire.InboxConfig
@@ -998,6 +987,9 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 	if !needsPrivacyReview && autoSendEligible && privacyScreenedText != prepared.WireText {
 		needsPrivacyReview, privacyScreenedText = s.outboundPrivacyNeedsOwner(ctx, prepared.WireText), prepared.WireText
 	}
+	composeMode, composeOrigin := outboundComposeMode(s, ctx), outboundcomposeadapt.OriginFromSentKind(a.OriginKind)
+	ownerName, hasDraft := s.hello(ctx).Owner, strings.TrimSpace(prepared.EditableText) != ""
+	privacyBlocked := needsPrivacyReview || ((hasDraft || (composeMode == outboundcompose.ModeEnforce && !autoSendEligible)) && s.outboundShadowPrivacyBlocked(ctx, prepared.EditableText))
 	a.ID, a.Kind = "ix_"+randomHex(6), "card"
 	spokenTone := s.tonecards().Spoken(session)
 	replacement := outboundvoice.MessageSendReplacementScope(machine, session, in.Channel, in.Target, in.Key, in.ReplyTo, in.ReplyInThread, in.SourceAccount)
@@ -1015,12 +1007,12 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 			composed, baselineText, missingDecision, dialectResidual,
 		)
 		if docBriefMode := outboundDocBriefMode(s, cardCtx); docBriefMode != outboundcompose.ModeOff {
-			if _, docHint := s.outboundComposers().CheckLocalDocLinks(cardCtx, docBriefMode, prepCard.EditableText, inCard.SourceAccount, visiblewrite.PrivacyExternalShared, lang); docHint != "" {
+			if _, docHint := s.outboundComposers().CheckLocalDocLinks(cardCtx, docBriefMode, prepCard.EditableText, inCard.SourceAccount, s.outboundComposers().MessageSendCoreScope(inCard.Channel, inCard.Target, chatTitle, ownerName, prepOptions, defaultSender), lang, needsPrivacyReview || s.outboundShadowPrivacyBlocked(cardCtx, prepCard.EditableText)); docHint != "" { // re-judge privacy and target scope on the actual fan-out text
 				summary = outboundvoice.PrependSummaryHint(lang, summary, docHint)
 			}
 		}
 		durableMeta := messageSendDurableMeta{
-			SendID: sendID, Identity: identity, Scenario: a.Scenario, PlainBotGroupRequest: plainBotGroupRequest,
+			SendID: sendID, EventID: a.EventID, Identity: identity, Scenario: a.Scenario, PlainBotGroupRequest: plainBotGroupRequest,
 			NeedsPrivacyReview: needsPrivacyReview, PrepHasCapOutbound: prepHasCapOutbound, PrepErr: prepErr != nil,
 			DefaultSender: defaultSender, PrepOptions: prepOptions, PrepCanonicalTargets: prepCanonicalTargets,
 			LintReport: lintReport, TelemetryLintReport: rawLintReport, ComposeAnnotated: composeAnnotated, DraftSHA256: draftSHA, PayloadHashVersion: 1,
@@ -1063,22 +1055,19 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		return ix, op, recordDecline
 	}
 
-	composeMode := outboundComposeMode(s, ctx)
-	ownerName := s.hello(ctx).Owner
-	if strings.TrimSpace(prepared.EditableText) != "" {
-		shadowPrivacyBlocked := needsPrivacyReview || s.outboundShadowPrivacyBlocked(ctx, prepared.EditableText)
-		s.outboundComposers().ShadowMessageSendWithHook(ctx, composeMode, machine, session, a.ID, in.Channel, in.Target, in.SourceAccount, chatTitle, prepared.EditableText, in.SingleAsk, purpose.String(), identity, protoOpts, prepOptions, defaultSender, shadowPrivacyBlocked, outboundtext.PreparedMentions(prepared.Bindings), in.ReplyTo, in.ReplyInThread, ownerName)
+	if hasDraft {
+		s.outboundComposers().ShadowMessageSendWithHook(ctx, composeMode, machine, session, a.ID, in.Channel, in.Target, in.SourceAccount, chatTitle, prepared.EditableText, in.SingleAsk, purpose.String(), identity, protoOpts, prepOptions, defaultSender, privacyBlocked, outboundtext.PreparedMentions(prepared.Bindings), in.ReplyTo, in.ReplyInThread, composeOrigin, a.EventID, ownerName)
 	}
 	composedApplied, missingDecision, dialectResidual, baselineForCard := false, false, false, prepared.EditableText
-	if composeMode == outboundcompose.ModeEnforce && !needsPrivacyReview && !autoSendEligible && !s.outboundShadowPrivacyBlocked(ctx, prepared.EditableText) {
-		eligible, _ := s.outboundComposers().MessageSendComposeEligible(identity, protoOpts, prepOptions, defaultSender, needsPrivacyReview, in.Channel, in.Target, chatTitle, ownerName)
-		if eligible {
+	if composeMode == outboundcompose.ModeEnforce {
+		if s.outboundComposers().MessageSendEnforceEligible(a.EventID, in.Channel, in.Target, chatTitle, ownerName, identity, protoOpts, prepOptions, defaultSender, needsPrivacyReview, !autoSendEligible && privacyBlocked, autoSendEligible, composeOrigin) {
 			asyncReq := outboundcomposeadapt.BuildMessageSendAsyncRequest(
 				machine, session, sendID, a.ID, replacement, in.Channel, in.Target, in.SourceAccount, chatTitle,
 				prepared.EditableText, in.SingleAsk, purpose, in.Verbatim, in.PriorThreadRef,
-				outboundtext.PreparedMentions(prepared.Bindings), in.ReplyTo, in.ReplyInThread, string(defaultSender), composeMode,
+				outboundtext.PreparedMentions(prepared.Bindings), in.ReplyTo, in.ReplyInThread, string(defaultSender), composeOrigin, composeMode,
+				outboundcomposeadapt.WithAsyncEventID(a.EventID), outboundcomposeadapt.WithAsyncIdentity(outboundcomposeadapt.ResolveMessageSendIdentity(identity, prepOptions, defaultSender)),
 			)
-			if envEligible, _ := outboundcompose.CheckEligibility(asyncReq.Envelope(), in.Verbatim, false); envEligible {
+			if s.outboundComposers().CheckAsyncEligibility(asyncReq) {
 				if s.preparedCardHasLiveOrigin(ctx, machine, session) {
 					fixedCreatedAt := time.Now().UTC()
 					placeholderIx := proto.Interaction{

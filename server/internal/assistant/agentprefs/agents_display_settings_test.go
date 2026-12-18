@@ -61,16 +61,21 @@ type fakeHost struct {
 	fleet bool
 	owner *fakeOwner
 
-	mu    sync.Mutex
-	lives int
+	mu        sync.Mutex
+	lives     int
+	refreshes int
 }
 
 func (h *fakeHost) FleetOn() bool      { return h.fleet }
 func (h *fakeHost) BotmuxOwner() Owner { return h.owner }
-func (h *fakeHost) LiveChanged() {
+func (h *fakeHost) UnreadChanged(list bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.lives++
+	if list {
+		h.refreshes++
+	} else {
+		h.lives++
+	}
 }
 
 func (h *fakeHost) livesTold() int {
@@ -176,7 +181,7 @@ func TestAgentsDisplayRouteContract(t *testing.T) {
 	}
 	want := map[string]any{"show_botmux": true, "configured": false, "use_herdr_tab_name": false,
 		"sort_by_activity": false, "show_filter": false, "keep_seen_unread": false, "botmux_owner_union_id": "",
-		"grouping": "", "sort": "", "row_style": "", "hide_agent_introduced_unread": false}
+		"grouping": "", "sort": "", "row_style": "", "hide_agent_introduced_unread": false, "hide_background_unread": false}
 	if !reflect.DeepEqual(out, want) {
 		t.Fatalf("unset = %v, want %v", out, want)
 	}
@@ -206,7 +211,7 @@ func TestDisplaySettingsRefusals(t *testing.T) {
 		}
 	}
 	const one = "send one of show_botmux, use_herdr_tab_name, sort_by_activity, show_filter, keep_seen_unread, " +
-		"hide_agent_introduced_unread, botmux_owner_union_id, grouping, sort or row_style, with only_if_unset allowed " +
+		"hide_agent_introduced_unread, hide_background_unread, botmux_owner_union_id, grouping, sort or row_style, with only_if_unset allowed " +
 		"for show_botmux"
 	for _, body := range []string{`{}`, `{"show_botmux":null}`, `{"show_botmux":true,"show_filter":true}`,
 		`{"grouping":"repo","sort":"updated"}`, `{"keep_seen_unread":true,"only_if_unset":true}`,
@@ -524,5 +529,135 @@ func TestUseHerdrTabName(t *testing.T) {
 	}
 	if want := []bool{true, true, true, true}; !reflect.DeepEqual(deadlines, want) {
 		t.Fatalf("each call within 2 s: %v", deadlines)
+	}
+}
+
+func TestSelectiveUnreadDoesNotWriteBroadPreference(t *testing.T) {
+	st := &platformtest.MemStore{}
+	c, h := newPrefs(t, st)
+	for _, bad := range []string{`{"hide_background_unread":null}`, `{"hide_background_unread":"true"}`,
+		`{"hide_background_unread":true,"hide_agent_introduced_unread":true}`} {
+		if code, _, _ := call(t, h, "PUT", bad, "full"); code != 400 {
+			t.Fatalf("invalid write %s: %d", bad, code)
+		}
+	}
+	if code, _, _ := call(t, h, "PUT", `{"hide_background_unread":true}`, "answer"); code != 403 {
+		t.Fatal(code)
+	}
+	for _, broad := range []string{"", "false", "true"} {
+		if broad != "" {
+			st.SetRaw(agentsHideAgentIntroducedUnreadKey, []byte(broad))
+		}
+		for _, value := range []string{"true", "false"} {
+			if code, _, _ := call(t, h, "PUT", `{"hide_background_unread":`+value+`}`, "full"); code != 200 {
+				t.Fatal(code)
+			}
+			code, got, _ := call(t, h, "GET", "", "full")
+			if code != 200 || got.HideBackgroundUnread != (value == "true") || c.HideBackgroundUnread() != got.HideBackgroundUnread || got.HideAgentIntroducedUnread != (broad == "true") ||
+				raw(st, agentsHideAgentIntroducedUnreadKey) != broad || h.livesTold() != 0 {
+				t.Fatalf("broad=%q value=%s: %+v", broad, value, got)
+			}
+		}
+	}
+}
+
+func TestBackgroundUnreadStartupAndRefresh(t *testing.T) {
+	st := &platformtest.MemStore{}
+	st.SetRaw(agentsHideBackgroundUnreadKey, []byte("true"))
+	c, h := newPrefs(t, st)
+	c.LoadBackgroundUnread(context.Background())
+	if !c.HideBackgroundUnread() {
+		t.Fatal("saved preference missing on startup")
+	}
+	for _, value := range []string{"true", "false", "false"} {
+		if code, _, _ := call(t, h, "PUT", `{"hide_background_unread":`+value+`}`, "full"); code != 200 {
+			t.Fatal(code)
+		}
+	}
+	if h.refreshes != 1 || c.HideBackgroundUnread() {
+		t.Fatalf("republished %d times", h.refreshes)
+	}
+}
+
+func TestSharedBackgroundUnreadWithLocalStore(t *testing.T) {
+	ctx := context.Background()
+	st := &platformtest.MemStore{}
+	st.SetRaw(agentsHideAgentIntroducedUnreadKey, []byte("true"))
+	c, h := newPrefs(t, st)
+	h.fleet = true
+	on, calls := true, 0
+	h.HandleAppCalls(func(_ context.Context, app, method string, _ any) (any, error) {
+		if app != assistantwire.AppSettings || method != assistantwire.AgentsDisplayGet {
+			t.Fatalf("unexpected call %s %s", app, method)
+		}
+		calls++
+		return map[string]bool{"hide_agent_introduced_unread": true, "hide_background_unread": on}, nil
+	})
+	c.LoadBackgroundUnread(ctx)
+	for _, tc := range []struct {
+		value     bool
+		refreshes int
+	}{{true, 1}, {true, 1}, {false, 2}, {true, 3}} {
+		on = tc.value
+		c.hideAgentIntroAt.Store(time.Now().Add(-hideAgentIntroSharedTTL - time.Second).UnixNano())
+		if _, err := c.ReadDisplay(ctx); err != nil { // local reads cannot extend the hub TTL
+			t.Fatal(err)
+		}
+		before := calls
+		for range 2 {
+			if !c.HideAgentIntroducedUnread(ctx) || c.HideBackgroundUnread() != on || h.refreshes != tc.refreshes {
+				t.Fatalf("shared %v: got %v, refreshes %d, calls %d", on, c.HideBackgroundUnread(), h.refreshes, calls)
+			}
+		}
+		if calls != before+1 || raw(st, agentsHideBackgroundUnreadKey) != "" || raw(st, agentsHideAgentIntroducedUnreadKey) != "true" {
+			t.Fatalf("unexpected repeat call or secondary store write, calls %d", calls)
+		}
+		c.LoadBackgroundUnread(ctx) // fleet reconnect
+		if c.HideBackgroundUnread() != on {
+			t.Fatal("reconnect replaced shared choice with local default")
+		}
+	}
+	// Keep the shared setting on a transient failure. An explicit owner
+	// response, in contrast, restores this manager's local fallback.
+	for _, owner := range []bool{false, true} {
+		h.HandleAppCalls(func(context.Context, string, string, any) (any, error) {
+			if !owner {
+				return nil, errors.New("unavailable")
+			}
+			return map[string]bool{}, nil
+		})
+		c.hideAgentIntroAt.Store(0)
+		if !c.HideAgentIntroducedUnread(ctx) || c.HideBackgroundUnread() == owner {
+			t.Fatalf("owner=%t: wrong fallback after refresh", owner)
+		}
+	}
+}
+
+func TestSharedQuietSurvivesLocalDisplayRead(t *testing.T) {
+	ctx := context.Background()
+	for _, local := range []string{"true", "false"} {
+		st := &platformtest.MemStore{}
+		st.SetRaw(agentsHideAgentIntroducedUnreadKey, []byte(local))
+		c, h := newPrefs(t, st)
+		h.fleet = true
+		shared := local == "false"
+		calls := 0
+		h.HandleAppCalls(func(context.Context, string, string, any) (any, error) {
+			calls++
+			return map[string]bool{"hide_agent_introduced_unread": shared, "hide_background_unread": true}, nil
+		})
+		if c.HideAgentIntroducedUnread(ctx) != shared {
+			t.Fatal("missing initial shared choice")
+		}
+		// Highlights reads the secondary manager's own display settings.
+		if _, err := c.ReadDisplay(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.HideAgentIntroducedUnread(ctx); got != shared || !c.HideBackgroundUnread() || calls != 1 {
+			t.Errorf("local %s, shared %t, got %t after display read, calls %d", local, shared, got, calls)
+		}
+		if raw(st, agentsHideAgentIntroducedUnreadKey) != local || raw(st, agentsHideBackgroundUnreadKey) != "" {
+			t.Fatal("shared settings leaked into the local store")
+		}
 	}
 }

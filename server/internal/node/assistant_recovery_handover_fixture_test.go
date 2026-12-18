@@ -31,9 +31,14 @@ func waitHandoverRecovery(t *testing.T, n *Node, retired ...*assistantTurnRecove
 	timer := time.NewTimer(2 * time.Second)
 	defer timer.Stop()
 	for {
+		// done is guarded by the shared Registry mutex, not n.mu: the clearing
+		// worker may be another generation, so read the channels under reg.mu.
 		n.mu.Lock()
+		reg := n.recoveryReg()
+		n.mu.Unlock()
+		reg.Lock()
 		var workers []chan struct{}
-		for _, r := range n.recoveryReg().Clone() {
+		for _, r := range reg.Table() {
 			if r.done != nil {
 				workers = append(workers, r.done)
 			}
@@ -43,7 +48,7 @@ func waitHandoverRecovery(t *testing.T, n *Node, retired ...*assistantTurnRecove
 				workers = append(workers, r.done)
 			}
 		}
-		n.mu.Unlock()
+		reg.Unlock()
 		if len(workers) == 0 {
 			return
 		}
@@ -232,7 +237,7 @@ func TestAssistantKeepDiscardsRecoveryWithTheProcess(t *testing.T) {
 		k.sessions.Set(id, old)
 		row := &assistantTurnRecovery{proc: next}
 		k.recovery.Set(id, row)
-		k.forget(old)
+		k.forget(old, false)
 		if k.recovery.Lookup(id) != row {
 			t.Fatal("forget removed the replacement's recovery row")
 		}

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
@@ -68,11 +69,11 @@ func readAgyProfileSignIn(home, id string) (string, bool, error) {
 	}
 	defer data.Close()
 	tokenName := agyProfileToken
-	if sessionInfo, sessionErr := data.Lstat(agyUnifiedSessionFile); sessionErr == nil {
+	if sessionInfo, sessionErr := data.Lstat(agy.UnifiedSessionFile); sessionErr == nil {
 		if !sessionInfo.Mode().IsRegular() {
 			return "", false, errors.New("agy-profile: unable to read private sign-in")
 		}
-		tokenName = agyUnifiedTokenFile
+		tokenName = agy.UnifiedTokenFile
 	} else if !errors.Is(sessionErr, os.ErrNotExist) {
 		return "", false, errors.New("agy-profile: unable to read private sign-in")
 	}
@@ -96,7 +97,7 @@ func readAgyProfileSignIn(home, id string) (string, bool, error) {
 	if err != nil || len(contents) > maxTokenSize {
 		return "", false, errors.New("agy-profile: unable to read private sign-in")
 	}
-	identity, valid := parseAgyToken(string(contents))
+	identity, valid := agy.ParseToken(string(contents))
 	return identity, valid, nil
 }
 
@@ -104,7 +105,7 @@ func agyProfileBinding(identity string, signedIn bool) string {
 	if !signedIn {
 		return ""
 	}
-	if parts := strings.Split(identity, ":"); len(parts) == 3 && parts[0] == "account" && parts[1] != agySignInDigest("") {
+	if parts := strings.Split(identity, ":"); len(parts) == 3 && parts[0] == "account" && parts[1] != agy.SignInDigest("") {
 		return "email:" + parts[1]
 	}
 	return identity

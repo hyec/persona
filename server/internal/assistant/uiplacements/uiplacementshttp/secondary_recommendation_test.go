@@ -74,9 +74,9 @@ func TestPublicRecommendationProjectsWebSecondaryPages(t *testing.T) {
 			core/terminal.reconnect=more core/terminal.pane-actions=more`, ""},
 		{"core/inbox.detail-toolbar", `
 			core/inbox.link-task=pinned core/inbox.create-todo=pinned core/inbox.open-source=more core/inbox.hand-off=more
-			core/inbox.detail-status=pinned core/inbox.reply-quote=pinned`, `
+			core/inbox.detail-status=pinned core/inbox.reply-quote=pinned core/inbox.handoff-images=hidden`, `
 			core/inbox.link-task=more core/inbox.create-todo=more core/inbox.open-source=more core/inbox.hand-off=more
-			core/inbox.detail-status=pinned core/inbox.reply-quote=pinned`},
+			core/inbox.detail-status=pinned core/inbox.reply-quote=pinned core/inbox.handoff-images=hidden`},
 		{"core/inbox.list-toolbar", `
 			core/inbox.filters=pinned core/inbox.search=pinned core/inbox.folders=pinned core/inbox.source-scopes=pinned
 			core/inbox.history=pinned core/inbox.history-refresh=pinned core/inbox.selection-actions=pinned`, ""},

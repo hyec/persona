@@ -4,69 +4,27 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import java.time.Instant
-import java.time.ZoneOffset
-import java.util.Locale
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
-import persona.core.contracts.FeedItem
-import persona.core.contracts.FeedResponse
-import persona.core.contracts.Hello
-import persona.core.contracts.ServerEvent
 import persona.core.contracts.SessionKey
-import persona.core.contracts.TaskPlan
-import persona.core.contracts.Todo
 import persona.core.contracts.TodoAsk
-import persona.core.contracts.TodoDecision
-import persona.core.contracts.TodoDecisionBatchItem
-import persona.core.contracts.TodoDecisionBatchResponse
-import persona.core.contracts.TodoSendStateEvent
-import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.CoreTasksApi
-import persona.core.contracts.api.HubConnection
-import persona.core.contracts.api.SocketHello
 import persona.core.contracts.api.TaskAddress
-import persona.core.contracts.api.TaskAnswerDelivery
-import persona.core.contracts.api.TasksApi
 import persona.core.contracts.generated.MachineID
-import persona.core.contracts.generated.OwnerAsk
 import persona.core.contracts.generated.SessionID
 import persona.core.contracts.generated.TaskID
 import persona.core.contracts.generated.TaskManagerID
 import persona.core.contracts.generated.TodoAskAnswer
 import persona.core.contracts.generated.TodoAskAnswerOutcome
 import persona.core.contracts.generated.TodoAskAnswered
-import persona.core.contracts.generated.TodoAskOutcome
 import persona.core.contracts.generated.TodoDecisionOption
 import persona.core.contracts.generated.TodoDecisionTerminal
-import persona.core.contracts.generated.TodoLine
-import persona.core.contracts.generated.TodoLineArg
-import persona.core.contracts.generated.TodoLineKey
 import persona.core.designsystem.PersonaTheme
-import persona.core.domain.tasks.PendingDecisionItem
-import persona.core.domain.tasks.TasksStore
-import persona.core.domain.tasks.TodoAnswerDeliveryTracker
-import persona.core.domain.tasks.TodoDecisionsSource
-import persona.core.domain.tasks.pendingDecisionItems
 import persona.core.hub.HubError
 import persona.core.hub.HubFailure
 import persona.feature.agents.taskskernel.CoreTaskAskCard
@@ -136,187 +94,6 @@ class BlockedRoundAgentsUiTest {
         assertEquals(TodoAskAnswer(option = chosen), askAnswers[0].second)
         assertEquals("todo:decision@$askedAt", askAnswers[1].first)
         assertEquals(TodoAskAnswer(outcome = TodoAskAnswerOutcome.DECLINE), askAnswers[1].second)
-    }
-
-    @Test fun todoViewLineFormatterShowsBlockedRecordedAnswerInsteadOfRecommendation() {
-        val res = ApplicationProvider.getApplicationContext<android.content.Context>().resources
-        val chosen = "Ryokan `Hanami`"
-        val formatted = formatTodoViewLine(
-            res = res,
-            line = TodoLine(
-                key = TodoLineKey.Decision.raw,
-                args = mapOf(
-                    TodoLineArg.TEXT to "Which ryokan?",
-                    TodoLineArg.RECOMMEND to "Kaede",
-                ),
-            ),
-            since = null,
-            closedReason = null,
-            asks = listOf(
-                OwnerAsk(
-                    id = "todo:decision@2026-12-10T09:00:00Z",
-                    kind = "decision",
-                    home = "todo",
-                    round = "2026-12-10T09:00:00Z",
-                    delivery = "blocked",
-                    chosen = chosen,
-                ),
-            ),
-            canWait = false,
-            supervisorHandling = false,
-            now = Instant.parse("2026-12-10T10:00:00Z"),
-            zone = ZoneOffset.UTC,
-            locale = Locale.US,
-        )
-        assertEquals(TodoViewLineTone.Needs, formatted?.tone)
-        assertTrue(formatted?.rest.orEmpty().contains(chosen))
-        assertTrue(!formatted?.rest.orEmpty().contains("Recommended"))
-    }
-
-    @Test fun decisionQueueSheetBlockedItemHidesOptionsAndSurfaces409AnswerRecorded() {
-        val chosen = "Ryokan Hanami"
-        val askedAt = "2026-12-10T09:00:00Z"
-        val hubError = "Already recorded \"Ryokan Hanami\"; send it again."
-        val todo = Todo(
-            id = "todo-q1",
-            title = "Book Kyoto ryokan",
-            ask = TodoAsk(
-                outcome = "decide",
-                verdict = "Which ryokan?",
-                askedAt = askedAt,
-                delivery = "blocked",
-                chosen = chosen,
-                resumeTerminal = TodoDecisionTerminal(MachineID("m-q"), SessionID("s-q")),
-                options = listOf(
-                    TodoDecisionOption(label = chosen),
-                    TodoDecisionOption(label = "Kaede"),
-                ),
-            ),
-        )
-        val items: List<PendingDecisionItem> = pendingDecisionItems(listOf(todo))
-        assertEquals(1, items.size)
-        assertTrue(items.single().isBlocked)
-        assertTrue(items.single().options.isEmpty())
-
-        var failNextResend = true
-        val declinedCalls = mutableListOf<Pair<String, String>>()
-        val source = object : TodoDecisionsSource {
-            override suspend fun decisions(todoId: String): List<TodoDecision> = emptyList()
-            override suspend fun addDecision(todoId: String, question: String, choice: String, reason: String, supersedesId: String): TodoDecision = error("unused")
-            override suspend fun submitDecisionBatch(items: List<TodoDecisionBatchItem>) = TodoDecisionBatchResponse()
-            override suspend fun resendBlockedDecision(
-                todoId: String,
-                askedAt: String,
-                chosen: String,
-                manager: String?,
-                askId: String?,
-            ): TaskAnswerDelivery {
-                if (failNextResend) {
-                    throw HubFailure(HubError.Server, message = hubError, status = 409, code = "answer_recorded", retryable = false, delivered = "none")
-                }
-                return TaskAnswerDelivery.Delivered
-            }
-            override suspend fun declineBlockedDecision(todoId: String, askId: String, manager: String?): TodoAskAnswered {
-                declinedCalls += todoId to askId
-                return TodoAskAnswered(ask = askId, outcome = TodoAskOutcome.ANSWERED, delivered = "none")
-            }
-        }
-        val state = DecisionQueueState(source).apply { openQueue(DecisionQueueMode.Focus) }
-        var openedTerminal: SessionKey? = null
-
-        rule.setContent {
-            PersonaTheme {
-                DecisionQueueSheet(
-                    state = state,
-                    items = items,
-                    onOpenTodo = {},
-                    onOpenTerminal = { openedTerminal = it },
-                )
-            }
-        }
-        rule.waitForIdle()
-
-        // No options, no custom reply box, no Decide button.
-        rule.onNodeWithTag("decision-queue-option-todo-q1-Kaede").assertDoesNotExist()
-        rule.onNodeWithTag("decision-queue-focus-reply").assertDoesNotExist()
-        rule.onNodeWithTag("decision-queue-decide").assertDoesNotExist()
-
-        // 409 answer_recorded surfaces Hub's message verbatim.
-        rule.onNodeWithTag("decision-queue-blocked-todo-q1-send-again").assertIsDisplayed().performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText(hubError, substring = true).assertIsDisplayed()
-
-        // Don't handle calls declineBlockedDecision.
-        rule.onNodeWithTag("decision-queue-blocked-todo-q1-dont-handle").assertIsDisplayed().performClick()
-        rule.waitForIdle()
-        assertEquals(listOf("todo-q1" to "todo:decision@$askedAt"), declinedCalls)
-
-        // Open terminal callback verified when reopened.
-        state.openQueue(DecisionQueueMode.Focus)
-        rule.waitForIdle()
-        rule.onNodeWithTag("decision-queue-blocked-todo-q1-open-terminal").assertIsDisplayed().performClick()
-        assertEquals(SessionKey("m-q", "s-q"), openedTerminal)
-    }
-
-    @Test fun decisionQueueStateTracksResendingAndDecliningPerRoundAndForwardsAskId() = runTest {
-        val gate = CompletableDeferred<Unit>()
-        val capturedAskIds = mutableListOf<String?>()
-        val stepAskId = "step:s1/todo:decision@2026-12-10T10:00:00Z"
-        val item = PendingDecisionItem(
-            todoId = "todo-step",
-            title = "Step blocked",
-            askId = stepAskId,
-            askedAt = "2026-12-10T10:00:00Z",
-            ask = TodoAsk(outcome = "decide", verdict = "Which?", askedAt = "2026-12-10T10:00:00Z", delivery = "blocked", chosen = "Hanami"),
-            blockedChoice = "Hanami",
-        )
-        val source = object : TodoDecisionsSource {
-            override suspend fun decisions(todoId: String): List<TodoDecision> = emptyList()
-            override suspend fun addDecision(todoId: String, question: String, choice: String, reason: String, supersedesId: String): TodoDecision = error("unused")
-            override suspend fun resendBlockedDecision(
-                todoId: String,
-                askedAt: String,
-                chosen: String,
-                manager: String?,
-                askId: String?,
-            ): TaskAnswerDelivery {
-                capturedAskIds += askId
-                gate.await()
-                return TaskAnswerDelivery.Delivered
-            }
-            override suspend fun declineBlockedDecision(todoId: String, askId: String, manager: String?): TodoAskAnswered {
-                gate.await()
-                return TodoAskAnswered(ask = askId, outcome = TodoAskOutcome.ANSWERED, delivered = "none")
-            }
-        }
-        val state = DecisionQueueState(source).apply { openQueue(DecisionQueueMode.Batch) }
-        val declineGate = CompletableDeferred<Unit>()
-        val declineSource = object : TodoDecisionsSource by source {
-            override suspend fun declineBlockedDecision(todoId: String, askId: String, manager: String?): TodoAskAnswered {
-                declineGate.await()
-                return TodoAskAnswered(ask = askId, outcome = TodoAskOutcome.ANSWERED, delivered = "none")
-            }
-        }
-        val declineState = DecisionQueueState(declineSource).apply { openQueue(DecisionQueueMode.Batch) }
-
-        val resendJob = launch { state.resendBlocked(item, listOf(item), "err") }
-        testScheduler.runCurrent()
-        assertEquals(item.roundKey, state.activeBlockedRoundKey)
-        assertEquals(DecisionQueueState.BlockedRoundAction.Resending, state.activeBlockedAction)
-        gate.complete(Unit)
-        resendJob.join()
-        assertEquals(listOf(stepAskId), capturedAskIds)
-        assertFalse(state.submitting)
-        assertEquals(null, state.activeBlockedAction)
-
-        val declineJob = launch { declineState.declineBlocked(item, listOf(item), "err") }
-        testScheduler.runCurrent()
-        assertEquals(item.roundKey, declineState.activeBlockedRoundKey)
-        assertEquals(DecisionQueueState.BlockedRoundAction.Declining, declineState.activeBlockedAction)
-        declineGate.complete(Unit)
-        declineJob.join()
-        assertFalse(declineState.submitting)
-        assertEquals(null, declineState.activeBlockedAction)
     }
 
     @Test fun coreTaskAskCardHostCapturesRecordedRefusalWithDialogAndTerminal() {

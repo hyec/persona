@@ -260,35 +260,19 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 	rec := &bufferedResponse{header: http.Header{}, lang: h.requestLang(r)}
 	h.sendMessageOnce(rec, r.WithContext(ctx), m, p)
 	f.status, f.body = rec.status, rec.body.Bytes()
-	state := h.messageSendState(m.cfg.ID, sid, id, f.status, f.body)
+	var state proto.MessageSendStatus
+	var forget bool
+	state, f.body, forget = clientop.ConvergeSendResult(f.status, f.body)
+	h.toSubscribers(m.cfg.ID, sid, proto.MessageSendState{Type: proto.MessageSendStateEventType, MachineID: wireids.MachineID(m.cfg.ID),
+		SessionID: wireids.SessionID(sid), ClientMsgID: wireids.ClientMsgID(id), State: state, At: time.Now().UTC()})
 	close(f.done)
-	if !strict && state == proto.MessageSendFailed {
+	if !strict && forget {
 		h.sends.forget(id, f) // preparation or delivery typed nothing: retry remains safe
 	}
 	for key, values := range rec.header {
 		w.Header()[key] = values
 	}
 	writeRaw(w, f.status, f.body)
-}
-
-// messageSendState only reports the transport outcome; session state belongs to
-// the manager and node, and may already describe another running turn.
-func (h *Hub) messageSendState(mid, sid, id string, status int, body []byte) proto.MessageSendStatus {
-	state := proto.MessageSendFailed
-	var out struct {
-		Delivered string `json:"delivered"`
-	}
-	_ = json.Unmarshal(body, &out)
-	if status == http.StatusOK {
-		state = proto.MessageSendDelivered
-	} else if status == http.StatusAccepted && out.Delivered == sendLater {
-		state = proto.MessageSendKept
-	} else if out.Delivered == sendUnknown {
-		state = proto.MessageSendUnknown
-	}
-	h.toSubscribers(mid, sid, proto.MessageSendState{Type: proto.MessageSendStateEventType, MachineID: wireids.MachineID(mid),
-		SessionID: wireids.SessionID(sid), ClientMsgID: wireids.ClientMsgID(id), State: state, At: time.Now().UTC()})
-	return state
 }
 
 var reservedSendFields = []string{
@@ -592,16 +576,18 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 	if h.store != nil {
 		var err error
 		if state, err = h.store.ClaimSend(ctx, id, m.cfg.ID, sid); err != nil {
-			if external || strict {
-				if strict {
-					writeErrCode(w, http.StatusServiceUnavailable, "receipt_unavailable", errors.New("The delivery receipt store is not available"))
-					return
-				}
+			h.logf("send %s: %v", id, err)
+			if external && !strict {
 				f.status, f.body = callErrBytes(l, &rpc.Error{Code: "codex_send_guard", Message: i18n.T(l, "hub-send.guard_no_record"), Data: json.RawMessage(`{"delivered":"none"}`)})
 				writeRaw(w, f.status, f.body)
 				return
 			}
-			h.logf("send %s: %v", id, err) // no record: the send still goes, without the guard
+			writeErrorBody(w, http.StatusServiceUnavailable, map[string]any{
+				"code":      "receipt_unavailable",
+				"error":     "The delivery receipt store is not available",
+				"delivered": "none",
+			})
+			return
 		}
 	}
 	switch state {
@@ -633,14 +619,10 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 			h.conversationSent(m.cfg.ID, sid, id, f.status, f.body, outcome)
 		}
 		keepCode := errorCodeOf(f.body)
-		// A conversation at work whose task-follow-up role changed, or one that is compacting its context, refuses
-		// the message (nothing typed): it waits for the work or compaction to end instead of answering the owner
-		// "try again later" (assistantwire.CodeConversationBusy, assistantwire.CodeConversationCompacting).
-		busy := f.status == http.StatusConflict && (keepCode == assistantwire.CodeConversationBusy || keepCode == assistantwire.CodeConversationCompacting)
-		if !strict && assistantConv && (outcome == sendUnknown || f.status >= http.StatusInternalServerError || busy) && asSent != nil {
-			// Nothing was typed, or the connection ended before the outcome was known: the manager keeps the message,
-			// sends it again in the first case and only looks for it in the second (the owner decides when it is not
-			// found), and the app is told it is kept (#10194, #10503, #10669).
+		// The manager retries busy and compacting refusals once the conversation settles.
+		// A sign-in refusal waits for the owner's Retry. An uncertain send is only looked up.
+		keepConflict := clientop.KeepableConflictCode(f.status, keepCode)
+		if !strict && assistantConv && (outcome == sendUnknown || f.status >= http.StatusInternalServerError || keepConflict) && asSent != nil {
 			if outcome == sendUnknown {
 				keepCode = assistantwire.CodeDeliveryUnknown
 			}
@@ -932,25 +914,6 @@ func keepableMessage(p map[string]any) map[string]any {
 	return out
 }
 
-func parseBackgroundTasksBlocker(body []byte) (proto.UndeliveredBlocker, []proto.BlockingBackgroundTask, int) {
-	if len(body) == 0 {
-		return "", nil, 0
-	}
-	var detail struct {
-		Reason               assistantwire.BusyReason       `json:"reason"`
-		BackgroundTasks      []proto.BlockingBackgroundTask `json:"background_tasks"`
-		BackgroundTasksCount int                            `json:"background_tasks_count"`
-	}
-	if json.Unmarshal(body, &detail) != nil || detail.Reason != assistantwire.BusyReasonBackgroundTasks {
-		return "", nil, 0
-	}
-	count := detail.BackgroundTasksCount
-	if count < len(detail.BackgroundTasks) {
-		count = len(detail.BackgroundTasks)
-	}
-	return proto.UndeliveredBlockerBackgroundTasks, detail.BackgroundTasks, count
-}
-
 // keepUndelivered hands the owner's message to conversation sid that could not go in to the conversation's manager,
 // which keeps it and sends it again by itself (assistant.keep_undelivered, #10194), and makes the app's answer: 202
 // {"delivered":"later","undelivered":{…}}. False when the manager did not keep it (away, an older one, refused): the
@@ -979,10 +942,10 @@ func (h *Hub) keepUndeliveredWithBody(ctx context.Context, m *Machine, sid strin
 	var bgTasks []proto.BlockingBackgroundTask
 	var bgCount int
 	if code == assistantwire.CodeConversationBusy {
-		blocker, bgTasks, bgCount = parseBackgroundTasksBlocker(errBody)
+		blocker, bgTasks, bgCount = clientop.ParseBackgroundTasksBlocker(errBody)
 	}
 	res, err := callAssistant(kctx, h.asstOf(h.sessionOwner(m.cfg.ID, sid)), assistantwire.KeepUndeliveredMethod, assistantwire.KeepUndeliveredParams{
-		MachineID: m.cfg.ID, SessionID: sid, Params: msg, Human: personSent(ctx), Lang: string(h.contextLang(ctx)), Code: code, Error: why, TriedAt: tried,
+		MachineID: m.cfg.ID, SessionID: sid, Params: msg, Human: personSent(ctx), Lang: string(h.contextLang(ctx)), Code: code, Error: why, Launcher: clientop.KeepLauncher(errBody, msg), TriedAt: tried,
 		CredentialID: credential, OriginDeviceID: wireids.DeviceID(originDev),
 		Blocker: blocker, BackgroundTasks: bgTasks, BackgroundTasksCount: bgCount,
 	})

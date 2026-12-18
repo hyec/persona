@@ -292,6 +292,8 @@
   "change_terminal_cooldown": "Terminal model cooldown: {changes}. Applies to subsequent model-unavailable pauses.",
   "title_kb_rewrite_pacing": "Knowledge base rewrite pacing",
   "change_kb_rewrite_pacing": "Knowledge base rewrite pacing: {changes}. The knowledge base goes by it within five minutes.",
+  "title_recording_day_audio_upload": "All-day recording audio upload",
+  "change_recording_day_audio_upload": "All-day recording audio upload: {before} → {after}.",
   "replace_kb_rewrite_pacing": "Knowledge base rewrite pacing: the stored settings can't be read and will be replaced with {settings}. The knowledge base goes by them within five minutes.",
   "title_report_lines": "Progress report summaries",
   "change_report_lines": "Progress report summaries: {before} → {after}. Applies from the next report.",

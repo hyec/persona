@@ -530,11 +530,6 @@ internal class SpatialParityCoordinator(
                                 settingsOpen = false,
                                 activeWebDestination = null,
                                 forceWebParity = false,
-                                subwindowMode = if (current.subwindowMode is SubwindowMode.AgentInspector) {
-                                    SubwindowMode.None
-                                } else {
-                                    current.subwindowMode
-                                },
                             )
                         }
                     }

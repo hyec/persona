@@ -346,11 +346,24 @@ export type InternalReviewLine = Extract<ChatLine, { kind: "segment" }>;
 /** A member of an inline fold group: a classified background round or an aggregated completed card review. */
 export type FoldGroupLine = BackgroundFoldLine | InternalReviewLine;
 
+/** An automatic context-rollover divider (`AutoFreshSegmentNotice`). */
+export type AutoSectionDisplayLine = Extract<DisplayLine, { kind: "auto_section" }>;
+
+/** One chronological member inside a coalesced background fold group. */
+export type BackgroundFoldEntry =
+  | { kind: "chat"; id: string; line: BackgroundFoldLine }
+  | { kind: "feed"; id: string; item: FeedItem }
+  | AutoSectionDisplayLine;
+
 /** Explicit aggregation eligibility supplied by the chat host (it knows the timeline mode and fold switches). */
 export interface GroupAssistantOptions {
   /** Allow consecutive completed internal card-review segments to join the background fold group. False in Leader
    *  Full log or when inline background folding is off; the single per-card review bar still renders either way. */
   internalReviews?: boolean;
+  /** Coalesce automated background feed notices (`isInboxAutoForward` and non-owner-answer `sentByPersona` routed
+   *  receipts) and automatic context-rollover dividers (`sectionKind === "auto"`) into inline background fold groups.
+   *  True only when inline background folding is active; false in Leader legacy / Full log or when folding is off. */
+  coalesceBackground?: boolean;
   /** Ids anchoring a failed outbox bubble before them (`outbox.placeFailed` `before` keys). A fold run must not extend
    *  across such an anchor, or the bubble is rendered before an earlier member and time order breaks. Applied to every
    *  fold kind, not just reviews. */
@@ -367,7 +380,7 @@ export type GroupedDisplayLine =
   | DisplayLine
   | { kind: "handoff_run"; id: string; items: FeedItem[] }
   | { kind: "inbox_forward_run"; id: string; items: FeedItem[] }
-  | { kind: "background_group"; id: string; lines: FoldGroupLines };
+  | { kind: "background_group"; id: string; lines: FoldGroupLines; entries?: readonly BackgroundFoldEntry[] };
 
 const isBackgroundFoldRound = (d: DisplayLine): d is Extract<DisplayLine, { kind: "chat" }> & { line: BackgroundFoldLine } =>
   d.kind === "chat" && d.line.kind === "supervision" && d.line.foldCategory !== undefined;
@@ -392,6 +405,19 @@ export function isInboxAutoForward(item: FeedItem): boolean {
   return text.startsWith("Inbox auto-forward (");
 }
 
+/** Whether a feed item is an automated background routing/auto-forward receipt eligible to coalesce into an inline
+ *  background fold group. Strictly excludes user-authored routed messages, owner answer relays (`relay === "answer"`),
+ *  and non-routed cards (plans, tasks, decisions, notices, errors). */
+export function isAutomatedBackgroundFeed(item: FeedItem): boolean {
+  return sentByPersona(item) && item.body?.relay !== "answer";
+}
+
+const isAutomatedFeedDisplay = (d: DisplayLine): d is Extract<DisplayLine, { kind: "feed" }> =>
+  d.kind === "feed" && isAutomatedBackgroundFeed(d.item);
+
+const isAutoRolloverDisplay = (d: DisplayLine): d is AutoSectionDisplayLine =>
+  d.kind === "auto_section" && d.sectionKind === "auto";
+
 /** A promoted source already describes that fallback. Keep receipts without a matching task and Inbox event. */
 function withoutDuplicateInboxForwards(lines: readonly DisplayLine[]): readonly DisplayLine[] {
   const represented = new Set<string>();
@@ -413,42 +439,81 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
   const out: GroupedDisplayLine[] = [];
   // Same call text as the original supervision-only guard: widened here with the explicit host eligibility so the
   // background fold's existing conditional item keeps its source condition (Core UI governance compares it).
-  const isBackgroundFoldDisplay = (d: DisplayLine): d is Extract<DisplayLine, { kind: "chat" }> & { line: FoldGroupLine } =>
-    isBackgroundFoldRound(d) || isInternalReviewDisplay(d, opts);
+  const isBackgroundFoldDisplay = (d: DisplayLine): boolean =>
+    isBackgroundFoldRound(d)
+    || isInternalReviewDisplay(d, opts)
+    || (opts.coalesceBackground === true && (isAutomatedFeedDisplay(d) || isAutoRolloverDisplay(d)));
+  const skipDays = (from: number) => {
+    let k = from, lastDay: DisplayLine | undefined;
+    while (k < lines.length && lines[k]!.kind === "day") lastDay = lines[k++]!;
+    return { k, lastDay, next: lines[k] };
+  };
   let i = 0;
   while (i < lines.length) {
     const cur = lines[i]!;
     if (isBackgroundFoldDisplay(cur)) {
-      const curKind = cur.line.kind; // "supervision" | "segment": runs never mix kinds
-      const isReview = curKind === "segment";
-      const grouped: FoldGroupLine[] = [cur.line];
       let j = i + 1;
       let bridgedDay: DisplayLine | undefined;
-      while (j < lines.length) {
-        let k = j, lastDay: DisplayLine | undefined;
-        while (k < lines.length && lines[k]!.kind === "day") lastDay = lines[k++]!;
-        const next = lines[k];
-        if (!next || !isBackgroundFoldDisplay(next)) break;
-        // Never merge across kinds (background round vs card review): doing so would combine counts and swallow the
-        // day divider between them. The kind check runs before consuming the member or the skipped day.
-        if (next.line.kind !== curKind) break;
-        // A failed outbox bubble anchored to a later member must stay before that member, so the run breaks here for
-        // every fold kind and the anchored member starts its own row/group. The first member may carry the anchor: its
-        // bubbles are emitted ahead of the whole group, which is still chronological.
-        if (opts.failedAnchorIds?.has(next.line.id)) break;
-        grouped.push(next.line);
-        if (lastDay) bridgedDay = lastDay;
-        j = k + 1;
+      let groupId = cur.id;
+      let groupLines: BackgroundFoldLine[] | InternalReviewLine[] = [];
+      let groupEntries: BackgroundFoldEntry[] | undefined;
+      let singletonReview = true;
+      if (isInternalReviewDisplay(cur, opts)) {
+        const grouped: InternalReviewLine[] = [cur.line];
+        while (j < lines.length) {
+          const { k, lastDay, next } = skipDays(j);
+          if (!next || !isInternalReviewDisplay(next, opts) || opts.failedAnchorIds?.has(next.line.id)) break;
+          grouped.push(next.line);
+          if (lastDay) bridgedDay = lastDay;
+          j = k + 1;
+        }
+        // A lone card review keeps its standalone SegmentView row; only 2+ reviews become a fold group.
+        singletonReview = grouped.length < 2;
+        groupId = cur.line.id;
+        groupLines = grouped;
+      } else {
+        const entries: BackgroundFoldEntry[] = [];
+        const bgLines: BackgroundFoldLine[] = [];
+        let feedCount = 0, sectionCount = 0, allInboxForward = true;
+        const addEntry = (d: DisplayLine) => {
+          if (isBackgroundFoldRound(d)) {
+            entries.push({ kind: "chat", id: d.id, line: d.line });
+            bgLines.push(d.line);
+            allInboxForward = false;
+          } else if (isAutomatedFeedDisplay(d)) {
+            entries.push(d);
+            feedCount++;
+            if (!isInboxAutoForward(d.item)) allInboxForward = false;
+          } else if (isAutoRolloverDisplay(d)) {
+            entries.push(d);
+            sectionCount++;
+            allInboxForward = false;
+          }
+        };
+        addEntry(cur);
+        while (j < lines.length) {
+          const { k, lastDay, next } = skipDays(j);
+          const nextJoins = next && (isBackgroundFoldRound(next)
+            || (opts.coalesceBackground === true && (isAutomatedFeedDisplay(next) || isAutoRolloverDisplay(next))));
+          if (!nextJoins) break;
+          if (isBackgroundFoldRound(next) && opts.failedAnchorIds?.has(next.line.id)) break;
+          addEntry(next);
+          if (lastDay) bridgedDay = lastDay;
+          j = k + 1;
+        }
+        const pureSameDayInboxForward = allInboxForward && !bridgedDay;
+        singletonReview = !(bgLines.length > 0 || (feedCount >= 2 && !pureSameDayInboxForward));
+        groupId = bgLines[0]?.id ?? entries[0]!.id;
+        groupLines = bgLines;
+        if (feedCount > 0 || sectionCount > 0) groupEntries = entries;
       }
-      // A lone card review must keep its exact standalone SegmentView row (with retry/error affordances); only a run
-      // of two or more reviews becomes a fold group. Background rounds always fold as before.
-      const singletonReview = isReview && grouped.length < 2;
       if (!singletonReview) {
-        // The same-kind invariant above makes this a homogeneous member list for the renderer's union type.
-        const homogeneous = isReview
-          ? grouped as InternalReviewLine[]
-          : grouped as BackgroundFoldLine[];
-        out.push({ kind: "background_group", id: cur.line.id, lines: homogeneous });
+        out.push({
+          kind: "background_group",
+          id: groupId,
+          lines: groupLines,
+          ...(groupEntries ? { entries: groupEntries } : {}),
+        });
         if (bridgedDay && j < lines.length && lines[j]!.kind !== "day") out.push(bridgedDay);
         i = j;
         continue;

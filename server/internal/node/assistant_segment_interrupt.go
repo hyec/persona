@@ -69,7 +69,7 @@ type segmentTurnState struct {
 }
 
 func (n *Node) segmentHasInteraction(id string) bool {
-	return n.hasPendingInteraction(id) || n.activeAsks.Active(id)
+	return n.hasPendingInteraction(id) || n.activeAskTable().Active(id)
 }
 
 func runtimeRowSubagentRunning(row proto.Session) bool {

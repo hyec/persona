@@ -104,7 +104,7 @@ func (e *Engine) writePersonSummary(pid string) error {
 	}
 	fmt.Fprintf(&b, "# %s\n\n", p.Name)
 	if p.Pinned != "" {
-		fmt.Fprintf(&b, "## 已确认的事实\n%s\n\n", p.Pinned)
+		fmt.Fprintf(&b, "%s\n%s\n\n", i18n.T(lang, "hub-kb.person_confirmed_facts"), p.Pinned)
 	}
 	if p.Note != "" {
 		fmt.Fprintf(&b, "%s\n\n", p.Note)
@@ -120,7 +120,8 @@ func (e *Engine) writePersonSummary(pid string) error {
 		b.WriteString("\n\n")
 	}
 	if len(p.Projects) > 0 {
-		b.WriteString("## 项目\n")
+		b.WriteString(i18n.T(lang, "hub-kb.person_projects"))
+		b.WriteString("\n")
 		for _, slug := range p.Projects {
 			if pr, ok := e.Store.Project(slug); ok {
 				// Keep progress on the project so each compression does not rewrite every member's summary.
@@ -130,7 +131,8 @@ func (e *Engine) writePersonSummary(pid string) error {
 		b.WriteString("\n")
 	}
 	if len(p.Chats) > 0 {
-		b.WriteString("## 会话\n")
+		b.WriteString(i18n.T(lang, "hub-kb.person_chats"))
+		b.WriteString("\n")
 		for _, cid := range p.Chats {
 			if c, ok := e.Store.Chat(cid); ok {
 				oneLine := c.OneLine

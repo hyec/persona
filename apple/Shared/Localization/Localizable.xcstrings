@@ -45791,6 +45791,29 @@
         }
       }
     },
+    "Could not open the screen connection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not open the screen connection."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面への接続を開始できませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法建立屏幕连接。"
+          }
+        }
+      }
+    },
     "Couldn't Load Page Data [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -138974,6 +138997,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "页面没有加载出来。请重试，或在浏览器中打开。"
+          }
+        }
+      }
+    },
+    "The screen connection was refused (409). Check that Persona and the hub are up to date.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The screen connection was refused (409). Check that Persona and the hub are up to date."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面への接続が拒否されました（409）。Persona とサーバーが最新か確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏幕连接被拒绝（409）。请检查 Persona App 和服务器是否已更新。"
           }
         }
       }
@@ -314303,6 +314349,50 @@
         }
       }
     },
+    "Computer Use [Integrations Module]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computer Use"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピューター操作"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操控电脑"
+          }
+        }
+      }
+    },
+    "Let your assistant operate the browser and computer apps on your computers to get tasks done. [Integrations Module]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let your assistant operate the browser and computer apps on your computers to get tasks done."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アシスタントがコンピューター上のブラウザーやアプリを操作し、タスクを完了します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让助手在你的电脑上操作浏览器和应用，帮你完成任务。"
+          }
+        }
+      }
+    },
     "Cache Diagnostics [Integrations Module]": {
       "localizations": {
         "en": {
@@ -327928,6 +328018,75 @@
           "stringUnit": {
             "state": "translated",
             "value": "请先查看对话，避免重复发送。点按可编辑取回或删除。"
+          }
+        }
+      }
+    },
+    "Temporarily stages all-day audio on your own Persona hub for up to 36 hours (removed earlier once processed). Never sent to external services.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Temporarily stages all-day audio on your own Persona hub for up to 36 hours (removed earlier once processed). Never sent to external services."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終日録音の音声をご自身のPersonaハブに最大36時間一時保存します（処理完了後は早期に削除）。外部サービスには送信されません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将全天录音临时暂存至你的 Persona Hub，最长保留 36 小时（处理完成后提前删除），绝不发往外部服务。"
+          }
+        }
+      }
+    },
+    "Upload All-Day Audio on Wi-Fi Only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload All-Day Audio on Wi-Fi Only"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wi-Fi接続時のみ終日録音の音声をアップロード"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅在 Wi-Fi 下上传全天音频"
+          }
+        }
+      }
+    },
+    "Upload All-Day Audio to Hub": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload All-Day Audio to Hub"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終日録音の音声をハブにアップロード"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上传全天录音至 Hub"
           }
         }
       }

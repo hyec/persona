@@ -1,4 +1,4 @@
-Ranked by importance, relevance, recency. Retention recording_text_days/minutes_days (forever by default).{{template "shared/mcp_language" .}}
+Rank: importance/relevance/recency; topics by size; recordings newest first; local time. Project sources/freshness: kb_get/include_provenance. group=domain (topics only): domains, else top-level ancestor; headers name/count. Retention recording_text_days/minutes_days (forever by default).{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -17,12 +17,12 @@ Ranked by importance, relevance, recency. Retention recording_text_days/minutes_
       "default": false
     },
     "include_untitled": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Include untitled; default false."
     },
     "group": {
       "type": "string",
-      "enum": ["domain"],
-      "description": "Topics only: group by domain, else top-level ancestor; headers show name and count."
+      "enum": ["domain"]
     },
     "body_state": {
       "type": "array",
@@ -30,11 +30,11 @@ Ranked by importance, relevance, recency. Retention recording_text_days/minutes_
         "type": "string",
         "pattern": "^(complete|pending_sync|truncated|denied_permission|restricted_l4|unsupported_type|no_minutes|not_found|too_large)?$"
       },
-      "description": "Docs/meetings/events."
+      "description": "Docs/meetings/events; \"\"=unspecified."
     },
     "limit": {
       "type": "integer",
-      "description": "Default 30."
+      "default": 30
     }
   }
 }

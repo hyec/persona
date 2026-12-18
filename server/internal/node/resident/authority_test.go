@@ -39,6 +39,7 @@ type liveProc struct {
 	id       string
 	owner    Owner[*genConn]
 	stopped  atomic.Bool
+	reaped   atomic.Bool
 	stopOnce sync.Once
 	done     chan struct{}
 }
@@ -53,6 +54,30 @@ func (p *liveProc) stop() {
 		close(p.done)
 	})
 }
+
+// markStoppedUnreaped models the W6-2 production window: stop() signalled the
+// process and flipped stopped, but Wait has not returned and the reap path has
+// not closed the exit channel. The process is still attributable by the old
+// predicate, which is exactly why the explicit stopped gate is required.
+func (p *liveProc) markStoppedUnreaped() { p.stopped.Store(true) }
+
+// exitedOpen mirrors the node process's open exited channel: it closes only once
+// the Wait/reap completion runs, not when stop() signals.
+func (p *liveProc) exitedOpen() bool {
+	select {
+	case <-p.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// attributable mirrors assistantProc.attributable: not reaped and still exiting.
+func (p *liveProc) attributable() bool { return !p.reaped.Load() && p.exitedOpen() }
+
+// adoptable is the exact keep/adopt/install authority predicate the node applies
+// (#33387 W6-2): an intentional stop must be rejected even before reap.
+func (p *liveProc) adoptable() bool { return !p.stopped.Load() && p.attributable() }
 
 // TestSessionsIdentitySemantics pins the authority collection's identity rules:
 // Ensure back-fills only when the entry differs, DeleteIf removes only the exact
@@ -426,6 +451,29 @@ func TestRouterBindOnceConcurrent(t *testing.T) {
 	}
 }
 
+// TestBindIfCurrentKeepsTheDirectBirthGeneration pins the W6-3a startup path:
+// the direct publish already bound the first Node once, so the follow-up adopt
+// must not bump the generation; a different reconnect Node still rebinds once.
+func TestBindIfCurrentKeepsTheDirectBirthGeneration(t *testing.T) {
+	router := NewRouter[*genConn]()
+	first := &genConn{gen: 0}
+	BindIfCurrent(router, first)
+	if got := router.Load(); got != first || router.Snapshot().Generation() != 1 {
+		t.Fatalf("first bind = %v gen %d", got, router.Snapshot().Generation())
+	}
+	BindIfCurrent(router, first) // same Node: no second generation
+	if gen := router.Snapshot().Generation(); gen != 1 {
+		t.Fatalf("same-Node adopt bumped generation to %d", gen)
+	}
+	second := &genConn{gen: 1}
+	BindIfCurrent(router, second) // reconnect: one fresh generation
+	if got := router.Load(); got != second || router.Snapshot().Generation() != 2 {
+		t.Fatalf("reconnect bind = %v gen %d", got, router.Snapshot().Generation())
+	}
+	var nilRouter *Router[*genConn]
+	BindIfCurrent(nilRouter, first) // nil-safe no-op
+}
+
 // TestStandalonePrivateRoutersEndWithConnection is the #4259 contrast: a
 // Node without a Resident keeper gives every process a PRIVATE router bound to
 // that one Connection. When the Connection ends, stopAtConnectionEnd stops
@@ -519,4 +567,221 @@ func TestResidentSharedRouterSurvivesConnectionEnd(t *testing.T) {
 	}
 	p.stop() // only a real exit/reap removes it
 	<-p.done
+}
+
+// retireForget mirrors assistantKeeper.forget's identity-gated authority removal:
+// it only removes the entry when the table still holds this exact pointer, so an
+// old generation can never delete a same-id successor. Caller holds mu.
+func retireForget(s *Sessions[*liveProc], id string, p *liveProc) bool {
+	return s.DeleteIf(id, p)
+}
+
+// adoptClaim mirrors assistantKeeper.adopt's claim gate and its skip cleanup. It
+// returns the procs the new generation may install; a stopped-unreaped or
+// non-attributable entry is rejected and removed by identity. Caller holds mu.
+func adoptClaim(s *Sessions[*liveProc], id string, p *liveProc) bool {
+	cur, ok := s.Get(id)
+	if !ok || cur != p || !p.adoptable() {
+		if ok && cur == p {
+			retireForget(s, id, p) // exact identity cleanup only
+		}
+		return false
+	}
+	return true
+}
+
+// TestW62StoppedUnreapedRetiredBeforeReap is scenario (a)/(b) at the authority
+// contract. A process that stop() signalled but whose Wait has not been reaped is
+// still "attributable" by the exit-channel predicate; the explicit stopped gate
+// and the synchronous identity retire must remove it before a new generation
+// clones/adopts, so reconnect can never resurrect and present the stopped proc.
+func TestW62StoppedUnreapedRetiredBeforeReap(t *testing.T) {
+	s := NewSessions[*liveProc]()
+	var mu sync.Mutex
+
+	// (a) Intentional removal retires authority synchronously, before reap.
+	old := newLiveProc("sess-1")
+	mu.Lock()
+	s.Set(old.id, old)
+	mu.Unlock()
+	old.markStoppedUnreaped() // stopped=true, done still open (Wait pending)
+	if !old.attributable() {
+		t.Fatal("fixture should remain attributable before reap; the stopped gate is the new guard")
+	}
+
+	// The removal path retires by pointer identity immediately (the node's
+	// retireAuthority -> forget), well before the reap completion closes done.
+	mu.Lock()
+	if !retireForget(s, old.id, old) {
+		t.Fatal("identity retire must remove the exact stopped entry")
+	}
+	// A new connection clones the authority and adopts whatever survives.
+	kept := s.Clone()
+	mu.Unlock()
+	if _, ok := kept[old.id]; ok {
+		t.Fatal("stopped-unreaped proc survived into the reconnect clone: reconnect would resurrect it")
+	}
+	if _, ok := s.Get(old.id); ok {
+		t.Fatal("authority still holds the retired stopped proc")
+	}
+
+	// (b) Extreme ordering: authority still points at the stopped-unreaped proc
+	// when adopt runs. The claim gate rejects it and cleans the exact entry.
+	stranded := newLiveProc("sess-2")
+	mu.Lock()
+	s.Set(stranded.id, stranded)
+	mu.Unlock()
+	stranded.markStoppedUnreaped()
+	mu.Lock()
+	accepted := adoptClaim(s, stranded.id, stranded)
+	mu.Unlock()
+	if accepted {
+		t.Fatal("adopt accepted a stopped-unreaped process")
+	}
+	if _, ok := s.Get(stranded.id); ok {
+		t.Fatal("adopt rejection must clean the stopped entry by identity")
+	}
+}
+
+// TestW62IdentityRetireKeepsSameIDSuccessor is scenario (c): normal active
+// handover keeps the live proc, and an old process's late retire must not delete
+// a same-id replacement that now owns the authority.
+func TestW62IdentityRetireKeepsSameIDSuccessor(t *testing.T) {
+	s := NewSessions[*liveProc]()
+	var mu sync.Mutex
+
+	old := newLiveProc("sess-3")
+	succ := newLiveProc("sess-3")
+	mu.Lock()
+	s.Set(old.id, old)
+	mu.Unlock()
+
+	// A reconnect handover replaces the authority pointer with the successor
+	// while the old process is still draining.
+	mu.Lock()
+	s.Ensure(old.id, succ) // fresh view wins, same id
+	mu.Unlock()
+
+	// The old generation's synchronous retire arrives late. Identity gating must
+	// refuse to remove the successor.
+	mu.Lock()
+	removed := retireForget(s, old.id, old)
+	cur, ok := s.Get(old.id)
+	mu.Unlock()
+	if removed {
+		t.Fatal("old proc identity retire removed the successor entry")
+	}
+	if !ok || cur != succ {
+		t.Fatalf("successor authority lost: ok=%v cur=%v, want successor", ok, cur == succ)
+	}
+
+	// The live successor is adoptable and survives a normal handover.
+	mu.Lock()
+	accepted := adoptClaim(s, succ.id, succ)
+	mu.Unlock()
+	if !accepted {
+		t.Fatal("active same-id successor must be adopted")
+	}
+}
+
+// TestW62RetireAdoptConcurrentNeverDeadlocks hammers identity retirement against
+// adopt claims and same-id replacement under -race. Every claim/delete is taken
+// under the same authority lock contract; a wrong lock ordering or a missing
+// identity gate would surface as a race, a deadlock, or a clobbered successor.
+func TestW62RetireAdoptConcurrentNeverDeadlocks(t *testing.T) {
+	s := NewSessions[*liveProc]()
+	var mu sync.Mutex
+	const ids = 16
+	const iterations = 200
+
+	procs := make([]*liveProc, ids)
+	for i := range ids {
+		p := newLiveProc(fmt.Sprintf("id-%02d", i))
+		procs[i] = p
+		mu.Lock()
+		s.Set(p.id, p)
+		mu.Unlock()
+	}
+
+	var workerWG sync.WaitGroup
+	for w := range 8 {
+		workerWG.Add(1)
+		go func(w int) {
+			defer workerWG.Done()
+			for i := range iterations {
+				id := fmt.Sprintf("id-%02d", (w+i)%ids)
+				mu.Lock()
+				cur, ok := s.Get(id)
+				if !ok {
+					mu.Unlock()
+					continue
+				}
+				if i%3 == 0 {
+					// Retire the current pointer by identity.
+					retireForget(s, id, cur)
+				} else if i%3 == 1 {
+					// Adopt claim with the stopped gate; every fourth claim is
+					// stopped-unreaped, so rejection and identity cleanup run.
+					if i%12 == 1 {
+						cur.markStoppedUnreaped()
+					}
+					adoptClaim(s, id, cur)
+				} else {
+					// A same-id replacement takes the authority.
+					next := newLiveProc(id)
+					s.Ensure(id, next)
+				}
+				mu.Unlock()
+				if i%16 == 0 {
+					runtime.Gosched()
+				}
+			}
+		}(w)
+	}
+
+	// A reconnect clone/iteration reader races the writers the way adopt does.
+	stopReader := make(chan struct{})
+	var readerWG sync.WaitGroup
+	readerWG.Add(1)
+	go func() {
+		defer readerWG.Done()
+		for {
+			select {
+			case <-stopReader:
+				return
+			default:
+			}
+			mu.Lock()
+			clone := s.Clone()
+			// Inspect under mu: every stop+identity-delete is one critical section,
+			// so at a lock boundary no table entry is stopped. Reading the atomic
+			// flag after unlock could observe a pointer a writer just marked and
+			// removed, which is not a violating clone.
+			for id, p := range clone {
+				if p.stopped.Load() {
+					mu.Unlock()
+					t.Errorf("clone of %s carried a stopped proc", id)
+					return
+				}
+			}
+			mu.Unlock()
+			runtime.Gosched()
+		}
+	}()
+
+	workersDone := make(chan struct{})
+	go func() { workerWG.Wait(); close(workersDone) }()
+	select {
+	case <-workersDone:
+	case <-time.After(20 * time.Second):
+		t.Fatal("retire/adopt writer concurrency deadlocked")
+	}
+	close(stopReader)
+	readerDone := make(chan struct{})
+	go func() { readerWG.Wait(); close(readerDone) }()
+	select {
+	case <-readerDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("adopt clone reader did not stop")
+	}
 }

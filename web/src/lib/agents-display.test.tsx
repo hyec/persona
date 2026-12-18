@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
-import { refreshAgentsDisplay, resetAgentsDisplay, retryAgentsDisplay, saveAgentsDisplay, useAgentsDisplay, useBotmuxHidden, useHerdrTabName, useKeepSeenUnread, useSortByActivity } from "./agents-display";
+import { refreshAgentsDisplay, resetAgentsDisplay, retryAgentsDisplay, saveAgentsDisplay, useAgentsDisplay, useBotmuxHidden, useHerdrTabName, useKeepSeenUnread, useHideAgentIntroducedUnread, useSortByActivity } from "./agents-display";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { setToken } from "./api";
@@ -262,5 +262,35 @@ it("saves the Settings › Agents keep_seen_unread switch and hides it on older 
   await act(refreshAgentsDisplay);
   expect(sw(t("settings.keep_seen_unread"))).toBeUndefined();
   expect(host.querySelector("[data-probe]")!.textContent).toBe("false");
+  await act(async () => { root.unmount(); });
+});
+
+it("offers selective Unread only on supporting hubs and restores the saved broad choice", async () => {
+  let selective: boolean | undefined;
+  let broad = false;
+  vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+    if (init?.method === "PUT") {
+      const body = JSON.parse(init.body);
+      expect(Object.keys(body)).toEqual(["hide_background_unread"]);
+      selective = body.hide_background_unread;
+    }
+    return json({ show_botmux: false, configured: true, hide_agent_introduced_unread: broad, hide_background_unread: selective });
+  }));
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  function Probe() { return <output>{String(useHideAgentIntroducedUnread())}</output>; }
+  const toggle = () => host.querySelector<HTMLButtonElement>('[data-settings-row="quiet-background-unread"] [role="switch"]');
+  await act(async () => { root.render(<><AgentsDisplayRow /><Probe /></>); });
+  expect(toggle()).toBeNull();
+  selective = false;
+  for (broad of [false, true]) {
+    await act(refreshAgentsDisplay);
+    expect(toggle()?.getAttribute("aria-checked")).toBe("false");
+    await act(async () => { toggle()!.click(); });
+    expect(host.querySelector("output")?.textContent).toBe("true");
+    expect(toggle()?.getAttribute("aria-checked")).toBe("true");
+    await act(async () => { toggle()!.click(); });
+    expect(host.querySelector("output")?.textContent).toBe(String(broad));
+  }
   await act(async () => { root.unmount(); });
 });

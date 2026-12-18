@@ -172,6 +172,15 @@ func (d *Dispatcher) Prepare(ctx context.Context, req outboundhookwire.PrepareRe
 	return d.prepare(contextOrBackground(ctx), req, d.enforceTimeout)
 }
 
+// PrepareWithTimeout runs every provider under timeout (falling back to the
+// dispatcher's configured enforce timeout when timeout <= 0).
+func (d *Dispatcher) PrepareWithTimeout(ctx context.Context, req outboundhookwire.PrepareRequest, timeout time.Duration) []outboundhookwire.PrepareResult {
+	if timeout <= 0 {
+		timeout = d.enforceTimeout
+	}
+	return d.prepare(contextOrBackground(ctx), req, timeout)
+}
+
 // PrepareShadow runs every provider under the shorter shadow budget. It has the
 // same fail-open semantics as Prepare; its results are for comparison or
 // observation and are not adopted by the caller.

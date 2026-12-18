@@ -227,7 +227,7 @@ func (s *Service) taskTerminalIdle(ctx context.Context, target taskTerminalTarge
 		row, ok = s.session(ctx, target.Machine, target.SessionID)
 	}
 	if !ok || row.PaneID != target.PaneID || row.TabID != target.TabID || row.WorkspaceID != target.WorkspaceID ||
-		!row.StartedByPersona || row.Assistant || row.Archived || row.SourceKind != "" || row.Attached || row.PendingSwitch != nil ||
+		!row.StartedByPersona || row.Assistant || row.Archived || row.SourceKind != "" || row.Attached || row.PendingSwitchValue() != nil ||
 		row.Undelivered != nil && len(*row.Undelivered) > 0 || time.Since(row.SeenAt) < time.Minute || agentCloseBusy(row) {
 		return false
 	}
@@ -341,7 +341,7 @@ func (s *Service) runtimeTaskQuiet(ctx context.Context, machine, session string)
 		row, ok = s.session(ctx, machine, session)
 	}
 	if !ok || !runtimeCanClose(row) || !row.StartedByPersona || row.Assistant || row.Archived ||
-		row.Starting || row.Attached || row.PendingSwitch != nil ||
+		row.Starting || row.Attached || row.PendingSwitchValue() != nil ||
 		(row.Undelivered != nil && len(*row.Undelivered) > 0) ||
 		time.Since(row.SeenAt) < time.Minute || agentCloseBusy(row) || idleclose.HasUnfinishedWork(row) {
 		return false

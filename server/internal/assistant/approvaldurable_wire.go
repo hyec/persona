@@ -163,6 +163,7 @@ type messageSendInput struct {
 
 type messageSendDurableMeta struct {
 	SendID                string                              `json:"send_id"`
+	EventID               string                              `json:"outbound_event_id,omitempty"`
 	Identity              string                              `json:"identity"`
 	Scenario              string                              `json:"scenario"`
 	PlainBotGroupRequest  bool                                `json:"plain_bot_group_request,omitempty"`
@@ -326,6 +327,7 @@ func (s *Service) applyPreparedMessageSend(
 	}
 	a := outboundApproval{
 		ID:         cardID,
+		EventID:    meta.EventID,
 		Kind:       approvalKind,
 		Scenario:   meta.Scenario,
 		Identity:   meta.Identity,

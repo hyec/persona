@@ -1418,7 +1418,7 @@ and the keychain item's dates for the same account, and stamping those replaced 
 companion reads the item's dates without its secret, and reads the secret (`-w`) only after the dates changed; it keeps
 only the hash. A secret that cannot be read falls back to `cdat` initially and recovers once `-w` succeeds; while `cdat`
 is unchanged, transient `-w` read failures preserve an already-resolved identity without advancing the cached dates and retry `-w` after a bounded cooldown (60 seconds). The warm model.run worker's key uses the same
-identity (`server/internal/agentexec/agy/account.go`, delegated by `server/internal/node/modelrun_agy_account.go`). The
+identity (`server/internal/agentexec/agy/account.go`; the node-only GOOS/keychain composition `agyEffectiveSignInStamp` lives in `server/internal/node/launchercheck.go`). The
 companion compares the stamp every 15 seconds while a process runs and before each call; a change makes the processes
 that started under the old stamp stale. A turn that fails with a quota or sign-in error (`RESOURCE_EXHAUSTED`,
 `usage_limit`, "please sign in") makes every running process stale too, at most once every five minutes, so a fresh
@@ -1495,14 +1495,25 @@ the `persona` server's `mcpServers` entry; an older, unknown or unreported versi
 Ordinary local sessions get an ACP identity before their first Persona MCP discovery. A managed prompt requires
 the current ACP worker and a nonempty tool list from its Persona proxy. A preload timeout or failed discovery
 triggers up to two resumes on the same worker within a 15-second recovery budget, then a retryable setup error.
+Before each reconnect the companion polls the current receipt for up to two seconds (25 ms interval); under a
+loaded host after a cutover, spawning `mcp-proxy` and completing `tools/list` can take several seconds, so the
+first check is immediate and a late pid confirms without another resume. Reconnect backoff is 500/1000/2000 ms
+(last entry reused), capped by the remaining budget.
 agy starts no MCP server while it cannot fetch its account settings from Google, so when the failed preload's native
 log shows `failed to get load code assist response`, the reason is `google_unreachable`: each retry first waits for
 agy's next successful settings fetch (`loadCodeAssist Trace`) or an even share of the remaining budget, and the final
 error says Antigravity can't reach Google (data `reason: "google_unreachable"`, worded by the hub in every language,
 #31745). An agy process that started offline logs `Plugins disabled by admin controls: true` and never starts the
 session's MCP server later, even after a later `…: false` line (agy 1.5.32): such a worker's unconfirmed discovery
-marks it stale for the idle replacement path, as a warm worker's does (#33248, #34285). The next independent turn
-after compaction checks a fresh list. Guest and Inbox workers complete attestation
+marks it stale for the idle replacement path, as a warm worker's does (#33248, #34285). A cold worker with no loaded
+session on the shared process (the pool reuses one worker per channel+cwd across sessions) and no plugin-control line
+is also flagged once after its bounded recovery, so the same bad process cannot keep failing every later resume; the
+marker is consumed by the existing idle/busy-guarded replacement path. If another session is already loaded on that
+worker, the cold marker is withheld to avoid dropping its live MCP connection. To avoid an unbounded replace loop
+when tools genuinely cannot start, at most two distinct cold generations are flagged, after which new generations
+wait ten minutes before another round; successful discovery resets the budget. The newest admin-control line still
+saying plugins are disabled always withholds the cold marker. The next
+independent turn after compaction checks a fresh list. Guest and Inbox workers complete attestation
 before MCP attachment. A completed model turn can also resume native OAuth recovery from its outage pause
 (#21466). If interactive authentication times out, the companion replaces that worker.
 

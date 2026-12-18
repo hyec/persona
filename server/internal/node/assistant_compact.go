@@ -33,18 +33,19 @@ const assistantCompactTimeout = 10 * time.Minute
 // process was replaced/exited or gained work during the scan; the caller then skips the kill and keeps the ordinary
 // in-place compaction path, so a message already delivered to the process is never lost to a strong kill (#24951
 // review).
-func (n *Node) takeWarmOverflowHeal(id string, p *assistantProc) (*assistantProc, bool) {
+func (n *Node) takeWarmOverflowHeal(id string, p *assistantProc) (taken *assistantProc, claimed bool) {
 	if p != nil && p.agent == "claude" && n.hasRunningSubagent(id) {
 		return nil, false
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	defer func() { n.retireAuthority(claimed, taken, false) }() // after p's unlock defer: n->k (#33387)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if n.processes.Session(id) != p || !p.alive() || p.workingLocked() {
 		return nil, false
 	}
-	return n.takeAssistantLocked(id), true
+	return n.takeAssistantLocked(id), true // named taken/claimed reach the retire defer after p unlock
 }
 
 // assistantCompact starts compacting conversation id, resuming its process when it is not running; with onlyRunning

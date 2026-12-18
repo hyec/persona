@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"log"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -35,9 +37,7 @@ const (
 	scopeName = "persona"
 	// exportTimeout bounds one export; stopTimeout bounds the last flush when a program stops.
 	exportTimeout = 10 * time.Second
-	stopTimeout   = 5 * time.Second
-	// egressEvery is how often the names free text hides are read again (computers come and go).
-	egressEvery = 30 * time.Second
+	stopTimeout   = 3 * time.Second
 	// errorEvery is how often an export failure is logged at most: an unreachable Collector is said once in a while,
 	// not on every attempt.
 	errorEvery = 10 * time.Minute
@@ -50,8 +50,10 @@ type Run struct {
 	names   func() []string
 	logf    func(string, ...any)
 
-	egress atomic.Pointer[Egress]
-	built  atomic.Int64 // unix seconds the egress was built
+	egressMu sync.Mutex
+	egress   *Egress
+	hidden   map[string]bool // every name the egress hid in this run: never fewer, records still queued may carry one
+	logTee   *errreport.Tee  // the package-level log while Start observes it, nil while not
 
 	tracer trace.Tracer   // nil: traces off
 	logger otellog.Logger // nil: logs off
@@ -66,11 +68,50 @@ type Run struct {
 // current is the program's running telemetry, nil while off.
 var current atomic.Pointer[Run]
 
+// namesFrom is a part of the program that knows more names to hide than Start was given (Names), nil while none;
+// namesKept are those parts that were taken back gave last.
+var (
+	namesMu   sync.Mutex
+	namesFrom func() []string
+	namesKept = map[string]bool{}
+)
+
+// Names adds the names f gives to those free text hides, read again for each export: a part of the program that
+// learns of computers after Start (a manager's extensions, which see every computer). nil stops asking; the names the
+// part gave last stay hidden until the program ends, as records still queued may carry them.
+func Names(f func() []string) {
+	namesMu.Lock()
+	last := namesFrom
+	namesMu.Unlock()
+	var kept []string
+	if last != nil {
+		kept = last() // outside the lock: f takes its own
+	}
+	namesMu.Lock()
+	defer namesMu.Unlock()
+	for _, n := range kept {
+		namesKept[n] = true
+	}
+	namesFrom = f
+}
+
+// namesNow are the names Names has: those its part gives now and those kept.
+func namesNow() []string {
+	namesMu.Lock()
+	f, names := namesFrom, slices.Collect(maps.Keys(namesKept))
+	namesMu.Unlock()
+	if f != nil {
+		names = append(names, f()...)
+	}
+	return names
+}
+
 // Start starts sending for program ("persona-hub", "persona-manager" or "persona-node") at version when the
 // environment or block names an OTLP endpoint (settings.go); otherwise it does nothing and returns nil, and the
 // program pays for nothing. names gives the program's own names of machines, hosts and users for the egress to hide,
-// besides this machine's host and user names; it may be nil, and it is called again every egressEvery, never from a
-// logging call. logf says once what was started, never an endpoint or a header.
+// besides this machine's host and user names; it may be nil, and it is called for each export, never from a logging
+// call. logf says once what was started, never an endpoint or a header. While logs are sent, the package-level log
+// is observed too (log.Printf: a node logs mostly so), still writing where it wrote; Stop puts it back.
 func Start(program, version string, block map[string]string, names func() []string, logf func(string, ...any)) *Run {
 	s := newSettings(block, os.Getenv)
 	if !s.configured() {
@@ -122,6 +163,10 @@ func Start(program, version string, block map[string]string, names func() []stri
 	if r.logger != nil || r.inst != nil || r.tracer != nil {
 		errreport.ObserveLines(r.line) // the program's log lines, its traffic totals and its sends among them
 	}
+	if _, teed := log.Writer().(*errreport.Tee); r.logger != nil && !teed {
+		r.logTee = &errreport.Tee{W: log.Writer()}
+		log.SetOutput(r.logTee)
+	}
 	logf("telemetry: sending %s to the OTLP Collector", strings.Join(on, ", "))
 	return r
 }
@@ -141,6 +186,9 @@ func (r *Run) Stop() {
 	}
 	errreport.ObserveLines(nil)
 	current.CompareAndSwap(r, nil)
+	if r.logTee != nil && log.Writer() == r.logTee { // unless it was set since
+		log.SetOutput(r.logTee.W)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 	defer cancel()
 	for _, stop := range r.stops {
@@ -185,20 +233,28 @@ func (r *Run) logsResource() bool {
 	return false
 }
 
-// egressNow is the egress with the names as they are now, built again every egressEvery.
+// egressNow is the egress for an export: the names are read again each time, so a computer is hidden from the first
+// export after it is known, and every name hidden once stays hidden; it is built again only when one was added.
 func (r *Run) egressNow() *Egress {
-	now := time.Now().Unix()
-	if e := r.egress.Load(); e != nil && now-r.built.Load() < int64(egressEvery/time.Second) {
-		return e
-	}
-	names := baseNames()
+	names := append(baseNames(), namesNow()...)
 	if r.names != nil {
 		names = append(names, r.names()...)
 	}
-	e := NewEgress(names...)
-	r.egress.Store(e)
-	r.built.Store(now)
-	return e
+	r.egressMu.Lock()
+	defer r.egressMu.Unlock()
+	if r.hidden == nil {
+		r.hidden = map[string]bool{}
+	}
+	grown := r.egress == nil
+	for _, n := range names {
+		if n != "" && !r.hidden[n] {
+			r.hidden[n], grown = true, true
+		}
+	}
+	if grown {
+		r.egress = NewEgress(slices.Sorted(maps.Keys(r.hidden))...)
+	}
+	return r.egress
 }
 
 // exportFailed logs an export failure at most every errorEvery, scrubbed.

@@ -61,6 +61,7 @@ var RelaySetupCodes = append([]string{
 	proto.CodeClaudeMissing, proto.CodeLauncherMissing, assistantwire.CodeNoDevice,
 	proto.CodeNodeOutdated, proto.CodeLauncherOutOfScope, proto.CodeLauncherOwnService,
 	assistantwire.CodeLauncherOtherKind, "assistant_launcher_profile_switch", "assistant_model_unresolved",
+	proto.CodeAgyNotLoggedIn,
 }, RelayAdapterSetupCodes...)
 
 // RelayToolSetupCodes are refusals from a runtime that could not load Persona's tools for the conversation and so took
@@ -288,10 +289,16 @@ func ExtractMissingLauncher(err error, code string) string {
 			Launcher string `json:"launcher"`
 		}
 		if json.Unmarshal(re.Data, &d) == nil {
+			if proto.IsAgySignInRefusal(code) {
+				return proto.SignInLauncher(d.Launcher, "Antigravity")
+			}
 			if l := strings.TrimSpace(d.Launcher); l != "" {
 				return l
 			}
 		}
+	}
+	if proto.IsAgySignInRefusal(code) {
+		return "Antigravity"
 	}
 	if err != nil {
 		msg := err.Error()
@@ -343,6 +350,16 @@ func SetupHeldNotice(lang i18n.Lang, machine, conv, convName, code, launcher str
 		// The launcher is there; its tools did not load. Nothing for the owner to fix first: delivery resumes by itself.
 		title = i18n.T(lang, "assistant-conversations.relay_tools_held_title")
 		body = i18n.T(lang, "assistant-conversations.relay_tools_held", i18n.Args{"conversation": convName})
+	} else if proto.IsAgySignInRefusal(code) {
+		title = i18n.T(lang, "assistant-conversations.relay_auth_held_title")
+		if trimmed := proto.SignInLauncher(launcher); trimmed != "" {
+			body = i18n.T(lang, "assistant-conversations.relay_auth_held_launcher", i18n.Args{
+				"conversation": convName,
+				"launcher":     trimmed,
+			})
+		} else {
+			body = i18n.T(lang, "assistant-conversations.relay_auth_held_generic", i18n.Args{"conversation": convName})
+		}
 	} else if strings.TrimSpace(launcher) != "" {
 		body = i18n.T(lang, "assistant-conversations.relay_setup_held_launcher", i18n.Args{
 			"conversation": convName,

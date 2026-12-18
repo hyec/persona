@@ -9,15 +9,16 @@ import (
 
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func (rh *RuntimeHost) setCursorACPDefaultMode(mode string) {
 	mode = strings.TrimSpace(mode)
 	if mode != "" {
-		mode = normalizeCursorACPMode(mode)
+		mode = cursor.ENormalizeCursorACPMode(mode)
 	}
-	if !cursorACPPermissionModes.Has(mode) {
+	if !cursor.ECursorACPPermissionModes.Has(mode) {
 		mode = proto.ModeBypass
 	}
 	rh.cursorACP().mu.Lock()
@@ -70,12 +71,12 @@ func (rh *RuntimeHost) cursorACPBridgeLoop(ctx context.Context, done chan struct
 			return
 		}
 		if rh.logger != nil {
-			rh.logger.Printf("cursor-acp bridge: %v (restarting in %s)", err, cursorACPBridgeRestart)
+			rh.logger.Printf("cursor-acp bridge: %v (restarting in %s)", err, cursor.ECursorACPBridgeRestart)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(cursorACPBridgeRestart):
+		case <-time.After(cursor.ECursorACPBridgeRestart):
 		}
 	}
 }
@@ -98,7 +99,7 @@ func (rh *RuntimeHost) runCursorACPBridge(ctx context.Context) error {
 	if rh.logger != nil {
 		logf = rh.logger.Printf
 	}
-	b := newCursorACPBridge(home, bridgeEnd, logf)
+	b := cursor.ENewCursorACPBridge(home, bridgeEnd, logf)
 	b.SetNodeInfo(func() (bin, dir string) {
 		if n := rh.current(); n != nil {
 			_, bin, dir := n.runtimePaths()

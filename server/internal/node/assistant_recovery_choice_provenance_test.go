@@ -70,11 +70,7 @@ func recoveryChoiceFail(t *testing.T, n *Node, sent chan modelExecution, p *assi
 func recoveryChoiceSwitch(t *testing.T, n *Node, sent chan modelExecution, from modelExecution) modelExecution {
 	t.Helper()
 	p := &assistantProc{id: recoveryChoiceProvenanceID, agent: "claude", launcher: "claude", model: from, busy: true}
-	r := &assistantTurnRecovery{
-		retried: map[string]bool{from.Model: true}, used: map[string]bool{from.Model: true},
-		launcher: "claude", from: from, lastResult: "API Error: 503 no eligible upstream account is currently available",
-		triedOrder: []string{from.Model},
-	}
+	r := &assistantTurnRecovery{retried: map[string]bool{from.Model: true}, used: map[string]bool{from.Model: true}, launcher: "claude", from: from, lastResult: "API Error: 503 no eligible upstream account is currently available", triedOrder: []string{from.Model}}
 	n.mu.Lock()
 	n.processes.Register(recoveryChoiceProvenanceID, "", p)
 	n.recoveryReg().Set(recoveryChoiceProvenanceID, r)
@@ -278,10 +274,7 @@ func TestRecoveryChoiceProvenanceMatrix(t *testing.T) {
 	t.Run("unavailable evidence remains launcher scoped", func(t *testing.T) {
 		n, _ := recoveryTestNode(t, recoveryChoiceProvenanceID, true, false)
 		n.putModelRecovery(recoveryChoiceProvenanceID, recoveryChoiceRecord(n, false))
-		n.unavailable = map[string]time.Time{
-			unavailableKey("claude", "primary-model"): now.Add(time.Hour),
-			unavailableKey("codex", "primary-model"):  now.Add(time.Hour),
-		}
+		n.unavailable = map[string]time.Time{unavailableKey("claude", "primary-model"): now.Add(time.Hour), unavailableKey("codex", "primary-model"): now.Add(time.Hour)}
 		n.releaseModelRecovery(recoveryChoiceProvenanceID, "primary-model")
 		n.mu.Lock()
 		_, claude := n.unavailable[unavailableKey("claude", "primary-model")]
@@ -344,16 +337,8 @@ func TestWorkerRecoveryChoiceProvenanceRetries(t *testing.T) {
 		from, to   modelExecution
 		legacyJSON bool
 	}{
-		{
-			name: "new record exact held to identity",
-			from: from, to: to,
-		},
-		{
-			name:       "legacy unfingerprinted exact held to identity",
-			from:       modelExecution{Model: "primary-model", IsMain: false},
-			to:         modelExecution{Model: "fallback-model", IsMain: false},
-			legacyJSON: true,
-		},
+		{name: "new record exact held to identity", from: from, to: to},
+		{name: "legacy unfingerprinted exact held to identity", from: modelExecution{Model: "primary-model", IsMain: false}, to: modelExecution{Model: "fallback-model", IsMain: false}, legacyJSON: true},
 	} {
 		t.Run(tc.name+" gets its own first retry after delivery", func(t *testing.T) {
 			f := cliTest(t)
@@ -390,10 +375,7 @@ done
 			}
 			assistantModelProbe = func(context.Context, *Node, string, string) bool { return false }
 			cwd := t.TempDir()
-			f.n.state.put(recoveryChoiceProvenanceID, sessionState{
-				Launcher: "claude", Cwd: cwd, Model: tc.from.Model, ModelEffort: tc.from.Effort,
-				ModelFingerprint: tc.from.Fingerprint, IsMain: false,
-			})
+			f.n.state.put(recoveryChoiceProvenanceID, sessionState{Launcher: "claude", Cwd: cwd, Model: tc.from.Model, ModelEffort: tc.from.Effort, ModelFingerprint: tc.from.Fingerprint, IsMain: false})
 			marker := recoveryChoiceRecord(f.n, false)
 			if tc.legacyJSON {
 				marker = &proto.ModelRecovery{From: "primary-model", To: "fallback-model", Reason: proto.ModelRecoveryReasonServer, At: now.UTC()}
@@ -480,18 +462,10 @@ done
 		}
 		assistantModelProbe = func(context.Context, *Node, string, string) bool { return false }
 		cwd := t.TempDir()
-		f.n.state.put(recoveryChoiceProvenanceID, sessionState{
-			Launcher: "claude", Cwd: cwd, Model: from.Model, ModelEffort: from.Effort,
-			ModelFingerprint: from.Fingerprint, IsMain: false,
-		})
+		f.n.state.put(recoveryChoiceProvenanceID, sessionState{Launcher: "claude", Cwd: cwd, Model: from.Model, ModelEffort: from.Effort, ModelFingerprint: from.Fingerprint, IsMain: false})
 		f.n.putModelRecovery(recoveryChoiceProvenanceID, recoveryChoiceRecord(f.n, false))
 		recoveryChoiceHold(f.n, from, to, now, now.Add(assistantFallbackHold))
-		old := &assistantTurnRecovery{
-			retried:  map[string]bool{"primary-model": true, "fallback-model": true},
-			used:     map[string]bool{"primary-model": true, "fallback-model": true},
-			launcher: "claude", from: from, switched: true,
-			triedOrder: []string{"primary-model", "fallback-model"}, lastResult: "API Error: 503 no eligible upstream account is currently available",
-		}
+		old := &assistantTurnRecovery{retried: map[string]bool{"primary-model": true, "fallback-model": true}, used: map[string]bool{"primary-model": true, "fallback-model": true}, launcher: "claude", from: from, switched: true, triedOrder: []string{"primary-model", "fallback-model"}, lastResult: "API Error: 503 no eligible upstream account is currently available"}
 		f.n.recoveryReg().Replace(map[string]*assistantTurnRecovery{recoveryChoiceProvenanceID: old})
 		id, err := f.n.assistantSend(withAssistantRecovery(context.Background(), old, false), recoveryChoiceProvenanceID, cwd, "claude", "older held fallback turn", nil, "", "", to)
 		if err != nil {
@@ -549,22 +523,9 @@ done
 		want         string
 		wantSameTurn bool
 	}{
-		{
-			name: "older busy from first failure", execution: from,
-			retried: map[string]bool{}, used: map[string]bool{"primary-model": true},
-			want: "primary-model", wantSameTurn: true,
-		},
-		{
-			name: "older busy from after its retry", execution: from,
-			retried: map[string]bool{"primary-model": true}, used: map[string]bool{"primary-model": true},
-			want: "fallback-model",
-		},
-		{
-			name: "older busy held to after its retry", execution: to,
-			retried: map[string]bool{"primary-model": true, "fallback-model": true},
-			used:    map[string]bool{"primary-model": true, "fallback-model": true}, switched: true,
-			want: "last-model",
-		},
+		{name: "older busy from first failure", execution: from, retried: map[string]bool{}, used: map[string]bool{"primary-model": true}, want: "primary-model", wantSameTurn: true},
+		{name: "older busy from after its retry", execution: from, retried: map[string]bool{"primary-model": true}, used: map[string]bool{"primary-model": true}, want: "fallback-model"},
+		{name: "older busy held to after its retry", execution: to, retried: map[string]bool{"primary-model": true, "fallback-model": true}, used: map[string]bool{"primary-model": true, "fallback-model": true}, switched: true, want: "last-model"},
 	} {
 		t.Run(tc.name+" survives newer pick", func(t *testing.T) {
 			n, sent := recoveryTestNode(t, recoveryChoiceProvenanceID, false, false)
@@ -572,10 +533,7 @@ done
 			n.putModelRecovery(recoveryChoiceProvenanceID, marker)
 			recoveryChoiceHold(n, from, to, now, now.Add(assistantFallbackHold))
 			p := &assistantProc{id: recoveryChoiceProvenanceID, agent: "claude", launcher: "claude", model: tc.execution, busy: true}
-			old := &assistantTurnRecovery{
-				retried: tc.retried, used: tc.used, launcher: "claude", from: from, switched: tc.switched,
-				proc: p, triedOrder: []string{"primary-model"},
-			}
+			old := &assistantTurnRecovery{retried: tc.retried, used: tc.used, launcher: "claude", from: from, switched: tc.switched, proc: p, triedOrder: []string{"primary-model"}}
 			n.processes.Register(recoveryChoiceProvenanceID, "", p)
 			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{recoveryChoiceProvenanceID: old})
 			n.cancelAssistantRecovery(recoveryChoiceProvenanceID) // the ordinary newer send's takeover

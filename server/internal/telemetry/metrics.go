@@ -4,6 +4,8 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -15,7 +17,21 @@ import (
 type instruments struct {
 	requests, bodySize, time, busFrames, busSize metric.Int64Counter
 	firstToken, feedback, execution              metric.Int64Histogram
+	extensionCalls                               metric.Int64Counter
+	extensionTime                                metric.Int64Histogram
+	webTiming, webShift                          metric.Int64Histogram
+
+	extensionMu      sync.Mutex
+	extensionMethods map[string]map[string]bool // by extension id, the methods sent apart in this run
 }
+
+// An extension's methods (an HTTP relay's routes, which its callers choose) are sent apart up to extensionMostMethods
+// per extension in a run, the rest as extensionOther, as the admin page counts them (extmgr's metricsMostMethod):
+// every value is a series the Collector keeps, and a caller trying paths must not grow them without bound.
+const (
+	extensionMostMethods = 64
+	extensionOther       = "other"
+)
 
 func newInstruments(m metric.Meter) *instruments {
 	counter := func(d metricDef) metric.Int64Counter {
@@ -31,8 +47,34 @@ func newInstruments(m metric.Meter) *instruments {
 	return &instruments{requests: counter(metricRequests), bodySize: counter(metricBodySize), time: counter(metricTime),
 		busFrames: counter(metricBusFrames), busSize: counter(metricBusSize), firstToken: histogram(metricFirstToken, seconds...),
 		// feedback is meant to stay well under a second (docs/design/PRINCIPLES.md 7): its buckets are finer there
-		feedback:  histogram(metricFeedback, 5, 10, 25, 50, 100, 250, 500, 1000, 2000, 5000),
-		execution: histogram(metricExecution, seconds...)}
+		feedback:       histogram(metricFeedback, 5, 10, 25, 50, 100, 250, 500, 1000, 2000, 5000),
+		execution:      histogram(metricExecution, seconds...),
+		extensionCalls: counter(metricExtensionCalls),
+		extensionTime:  histogram(metricExtensionTime, 1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000),
+		webTiming:      histogram(metricWebTiming, 50, 100, 200, 500, 1000, 2000, 2500, 4000, 8000, 15000, 30000),
+		webShift:       histogram(metricWebShift, 10, 50, 100, 250, 500, 1000)}
+}
+
+// extensionMethod is method as extension id's calls send it: itself while it is one of the id's first
+// extensionMostMethods in this run, extensionOther after.
+func (in *instruments) extensionMethod(id, method string) string {
+	in.extensionMu.Lock()
+	defer in.extensionMu.Unlock()
+	if in.extensionMethods == nil {
+		in.extensionMethods = map[string]map[string]bool{}
+	}
+	seen := in.extensionMethods[id]
+	if seen == nil {
+		seen = map[string]bool{}
+		in.extensionMethods[id] = seen
+	}
+	if !seen[method] {
+		if len(seen) >= extensionMostMethods {
+			return extensionOther
+		}
+		seen[method] = true
+	}
+	return method
 }
 
 // FirstToken records the milliseconds from a message sent to an Agent to its first streamed token, while metrics are
@@ -41,6 +83,50 @@ func FirstToken(ms int64) {
 	if in := meterOf(); in != nil && ms >= 0 {
 		in.firstToken.Record(context.Background(), ms)
 	}
+}
+
+// ExtensionCall records one call to the extension id, by method (an HTTP relay's route; past extensionMostMethods of
+// them, extensionOther), while metrics are on; took < 0 is a call with no latency (a WebSocket).
+func ExtensionCall(id, method string, took time.Duration, failed bool) {
+	in := meterOf()
+	if in == nil {
+		return
+	}
+	outcome := "ok"
+	if failed {
+		outcome = "error"
+	}
+	attrs := metric.WithAttributes(attribute.String(keyExtension.name, id),
+		attribute.String(keyExtensionMethod.name, in.extensionMethod(id, method)), attribute.String(keyExtensionOutcome.name, outcome))
+	in.extensionCalls.Add(context.Background(), 1, attrs)
+	if took >= 0 {
+		in.extensionTime.Record(context.Background(), took.Milliseconds(), attrs)
+	}
+}
+
+// MetricsOn says whether metrics are being sent: what a program tells its apps (their feature) before they send their
+// own measures.
+func MetricsOn() bool { return meterOf() != nil }
+
+// webMeasures are the measures WebMeasure takes, and the largest value of each kind it keeps: a timing in
+// milliseconds (ten minutes), or "cls", the cumulative layout shift in thousandths.
+var webMeasures = map[string]int64{"ttfb": 600000, "dom_ready": 600000, "load": 600000, "lcp": 600000, "inp": 600000,
+	"long_frame": 600000, "cls": 100000}
+
+// WebMeasure records one of the web app's measures, while metrics are on; one webMeasures does not name, or a value out
+// of its range, is not recorded.
+func WebMeasure(name string, value int64) bool {
+	most, ok := webMeasures[name]
+	in := meterOf()
+	if !ok || in == nil || value < 0 || value > most {
+		return false
+	}
+	if name == "cls" {
+		in.webShift.Record(context.Background(), value)
+	} else {
+		in.webTiming.Record(context.Background(), value, metric.WithAttributes(attribute.String(keyWebMeasure.name, name)))
+	}
+	return true
 }
 
 // field is one key=value of a totals line; the value may be quoted (%q).

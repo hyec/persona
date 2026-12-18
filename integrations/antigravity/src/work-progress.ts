@@ -110,6 +110,7 @@ interface Foreground {
   exportBranch: string;
   inputCount: number;
   foregroundAt: number;
+  foregroundWorkAt?: number;
   wakeCheckedMax: number;
   bgSettledIndex?: number;
   exportProgressIndex?: number;
@@ -225,15 +226,25 @@ export function createWorkProgress(dir: string, nativeWorking: (state?: NativeSt
 
   function shellSample(worker: Worker, id: string, inventory: Inventory) {
     const floor = workFloor(worker, id);
-    const task = ownedTasks(worker, id, inventory).find(task =>
+    const shells = ownedTasks(worker, id, inventory).filter(task =>
       task[nonDaemonShell] && Date.parse(task.started_at ?? "") >= floor);
-    if (!task) return;
+    if (!shells.length) return;
+    let latest = shells[0]!;
+    let latestMs = Date.parse(latest.started_at ?? "");
+    for (let i = 1; i < shells.length; i++) {
+      const candidate = shells[i]!;
+      const ms = Date.parse(candidate.started_at ?? "");
+      if (ms >= latestMs) {
+        latest = candidate;
+        latestMs = ms;
+      }
+    }
     let bytes;
     try {
-      const stat = lstatSync(generated(id, "tasks", task.id.slice(id.length + 1) + ".log"));
+      const stat = lstatSync(generated(id, "tasks", latest.id.slice(id.length + 1) + ".log"));
       if (stat.isFile()) bytes = stat.size;
     } catch {}
-    return { task: task.id, bytes };
+    return { task: latest.id, bytes, ...(shells.length > 1 ? { shell_count: shells.length } : {}) };
   }
 
   function foreground(worker: Worker, id: string, turn: ForegroundTurn, exported: Export, now: number,
@@ -241,6 +252,8 @@ export function createWorkProgress(dir: string, nativeWorking: (state?: NativeSt
     const stage = phase(turn, now);
     let cachedStates: ReadonlyMap<string, NativeState> | undefined;
     const readStates = () => cachedStates ??= states();
+    let rejectReason: string | undefined;
+    let rejectDetail: Record<string, unknown> | undefined;
     const reply = selectForegroundCompletion(turn, exported, {
       now, graceMs: timing.grace, quietMs: timing.quiet, since: workFloor(worker, id), tasks,
       nativeIdle: stepIndex => {
@@ -248,16 +261,33 @@ export function createWorkProgress(dir: string, nativeWorking: (state?: NativeSt
         return !!native && !native.killed && native.status === "CASCADE_RUN_STATUS_IDLE" &&
           !native.not_fully_idle && Number.isInteger(native.step_count) && native.step_count! > stepIndex;
       },
-      forceAfter: stage === "expired" ? timing.epoch + turn.foregroundAt : undefined,
+      forceAfter: stage === "expired" ? timing.epoch + (turn.foregroundWorkAt ?? turn.foregroundAt) : undefined,
+      onReject: (reason, detail) => {
+        rejectReason = reason;
+        rejectDetail = detail;
+      },
     });
     if (reply) return { kind: "done", reply } as const;
     if (!stage || turn.yielded) return;
     const waiting = exported.branch === turn.exportBranch && turn.wakeScan?.exportedInputs === turn.inputCount &&
       (waitsForSwarm(turn.liveSteps, turn.baseMaxIndex) || waitsForSwarm(exported.steps, turn.exportedBaseMax));
     const background = waiting && swarmProgress(worker, id, readStates());
-    if (stage === "expired") return { kind: background ? "background" : "unknown" } as const;
-    turn.workProbed = true;
     const shell = shellSample(worker, id, tasks());
+    if (stage === "expired") {
+      const outcome = background ? "background" : "unknown";
+      log(JSON.stringify({
+        event: "agy_foreground_deadline",
+        session: id,
+        outcome,
+        reason: rejectReason ?? "unconfirmed",
+        elapsed_ms: now - turn.foregroundAt,
+        ...(rejectDetail ?? {}),
+        ...(shell ?? {}),
+        swarm: background,
+      }));
+      return { kind: outcome } as const;
+    }
+    turn.workProbed = true;
     if (shell || background) log(JSON.stringify({ event: "agy_prompt_wait", session: id, ...shell, swarm: background }));
     return undefined;
   }

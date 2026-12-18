@@ -785,9 +785,9 @@ export function startOutboxRechecks(): () => void {
 }
 
 /** Shows an accepted Inbox turn until its manager confirms delivery. */
-export function notePendingHandoff(mid: string, sid: string, id: string, text: string, inboxItemId: string) {
+export function notePendingHandoff(mid: string, sid: string, id: string, text: string, inboxItemId: string, images?: OutboxImage[]) {
   const key = outboxKey(mid, sid);
-  write(key, [...list(key), { id, text, images: [], inboxItemId, at: Date.now(), state: "sending" }]);
+  write(key, [...list(key), { id, text, images: images ?? [], inboxItemId, at: Date.now(), state: "sending" }]);
   return (sent: boolean) => {
     if (sent) update(key, id, { state: "sent", acceptedAt: Date.now() });
     else write(key, list(key).filter((entry) => entry.id !== id));

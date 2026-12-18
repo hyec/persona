@@ -29,9 +29,9 @@ func NewEgress(names ...string) *Egress {
 }
 
 var (
-	// a route template as a program's mux has it, its method first or not: segments of lowercase words, versions
-	// and {params}, never an id (no digits but a version's)
-	routeShape = lazyre.New(`^(?:(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) )?(?:/(?:[a-z][a-z._-]*|v[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*(?:\.\.\.)?\}))+/?$`)
+	// a route template as a program's mux has it, its method first or not (HTTP: what an extension relays, extmgr's
+	// httpRoute): segments of lowercase words, versions and {params}, never an id (no digits but a version's), or "/"
+	routeShape = lazyre.New(`^(?:(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|HTTP) )?(?:(?:/(?:[a-z][a-z._-]*|v[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*(?:\.\.\.)?\}))+/?|/)$`)
 	token      = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
 	instanceID = lazyre.New(`^[0-9a-f]{16,32}$`)
 	// a URL as scrubbing leaves it (scheme://<host>/path): the whole of it goes

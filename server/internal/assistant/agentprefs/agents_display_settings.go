@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/agentlistview/agentlistviewadapt"
 	"github.com/nwverse/persona/server/internal/assistant/botmuxowner"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -35,8 +36,56 @@ const agentsRowStyleKey = "agents.row_style"
 // Quiet mode for Agent-introduced sessions in Unread (#19545): off by default until the user opts in.
 const agentsHideAgentIntroducedUnreadKey = "agents.hide_agent_introduced_unread"
 
-// ReadDisplay is the display settings as GET display-settings answers them; reading them also sets the quiet mode's
-// cache. It fails without a store.
+// A separate list-only preference. Turning it off restores the previous broad choice.
+const agentsHideBackgroundUnreadKey = "agents.hide_background_unread"
+
+// LoadBackgroundUnread warms the local choice before the first fleet publication.
+// A secondary manager's own store must not displace the shared choice on reconnect.
+func (c *Component) LoadBackgroundUnread(ctx context.Context) {
+	if st := c.host.Store(); st != nil {
+		c.backgroundMu.Lock()
+		defer c.backgroundMu.Unlock()
+		var on bool
+		if _, err := st.Setting(ctx, agentsHideBackgroundUnreadKey, &on); err == nil {
+			c.backgroundUnread.Store(on)
+		}
+	}
+}
+
+// HideBackgroundUnread reads no store and never issues an RPC under the list publisher's lock.
+func (c *Component) HideBackgroundUnread() bool {
+	if shared := c.sharedBackground.Load(); shared != nil {
+		return *shared
+	}
+	return c.backgroundUnread.Load()
+}
+
+// The hub returns an empty object to the owner and the owner's settings to
+// other managers. A failed read keeps the previous choice. Never mirror it to disk.
+func (c *Component) applySharedBackground(on *bool) {
+	c.backgroundMu.Lock()
+	before := c.HideBackgroundUnread()
+	c.sharedBackground.Store(on)
+	changed := before != c.HideBackgroundUnread()
+	c.backgroundMu.Unlock()
+	if changed {
+		c.host.UnreadChanged(true)
+	}
+}
+
+func (c *Component) saveBackgroundUnread(ctx context.Context, st platform.Store, on bool) error {
+	c.backgroundMu.Lock()
+	err := st.PutSetting(ctx, agentsHideBackgroundUnreadKey, on)
+	changed := err == nil && c.backgroundUnread.Swap(on) != on && c.sharedBackground.Load() == nil
+	c.backgroundMu.Unlock()
+	if changed {
+		c.host.UnreadChanged(true)
+	}
+	return err
+}
+
+// ReadDisplay returns this store's display settings. A shared quiet choice
+// remains authoritative on a secondary manager. It fails without a store.
 func (c *Component) ReadDisplay(ctx context.Context) (assistantwire.AgentsDisplay, error) {
 	agents := c.host.Hello(ctx).Agents
 	out := assistantwire.AgentsDisplay{ShowBotmux: true, SortByActivity: agents.SortByActivity != nil && *agents.SortByActivity,
@@ -65,6 +114,9 @@ func (c *Component) ReadDisplay(ctx context.Context) (assistantwire.AgentsDispla
 	}
 	if err == nil {
 		_, err = st.Setting(ctx, agentsHideAgentIntroducedUnreadKey, &out.HideAgentIntroducedUnread)
+	}
+	if err == nil {
+		_, err = st.Setting(ctx, agentsHideBackgroundUnreadKey, &out.HideBackgroundUnread)
 	}
 	if err == nil {
 		c.setHideAgentIntroducedUnreadCached(out.HideAgentIntroducedUnread)
@@ -150,6 +202,7 @@ func (c *Component) Routes() {
 			SortByActivity            *bool `json:"sort_by_activity"`
 			ShowFilter                *bool `json:"show_filter"`
 			KeepSeenUnread            *bool `json:"keep_seen_unread"`
+			HideBackgroundUnread      *bool `json:"hide_background_unread"`
 			HideAgentIntroducedUnread *bool `json:"hide_agent_introduced_unread"`
 			// BotmuxOwnerUnionID: a union_id (on_…, trimmed) or "" to clear it.
 			BotmuxOwnerUnionID *string `json:"botmux_owner_union_id"`
@@ -161,7 +214,7 @@ func (c *Component) Routes() {
 		}
 		err := reqbody.Decode(w, r, &in, 1<<16)
 		sent := 0
-		for _, p := range []*bool{in.ShowBotmux, in.UseHerdrTabName, in.SortByActivity, in.ShowFilter, in.KeepSeenUnread, in.HideAgentIntroducedUnread} {
+		for _, p := range []*bool{in.ShowBotmux, in.UseHerdrTabName, in.SortByActivity, in.ShowFilter, in.KeepSeenUnread, in.HideAgentIntroducedUnread, in.HideBackgroundUnread} {
 			if p != nil {
 				sent++
 			}
@@ -172,7 +225,7 @@ func (c *Component) Routes() {
 			}
 		}
 		if err != nil || sent != 1 || in.OnlyIfUnset && in.ShowBotmux == nil {
-			reqbody.WriteErr(w, err, errors.New("send one of show_botmux, use_herdr_tab_name, sort_by_activity, show_filter, keep_seen_unread, hide_agent_introduced_unread, botmux_owner_union_id, grouping, sort or row_style, with only_if_unset allowed for show_botmux"))
+			reqbody.WriteErr(w, err, errors.New("send one of show_botmux, use_herdr_tab_name, sort_by_activity, show_filter, keep_seen_unread, hide_agent_introduced_unread, hide_background_unread, botmux_owner_union_id, grouping, sort or row_style, with only_if_unset allowed for show_botmux"))
 			return
 		}
 		var grouping assistantwire.AgentsGrouping
@@ -237,6 +290,8 @@ func (c *Component) Routes() {
 			err = c.host.BotmuxOwner().Save(r.Context(), owner)
 		} else if in.KeepSeenUnread != nil {
 			err = st.PutSetting(r.Context(), agentsKeepSeenUnreadKey, *in.KeepSeenUnread)
+		} else if in.HideBackgroundUnread != nil {
+			err = c.saveBackgroundUnread(r.Context(), st, *in.HideBackgroundUnread)
 		} else if in.HideAgentIntroducedUnread != nil {
 			err = st.PutSetting(r.Context(), agentsHideAgentIntroducedUnreadKey, *in.HideAgentIntroducedUnread)
 		} else {
@@ -251,7 +306,7 @@ func (c *Component) Routes() {
 		}
 		if in.HideAgentIntroducedUnread != nil {
 			c.setHideAgentIntroducedUnreadCached(*in.HideAgentIntroducedUnread)
-			c.host.LiveChanged()
+			c.host.UnreadChanged(false)
 		}
 		out, err := c.ReadDisplay(r.Context())
 		if err != nil {
@@ -274,7 +329,10 @@ func (c *Component) updateHideAgentIntro(cur uint64, force, on bool) bool {
 			cur = c.hideAgentIntro.Load()
 		}
 		if c.hideAgentIntro.CompareAndSwap(cur, ((cur>>2)+1)<<2|code) {
-			c.hideAgentIntroAt.Store(time.Now().UnixNano())
+			// A local display read is not a refresh from the default manager.
+			if !force {
+				c.hideAgentIntroAt.Store(time.Now().UnixNano())
+			}
 			return on
 		}
 		if !force {
@@ -283,23 +341,37 @@ func (c *Component) updateHideAgentIntro(cur uint64, force, on bool) bool {
 	}
 }
 
-func (c *Component) setHideAgentIntroducedUnreadCached(on bool) { c.updateHideAgentIntro(0, true, on) }
+// A local read (including Highlights) can update the owner's cache. A
+// secondary manager already using the shared display settings must keep
+// the hub value paired with its refresh time, even if its store differs.
+func (c *Component) setHideAgentIntroducedUnreadCached(on bool) {
+	c.backgroundMu.Lock()
+	defer c.backgroundMu.Unlock()
+	if c.sharedBackground.Load() == nil {
+		c.updateHideAgentIntro(0, true, on)
+	}
+}
 
 // HideAgentIntroducedUnread reports whether quiet mode for Agent-introduced Unread is enabled (#19545).
 func (c *Component) HideAgentIntroducedUnread(ctx context.Context) bool {
 	cur := c.hideAgentIntro.Load()
-	if state := cur & 3; state != 0 && (!c.host.FleetOn() || c.host.Store() != nil || time.Since(time.Unix(0, c.hideAgentIntroAt.Load())) < hideAgentIntroSharedTTL) {
+	if state := cur & 3; state != 0 && (!c.host.FleetOn() || time.Since(time.Unix(0, c.hideAgentIntroAt.Load())) < hideAgentIntroSharedTTL) {
 		return state == 2
 	}
 	if c.host.FleetOn() {
 		var shared struct {
+			HideBackgroundUnread      bool  `json:"hide_background_unread"`
 			HideAgentIntroducedUnread *bool `json:"hide_agent_introduced_unread"`
 		}
 		readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		err := c.host.AppCall(readCtx, assistantwire.AppSettings, assistantwire.AgentsDisplayGet, nil, &shared)
 		cancel()
-		if err == nil && shared.HideAgentIntroducedUnread != nil {
-			return c.updateHideAgentIntro(cur, false, *shared.HideAgentIntroducedUnread)
+		if err == nil {
+			if shared.HideAgentIntroducedUnread != nil {
+				c.applySharedBackground(&shared.HideBackgroundUnread)
+				return c.updateHideAgentIntro(cur, false, *shared.HideAgentIntroducedUnread)
+			}
+			c.applySharedBackground(nil)
 		}
 	}
 	if st := c.host.Store(); st != nil {

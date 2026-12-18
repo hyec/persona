@@ -71,7 +71,11 @@ func TestFreshSegmentReadinessReasons(t *testing.T) {
 		{name: "offline source", row: proto.Session{Status: proto.StatusOffline, State: proto.StateOffline}, want: Ready},
 		{name: "offline state with done status", row: proto.Session{Status: proto.StatusDone, State: proto.StateOffline}, want: Ready},
 		{name: "needs user", row: func() proto.Session { r := base; r.State = proto.StateNeedsYou; return r }(), want: Refused, reason: ReasonNeedsYou},
-		{name: "switch pending", row: func() proto.Session { r := base; r.PendingSwitch = &proto.PendingSwitch{Launcher: "alpha"}; return r }(), want: Refused, reason: ReasonPendingSwitch},
+		{name: "switch pending", row: func() proto.Session {
+			r := base
+			r.SetPendingChanges(&proto.PendingSwitch{Launcher: "alpha"}, nil)
+			return r
+		}(), want: Refused, reason: ReasonPendingSwitch},
 		{name: "unknown state", row: func() proto.Session { r := base; r.State = proto.StateUnknown; return r }(), want: Refused, reason: ReasonUnknown},
 		{name: "pending interaction from host", row: base, host: blockedReadinessHost{blocked: true, needsYou: true}, want: Refused, reason: ReasonNeedsYou},
 		{name: "blocked", row: base, host: blockedReadinessHost{blocked: true}, want: Refused, reason: ReasonBlocked},

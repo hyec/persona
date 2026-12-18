@@ -22,7 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/node/agyswarm"
-	"github.com/nwverse/persona/server/internal/node/vizguard"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -880,7 +880,7 @@ func (n *Node) agyServeConversation(ctx context.Context, method, id, pane, fixed
 		if method == "session.visualization" {
 			for _, it := range h.Items() {
 				if it.ID == p.ItemID && it.Visualization != nil && convNow() == conversation {
-					html, err := vizguard.ReadAgyBrain(dir, conversation, it.Visualization.Path)
+					html, err := secgate.ReadAgyBrain(dir, conversation, it.Visualization.Path)
 					if convNow() == conversation {
 						return html, err, true
 					}

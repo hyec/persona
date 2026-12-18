@@ -85,6 +85,7 @@ func (s *Service) publishSyntheticInbox(ctx context.Context, source, kind, ident
 	b.srcMu.RLock()
 	name := b.names[source]
 	b.srcMu.RUnlock()
+	syncExtRuleVis(ctx, s)
 	b.mu.Lock()
 	b.externalCapture = s.externalInboxDB() != nil
 	b.batch = newInboxBatch()

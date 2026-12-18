@@ -174,36 +174,162 @@ func TestAsksOfOneTaskRingAsOne(t *testing.T) {
 	}
 }
 
+// statementWork is a closeout that only states its wait on the user: no question mark, only the canned options (#34975).
+func statementWork() *proto.WorkState {
+	return closeoutWork(proto.Closeout{Status: proto.CloseoutBlocked, Unblock: unblockUser, Waiting: "等你选一种方式提供数据：扫码登录或只读查询"}, nil, "zh-Hans")
+}
+
+// managerWorkCard is the manager's card for w on session's turn, as actOn opens it.
+func managerWorkCard(w *proto.WorkState, id, session string) proto.Interaction {
+	w.TurnAt = time.Now()
+	return workCard("mac", proto.Session{SessionID: session}, *w, id)
+}
+
+// The same statement again after its supervisor had it (and answered it) goes to the user as an escalation: pushed, or
+// in a quiet task in the app only, and neither the card nor the needs-you watch tells the supervisor again.
+func TestRepeatedStatementWorkCardGoesToTheUser(t *testing.T) {
+	for _, quiet := range []bool{false, true} {
+		e := newRouteEnv(t, nil, true)
+		session, to := "worker-1", "lead1"
+		if quiet {
+			session, to = "worker-3", "conv1"
+			w := proto.Session{SessionID: session, MachineID: "mac", Title: "整理材料", Cwd: "/code/doc", Status: proto.StatusBlocked, UpdatedAt: time.Now().UTC()}
+			list := append(append([]proto.Session(nil), e.agents...), w)
+			e.sessions("mac", list...)
+			e.f.setSessions("mac", list...)
+			q, err := e.s.createTodo(t.Context(), "整理材料", "", "conv1", "")
+			if err != nil || !q.Quiet {
+				t.Fatalf("not a quiet task: %+v %v", q, err)
+			}
+			e.s.superviseTodo(t.Context(), q.ID, "conv1", nil, 0)
+			mustDo(t, e.s.linkTodoAgent(t.Context(), q.ID, "mac", session, w.Title, w.Cwd, "claude"))
+		}
+		e.raise(managerWorkCard(statementWork(), "work_1", session))
+		e.noticeWith(to, "interaction_id=work_1")
+		if _, err := runJSON(t, e.s, to, "interaction_answer", map[string]any{"machine": "mac", "session_id": session, "interaction_id": "work_1",
+			"answers": map[string]any{statementWork().Questions[0].Question: answerLabel("zh-Hans", answerSkip)}, "reason": "not now"}); err != nil {
+			t.Fatalf("quiet=%v: the supervisor's answer: %v", quiet, err)
+		}
+		e.settle()
+		told := len(e.f.noticesTo(to))
+		e.raise(managerWorkCard(statementWork(), "work_2", session))
+		waitFor(t, "the repeat the user's", func() bool { ix, ok := e.shown("work_2"); return ok && !ix.Delegating })
+		e.s.superviseWatch(t.Context(), time.Now().Add(time.Hour))
+		e.settle()
+		if want := map[bool]int{false: 1, true: 0}[quiet]; e.pushesOf("work_2") != want { // a quiet task's card is the app's, as any escalated one
+			t.Fatalf("quiet=%v: the repeat was pushed %d times, want %d", quiet, e.pushesOf("work_2"), want)
+		}
+		for _, n := range e.f.noticesTo(to)[told:] {
+			if strings.Contains(n, "session_id="+session) || strings.Contains(n, "work_2") {
+				t.Fatalf("quiet=%v: the supervisor was told of the repeat:\n%s", quiet, n)
+			}
+		}
+	}
+}
+
+// announceWorkCard puts card among s's own cards, as actOn opens one (with its session_work row unless kept is set),
+// and publishes: the snapshot announces it (askOnPhone).
+func announceWorkCard(t *testing.T, s *Service, card proto.Interaction, kept bool) {
+	mustDo(t, s.ensureTodosLoaded(t.Context()))
+	s.work.mu.Lock()
+	s.work.init()
+	s.work.cards[card.ID] = card
+	s.work.mu.Unlock()
+	if !kept {
+		s.putWork(t.Context(), db.SessionWork{MachineID: card.MachineID, SessionID: card.SessionID, TurnAt: time.Now(), Work: *statementWork(), InteractionID: card.ID})
+	}
+	s.publish(t.Context())
+}
+
+// Work cards are not resumable: after a restart the manager's snapshot announces them again under their ids. A
+// statement card its supervisor holds stays with it; a repeat already handed to the user stays the user's, shown on
+// the app with no second push and nothing told to the supervisor.
+func TestStatementWorkCardsAnnouncedAgainAfterRestart(t *testing.T) {
+	for _, repeated := range []bool{false, true} {
+		t.Run(map[bool]string{false: "first", true: "repeat"}[repeated], func(t *testing.T) {
+			database := todoTestDB(t)
+			e := newRouteEnv(t, database, true)
+			card := managerWorkCard(statementWork(), "work_1", "worker-1")
+			announceWorkCard(t, e.s, card, false)
+			e.noticeWith("lead1", "interaction_id=work_1")
+			if repeated { // its supervisor sets it aside, and the agent says the same again
+				if _, err := runJSON(t, e.s, "lead1", "interaction_answer", map[string]any{"machine": "mac", "session_id": "worker-1", "interaction_id": "work_1",
+					"answers": map[string]any{statementWork().Questions[0].Question: answerLabel("zh-Hans", answerSkip)}, "reason": "not now"}); err != nil {
+					t.Fatalf("the supervisor's answer: %v", err)
+				}
+				card = managerWorkCard(statementWork(), "work_2", "worker-1")
+				announceWorkCard(t, e.s, card, false)
+				waitFor(t, "the repeat pushed", func() bool { return e.pushesOf("work_2") == 1 })
+			}
+			settleService(t, e.s)
+			told := len(e.f.noticesTo("lead1"))
+			s2 := newRestartedService(t, Options{Hub: e.f, Store: func() Store { return database }, Logf: t.Logf, Devices: e.d})
+			shortSupervise(t, s2)
+			noDirectionsTimers(s2)
+			s2.FleetUp(t.Context())
+			announceWorkCard(t, s2, card, true) // its row survived the restart
+			waitFor(t, "the card announced again, routed or the owner's", func() bool {
+				_, routed := s2.routedTo(card.ID, "lead1", false)
+				return routed || s2.escalatedUserSessions()[[2]string{"mac", "worker-1"}]
+			})
+			s2.superviseWatch(t.Context(), time.Now().Add(time.Hour)) // nor does the needs-you watch tell the supervisor of it
+			settleService(t, s2)
+			e.s.waitWorkEvents()
+			s2.waitWorkEvents()
+			repeats, _ := database.WorkEventsBetween(t.Context(), time.Time{}, time.Now().Add(time.Hour), []string{"ask_repeat_to_owner"}) // the repeat's one, not again
+			_, routed := s2.routedTo(card.ID, "lead1", false)
+			got, _ := s2.pendingIx(card.ID)
+			after, want := strings.Join(e.f.noticesTo("lead1")[told:], "\n"), map[bool]int{false: 0, true: 1}[repeated]
+			if routed == repeated || got.Delegating == repeated || e.pushesOf(card.ID) != want || len(repeats) != want || repeated && (strings.Contains(after, "work_2") || strings.Contains(after, "session_id=worker-1")) {
+				t.Fatalf("routed %v, delegating %v, pushed %d, repeat events %d, supervisor told %q", routed, got.Delegating, e.pushesOf(card.ID), len(repeats), after)
+			}
+		})
+	}
+}
+
+// A task whose only held card is a statement work card: its supervisor's escalation hands that card to the user
+// (waitingCards).
+func TestSupervisorEscalatesAStatementWorkCard(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	e.raise(managerWorkCard(statementWork(), "work_1", "worker-1"))
+	e.noticeWith("lead1", "interaction_id=work_1")
+	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
+		"recommend": "proceed", "todo_id": e.todo.ID, "reason": "only the owner can sign in"}); err != nil {
+		t.Fatalf("the escalation: %v", err)
+	}
+	waitFor(t, "the card pushed", func() bool { return e.pushesOf("work_1") == 1 })
+	if e.lastShown("work_1").Delegating {
+		t.Fatal("the escalated card is still shown as its supervisor's")
+	}
+}
+
 // A card nobody handles goes up a rung at a time, from the leader to the main conversation, then back to its leader,
 // and never to the user on its own.
 func TestUnhandledAskGoesUp(t *testing.T) {
-	e := newRouteEnv(t, nil, true)
-	e.raise(askQuestion("ix1", "worker-1"))
-	e.noticeWith("lead1", "interaction_id=ix1")
-	e.s.askTick(time.Now().Add(2 * askHoldFor))
-	m := e.noticeWith("conv1", "interaction_id=ix1")
-	for _, want := range []string{"signal=ask", "interaction_id=ix1", "下一层没有及时处理，上交到你这里"} {
-		if !strings.Contains(m, want) {
-			t.Errorf("the main conversation's message lacks %q:\n%s", want, m)
+	// A statement work card and a manager rule card (no question mark either) climb the same way (#34975).
+	for _, ix := range []proto.Interaction{askQuestion("ix1", "worker-1"), managerWorkCard(statementWork(), "ix1", "worker-1"), managerWorkCard(limitWork(proto.Session{TurnError: "usage limit reached"}, time.Now(), time.UTC, "zh-Hans"), "ix1", "worker-1")} {
+		e := newRouteEnv(t, nil, true)
+		e.raise(ix)
+		e.noticeWith("lead1", "interaction_id=ix1")
+		e.s.askTick(time.Now().Add(2 * askHoldFor))
+		m := e.noticeWith("conv1", "interaction_id=ix1")
+		for _, want := range []string{"signal=ask", "interaction_id=ix1", "下一层没有及时处理，上交到你这里"} {
+			if !strings.Contains(m, want) {
+				t.Errorf("the main conversation's message lacks %q:\n%s", want, m)
+			}
 		}
-	}
-	if strings.Contains(m, "你是这些任务的 leader 对话") {
-		t.Fatalf("the main conversation is told it is the leader:\n%s", m)
-	}
-	e.s.askTick(time.Now().Add(4 * askHoldFor))
-	if r := e.noticeWith("lead1", "再交给你处理"); !strings.Contains(r, "interaction_id=ix1") {
-		t.Fatalf("the leader's reminder:\n%s", r)
-	}
-	e.s.askTick(time.Now().Add(6 * askHoldFor))
-	e.settle()
-	if n := e.pushesOf("ix1"); n != 0 {
-		t.Fatalf("the user was pushed %d times on a timeout", n)
-	}
-	if !e.lastShown("ix1").Delegating {
-		t.Fatal("the card is no longer shown as its supervisors'")
-	}
-	if todo, ok := e.s.routedTo("ix1", "lead1", false); !ok || todo != e.todo.ID {
-		t.Fatal("the card is not parked with its leader")
+		if strings.Contains(m, "你是这些任务的 leader 对话") {
+			t.Fatalf("the main conversation is told it is the leader:\n%s", m)
+		}
+		e.s.askTick(time.Now().Add(4 * askHoldFor))
+		if r := e.noticeWith("lead1", "再交给你处理"); !strings.Contains(r, "interaction_id=ix1") {
+			t.Fatalf("the leader's reminder:\n%s", r)
+		}
+		e.s.askTick(time.Now().Add(6 * askHoldFor))
+		e.settle()
+		if todo, ok := e.s.routedTo("ix1", "lead1", false); e.pushesOf("ix1") != 0 || !e.lastShown("ix1").Delegating || !ok || todo != e.todo.ID {
+			t.Fatalf("%s: pushed %d times on a timeout, or no longer parked with its leader", ix.ToolName, e.pushesOf("ix1"))
+		}
 	}
 }
 

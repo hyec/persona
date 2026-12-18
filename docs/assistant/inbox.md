@@ -446,7 +446,11 @@ a summary up to 40 characters, and a short reason:
     NFKC-normalized and case-folded, as whole words); a reply to, or a message in the topic of, a message the owner wrote
     or a reply in a chain under one (the reply and topic notes the Lark plugin ends each context message with: a message
     runs to its note, whatever its lines start with, so a pasted log line, a forwarded message or the plugin's older form
-    with no time in front stays one message) or a message whose sender carries the @-me note, before the plugin's
+    with no time in front stays one message); a Lark message the plugin names as quoting one of the owner's own messages
+    (`reply_to_me_position` in the item's `lark`: the plugin writes the owner's own lines with no id, so no note can
+    point at one; the position only moves forward while the item is open, one at or before a covered position counts as
+    seen as an @'s does, and nothing in the text stands for it) or a message whose
+    sender carries the @-me note, before the plugin's
     full-width colon or lark-cli's `: ` (a bare `:` may be part of the name; see the tier criteria's markers above); and a
     message a policy of the owner's puts in Needs you, or holds there (its newest sender, chat or repository, "Policies" below). Names and
     notes are looked for in every line that came since the last sort: the item remembers the hashes of the conversation's

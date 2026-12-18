@@ -147,6 +147,7 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 	if ctx.Err() != nil || v.state == triageExcluded || (len(onlyLast) > 0 && last != onlyLast[0]) {
 		return nil
 	}
+	syncExtRuleVis(ctx, s)
 	b := &s.inbox
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -523,7 +524,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 	}
 	b.mu.Lock()
 	live := b.items[id]
-	visExcluded := live != nil && inboxVisibilityWithMembersExcludedLocked(b, live, freshCfg.Visibility)
+	visExcluded := live != nil && (!inboxVisibilityAllowedLocked(b, live, freshCfg.Visibility, nil) || !s.inboxVisibilityProviderAllowed(freshCfg.Visibility, live.Source))
 	b.mu.Unlock()
 	if live == nil {
 		return "", errNoInboxItem
@@ -543,7 +544,9 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 	// A draft that repeats a sentence an extension marked never to quote (what it keeps about people: evaluations,
 	// guesses) is written again once, told so; if that one repeats one too, there is no draft (extension_context.go).
 	for {
-		text, err := s.inboxModelComplete(cctx, purposeDraft, prompts.RenderInboxDraft(d), input, 4096)
+		text, err := inboxcontext.CompleteOrFallbackDraft(ctx, trimmedInstruction, d.Rewrite, func() (string, error) {
+			return s.inboxModelComplete(cctx, purposeDraft, prompts.RenderInboxDraft(d), input, 4096)
+		}, modelUnconfigured)
 		if err != nil {
 			return "", err
 		}
@@ -641,7 +644,7 @@ func (s *Service) sentDraft(ctx context.Context, id, card, text string) *outboun
 // replyModelDrafts are the model's texts a plain reply to it may send (#28305): its reply suggestion as the reply box
 // shows it (old clients' agent.draft too), then the drafts POST /draft handed the composer. Under b.mu.
 func replyModelDrafts(it *InboxItem) []outboundvoice.ModelDraft {
-	if g := currentSuggestion(it); g != nil && g.Kind == SuggestReply && !g.Handback {
+	if g := currentSuggestion(it); g != nil && g.Kind == SuggestReply && !g.Handback && g.PublishedByExtension == "" {
 		return outboundvoice.ReplyBoxDrafts(g.Text, g.Owner, g.ToneCard, it.HandedDrafts, it.HandedCards)
 	}
 	return outboundvoice.ReplyBoxDrafts("", nil, proto.ToneCardRef{}, it.HandedDrafts, it.HandedCards)
@@ -663,13 +666,14 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 		b.mu.Unlock()
 		return "", errNoInboxItem
 	}
-	if inboxVisibilityWithMembersExcludedLocked(b, it, cfg.Visibility) {
+	if !inboxVisibilityAllowedLocked(b, it, cfg.Visibility, nil) || !s.inboxVisibilityProviderAllowed(cfg.Visibility, it.Source) {
 		b.mu.Unlock()
 		s.quarantineInboxVisibility(ctx, cfg.Visibility)
 		return "", errCannotReply
 	}
 	applies := replyPolicyItemApplies(cfg.ReplyPolicy, it)
-	if !applies && !authorization.applied {
+	publish, _, publishedBy := inboxcontext.DraftPublish(ctx)
+	if !applies && !authorization.applied && !publish {
 		// A legacy transient draft took no authorization snapshot. Unrelated triage/read updates during generation must
 		// not turn the old, policy-disabled endpoint into a stale-suggestion failure.
 		it.HandedDrafts, it.HandedCards = outboundvoice.HandDraftWith(it.HandedDrafts, it.HandedCards, text, authorization.card) // a "Send" of it is the model's in the ledger (#28305)
@@ -688,20 +692,19 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 		b.mu.Unlock()
 		return "", errReplyPolicyDenied
 	}
-	if !applies {
+	if !applies && !publish {
 		it.HandedDrafts, it.HandedCards = outboundvoice.HandDraftWith(it.HandedDrafts, it.HandedCards, text, authorization.card)
 		b.mu.Unlock()
 		s.saveInbox(ctx, []*InboxItem{it})
 		return text, nil
 	}
-	legacyPolicy := legacyReplyPolicyConfig(cfg.ReplyPolicy)
+	legacyPolicy := applies && legacyReplyPolicyConfig(cfg.ReplyPolicy)
 	if legacyPolicy && authorization.instruction != "" && !authorization.textAuthorized {
-		// The legacy policy came into scope while the model ran, so no generated-text classification was made under it.
 		b.mu.Unlock()
 		return "", errReplyPolicyDenied
 	}
 	compiledPolicy := compileReplyPolicy(cfg.ReplyPolicy)
-	if !legacyPolicy && compiledPolicy.enabled &&
+	if applies && !legacyPolicy && compiledPolicy.enabled &&
 		(authorization.textPolicy == nil || compiledPolicy.allowsOwnerDraft(authorization.textPolicy, replyPolicyContentVersion(it)) != nil) {
 		b.mu.Unlock()
 		return "", errReplyPolicyBlocked
@@ -739,16 +742,17 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 		wireLint, composeNote = outboundvoice.AttachComposeInboxAnnotations(b.userLang(), wireLint, "", authorization.composeApplied, text, authorization.compose.BaselineText(), missingDec, dialectRes)
 		composeAnnotated = authorization.composeApplied || missingDec || dialectRes
 	}
+	publishedByName := inboxExtensionName(s, publishedBy, b.userLang())
 	g := &InboxSuggestion{Version: nextSeq + 1, Kind: SuggestReply, Text: text, Note: composeNote, At: now,
-		SourceOf: suggestionReplyTarget(it), MailTarget: mailTarget(*it), OnDemand: true, ReplyPublicationPending: true,
-		LintReport: wireLint, TelemetryLintReport: rawLint, ComposeAnnotated: composeAnnotated, ToneCard: authorization.card}
+		SourceOf: suggestionReplyTarget(it), MailTarget: mailTarget(*it), OnDemand: publishedBy == "",
+		PublishedByExtension: publishedBy, PublishedByExtensionName: publishedByName,
+		ReplyPublicationPending: true, LintReport: wireLint, TelemetryLintReport: rawLint, ComposeAnnotated: composeAnnotated, ToneCard: authorization.card}
 	if it.Agent != nil {
 		g.Owner = &SessionRef{MachineID: it.Agent.MachineID, SessionID: it.Agent.SessionID}
 	}
 	if legacyPolicy {
 		snapshotReplyPolicy(g, it, cfg.ReplyPolicy)
-	} else {
-		// The compiled snapshot authorizes this exact generated text, not the item's earlier classification.
+	} else if applies {
 		g.ReplyPolicy = cloneReplyPolicySnapshot(authorization.textPolicy)
 		it.ReplyPolicy = cloneReplyPolicySnapshot(authorization.textPolicy)
 	}
@@ -769,7 +773,7 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 	if it.Agent.MachineID != "" || it.Agent.SessionID != "" {
 		link = &InboxChainLink{Type: LinkSession, MachineID: it.Agent.MachineID, SessionID: it.Agent.SessionID}
 	}
-	b.chainAdd(it, InboxChainEntry{Kind: ChainHandling, At: now, Text: i18n.T(b.userLang(), "assistant-inbox_chain.suggested_reply"), Detail: clip(text, 600), Link: link})
+	b.chainAdd(it, InboxChainEntry{Kind: ChainHandling, At: now, Text: inboxcontext.SuggestedReplyChainText(b.userLang(), publishedBy, publishedByName), Detail: clip(text, 600), Link: link})
 	if mirroredLegacyReply(it) == nil {
 		b.restore(w)
 		b.mu.Unlock()

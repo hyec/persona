@@ -6,11 +6,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	agy "github.com/nwverse/persona/server/internal/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
@@ -28,7 +28,7 @@ const (
 	profileRegistry = "profiles.json"
 )
 
-var profileIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+var profileIDRe = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 var (
 	profileSharedHome  = []string{".ssh", ".gitconfig", ".config", ".local", ".agents", ".claude"}

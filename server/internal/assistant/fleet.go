@@ -423,6 +423,7 @@ func (s *Service) fleetStart(ctx context.Context) {
 	})
 	s.loadSeen(once)
 	s.loadEngagement(once)
+	s.agentPrefs().LoadBackgroundUnread(once)
 }
 
 // ---- the states (docs/protocol/agent-states.md) ----
@@ -503,14 +504,14 @@ var (
 
 // The usage-limit waits moved into limitwait whole (#31033); the root reads them under their old names.
 var (
-	decorateLimit            = limitwait.DecorateLimit
-	usageLimitReset          = limitwait.UsageLimitReset
-	usageLimitWaiting        = limitwait.UsageLimitWaiting
-	limitTakenUp             = limitwait.LimitTakenUp
-	limitLookAgain           = limitwait.LimitLookAgain
-	limitContinueAt          = limitwait.LimitContinueAt
-	providerRecoveryEligible = limitwait.ProviderRecoveryEligible
-	providerRecoveryAt       = limitwait.ProviderRecoveryAt
+	decorateLimit, decorateFetched = limitwait.DecorateLimit, limitwait.DecorateFetched
+	usageLimitReset                = limitwait.UsageLimitReset
+	usageLimitWaiting              = limitwait.UsageLimitWaiting
+	limitTakenUp                   = limitwait.LimitTakenUp
+	limitLookAgain                 = limitwait.LimitLookAgain
+	limitContinueAt                = limitwait.LimitContinueAt
+	providerRecoveryEligible       = limitwait.ProviderRecoveryEligible
+	providerRecoveryAt             = limitwait.ProviderRecoveryAt
 )
 
 const (

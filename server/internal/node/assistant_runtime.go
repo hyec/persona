@@ -31,9 +31,11 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 )
 
 // assistantOnRuntime is assistantAgent's answer for a launcher a runtime offers as an assistant launcher.
@@ -577,7 +579,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 					n.closeUnattestedRuntimeSession(ctx, h, attestedID)
 				}
 			}
-			return "", n.localizeSupervisionRefusal(ctx, err)
+			return "", n.localizeSupervisionRefusal(ctx, runtimeextras.NormalizeAgyAuthError(isAgy, err, cmp.Or(launcher, agyAgent)))
 		}
 		if origin == originInbox && !isGuest {
 			attestedID, attested := n.runtimes.attestedSessionOf(pendingOrigin)
@@ -822,12 +824,8 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	if len(images) > 0 {
 		params["images"] = images
 	}
-	// The message's own client_msg_id, none when it came without one (#5225): a runtime may put the id it is sent with
-	// on the message's line, and the apps match their pending bubble by the id a line carries, or by its words when it
-	// carries none. One of the node's own there showed the message twice (#5200).
-	if cm := clientMsgIDFrom(ctx); cm != "" {
-		params["client_msg_id"] = cm
-	}
+	// Forward explicit client_msg_id and independent relay once_id without mixing them (#5225, #33163).
+	runtimeextras.ApplyRuntimeSendIDs(ctx, params, clientMsgIDFrom(ctx))
 	for k, v := range turn {
 		params[k] = v
 	}
@@ -996,7 +994,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 			return "", errors.New("antigravity inbox session failed origin re-attestation")
 		}
 	}
-	if err != nil {
+	if err = runtimeextras.NormalizeAgyAuthError(isAgy, err, cmp.Or(launcher, agyAgent)); err != nil {
 		n.logRuntimeSendErr(h, "session.send", id, err)
 		if origin == originInbox && !startedNew && originChanged && resumePendingOrigin != nil {
 			if attestedID, attested := n.runtimes.abortOriginStartIfUnattested(resumePendingOrigin); attested && attestedID == id {
@@ -1040,7 +1038,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		if !command {
 			n.ttft.disarm(id, sentAt)
 		}
-		markSendQueued(ctx)
+		sessionexec.MarkQueued(ctx, runtimeAnswerFlag(said, "queued_durable"))
 	}
 	if !compactCommand && !queued && (st.AwaitingFirstMessage || beforeSend != nil) {
 		n.noteRuntimeWorking(h, id, beforeSend)
@@ -1116,10 +1114,13 @@ func isAgyAutoModeUnavailableErr(err error) bool {
 // assistantSendResult builds the assistant.send RPC payload, including the settled permission_mode when known so the
 // hub reflects runtime-side mode degradation (for example agy falling back from auto to bypassPermissions). Queued
 // means the runtime accepted the input behind its active turn; it is not yet a transcript delivery.
-func (n *Node) assistantSendResult(id string, queued bool) map[string]any {
+func (n *Node) assistantSendResult(id string, queued sessionexec.QueueReceipt) map[string]any {
 	res := map[string]any{"session_id": id}
-	if queued {
+	if queued.Queued() {
 		res["queued"] = true
+		if queued.Durable() {
+			res["queued_durable"] = true
+		}
 	}
 	if id != "" {
 		if n.codexAssistantTitle(id) != nil {

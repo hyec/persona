@@ -279,8 +279,8 @@ func (c *e2eIdleMeetingAudioConn) Close() error {
 }
 
 func startMinutesAndFinalWorkers(env *captureE2EEnv) {
-	go env.layer.FinalPasses(env.host.runCtx)
-	go func() {
+	env.workers.Go(func() { env.layer.FinalPasses(env.host.runCtx) })
+	env.workers.Go(func() {
 		for {
 			select {
 			case <-env.host.runCtx.Done():
@@ -289,7 +289,7 @@ func startMinutesAndFinalWorkers(env *captureE2EEnv) {
 				env.host.eng.RecordingProvider().WriteMinutes(env.host.runCtx, 10)
 			}
 		}
-	}()
+	})
 }
 
 func TestLarkMeetingEndToEndCaptionsToMinutes(t *testing.T) {

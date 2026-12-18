@@ -6,15 +6,23 @@ import{RpcError}from"../../runtime-sdk/index.js";
 import{assistantSearchPaths}from"./compat.js";import{nativeMethodMissing,nativePortOf}from"./probe.js";import{spawn}from"node:child_process";import{EventEmitter}from"node:events";import{createInterface}from"node:readline";import{closeSync,constants,existsSync,fstatSync,lstatSync,mkdirSync,mkdtempSync,openSync,readdirSync,readFileSync,readSync,realpathSync,rmSync,statSync,writeFileSync}from"node:fs";import{tmpdir}from"node:os";import{join,dirname,delimiter,isAbsolute,sep}from"node:path";import{request}from"node:http";const launchPath=(value,cwd)=>value.split(delimiter).map(entry=>isAbsolute(entry)?entry:cwd+sep+entry).join(delimiter),sessionPath=(value,cwd)=>value&&!isAbsolute(value)?cwd+sep+value:value,MCP_PRELOAD_TIMEOUT_MARKER="Failed to preload the session's MCP servers",GOOGLE_UNREACHABLE_MARKER="failed to get load code assist response",GOOGLE_REACHED_MARKER="loadCodeAssist Trace",DEFAULT_MCP_PRELOAD_RETRY_LIMIT=2,DEFAULT_MCP_PRELOAD_RECOVERY_BUDGET_MS=15e3,
 // A cold or heavily loaded mcp-proxy can finish tools/list and write its pid well after the ACP resume returns.
 // Before treating discovery as unconfirmed and deleting the receipt on retry, poll the current receipt for this
-// window; a confirmation there means discovery actually completed and no reconnect is needed.
-DEFAULT_MCP_RECEIPT_WAIT_MS=500,DEFAULT_MCP_RECEIPT_POLL_MS=25,
+// window; a confirmation there means discovery actually completed and no reconnect is needed. On a loaded box after
+// a blue/green cutover the proxy spawn + tools/list can take several seconds (2026-12-18 30/64-core host), so the
+// window is 2 s rather than the old 500 ms that killed still-starting proxies. The first check is immediate, so the
+// healthy path still costs nothing.
+DEFAULT_MCP_RECEIPT_WAIT_MS=2e3,DEFAULT_MCP_RECEIPT_POLL_MS=25,
 // Once the receipt still does not confirm, space the reconnects out instead of the old 50/100 ms burst that could
 // kill a proxy that was only half-started. The last entry is reused for later attempts; the total budget caps it.
-DEFAULT_MCP_DISCOVERY_BACKOFF_MS=[250,500,1000],INBOX_ATTESTED_METHODS=new Set(["session/resume","session/load","session/prompt","session/set_model","session/set_mode","session/set_config_option"]),abortError=signal=>signal?.reason instanceof Error?signal.reason:new RpcError("request cancelled","cancelled",{delivered:"none"}),awaitSignal=(promise,signal)=>{if(!signal)return promise;if(signal.aborted)return Promise.reject(abortError(signal));let onAbort;const aborted=new Promise((_,reject)=>{onAbort=()=>reject(abortError(signal));signal.addEventListener("abort",onAbort,{once:!0})});return Promise.race([promise,aborted]).finally(()=>signal.removeEventListener("abort",onAbort))},formatKillReason=reason=>{const raw=reason instanceof Error?reason.message:typeof reason=="string"?reason:"",clean=raw.replace(/[\r\n]+/g," ").trim();return clean?clean.length>120?`${clean.slice(0,117)}...`:clean:"unknown"};const DIAGNOSTIC_STAGES = new Set([
+DEFAULT_MCP_DISCOVERY_BACKOFF_MS=[500,1e3,2e3],
+// A cold worker whose first discovery never confirms is flagged stale too (so it cannot be reused forever), but a
+// worker that genuinely cannot start the tools must not trigger an unbounded replace loop. Each replacement of a
+// cold-failing generation spends one budget token; after the limit the worker is left in place until the cooldown
+// elapses, when one fresh round is allowed. Any successful discovery resets the budget.
+DEFAULT_MCP_COLD_STALE_REPLACE_LIMIT=2,DEFAULT_MCP_COLD_STALE_COOLDOWN_MS=10*60e3,INBOX_ATTESTED_METHODS=new Set(["session/resume","session/load","session/prompt","session/set_model","session/set_mode","session/set_config_option"]),abortError=signal=>signal?.reason instanceof Error?signal.reason:new RpcError("request cancelled","cancelled",{delivered:"none"}),awaitSignal=(promise,signal)=>{if(!signal)return promise;if(signal.aborted)return Promise.reject(abortError(signal));let onAbort;const aborted=new Promise((_,reject)=>{onAbort=()=>reject(abortError(signal));signal.addEventListener("abort",onAbort,{once:!0})});return Promise.race([promise,aborted]).finally(()=>signal.removeEventListener("abort",onAbort))},formatKillReason=reason=>{const raw=reason instanceof Error?reason.message:typeof reason=="string"?reason:"",clean=raw.replace(/[\r\n]+/g," ").trim();return clean?clean.length>120?`${clean.slice(0,117)}...`:clean:"unknown"};const DIAGNOSTIC_STAGES = new Set([
   "session/new", "session/resume", "session/load", "session/set_model", "session/set_mode",
   "session/set_config_option", "session/prompt",
 ]);
-class AgyAcpClient extends EventEmitter{constructor(options={}){super(),this.verifyPersonaMcp=options.verifyPersonaMcp===true,this.beforeStart=options.beforeStart,this.onStartError=options.onStartError,this.startAbort=new AbortController,this.startFlight=null,this.startFlightState=null,this.startFlights=new Set,this.bin=options.bin||"agy",/[/\\]/.test(this.bin)&&!isAbsolute(this.bin)&&(this.bin=process.cwd()+sep+this.bin),this.proxy=options.proxy,this.sandbox=options.sandbox,this.env={...options.env||{}},this.unsetEnv=Array.isArray(options.unsetEnv)?[...options.unsetEnv]:[],this.authMethod=options.authMethod||"",this.channelSpec=options.channelSpec,this.authRecovery=options.authRecovery||new NativeOAuthRecovery,this.authMethods=[],this.promptAttempts=new Set,this.args=options.args||["acp"],this.log=options.log||(()=>{}),this.onPermissionRequest=options.onPermissionRequest||null,this.onElicitationRequest=options.onElicitationRequest||null,this.inbox=options.inbox===!0,this.guest=options.guest===!0,this.attestedProc=null,this.attestedPid=0,this.proc=null,this.startedAt=0,this.ready=!1,this.readyPromise=null,this.nextId=1,this.pending=new Map,this.late=new Map,this.permissionRequests=0,this.loadedSessions=new Map,this.opSeq=0,this.sessionInFlight=new Map,this.newSessionInFlight=0,this.sessionEvictedAt=new Map,this.availableModels=null,this.agentVersion="",this.supportsAdditionalDirectories=!1,this.closed=!1,this.closeError=null,this.initTimeoutMs=options.initTimeoutMs??6e4,this.mcpPreloadRetryLimit=Number.isInteger(options.mcpPreloadRetryLimit)&&options.mcpPreloadRetryLimit>=0?options.mcpPreloadRetryLimit:DEFAULT_MCP_PRELOAD_RETRY_LIMIT,this.mcpPreloadRecoveryBudgetMs=Number.isFinite(options.mcpPreloadRecoveryBudgetMs)&&options.mcpPreloadRecoveryBudgetMs>=0?Math.floor(options.mcpPreloadRecoveryBudgetMs):DEFAULT_MCP_PRELOAD_RECOVERY_BUDGET_MS,this.mcpReceiptWaitMs=Number.isFinite(options.mcpReceiptWaitMs)&&options.mcpReceiptWaitMs>=0?Math.floor(options.mcpReceiptWaitMs):DEFAULT_MCP_RECEIPT_WAIT_MS,this.mcpReceiptPollMs=Number.isFinite(options.mcpReceiptPollMs)&&options.mcpReceiptPollMs>0?Math.floor(options.mcpReceiptPollMs):DEFAULT_MCP_RECEIPT_POLL_MS,this.mcpDiscoveryBackoffMs=Array.isArray(options.mcpDiscoveryBackoffMs)&&options.mcpDiscoveryBackoffMs.length?options.mcpDiscoveryBackoffMs.map(value=>Number.isFinite(value)&&value>=0?Math.floor(value):0):DEFAULT_MCP_DISCOVERY_BACKOFF_MS,
+class AgyAcpClient extends EventEmitter{constructor(options={}){super(),this.verifyPersonaMcp=options.verifyPersonaMcp===true,this.beforeStart=options.beforeStart,this.onStartError=options.onStartError,this.startAbort=new AbortController,this.startFlight=null,this.startFlightState=null,this.startFlights=new Set,this.bin=options.bin||"agy",/[/\\]/.test(this.bin)&&!isAbsolute(this.bin)&&(this.bin=process.cwd()+sep+this.bin),this.proxy=options.proxy,this.sandbox=options.sandbox,this.env={...options.env||{}},this.unsetEnv=Array.isArray(options.unsetEnv)?[...options.unsetEnv]:[],this.authMethod=options.authMethod||"",this.channelSpec=options.channelSpec,this.authRecovery=options.authRecovery||new NativeOAuthRecovery,this.authMethods=[],this.promptAttempts=new Set,this.args=options.args||["acp"],this.log=options.log||(()=>{}),this.onPermissionRequest=options.onPermissionRequest||null,this.onElicitationRequest=options.onElicitationRequest||null,this.inbox=options.inbox===!0,this.guest=options.guest===!0,this.attestedProc=null,this.attestedPid=0,this.proc=null,this.startedAt=0,this.ready=!1,this.readyPromise=null,this.nextId=1,this.pending=new Map,this.late=new Map,this.permissionRequests=0,this.loadedSessions=new Map,this.opSeq=0,this.sessionInFlight=new Map,this.newSessionInFlight=0,this.sessionEvictedAt=new Map,this.availableModels=null,this.agentVersion="",this.supportsAdditionalDirectories=!1,this.closed=!1,this.closeError=null,this.initTimeoutMs=options.initTimeoutMs??6e4,this.mcpPreloadRetryLimit=Number.isInteger(options.mcpPreloadRetryLimit)&&options.mcpPreloadRetryLimit>=0?options.mcpPreloadRetryLimit:DEFAULT_MCP_PRELOAD_RETRY_LIMIT,this.mcpPreloadRecoveryBudgetMs=Number.isFinite(options.mcpPreloadRecoveryBudgetMs)&&options.mcpPreloadRecoveryBudgetMs>=0?Math.floor(options.mcpPreloadRecoveryBudgetMs):DEFAULT_MCP_PRELOAD_RECOVERY_BUDGET_MS,this.mcpReceiptWaitMs=Number.isFinite(options.mcpReceiptWaitMs)&&options.mcpReceiptWaitMs>=0?Math.floor(options.mcpReceiptWaitMs):DEFAULT_MCP_RECEIPT_WAIT_MS,this.mcpReceiptPollMs=Number.isFinite(options.mcpReceiptPollMs)&&options.mcpReceiptPollMs>0?Math.floor(options.mcpReceiptPollMs):DEFAULT_MCP_RECEIPT_POLL_MS,this.mcpDiscoveryBackoffMs=Array.isArray(options.mcpDiscoveryBackoffMs)&&options.mcpDiscoveryBackoffMs.length?options.mcpDiscoveryBackoffMs.map(value=>Number.isFinite(value)&&value>=0?Math.floor(value):0):DEFAULT_MCP_DISCOVERY_BACKOFF_MS,this.mcpColdStaleReplaceLimit=Number.isInteger(options.mcpColdStaleReplaceLimit)&&options.mcpColdStaleReplaceLimit>=0?options.mcpColdStaleReplaceLimit:DEFAULT_MCP_COLD_STALE_REPLACE_LIMIT,this.mcpColdStaleCooldownMs=Number.isFinite(options.mcpColdStaleCooldownMs)&&options.mcpColdStaleCooldownMs>=0?Math.floor(options.mcpColdStaleCooldownMs):DEFAULT_MCP_COLD_STALE_COOLDOWN_MS,this.mcpColdMarkedGenerations=0,this.mcpColdMarkedChild=null,this.mcpColdCooldownUntil=0,this.mcpStale=null,
 // Runtime-owned guard that synchronously replaces this flagged worker before a new session load reuses it. The runtime
 // supplies the authoritative busy/protected/pool checks; returning false means the worker must stay (live turn or
 // protected background work) and the caller keeps the current refusal/retry behaviour.
@@ -530,6 +538,7 @@ async _recoverMcpPreload({ sessionId, params, originMethod, probe, seq, signal, 
         break;
       }
       this.mcpStale = null;
+      this._resetColdStaleBudget();
       this.log(JSON.stringify({ event: "agy_mcp_preload", method: originMethod, outcome: "recovered", attempt, waitedReceipt: true }));
       return lastResult;
     }
@@ -574,6 +583,7 @@ async _recoverMcpPreload({ sessionId, params, originMethod, probe, seq, signal, 
     reason = this._mcpPreloadIssue(probe);
     if (!reason) {
       this.mcpStale = null;
+      this._resetColdStaleBudget();
       this.log(JSON.stringify({ event: "agy_mcp_preload", method: originMethod, outcome: "recovered", attempt: attempt + 1 }));
       return res;
     }
@@ -581,15 +591,66 @@ async _recoverMcpPreload({ sessionId, params, originMethod, probe, seq, signal, 
   // A warm worker can keep agy's live MCP connection, so its proxy never rewrites the replacement receipt and the
   // pid stays unconfirmed after every bounded resume (#33248). Flag the worker; the runtime replaces it through the
   // same idle-worker path as a deleted start directory, which leaves busy/protected sessions alone. This send still
-  // refuses; a later send after the worker is idle gets a fresh process and discovery. A cold worker's failed
-  // discovery is flagged only when its agy skipped plugins while offline and allows them now, so a worker that can
-  // never start the tools does not trigger repeated replacement.
+  // refuses; a later send after the worker is idle gets a fresh process and discovery.
   const pluginsSkipped = reason === "discovery_unconfirmed" && this._pluginsSkippedWhileOffline(child);
-  if ((reason === "discovery_unconfirmed" || reason === "proxy_exited") && (pluginsSkipped || this._warmSessionWasLoaded(sessionId))) {
+  const pluginsDisabledNow = reason === "discovery_unconfirmed" && this._pluginsCurrentlyDisabled(child);
+  const warm = this._warmSessionWasLoaded(sessionId);
+  if ((reason === "discovery_unconfirmed" || reason === "proxy_exited") && (pluginsSkipped || warm)) {
     this.mcpStale = reason;
     this.log(JSON.stringify({ event: "agy_mcp_preload", method: originMethod, outcome: "worker_marked_stale", reason, ...pluginsSkipped ? { cause: "plugins_skipped_offline" } : {} }));
+  } else if (reason === "discovery_unconfirmed" && pluginsDisabledNow) {
+    // The latest admin-control line still has plugins off (offline or an administrator disabled them). A replacement
+    // process could not start the tools either, so never mark/replace; drop a cold marker an earlier attempt may have
+    // set before the disabled line was observed.
+    if (this.mcpStale === reason) this.mcpStale = null;
+    this.log(JSON.stringify({ event: "agy_mcp_preload", method: originMethod, outcome: "cold_stale_held", reason, cause: "plugins_disabled" }));
+  } else if (reason === "discovery_unconfirmed" && this.hasLoadedSessions()) {
+    // The pool keys a worker by channel+cwd and reuses it across sessions, so loadedSessions can hold more than one
+    // entry. This failing session is itself still cold (it is recorded only after recovery succeeds), but another
+    // session is already loaded on the same worker. Flagging and replacing the process would drop that healthy
+    // session's live MCP connection; keep the worker unflagged and let this send refuse/retry instead.
+    this.log(JSON.stringify({ event: "agy_mcp_preload", method: originMethod, outcome: "cold_stale_held", reason, cause: "shared_worker_sessions", loadedSessions: [...this.loadedSessions.values()].filter(s => (s.loadedAt || 0) > 0 && s.inspectOnly !== true).length }));
+  } else if (reason === "discovery_unconfirmed") {
+    if (this._markColdWorkerStale(child)) {
+      // A cold worker right after a cutover or a heavy start can fail every bounded confirmation even though no warm
+      // session was ever recorded in this process (the 2026-12-18 14:56 incident: two sends 9 s apart hit the same
+      // unflagged worker). Flag it for the same idle replacement path, but only within a bounded replacement budget
+      // so a process that genuinely cannot start the tools never triggers an unbounded replace loop.
+      this.mcpStale = reason;
+      this.log(JSON.stringify({ event: "agy_mcp_preload", method: originMethod, outcome: "worker_marked_stale", reason, cause: "cold_discovery_unconfirmed", coldGenerations: this.mcpColdMarkedGenerations }));
+    } else if (!this.mcpStale) {
+      this.log(JSON.stringify({ event: "agy_mcp_preload", method: originMethod, outcome: "cold_stale_held", reason, cause: "replacement_budget", coldGenerations: this.mcpColdMarkedGenerations, cooldownMs: Math.max(0, this.mcpColdCooldownUntil - Date.now()) }));
+    }
   }
   throw this._mcpUnavailable(originMethod, reason);
+}
+// Decides whether a cold (never successfully loaded) worker may be flagged for replacement. The budget counts
+// distinct process generations that failed cold discovery: the same bad child failing again (two sends seconds
+// apart, the 2026-12-18 14:56 incident) stays flagged without spending another generation. Once the limit is spent,
+// new generations are left unflagged until the cooldown elapses, which also re-tests an environment that recovered
+// later (e.g. Google reachability restored); a successful discovery resets the whole budget.
+_markColdWorkerStale(child, now = Date.now()) {
+  if (this.mcpColdStaleReplaceLimit <= 0) return false;
+  // The same bad child failing again (two sends seconds apart) keeps its existing marker and spends no new generation.
+  if (this.mcpColdMarkedChild === child) return true;
+  // A fresh child after the generation budget is spent waits out the cooldown before another replacement round.
+  if (this.mcpColdCooldownUntil) {
+    if (now < this.mcpColdCooldownUntil) return false;
+    this.mcpColdCooldownUntil = 0;
+    this.mcpColdMarkedGenerations = 0;
+  }
+  if (this.mcpColdMarkedGenerations >= this.mcpColdStaleReplaceLimit) {
+    this.mcpColdCooldownUntil = now + this.mcpColdStaleCooldownMs;
+    return false;
+  }
+  this.mcpColdMarkedGenerations += 1;
+  this.mcpColdMarkedChild = child;
+  return true;
+}
+_resetColdStaleBudget() {
+  this.mcpColdMarkedGenerations = 0;
+  this.mcpColdMarkedChild = null;
+  this.mcpColdCooldownUntil = 0;
 }
 _warmSessionWasLoaded(sessionId) {
   const previous = this.loadedSessions.get(sessionId);
@@ -601,6 +662,12 @@ _warmSessionWasLoaded(sessionId) {
 _pluginsSkippedWhileOffline(child) {
   const log = this.nativeLog(child);
   return log.lastIndexOf(PLUGINS_ALLOWED_MARKER) > log.lastIndexOf(PLUGINS_DISABLED_MARKER) && log.includes(PLUGINS_DISABLED_MARKER);
+}
+// True when the newest admin-control line still says plugins are disabled (offline start or an admin switch). A
+// replacement process would inherit the same condition, so cold replacement must stay bounded/skipped here.
+_pluginsCurrentlyDisabled(child) {
+  const log = this.nativeLog(child);
+  return log.lastIndexOf(PLUGINS_DISABLED_MARKER) > log.lastIndexOf(PLUGINS_ALLOWED_MARKER);
 }
 // Runtime staleReason hook: a warm worker whose receipt never confirms is replaced once idle.
 mcpDiscoveryStaleReason() {
@@ -669,6 +736,7 @@ async newSession({ cwd, mcpServers = [], additionalDirectories = [] }, { timeout
         configured = await this._recoverMcpPreload({ sessionId: id, params, originMethod: "session/new", probe, seq, signal, timeoutMs, reason, previousResult: res });
       } else {
         this.mcpStale = null;
+        this._resetColdStaleBudget();
       }
       if (this._recordLoadedSession(id, probe.child, seq, started, {
         mcpKey: JSON.stringify(servers), extraDirsKey: JSON.stringify(extraDirs), mcpReceipt: probe.receipt, acpModel: acpModelId(configured ?? {}),
@@ -736,6 +804,7 @@ async ensureSessionLoaded(sessionId, cwd, mcpServers = [], additionalDirectories
       res = await this._recoverMcpPreload({ sessionId, params, originMethod: "session/resume", probe, seq, signal, timeoutMs, reason, previousResult: res });
     } else {
       this.mcpStale = null;
+      this._resetColdStaleBudget();
     }
     const optionsReset = { appliedModel: undefined, appliedMode: undefined, appliedEffort: undefined, appliedOrch: undefined };
     if (this._recordLoadedSession(sessionId, probe.child, seq, started, {

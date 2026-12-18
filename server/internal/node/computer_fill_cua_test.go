@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -28,7 +29,7 @@ func TestComputerFillWithTheRealCuaDriver(t *testing.T) {
 	}
 	n := fillTestNode(t)
 	mem := computerFillMemory
-	computerFillMemory = &fillMemory{m: map[string]*sessionFills{}}
+	computerFillMemory = nodekit.NewFillMemory()
 	t.Cleanup(func() { computerFillMemory = mem })
 	ctx := context.Background()
 	call := func(steps string) (*proto.ComputerResult, error) {

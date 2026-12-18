@@ -116,13 +116,22 @@ func TestPersonSummaryUsesOwnerNamedLocalization(t *testing.T) {
 		t.Fatal(err)
 	}
 	person := &Person{ID: "person-1", Name: "Synthetic Person", Chats: []string{dm.ID},
+		Pinned: "Confirmed synthetic fact", Projects: []string{"synthetic-project"},
 		Importance: "P2", Relevance: 42, Tags: []string{"synthetic"}}
+	if err := e.Store.PutProject(&Project{Slug: "synthetic-project", Name: "Synthetic Project", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := e.Store.PutPerson(person); err != nil {
 		t.Fatal(err)
 	}
 	e.WritePersonSummary(person.ID)
 	summary := e.Store.Summary(KindPerson, person.ID)
-	for _, want := range []string{"Relevance to Synthetic Owner 42", "## Private chats with Synthetic Owner", "Private synthetic context"} {
+	for _, want := range []string{
+		"## Confirmed facts\nConfirmed synthetic fact",
+		"## Projects\n- Synthetic Project（projects/synthetic-project）",
+		"## Chats\n- Synthetic DM（chats/synthetic-dm，dm）",
+		"Relevance to Synthetic Owner 42", "## Private chats with Synthetic Owner", "Private synthetic context",
+	} {
 		if !strings.Contains(summary, want) {
 			t.Fatalf("person summary missing %q:\n%s", want, summary)
 		}

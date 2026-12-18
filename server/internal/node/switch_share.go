@@ -38,7 +38,9 @@ type switchShare struct {
 	starts   startreceipt.Store // resident start-idempotency waiters; the disk receipt stays authoritative
 	// pending: the switches waiting for a message, of sessions with no state record (a recorded session keeps its own
 	// in the record).
-	pending map[string]proto.PendingSwitch
+	pending      map[string]proto.PendingSwitch
+	queuedModels map[string]*queuedModel // model picks of sessions without a state record
+	modelRetries map[string]queuedModelRetry
 	// marked: the sessions a message has taken a switch up for, from before its checks until it ends (how many).
 	marked map[string]int
 	// flights: the switches past their checks, from just before the quit until they end: the row listed meanwhile, and

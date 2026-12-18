@@ -531,6 +531,8 @@ export interface Session {
   is_subagent?: boolean;
   /** Introduced by an agent or Persona manager rather than opened directly by the user. */
   agent_introduced?: boolean;
+  /** Manager decision for the selective Unread list only. */
+  background_unread?: boolean;
   /** The listed session this child folds under (an Agent another Agent started: a Codex subagent, an Agent a Paseo Agent
    *  created, or an A2A subagent), set by the hub's manager (docs/protocol/protocol.md "Session hierarchy", #5120): the
    *  web never lists or counts it on its own, and draws it under that session. */

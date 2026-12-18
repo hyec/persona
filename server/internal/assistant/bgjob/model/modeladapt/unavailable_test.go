@@ -68,6 +68,28 @@ func TestUnavailableDoesNotArmForRestingOrStartupGrace(t *testing.T) {
 	}
 }
 
+func TestUnexpectedStopAndFailureRecordStoppedAt(t *testing.T) {
+	now := time.Date(2030, 1, 2, 10, 0, 0, 0, time.UTC)
+	stoppedSince := now.Add(-10 * time.Minute)
+	base := w.Job{UpdatedAt: now, ObservedState: w.StateRunning, AlertState: "healthy",
+		StepTimeoutSec: 900, MaxRestSec: 86400, PollIntervalSec: 60}
+
+	paused := Observe(base, w.JobSnapshot{State: w.StatePaused, ReasonCode: "driver_self_stop", Since: &stoppedSince})
+	if paused.StoppedAt == nil || !paused.StoppedAt.Equal(stoppedSince) {
+		t.Fatalf("unexpected pause must persist its stop time: %+v", paused)
+	}
+
+	failed := Observe(base, w.JobSnapshot{State: w.StateFailed, ReasonCode: "error"})
+	if failed.StoppedAt == nil || !failed.StoppedAt.Equal(now) {
+		t.Fatalf("failure without a provider timestamp must use the observation time: %+v", failed)
+	}
+
+	running := Observe(failed, w.JobSnapshot{State: w.StateRunning, ReasonCode: "running"})
+	if running.StoppedAt != nil {
+		t.Fatalf("running recovery must clear stopped_at: %+v", running)
+	}
+}
+
 func TestExpectedStopStaysHealthy(t *testing.T) {
 	now := time.Date(2030, 1, 2, 10, 0, 0, 0, time.UTC)
 	changed := now.Add(-time.Minute)

@@ -118,7 +118,7 @@ func (h *Hub) serveReviewSite(w http.ResponseWriter, r *http.Request) {
 	}
 	publicshare.ServeSite(w, r, dir, webDist, func() bool {
 		origin, dedicated := h.sharingDispatchTarget()
-		return dedicated && origin != "" && matchesShareOriginHost(r, origin)
+		return dedicated && origin != "" && publicshare.MatchesOriginHost(r, origin)
 	})
 }
 

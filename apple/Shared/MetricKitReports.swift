@@ -43,6 +43,8 @@ nonisolated enum MetricKitReports {
         var objcExceptionFormat: String?
         /// A hang's or a launch's, in seconds.
         var duration: TimeInterval?
+        /// The device's CPU architecture, such as arm64e (`MXMetaData.platformArchitecture`).
+        var arch: String?
     }
 
     /// The running app, as a report compares a diagnostic with it.
@@ -102,11 +104,13 @@ nonisolated enum MetricKitReports {
             message = d.duration.map { "Launch took \(format($0))" } ?? "Launch was slow"
             value = message
         }
+        let stack = stack(d.callStackTree, images: app.images, arch: d.arch)
         let thrown = ExtensionErrorException(type: ErrorReports.clip(type, 256),
                                              value: value.flatMap { $0.isEmpty ? nil : ErrorReports.clip($0, ErrorReports.maxText) },
-                                             frames: nilIfEmpty(frames(d.callStackTree, images: app.images)))
+                                             frames: nilIfEmpty(stack.frames))
         var r = ErrorReports.report(kind: kind, level: level, message: message, at: min(d.time, Date()),
                                     previousLaunch: d.pid.map { $0 != app.pid } ?? true, exceptions: [thrown])
+        r.images = nilIfEmpty(stack.images)
         r.id = "mk-" + digest(d)
         if let v = d.appVersion, !v.isEmpty { r.release = v }
         if let b = d.appBuild, !b.isEmpty { r.build = b }
@@ -119,19 +123,32 @@ nonisolated enum MetricKitReports {
     }
 
     /// The attributed thread's stack (the crashed or hung one; the first when none is), the `ErrorReports.maxFrames`
-    /// nearest its top, innermost last: the image as `module` and `<image> + <offset>` as `function`, which stays the same
-    /// on every launch of one build.
-    static func frames(_ tree: Data, images: Set<String>) -> [ExtensionErrorFrame] {
+    /// nearest its top, innermost last: the image as `module`, `<image> + <offset>` as `function` (the same on every launch
+    /// of one build) and the instruction's `address`. With it, the images those frames run through, each once: its UUID
+    /// and where it was loaded (a frame's address less its offset into the image), for a backend that symbolicates.
+    static func stack(_ tree: Data, images own: Set<String>, arch: String? = nil) -> (frames: [ExtensionErrorFrame], images: [ExtensionErrorImage]) {
         guard let threads = CallStackTree.threads(tree, limit: ErrorReports.maxFrames),
-              let thread = threads.first(where: \.attributed) ?? threads.first else { return [] }
-        return thread.frames.compactMap { f -> ExtensionErrorFrame? in
+              let thread = threads.first(where: \.attributed) ?? threads.first else { return ([], []) }
+        var images: [ExtensionErrorImage] = []
+        var seen: Set<String> = []
+        let frames = thread.frames.compactMap { f -> ExtensionErrorFrame? in
             guard f.image != nil || f.offset != nil else { return nil }
             let image = f.image ?? "?"
-            let own = images.contains { image == $0 || image.hasPrefix($0 + ".") }
+            let inApp = own.contains { image == $0 || image.hasPrefix($0 + ".") }
+            if let uuid = f.uuid.flatMap(ErrorReports.uuid), let address = f.address, let offset = f.offset, address >= offset,
+               seen.insert(uuid).inserted {
+                images.append(ExtensionErrorImage(name: f.image.map { ErrorReports.clip($0, 256) }, uuid: uuid,
+                                                  address: ErrorReports.hex(address - offset), arch: arch))
+            }
             return ExtensionErrorFrame(function: ErrorReports.clip("\(image) + \(f.offset ?? 0)", 256),
-                                       module: f.image.map { ErrorReports.clip($0, 256) }, inApp: own)
-        }.reversed()
+                                       module: f.image.map { ErrorReports.clip($0, 256) }, inApp: inApp,
+                                       address: f.address.map(ErrorReports.hex))
+        }
+        return (frames.reversed(), images)
     }
+
+    /// The stack's frames alone (`stack`).
+    static func frames(_ tree: Data, images: Set<String>) -> [ExtensionErrorFrame] { stack(tree, images: images).frames }
 
     /// "EXC_BAD_ACCESS (SIGSEGV)": the Mach exception and the signal, either alone when the other is missing.
     static func crashType(exception: Int?, signal: Int?) -> String {
@@ -524,6 +541,7 @@ nonisolated final class MetricKitReporter: NSObject, MXMetricManagerSubscriber, 
         out.osVersion = d.metaData.osVersion
         out.deviceType = d.metaData.deviceType
         out.pid = d.metaData.pid
+        out.arch = d.metaData.platformArchitecture
         if #available(iOS 26.0, *) { out.bundleIdentifier = d.metaData.bundleIdentifier }
         return out
     }

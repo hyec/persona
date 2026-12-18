@@ -22,26 +22,28 @@ type docBriefModeHost interface {
 // DocBriefRequest is an immutable input for Component.RunProposalDecisionBrief with zero exported
 // struct fields.
 type DocBriefRequest struct {
-	machine         string
-	session         string
-	todoID          string
-	actionID        string
-	revision        uint64
-	channel         string
-	target          string
-	docKey          string
-	docTitle        string
-	accountScope    string
-	chatTitle       string
-	ask             string
-	incomingContext string
-	rawBody         string
-	purpose         visiblewrite.IntentPurpose
-	operation       outboundcompose.DocOperation
-	privacyScope    visiblewrite.PrivacyScope
-	origin          visiblewrite.Origin
-	verbatim        bool
-	userEdited      bool
+	machine          string
+	session          string
+	todoID           string
+	actionID         string
+	revision         uint64
+	channel          string
+	target           string
+	docKey           string
+	docTitle         string
+	accountScope     string
+	chatTitle        string
+	ask              string
+	incomingContext  string
+	rawBody          string
+	purpose          visiblewrite.IntentPurpose
+	operation        outboundcompose.DocOperation
+	audienceRegister visiblewrite.AudienceRegister
+	privacyScope     visiblewrite.PrivacyScope
+	origin           visiblewrite.Origin
+	verbatim         bool
+	userEdited       bool
+	skipLedgerRecord bool
 }
 
 // DocBriefRequestOption configures optional fields on DocBriefRequest.
@@ -115,6 +117,18 @@ func WithDocBriefUserEdited(v bool) DocBriefRequestOption {
 	return func(r *DocBriefRequest) { r.userEdited = v }
 }
 
+func WithDocBriefAudienceRegister(reg visiblewrite.AudienceRegister) DocBriefRequestOption {
+	return func(r *DocBriefRequest) {
+		if reg.Valid() {
+			r.audienceRegister = reg
+		}
+	}
+}
+
+func WithDocBriefSkipLedgerRecord(skip bool) DocBriefRequestOption {
+	return func(r *DocBriefRequest) { r.skipLedgerRecord = skip }
+}
+
 // NewDocBriefRequest constructs an immutable DocBriefRequest. PrivacyScope defaults fail-closed to
 // visiblewrite.PrivacyExternalShared for external documents.
 func NewDocBriefRequest(
@@ -153,9 +167,16 @@ func (r DocBriefRequest) PrivacyScope() visiblewrite.PrivacyScope { return r.pri
 func (r DocBriefRequest) Purpose() visiblewrite.IntentPurpose     { return r.purpose }
 func (r DocBriefRequest) Operation() outboundcompose.DocOperation { return r.operation }
 func (r DocBriefRequest) RawBody() string                         { return r.rawBody }
+func (r DocBriefRequest) SkipLedgerRecord() bool                  { return r.skipLedgerRecord }
+func (r DocBriefRequest) AudienceRegister() visiblewrite.AudienceRegister {
+	if r.audienceRegister.Valid() {
+		return r.audienceRegister
+	}
+	return visiblewrite.RegisterExecutive
+}
 
-// DocBriefGenerator returns the component's isolated DocBriefGenerator (separate circuit breaker
-// from IM/Inbox Composer).
+// DocBriefGenerator returns the component's isolated DocBriefGenerator (its
+// own circuit breaker and model client, separate from the hook IM route).
 func (c *Component) DocBriefGenerator() *outboundcompose.DocBriefGenerator {
 	if c == nil {
 		return nil
@@ -188,7 +209,13 @@ func (c *Component) RecordNodeDocWrite(rawParams json.RawMessage) bool {
 	if c == nil || c.docLedger == nil {
 		return false
 	}
-	docKey, tool, acctScope, ok := extractNodeLarkDocWrite(rawParams)
+	docKey, tool, acctScope, isComment, ok := extractNodeLarkDocEvent(rawParams)
+	if isComment {
+		if c.host != nil {
+			c.host.Logf("outboundcompose: event=doc_comment_observed")
+		}
+		return false
+	}
 	if !ok {
 		return false
 	}
@@ -234,7 +261,7 @@ func (c *Component) RunProposalDecisionBrief(ctx context.Context, req DocBriefRe
 		visiblewrite.WithChannel(visiblewrite.ChannelDoc),
 		visiblewrite.WithOrigin(req.origin),
 		visiblewrite.WithPrivacyScope(scope),
-		visiblewrite.WithAudienceRegister(visiblewrite.RegisterExecutive),
+		visiblewrite.WithAudienceRegister(req.AudienceRegister()),
 		visiblewrite.WithAsk(req.ask),
 		visiblewrite.WithTarget(visiblewrite.NewPayloadTarget(visiblewrite.ChannelDoc, targetDest, visiblewrite.WithTargetAccountScope(req.accountScope))),
 	}
@@ -289,9 +316,9 @@ func (c *Component) RunProposalDecisionBrief(ctx context.Context, req DocBriefRe
 	precheck := outboundcompose.PrecheckProposalDoc(req.rawBody, humanCorpus, localRecPtr, c.now())
 
 	// Enforce/shadow main route: when a hook dispatcher is wired (always in
-	// production), the proposal-brief provider supplies the candidate and Core
-	// re-validates/re-assembles it through the doc airlock. A nil hook keeps the
-	// historical direct generator seam for tests/embedding.
+	// production), the document-brief hook provider supplies the candidate and
+	// Core re-validates/re-assembles it through the doc airlock. A nil hook
+	// keeps the historical direct generator seam for tests/embedding.
 	var res outboundcompose.DocBriefResult
 	if c.hook != nil {
 		res = c.composeDocBriefViaHook(ctx, mode, env, req, pack, precheck)
@@ -305,7 +332,7 @@ func (c *Component) RunProposalDecisionBrief(ctx context.Context, req DocBriefRe
 		)
 	}
 
-	if mode == outboundcompose.ModeEnforce && res.Inserted() && req.docKey != "" && c.docLedger != nil {
+	if !req.skipLedgerRecord && mode == outboundcompose.ModeEnforce && res.Inserted() && req.docKey != "" && c.docLedger != nil {
 		c.docLedger.Record(req.docKey, c.now(), "", visiblewrite.ProvenanceAgent, "doc_brief", req.accountScope, scope)
 	}
 	return res
@@ -317,6 +344,12 @@ func (c *Component) RunProposalDecisionBrief(ctx context.Context, req DocBriefRe
 //   - ModeShadow: records anonymous telemetry when stale (>7d) agent-authored docs are referenced,
 //     and returns (staleCount, "") with zero card changes.
 //   - ModeEnforce: returns (staleCount, localized doc_stale_local_hint) when staleCount > 0.
+//
+// privacyBlocked marks a draft the outbound privacy screen held for owner review. Such a draft is
+// never fanned out to document-link hook providers (in either mode), because the hook annotation
+// cannot change the blocked card and sending the body would leak private text. The same fail-closed
+// rule applies to an explicit owner_private scope. The local ledger count is zero-RPC and remains
+// authoritative regardless of the gate.
 func (c *Component) CheckLocalDocLinks(
 	ctx context.Context,
 	mode outboundcompose.Mode,
@@ -324,6 +357,7 @@ func (c *Component) CheckLocalDocLinks(
 	accountScope string,
 	scope visiblewrite.PrivacyScope,
 	lang i18n.Lang,
+	privacyBlocked bool,
 ) (staleCount int, hint string) {
 	if c == nil || c.docLedger == nil {
 		return 0, ""
@@ -353,14 +387,17 @@ func (c *Component) CheckLocalDocLinks(
 	// emit brief.referenced_doc_stale. Core's account+scope ledger remains the
 	// authoritative count (I6); the provider signal only additionally qualifies
 	// the generic localized hint and never carries document identity into the
-	// response.
-	hookStale := hookReferencesStaleDoc(c.prepareDocStaleAnnotations(ctx, text, scope))
+	// response. Privacy-blocked / owner-private drafts never leave the machine.
+	hookStale := false
+	if !privacyBlocked && scope != visiblewrite.PrivacyOwnerPrivate {
+		hookStale = hookReferencesStaleDoc(c.prepareDocStaleAnnotations(ctx, text, scope))
+	}
 
 	if staleCount == 0 && !hookStale {
 		return 0, ""
 	}
-	if ls, ok := c.sink.(*LogAndFileSink); ok && staleCount > 0 {
-		ls.RecordDocLinkStaleCheck(
+	if c.sink != nil && staleCount > 0 {
+		c.sink.RecordDocLinkStaleCheck(
 			mode,
 			hashNormalizedAccountScope(accountScope),
 			outboundcompose.HashAnonymous16(scope.String()),

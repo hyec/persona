@@ -4,6 +4,8 @@ package all
 
 import (
 	proposalbrief "github.com/nwverse/persona/server/extensions/proposal-brief"
+	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
 )
 
@@ -14,6 +16,13 @@ import (
 // by default: it only answers outbound.prepare/outbound.observe, the host runs
 // it in shadow mode, and it never changes the authoritative document path.
 func init() {
+	// Composition-root wiring: tell the Core mode bridge which extension model
+	// purpose owns the document domain. Core stays module-name-free.
+	outboundcomposeadapt.RegisterModeBridgeTarget(
+		"proposal-brief",
+		outboundcomposeadapt.ModeBridgeDomainDoc,
+		assistantwire.ExtensionPurposePrefix+"proposal-brief",
+	)
 	builtinext.RegisterStandard(builtinext.StandardExtension{
 		Module: "proposal-brief", Subcommand: "proposal-brief",
 		Summary:  "Run the proposal brief reference extension",

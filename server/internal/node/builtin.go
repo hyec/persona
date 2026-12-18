@@ -21,6 +21,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/imessagewire"
+	"github.com/nwverse/persona/server/internal/node/computerport"
 	"github.com/nwverse/persona/server/internal/node/imessageport"
 	"github.com/nwverse/persona/server/internal/node/iphoneport"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -46,7 +47,9 @@ func builtinProgramsInfo() []string {
 	enabled := nodeModules()
 	out := make([]string, 0, len(builtinProgramIDs))
 	for _, id := range builtinProgramIDs {
-		if id == imessagewire.ID && imessageport.Serve(enabled) == nil || id == "iphone" && iphoneport.Get(enabled) == nil {
+		if id == "ego" && computerport.Browser(enabled) == nil ||
+			id == imessagewire.ID && imessageport.Serve(enabled) == nil ||
+			id == "iphone" && iphoneport.Get(enabled) == nil {
 			continue
 		}
 		out = append(out, id)
@@ -121,29 +124,39 @@ func builtinCall(ctx context.Context, id, method string, params json.RawMessage,
 			return computerStatusFor(ctx, backend), nil
 		}
 	case "ego":
+		bridge := browserBridgeFor(nodeModules()) // the computer-use module's bridge (internal/node/computerport); none: unavailable
+		if bridge == nil {
+			return nil, errBrowserUnavailable
+		}
 		switch method {
-		case "status": // ego lite on this Mac, asked only while the user has the extension on (browser.go)
-			return browserStatus(ctx), nil
-		case "install", "open": // background jobs; their state comes back with status
-			run := installEgo
-			if method == "open" {
-				run = openEgo
-			}
-			if err := egoJob.start(method, run, nil); err != nil {
+		case "status": // ego lite on this Mac, asked only while the user has the extension on (nodebrowser)
+			return enrichBrowserStatus(ctx, bridge.Status(ctx)), nil
+		case "install": // background job; its state comes back with status
+			b, err := bridge.Install(ctx)
+			if err != nil {
 				return nil, err
 			}
-			return browserStatus(ctx), nil
+			return enrichBrowserStatus(ctx, b), nil
+		case "open": // background job; its state comes back with status
+			b, err := bridge.Open(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return enrichBrowserStatus(ctx, b), nil
 		case "cancel":
-			egoJob.cancelInstall()
-			return browserStatus(ctx), nil
+			return enrichBrowserStatus(ctx, bridge.Cancel(ctx)), nil
 		case "call":
-			return browserCall(ctx, params)
+			return bridge.Call(ctx, params)
 		case "download_info":
-			return browserDownloadInfo(params)
+			return bridge.DownloadInfo(params)
 		case "download_chunk":
-			return browserDownloadChunk(params)
-		case "cookies.list", "cookies.import", "cookies.clear": // sign-ins in ego's profile (browser_cookies.go)
-			return browserCookies(ctx, "browser."+method, params)
+			return bridge.DownloadChunk(params)
+		case "cookies.list":
+			return bridge.CookiesList(ctx, params)
+		case "cookies.import":
+			return bridge.CookiesImport(ctx, params)
+		case "cookies.clear":
+			return bridge.CookiesClear(ctx, params)
 		}
 	case "iphone":
 		iphone := iphoneBridgeFor(nodeModules()) // the phone-extra module's (internal/node/iphoneport); none: no such method

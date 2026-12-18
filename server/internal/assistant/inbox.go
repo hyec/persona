@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -137,6 +138,7 @@ type InboxItem struct {
 	// and the items related to it across atoms.
 	Status             string                    `json:"status,omitempty"`
 	Urgent             bool                      `json:"urgent,omitempty"`
+	Mentioned          bool                      `json:"mentioned,omitempty"`
 	Recap              string                    `json:"recap,omitempty"`
 	Handling           *InboxHandling            `json:"handling,omitempty"`
 	Suggestion         *InboxSuggestion          `json:"suggestion,omitempty"`
@@ -358,6 +360,7 @@ func (it *InboxItem) listed() InboxItem {
 	c.ReplyContentSources, c.ReplyContextTruncated, c.MailBodyTruncated = nil, false, nil
 	c.ReplyInstruction, c.RejectedReplyDraft, c.RejectedReplyDrafts, c.HandedDrafts, c.HandedCards = nil, "", nil, nil, nil
 	c.Status = it.status()
+	c.Mentioned = inboxcontext.ItemMentioned(it.Kind, it.Lark, it.Doc, it.Moment)
 	c.Now, c.TitleBy = it.nowKey(), ""
 	if it.DoneBy == "replied" && it.DoneAt != nil && it.hasChainEventAt(ChainSelfReplied, *it.DoneAt) {
 		// Older clients treat "replied" as a sent receipt for every draft on the item.
@@ -476,4 +479,9 @@ func (it *InboxItem) done(at time.Time, by string) {
 	it.DoneAt, it.DoneBy = &t, by
 }
 
-func (it *InboxItem) reopen() { it.DoneAt, it.DoneBy = nil, "" }
+func (it *InboxItem) reopen() {
+	if it.DoneAt != nil {
+		it.retireTurn(true)
+	}
+	it.DoneAt, it.DoneBy = nil, ""
+}

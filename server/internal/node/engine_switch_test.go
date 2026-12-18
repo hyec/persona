@@ -185,7 +185,7 @@ func TestEngineSwitchIsPendingUntilCancelled(t *testing.T) {
 	if got := drove(f); len(got) != 0 {
 		t.Fatalf("picking drove the terminal: %q", got)
 	}
-	ps := rowOf(t, n, sidA).PendingSwitch
+	ps := rowOf(t, n, sidA).PendingSwitchValue()
 	if ps == nil || ps.Launcher != "cx" || ps.Agent != "codex" || ps.Model != "gpt-6" || ps.Effort != "high" || ps.At.IsZero() {
 		t.Fatalf("row's pending switch = %+v", ps)
 	}
@@ -608,7 +608,7 @@ func TestJoinStretches(t *testing.T) {
 		// resumed outside Persona's panes (an external Codex CLI, the Codex App) after the conversation moved on
 		{"used since the conversation left it", proto.Session{Status: proto.StatusDone, SourceKind: "codex_history",
 			UpdatedAt: t1.Add(10 * time.Minute)}, false},
-		{"switching on", proto.Session{Status: proto.StatusIdle, Starting: true, PendingSwitch: switching}, true},
+		{"switching on", proto.Session{Status: proto.StatusIdle, Starting: true, SessionPending: &proto.SessionPending{PendingSwitch: switching}}, true},
 		{"starting", proto.Session{Status: proto.StatusIdle, Starting: true}, false},
 	} {
 		tc.row.SessionID = sidA

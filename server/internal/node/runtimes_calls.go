@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/sessionexec"
@@ -465,23 +466,27 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				if h.agent() == agyAgent && caps.Model && p.Model != "" {
 					input["model"] = p.Model
 				}
-				if p.PermissionMode != "" {
+				enforceRO := h.agent() == agyAgent && n.isDispatchReadonly(p.SessionID)
+				if enforceRO {
+					if p.PermissionMode != "" && p.PermissionMode != proto.ModeDefault {
+						return runtimeModesUnsupported(ctx)
+					}
+					input["mode"] = proto.ModeDefault
+				} else if p.PermissionMode != "" {
 					input["mode"] = p.PermissionMode
 				} else if h.agent() == agyAgent && !n.runtimeAssistant(p.SessionID) {
 					if mode := agySendMode(n.runtimePermissionMode(h, p.SessionID), n.agyRuntimeMode(p.SessionID)); mode != "" {
 						input["mode"] = mode
 					}
 				}
-				if h.agent() == agyAgent && !n.runtimeAssistant(p.SessionID) && n.state != nil {
-					if st, ok := n.state.get(p.SessionID); ok && st.Launcher != "" {
-						ch, err := n.agyChannelForRuntime(ctx, h, st.Launcher)
-						if err != nil {
-							return err
-						}
-						if ch != nil {
-							input["channel"] = ch
-						}
+				launcher := ""
+				if n.state != nil {
+					if st, ok := n.state.get(p.SessionID); ok {
+						launcher = st.Launcher
 					}
+				}
+				if err := n.applyAgySessionParams(ctx, h, p.SessionID, launcher, input, enforceRO, !n.runtimeAssistant(p.SessionID)); err != nil {
+					return err
 				}
 				if h.agent() == cursorAgent && n.state != nil {
 					row, hasRow := h.row(p.SessionID)
@@ -517,7 +522,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				finishAgy := n.runtimes.agyWorkBegin(h, method, p.SessionID)
 				out, err := call(method, input)
 				finishAgy(err, false)
-				if err != nil {
+				if err = runtimeextras.NormalizeAgyAuthError(h.agent() == agyAgent, err, runtimeextras.PickLauncher(n.ownLauncher(p.SessionID))); err != nil {
 					n.logRuntimeSendErr(h, method, p.SessionID, err)
 				}
 				said = out
@@ -758,14 +763,11 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				map[string]any{"retryable": false, "reason": "inbox_launcher_unsupported"},
 			), true
 		}
-		if h.agent() == agyAgent && st.Launcher != "" {
-			ch, err := n.agyChannelForRuntime(ctx, h, st.Launcher)
-			if err != nil {
-				return nil, err, true
-			}
-			if ch != nil {
-				modeParams["channel"] = ch
-			}
+		if h.agent() == agyAgent && n.isDispatchReadonly(p.SessionID) && p.PermissionMode != "" {
+			return nil, runtimeModesUnsupported(ctx), true
+		}
+		if err := n.applyAgySessionParams(ctx, h, p.SessionID, st.Launcher, modeParams, false, true); err != nil {
+			return nil, err, true
 		}
 		if h.agent() == agyAgent && st.IsMain && st.RuntimeAssistant && !isInbox && !isGuest {
 			cwd := n.runtimeAssistantCwd(p.SessionID, "", st)

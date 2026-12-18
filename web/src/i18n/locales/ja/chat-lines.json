@@ -32,6 +32,8 @@
   "bg_cat_scheduled_task": "定期タスク",
   "bg_cat_extension": "拡張機能",
   "bg_cat_notice": "タスク通知",
+  "bg_cat_auto_forward": "自動転送",
+  "bg_cat_auto_routed": "自動送信",
   "bg_review_accepted": "検収済み：{title}",
   "bg_review_rework": "要修正：{title}",
   "bg_review_cancelled": "取り消し：{title}",

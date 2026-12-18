@@ -16,7 +16,7 @@ import type { Item } from "../../lib/types";
 import { ENGINE_SWITCH_KIND, legacyEngineSwitch } from "../../lib/engine-switch";
 import { isApprovalResult } from "../../lib/injected";
 import { parseInternalCardReview } from "../../lib/internal-card-review";
-import { planCardStep, spawnedChild, turnWorkId, workBlocks, type ToolStep } from "../../lib/work-groups";
+import { spawnedChild, turnWorkId, workBlocks, type ToolStep } from "../../lib/work-groups";
 import { NO_WORKFLOW_CALLS } from "../../lib/workflow-reads";
 import { channelOf, useChannels } from "../../lib/channel-source";
 import { splitQuotes } from "../../lib/drafts";
@@ -39,6 +39,7 @@ import { EngineSwitchDivider } from "./EngineSwitchDivider";
 import { SideRequestFrame } from "./SideRequestLabel";
 import { ContextGroup } from "./ContextGroup";
 import type { InlineBubbleContent } from "./InlineUserBubble";
+import type { LatestPlan } from "./latest-plan";
 import { ForwardBlock, ForwardCards } from "./ForwardCard";
 import { AttachedPhotos } from "./LazyPhotos";
 import { useFullText } from "./FullText";
@@ -526,6 +527,7 @@ export const SegmentView = memo(function SegmentView({
   busy,
   dockTurnClock,
   liveLabel,
+  plan,
   launcher,
 }: {
   seg: Segment;
@@ -551,6 +553,9 @@ export const SegmentView = memo(function SegmentView({
   dockTurnClock?: boolean;
   /** Semantic stage label for a live foreground turn summary, forwarded into WorkGroup. */
   liveLabel?: string;
+  /** The chat's newest plan (latest-plan.ts, the pill's), passed to its last exchange only: its outermost header shows
+   *  it as a chip while the exchange runs, or once it was cut short (PlanCard.tsx PlanHead). */
+  plan?: LatestPlan;
 }) {
   const { preparingWindow, subagents, tasks, scope, workflowCalls = NO_WORKFLOW_CALLS, lineStyle, collaborationRoles: rolesOn, manager, closeoutSegment, children } = useChatContext();
   const processBlocks = useMessageProcessBlocks();
@@ -575,14 +580,11 @@ export const SegmentView = memo(function SegmentView({
     [own, nesting, placed, collaborationRoles, mid],
   );
   const turnStart = seg.user?.ts ?? seg.start;
-  // one plan card per exchange, where its latest list was written (cindy); the other updates are rows. A call's card
-  // draws the plan the hub sent with it (work-groups.ts stepPlan)
-  const plan = useMemo(() => planCardStep(steps), [steps]);
   const p = useMemo<WorkProps>(() => {
     const agent = (s: ToolStep) =>
       isNestedSubagentStep(s) ? nestedSubagentStatus(subagentFor(subagents, s.use)) : agentStatus(s.result, subagentFor(subagents, s.use), !turnDone, s.use.tool_use_id ? tasks.notes.get(s.use.tool_use_id) : undefined);
-    return { mid, sid, scope, expandFold, agentStatus: agent, segment: seg.id, workflowCalls, trace, lineStyle, collaborationRoles: rolesOn, manager, turnLive: live, plan, liveLabel: live ? liveLabel : undefined };
-  }, [mid, sid, scope, expandFold, subagents, tasks, live, turnDone, seg.id, workflowCalls, trace, lineStyle, rolesOn, manager, plan, liveLabel]);
+    return { mid, sid, scope, expandFold, agentStatus: agent, segment: seg.id, workflowCalls, trace, lineStyle, collaborationRoles: rolesOn, manager, turnLive: live, plan: live || seg.cut ? plan : undefined, cut: seg.cut, liveLabel: live ? liveLabel : undefined };
+  }, [mid, sid, scope, expandFold, subagents, tasks, live, turnDone, seg.id, workflowCalls, trace, lineStyle, rolesOn, manager, plan, seg.cut, liveLabel]);
   const identity = segmentIdentity(seg);
   const resolvedLineId = lineId ?? identity;
   const workOpen = useWorkGroupExpansion(live || seg.cut ? `${scope}${turnWorkId(identity)}` : undefined, live);

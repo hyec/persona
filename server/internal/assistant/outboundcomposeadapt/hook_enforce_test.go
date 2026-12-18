@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/outboundcompose"
 	"github.com/nwverse/persona/server/internal/outboundhook"
 	"github.com/nwverse/persona/server/internal/outboundhookwire"
@@ -80,8 +81,8 @@ func TestHookEnforceMessageAdoptsRealSlotizedCandidate(t *testing.T) {
 	src := &hookShadowSource{}
 	prov := &hookShadowProvider{id: "outbound-style", prepareRes: hookProviderResult(
 		"⟦r1⟧ 方案初稿已经整理好，发群里大家看下。",
-		[]outboundhookwire.Annotation{{Code: "style.group_review", Severity: "soft"}},
-		"style.whitespace",
+		[]outboundhookwire.Annotation{{Code: testHintDecisionAsk, Severity: "soft"}},
+		testGuardWhitespace,
 	)}
 	src.set(prov)
 	comp, _, _ := newHookCaptureComp(t, src)
@@ -130,11 +131,11 @@ func TestHookEnforceMessageAdoptsRealSlotizedCandidate(t *testing.T) {
 	}
 
 	anns := frozen.HookAnnotations()
-	if len(anns) != 1 || anns[0].Code() != "style.group_review" || anns[0].Severity() != "soft" {
+	if len(anns) != 1 || anns[0].Code() != testHintDecisionAsk || anns[0].Severity() != "soft" {
 		t.Fatalf("hook annotations not mapped: %+v", anns)
 	}
 	codes := frozen.HookGuardCodes()
-	if len(codes) != 1 || codes[0] != "style.whitespace" {
+	if len(codes) != 1 || codes[0] != testGuardWhitespace {
 		t.Fatalf("hook guard codes not mapped: %+v", codes)
 	}
 }
@@ -194,7 +195,7 @@ func TestHookEnforceMessageRejectsTamperedCandidatesToBaseline(t *testing.T) {
 				"larkcli", "oc_group_1", "", "Eng Group",
 				"SyncWorker 修好了重试边界，请确认。", "确认合入",
 				visiblewrite.IntentPurpose{}, false, "", nil, "", false, "lark:user",
-				outboundcompose.ModeEnforce,
+				visiblewrite.OriginMain, outboundcompose.ModeEnforce,
 			)
 			frozen := comp.ComposeSync(context.Background(), req)
 			if frozen.Composed() || !frozen.UsedBaseline() {
@@ -212,6 +213,89 @@ func TestHookEnforceMessageRejectsTamperedCandidatesToBaseline(t *testing.T) {
 			}
 		})
 	}
+}
+
+// P2 regression (ma-review comment 4980310314): when every provider candidate
+// is rejected by the airlock, the discarded candidate's advisory annotations
+// must not be projected onto the deterministic baseline. The baseline card must
+// carry neither missing-decision nor dialect-residual hints, even though the
+// rejected candidate carried both. The adopted path is unaffected and still
+// projects the same hints.
+func TestHookEnforceRejectedCandidateAdvisoryAnnotationsDoNotLeak(t *testing.T) {
+	advisory := []outboundhookwire.Annotation{
+		{Code: testHintDecisionAsk, Severity: "soft"},
+		{Code: testHintDialect, Severity: "soft"},
+	}
+
+	t.Run("all_rejected_freezes_clean_baseline", func(t *testing.T) {
+		src := &hookShadowSource{}
+		// The injected unauthorized link makes the airlock reject this
+		// candidate; its annotations describe only that discarded text.
+		src.set(&hookShadowProvider{
+			id:         "outbound-style",
+			prepareRes: hookProviderResult("SyncWorker 已修复重试边界，详见 https://evil.example.com/x 请确认。", advisory, testGuardWhitespace),
+		})
+		comp, _, _ := newHookCaptureComp(t, src)
+
+		req := BuildMessageSendAsyncRequest(
+			"m1", "s1", "send-reject-annot", "ix_reject_annot", "scope-reject-annot",
+			"larkcli", "oc_group_1", "", "Eng Group",
+			"SyncWorker 修好了重试边界，请确认。", "确认合入",
+			visiblewrite.IntentPurpose{}, false, "", nil, "", false, "lark:user",
+			visiblewrite.OriginMain, outboundcompose.ModeEnforce,
+		)
+		frozen := comp.ComposeSync(context.Background(), req)
+
+		if frozen.Composed() || !frozen.UsedBaseline() {
+			t.Fatalf("rejected candidate must freeze baseline, composed=%v used=%v", frozen.Composed(), frozen.UsedBaseline())
+		}
+		if frozen.FinalText() != frozen.BaselineText() {
+			t.Fatalf("rejected candidate changed text: final=%q baseline=%q", frozen.FinalText(), frozen.BaselineText())
+		}
+		if anns := frozen.HookAnnotations(); len(anns) != 0 {
+			t.Fatalf("baseline must carry no discarded candidate annotations, got %+v", anns)
+		}
+		if codes := frozen.HookGuardCodes(); len(codes) != 0 {
+			t.Fatalf("baseline must carry no discarded provider guard codes, got %v", codes)
+		}
+		if frozen.DialectResidual() || frozen.HasDialectResidual() {
+			t.Fatal("baseline must not expose the rejected candidate's dialect residual hint")
+		}
+		for _, applied := range []bool{false, true} {
+			missing, dialect := frozen.EffectiveAnnotations(applied)
+			if missing || dialect {
+				t.Fatalf("EffectiveAnnotations(%v) leaked rejected-candidate hints: missing=%v dialect=%v", applied, missing, dialect)
+			}
+		}
+	})
+
+	t.Run("adopted_candidate_still_projects_hints", func(t *testing.T) {
+		src := &hookShadowSource{}
+		src.set(&hookShadowProvider{
+			id:         "outbound-style",
+			prepareRes: hookProviderResult("SyncWorker 已修复重试边界，请确认。", advisory),
+		})
+		comp, _, _ := newHookCaptureComp(t, src)
+
+		req := BuildMessageSendAsyncRequest(
+			"m1", "s1", "send-adopt-annot", "ix_adopt_annot", "scope-adopt-annot",
+			"larkcli", "oc_group_1", "", "Eng Group",
+			"SyncWorker 修好了重试边界，请确认。", "确认合入",
+			visiblewrite.IntentPurpose{}, false, "", nil, "", false, "lark:user",
+			visiblewrite.OriginMain, outboundcompose.ModeEnforce,
+		)
+		frozen := comp.ComposeSync(context.Background(), req)
+		if !frozen.Composed() {
+			t.Fatalf("clean candidate should be adopted, outcome=%s guards=%v",
+				frozen.Outcome().Kind(), frozen.Outcome().GuardCodes())
+		}
+		if missing, dialect := frozen.EffectiveAnnotations(true); !missing || !dialect {
+			t.Fatalf("adopted candidate must project both advisory hints: missing=%v dialect=%v", missing, dialect)
+		}
+		if len(frozen.HookAnnotations()) != 2 {
+			t.Fatalf("adopted result should retain both classified annotations, got %+v", frozen.HookAnnotations())
+		}
+	})
 }
 
 // Timeout / error / panic / no-provider all fail open to the baseline with zero
@@ -305,7 +389,7 @@ func TestHookEnforceAsyncDetachedAdoptsCandidate(t *testing.T) {
 		"larkcli", "oc_group_1", "", "Eng",
 		"SyncWorker 修好了重试边界，请确认。", "确认",
 		visiblewrite.IntentPurpose{}, false, "", nil, "", false, "lark:user",
-		outboundcompose.ModeEnforce,
+		visiblewrite.OriginMain, outboundcompose.ModeEnforce,
 	)
 	pub := make(chan FrozenPublishResult, 1)
 	id := comp.RunAsyncDetached(req, func(_ context.Context, res FrozenPublishResult) { pub <- res })
@@ -432,7 +516,7 @@ func TestHookCheckLocalDocLinksMapsProviderStaleAnnotation(t *testing.T) {
 	comp, _, _ := newHookCaptureComp(t, src)
 	text := "请评审 https://team.feishu.cn/docx/doxcnHookLinkStale1"
 
-	cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeEnforce, text, "acct-a", visiblewrite.PrivacyExternalShared, i18n.En)
+	cnt, hint := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeEnforce, text, "acct-a", visiblewrite.PrivacyExternalShared, i18n.En, false)
 	if hint == "" {
 		t.Fatal("provider brief.referenced_doc_stale annotation must produce the localized hint")
 	}
@@ -444,7 +528,7 @@ func TestHookCheckLocalDocLinksMapsProviderStaleAnnotation(t *testing.T) {
 		t.Fatalf("hook signal must not inflate Core stale count, got %d", cnt)
 	}
 
-	cntShadow, hintShadow := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeShadow, text, "acct-a", visiblewrite.PrivacyExternalShared, i18n.En)
+	cntShadow, hintShadow := comp.CheckLocalDocLinks(context.Background(), outboundcompose.ModeShadow, text, "acct-a", visiblewrite.PrivacyExternalShared, i18n.En, false)
 	if hintShadow != "" {
 		t.Fatalf("shadow must never return a card hint, got %q", hintShadow)
 	}
@@ -499,4 +583,288 @@ func containsString(in []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// Privacy gate for document-link hooks: a privacy-screen-blocked draft must
+// never be fanned out to a provider, in either enforce or shadow, and the same
+// holds for an explicit owner_private scope. A normal external draft still
+// reaches the provider as the control.
+func TestHookPrivacyBlockedDraftMakesZeroDocHookPrepareCalls(t *testing.T) {
+	docText := "请评审 https://team.feishu.cn/docx/doxcnPrivacyGate1 里的方案"
+
+	cases := []struct {
+		name           string
+		mode           outboundcompose.Mode
+		scope          visiblewrite.PrivacyScope
+		privacyBlocked bool
+		wantCalls      int
+	}{
+		{"enforce_privacy_blocked", outboundcompose.ModeEnforce, visiblewrite.PrivacyExternalShared, true, 0},
+		{"shadow_privacy_blocked", outboundcompose.ModeShadow, visiblewrite.PrivacyExternalShared, true, 0},
+		{"enforce_owner_private", outboundcompose.ModeEnforce, visiblewrite.PrivacyOwnerPrivate, false, 0},
+		{"shadow_owner_private", outboundcompose.ModeShadow, visiblewrite.PrivacyOwnerPrivate, false, 0},
+		{"enforce_external_control", outboundcompose.ModeEnforce, visiblewrite.PrivacyExternalShared, false, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &hookShadowSource{}
+			prov := &hookShadowProvider{
+				id: "document-brief",
+				prepareRes: outboundhookwire.PrepareResult{Annotations: []outboundhookwire.Annotation{
+					{Code: hookDocStaleCode, Severity: "info"},
+				}},
+			}
+			src.set(prov)
+			comp, _, _ := newHookCaptureComp(t, src)
+
+			_, _ = comp.CheckLocalDocLinks(
+				context.Background(), tc.mode, docText, "acct-a", tc.scope, i18n.En, tc.privacyBlocked,
+			)
+			prepareN, _ := prov.counts()
+			if prepareN != tc.wantCalls {
+				t.Fatalf("Prepare calls=%d, want %d", prepareN, tc.wantCalls)
+			}
+			if tc.wantCalls == 0 && strings.Contains(prov.lastReq.Text, "doxcnPrivacyGate1") {
+				t.Fatal("blocked/owner-private document text must not cross to the provider")
+			}
+		})
+	}
+}
+
+// The restored CheckEligibility gate keeps verbatim requests, user-edited
+// drafts, raw fenced/indented code or log blocks and trivial acknowledgements
+// away from providers and returns the deterministic baseline unchanged.
+func TestHookIneligibleDraftsSkipProviderAndFreezeBaseline(t *testing.T) {
+	fenced := "```go\nfunc retry() error { return nil }\n```\nSyncWorker 重试边界说明。"
+	indentedLog := "    $ go test ./...\n    $ git status --short\n    $ git push origin feature"
+
+	cases := []struct {
+		name     string
+		build    func(t *testing.T, src *hookShadowSource) (*Component, FrozenPublishResult)
+		wantText string
+	}{
+		{
+			name: "fenced_code_block_sync",
+			build: func(t *testing.T, src *hookShadowSource) (*Component, FrozenPublishResult) {
+				comp, _, _ := newHookCaptureComp(t, src)
+				req := BuildMessageSendAsyncRequest(
+					"m1", "s1", "send-ineligible-fence", "ix_ineligible_fence", "scope-fence",
+					"larkcli", "oc_group_1", "", "Eng Group",
+					fenced, "", visiblewrite.IntentPurpose{}, false, "", nil, "", false, "lark:user",
+					visiblewrite.OriginMain,
+					outboundcompose.ModeEnforce,
+				)
+				return comp, comp.ComposeSync(context.Background(), req)
+			},
+			wantText: "```go",
+		},
+		{
+			name: "trivial_ack_sync",
+			build: func(t *testing.T, src *hookShadowSource) (*Component, FrozenPublishResult) {
+				comp, _, _ := newHookCaptureComp(t, src)
+				req := BuildMessageSendAsyncRequest(
+					"m1", "s1", "send-ineligible-ack", "ix_ineligible_ack", "scope-ack",
+					"larkcli", "oc_group_1", "", "Eng Group",
+					"收到", "", visiblewrite.IntentPurpose{}, false, "", nil, "", false, "lark:user",
+					visiblewrite.OriginMain,
+					outboundcompose.ModeEnforce,
+				)
+				return comp, comp.ComposeSync(context.Background(), req)
+			},
+			wantText: "收到",
+		},
+		{
+			name: "explicit_verbatim_sync",
+			build: func(t *testing.T, src *hookShadowSource) (*Component, FrozenPublishResult) {
+				comp, _, _ := newHookCaptureComp(t, src)
+				req := BuildMessageSendAsyncRequest(
+					"m1", "s1", "send-ineligible-verbatim", "ix_ineligible_verbatim", "scope-verbatim",
+					"larkcli", "oc_group_1", "", "Eng Group",
+					"SyncWorker 已修复重试边界，请确认。", "原样发送", visiblewrite.IntentPurpose{}, true, "", nil, "", false, "lark:user",
+					visiblewrite.OriginMain,
+					outboundcompose.ModeEnforce,
+				)
+				return comp, comp.ComposeSync(context.Background(), req)
+			},
+			wantText: "SyncWorker",
+		},
+		{
+			name: "user_edited_sync",
+			build: func(t *testing.T, src *hookShadowSource) (*Component, FrozenPublishResult) {
+				comp, _, _ := newHookCaptureComp(t, src)
+				req := NewAsyncPublishRequest(
+					"send-ineligible-edited",
+					testEnvelope("send-ineligible-edited", "SyncWorker 已修复重试边界，请确认。"),
+					NewContextRequest("m1", "s1", "larkcli", "oc_group_1", visiblewrite.PrivacyExternalShared, "SyncWorker 已修复重试边界，请确认。"),
+					WithAsyncCardID("ix_ineligible_edited"),
+					WithAsyncMode(outboundcompose.ModeEnforce),
+					WithAsyncUserEdited(true),
+				)
+				return comp, comp.ComposeSync(context.Background(), req)
+			},
+			wantText: "SyncWorker",
+		},
+		{
+			name: "repeatedly_indented_inbox_draft",
+			build: func(t *testing.T, src *hookShadowSource) (*Component, FrozenPublishResult) {
+				comp, _, _ := newHookCaptureComp(t, src)
+				snap := NewInboxShadowSnapshot(
+					"item-ineligible-indent", "lark", "acct-work", "运维排障群", "把命令历史发我",
+					"m1", "s1", "todo_1", "oc_ops_group", true,
+					"", "", "", "", "", 3, indentedLog, "",
+				)
+				return comp, comp.ComposeInboxReply(context.Background(), snap)
+			},
+			wantText: "$ go test",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &hookShadowSource{}
+			prov := &hookShadowProvider{
+				id:         "outbound-style",
+				prepareRes: hookTextResult("Provider 候选文本绝不能被采纳。"),
+			}
+			src.set(prov)
+			comp, frozen := tc.build(t, src)
+			prepareN, _ := prov.counts()
+			if prepareN != 0 {
+				t.Fatalf("ineligible draft must make 0 Prepare calls, got %d", prepareN)
+			}
+			if frozen.Composed() || !frozen.UsedBaseline() {
+				t.Fatalf("ineligible draft must freeze baseline, composed=%v usedBaseline=%v", frozen.Composed(), frozen.UsedBaseline())
+			}
+			if frozen.FinalText() != frozen.BaselineText() {
+				t.Fatalf("baseline changed: final=%q baseline=%q", frozen.FinalText(), frozen.BaselineText())
+			}
+			if !strings.Contains(frozen.FinalText(), tc.wantText) {
+				t.Fatalf("baseline must preserve the original %q content, got %q", tc.wantText, frozen.FinalText())
+			}
+			if got := frozen.Outcome().Kind(); got != outboundcompose.OutcomeSkippedIneligible {
+				t.Fatalf("outcome kind=%s, want %s", got, outboundcompose.OutcomeSkippedIneligible)
+			}
+			_ = comp
+		})
+	}
+}
+
+// hookSixPersonExecutiveComponent builds a hook component whose local KB knows
+// a six-person executive register group.
+func hookSixPersonExecutiveComponent(t *testing.T, src *hookShadowSource) (*Component, *hookCaptureHost) {
+	t.Helper()
+	st, err := kb.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	if err := st.PutChat(&kb.Chat{
+		ID: kb.ChatID("lark", "oc_exec_group_6"), Source: "lark", SourceID: "oc_exec_group_6",
+		Kind: "group", Name: "管理层周报评审群", People: []string{"p1", "p2", "p3", "p4", "p5", "p6"}, Created: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	comp, host, _ := newHookCaptureComp(t, src)
+	host.kbEng = &kb.Engine{Store: st}
+	return comp, host
+}
+
+// The real assembled Group / RecipientCount / executive Register must reach
+// the provider on both the message-send and inbox-reply routes. Reading the bare
+// ContextRequest instead of the assembled ContextPack used to send zeroed shape.
+func TestHookGroupAndExecutiveMetadataReachProvider(t *testing.T) {
+	t.Run("message_send_route", func(t *testing.T) {
+		src := &hookShadowSource{}
+		prov := &hookShadowProvider{id: "outbound-style", prepareRes: hookTextResult("管理层评审材料已整理，请各位负责人审阅。")}
+		src.set(prov)
+		comp, _ := hookSixPersonExecutiveComponent(t, src)
+
+		req := BuildMessageSendAsyncRequest(
+			"m1", "s1", "send-group-meta", "ix_group_meta", "scope-group",
+			"larkcli", "oc_exec_group_6", "acct-work", "管理层周报评审群",
+			"材料整理好了，麻烦大家过目。", "请汇报进展", visiblewrite.IntentPurpose{}, false, "", nil, "", false, "lark:user",
+			visiblewrite.OriginMain,
+			outboundcompose.ModeEnforce,
+		)
+		comp.ComposeSync(context.Background(), req)
+
+		if prov.prepareN != 1 {
+			t.Fatalf("expected one Prepare call, got %d", prov.prepareN)
+		}
+		if !prov.lastReq.IsGroup {
+			t.Fatal("wire IsGroup must be true for the KB-resolved six-person group")
+		}
+		if prov.lastReq.RecipientCount < 5 {
+			t.Fatalf("wire RecipientCount=%d, want >=5 real KB recipients", prov.lastReq.RecipientCount)
+		}
+		if prov.lastReq.Audience != outboundhookwire.AudienceExecutive {
+			t.Fatalf("wire Audience=%q, want executive", prov.lastReq.Audience)
+		}
+	})
+
+	t.Run("inbox_reply_route", func(t *testing.T) {
+		src := &hookShadowSource{}
+		prov := &hookShadowProvider{id: "outbound-style", prepareRes: hookTextResult("管理层评审材料已整理，请各位负责人审阅。")}
+		src.set(prov)
+		comp, _ := hookSixPersonExecutiveComponent(t, src)
+
+		snap := NewInboxShadowSnapshot(
+			"item-group-meta", "lark", "acct-work", "管理层周报评审群", "请汇报本周进展",
+			"m1", "s1", "todo_1", "oc_exec_group_6", true,
+			"", "", "", "", "", 3, "材料整理好了，麻烦大家过目。", "请汇报本周进展",
+		)
+		comp.ComposeInboxReply(context.Background(), snap)
+
+		if prov.prepareN != 1 {
+			t.Fatalf("expected one Prepare call, got %d", prov.prepareN)
+		}
+		if !prov.lastReq.IsGroup || prov.lastReq.RecipientCount < 5 {
+			t.Fatalf("wire group shape=(%v,%d), want group with >=5 recipients", prov.lastReq.IsGroup, prov.lastReq.RecipientCount)
+		}
+		if prov.lastReq.Audience != outboundhookwire.AudienceExecutive {
+			t.Fatalf("wire Audience=%q, want executive", prov.lastReq.Audience)
+		}
+	})
+}
+
+// The resolved effective purpose (explicit or inferred review/signoff) must
+// survive onto the wire instead of being hard-overwritten to inform when the
+// explicit intent slot is empty.
+func TestHookEffectivePurposeReachesProvider(t *testing.T) {
+	cases := []struct {
+		name     string
+		purpose  visiblewrite.IntentPurpose
+		ask      string
+		draft    string
+		wantWire outboundhookwire.Purpose
+	}{
+		{"explicit_signoff", visiblewrite.PurposeSignoff, "", "请确认发布窗口。", outboundhookwire.PurposeSignoff},
+		{"explicit_review", visiblewrite.PurposeReview, "", "请评审方案。", outboundhookwire.PurposeReview},
+		{"inferred_review_from_empty_intent", visiblewrite.IntentPurpose{}, "请评审这个方案", "方案初稿如下，请大家评审并给出意见。", outboundhookwire.PurposeReview},
+		{"inferred_signoff_from_empty_intent", visiblewrite.IntentPurpose{}, "请审批并签字确认", "定稿版本已附上，请审批。", outboundhookwire.PurposeSignoff},
+		{"plain_inform_fallback", visiblewrite.IntentPurpose{}, "", "同步一下今天的进展：修复已合并。", outboundhookwire.PurposeInform},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &hookShadowSource{}
+			prov := &hookShadowProvider{id: "outbound-style", prepareRes: hookTextResult("已按目的整理措辞。")}
+			src.set(prov)
+			comp, _, _ := newHookCaptureComp(t, src)
+
+			req := BuildMessageSendAsyncRequest(
+				"m1", "s1", "send-purpose-"+tc.name, "ix_purpose_"+tc.name, "scope-purpose",
+				"larkcli", "oc_group_1", "", "Eng Group",
+				tc.draft, tc.ask, tc.purpose, false, "", nil, "", false, "lark:user",
+				visiblewrite.OriginMain,
+				outboundcompose.ModeEnforce,
+			)
+			comp.ComposeSync(context.Background(), req)
+			if prov.prepareN != 1 {
+				t.Fatalf("expected one Prepare call, got %d", prov.prepareN)
+			}
+			if prov.lastReq.Purpose != tc.wantWire {
+				t.Fatalf("wire purpose=%q, want %q", prov.lastReq.Purpose, tc.wantWire)
+			}
+		})
+	}
 }

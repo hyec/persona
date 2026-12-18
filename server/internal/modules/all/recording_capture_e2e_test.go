@@ -20,12 +20,14 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/meetingsession/meetingsessionapp"
 	"github.com/nwverse/persona/server/internal/modules/voice"
 	"github.com/nwverse/persona/server/internal/modules/voice/voicetest"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
@@ -214,10 +216,11 @@ func (h *captureE2EHost) transcriptionReady() bool {
 }
 
 type captureE2EEnv struct {
-	host  *captureE2EHost
-	layer recordinghost.Layer
-	ext   *extmgr.Manager
-	cap   recordinghost.Capture
+	host    *captureE2EHost
+	layer   recordinghost.Layer
+	ext     *extmgr.Manager
+	cap     recordinghost.Capture
+	workers sync.WaitGroup
 }
 
 func newCaptureE2EEnv(t *testing.T, voiceCfg voice.Config, minutesJSON string) *captureE2EEnv {
@@ -268,15 +271,46 @@ func newCaptureE2EEnv(t *testing.T, voiceCfg voice.Config, minutesJSON string) *
 		t.Fatal("extmgr.Manager.RecordingCapture() returned nil")
 	}
 
+	env := &captureE2EEnv{host: host, layer: layer, ext: ext, cap: cap}
 	t.Cleanup(func() {
 		cancelRun()
+		env.workers.Wait()
 		wctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := layer.Wait(wctx); err != nil {
 			t.Errorf("recording layer Wait: %v", err)
 		}
 	})
-	return &captureE2EEnv{host: host, layer: layer, ext: ext, cap: cap}
+	return env
+}
+
+// TestRecordingCaptureDecoratorPreservesOptionalCapabilities wraps the real recording capturePort through the
+// meetingbook projection decorator exactly as the assistant composition does, and verifies the two optional methods
+// the Lark meeting bot type-asserts (captions_ask.go captionAsker, owner_identity.go ownerMarker) survive the wrap.
+// PR #35095's decorator embedded only the base interface and hid both, disabling caption questions and owner-asked
+// persistence.
+func TestRecordingCaptureDecoratorPreservesOptionalCapabilities(t *testing.T) {
+	env := newCaptureE2EEnv(t, voice.Config{}, `{}`)
+	raw := env.layer.Capture()
+	if raw == nil {
+		t.Fatal("layer.Capture() returned nil")
+	}
+	wrapped := meetingbook.ProjectCapture(raw, func() *meetingsessionapp.Service {
+		return meetingsessionapp.NewService(nil)
+	})
+
+	type captionAsker interface {
+		AskFromCaptions(context.Context, string, string, float64) (recordingwire.LiveAsk, error)
+	}
+	type ownerMarker interface {
+		MarkCaptureOwnerAsked(context.Context, string, time.Time) error
+	}
+	if _, ok := wrapped.(captionAsker); !ok {
+		t.Fatalf("wrapped real capture %T loses AskFromCaptions", wrapped)
+	}
+	if _, ok := wrapped.(ownerMarker); !ok {
+		t.Fatalf("wrapped real capture %T loses MarkCaptureOwnerAsked", wrapped)
+	}
 }
 
 func waitUntil(t *testing.T, what string, cond func() bool) {
@@ -314,8 +348,8 @@ func TestCapturePortEndToEndFakeTranscriptionDialect(t *testing.T) {
 		`{"title":"Capture port review","decisions":[{"text":"Keep the capture port inside the server","line":1}],"actions":[{"who":"Alice","what":"Build session recovery","line":2}]}`)
 
 	// Start the real FinalPasses background loop and a minutes worker woken by KBWake.
-	go env.layer.FinalPasses(env.host.runCtx)
-	go func() {
+	env.workers.Go(func() { env.layer.FinalPasses(env.host.runCtx) })
+	env.workers.Go(func() {
 		for {
 			select {
 			case <-env.host.runCtx.Done():
@@ -324,7 +358,7 @@ func TestCapturePortEndToEndFakeTranscriptionDialect(t *testing.T) {
 				env.host.eng.RecordingProvider().WriteMinutes(env.host.runCtx, 10)
 			}
 		}
-	}()
+	})
 
 	ctx := context.Background()
 	id := "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1"

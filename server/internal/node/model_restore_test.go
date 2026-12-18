@@ -634,11 +634,7 @@ func TestRestoreModelRefusesActiveRecovery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newRestoreEnv(t, rsUser, rsReplyOld)
 			e.n.state.put(rsID, sessionState{Cwd: identity.AssistantDir(e.n.home), IsMain: true})
-			e.n.putModelRecovery(rsID, &proto.ModelRecovery{
-				From: "configured-model",
-				To:   "fallback-model",
-				At:   time.Now().UTC(),
-			})
+			e.n.putModelRecovery(rsID, &proto.ModelRecovery{From: "configured-model", To: "fallback-model", At: time.Now().UTC()})
 			var p *assistantProc
 			var counter *stopCounter
 			if tc.withProc {

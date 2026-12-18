@@ -61,12 +61,7 @@ echo "==> cua-driver-rs 0.38.0 installed."
 	}
 	t.Cleanup(func() {
 		cuaInstallBase, installOS, cuaBin = oldBase, oldOS, findCua
-		cuaJob.mu.Lock()
-		if cuaJob.job != nil && cuaJob.job.State == "running" {
-			cuaJob.cancel()
-		}
-		cuaJob.job = nil
-		cuaJob.mu.Unlock()
+		cuaJob.Reset()
 	})
 }
 

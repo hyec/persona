@@ -267,7 +267,7 @@ func TestHookPrepareMessageSendPurposeAndRecipientCount(t *testing.T) {
 			WithHookProviders(source)(c)
 
 			mentions := []connectorwire.OutboundMention{{Ref: "ou_1", Name: "A"}, {Ref: "ou_2", Name: "B"}}
-			c.HookPrepareMessageSend(context.Background(), "lark", "scope", "draft body", "ask text", purpose, mentions, visiblewrite.PrivacyExternalShared)
+			c.HookPrepareMessageSend(context.Background(), "lark", "scope", "draft body", "ask text", purpose, mentions, visiblewrite.PrivacyExternalShared, visiblewrite.OriginMain)
 
 			req := provider.lastReq
 			if req.Purpose != outboundhookwire.Purpose(purpose) {
@@ -297,7 +297,7 @@ func TestHookPrepareMessageSendPurposeAndRecipientCount(t *testing.T) {
 	c := &Component{}
 	WithHookProviders(source)(c)
 	c.HookPrepareMessageSend(context.Background(), "lark", "scope", "draft body", "", "",
-		[]connectorwire.OutboundMention{{Ref: "ou_1", Name: "A"}}, visiblewrite.PrivacyExternalShared)
+		[]connectorwire.OutboundMention{{Ref: "ou_1", Name: "A"}}, visiblewrite.PrivacyExternalShared, visiblewrite.OriginMain)
 	if provider.lastReq.Purpose != outboundhookwire.PurposeInform {
 		t.Fatalf("default purpose = %q, want inform", provider.lastReq.Purpose)
 	}
@@ -345,7 +345,7 @@ func TestHookPrepareMessageSendForwardsPrivacyScope(t *testing.T) {
 		c := &Component{}
 		WithHookProviders(source)(c)
 
-		c.HookPrepareMessageSend(context.Background(), "lark", "acct", "draft", "", "inform", nil, scope)
+		c.HookPrepareMessageSend(context.Background(), "lark", "acct", "draft", "", "inform", nil, scope, visiblewrite.OriginMain)
 		if got := provider.lastReq.PrivacyScope; got != hookPrivacyScope(scope) {
 			t.Fatalf("scope %s -> wire %q, want %q", scope.String(), got, hookPrivacyScope(scope))
 		}
@@ -412,7 +412,7 @@ func TestShadowMessageSendWithHookClassifiesScopeFromCallContext(t *testing.T) {
 			c.ShadowMessageSendWithHook(context.Background(), outboundcompose.ModeOff,
 				"machine", "session", "act-1",
 				tc.channel, tc.target, "acct", tc.chatTitle, "draft body", "ask", "inform",
-				"user", nil, nil, "", false, nil, "", false, tc.ownerName)
+				"user", nil, nil, "", false, nil, "", false, visiblewrite.OriginMain, "", tc.ownerName)
 			if got := provider.lastReq.PrivacyScope; got != tc.want {
 				t.Fatalf("scope = %q, want %q", got, tc.want)
 			}
@@ -535,7 +535,7 @@ func TestComponentHookOptionAndPrivacyGate(t *testing.T) {
 	if blocked := c.ShadowMessageSendWithHook(
 		context.Background(), outboundcompose.ModeOff,
 		"mac", "sess", "act", "lark", "target", "scope", "chat", "draft body", "ask", "",
-		"", nil, nil, "", true, mentions, "", false,
+		"", nil, nil, "", true, mentions, "", false, visiblewrite.OriginMain, "",
 	); blocked {
 		t.Fatal("ModeOff must report legacy shadow not run")
 	}
@@ -547,7 +547,7 @@ func TestComponentHookOptionAndPrivacyGate(t *testing.T) {
 	if ran := c.ShadowMessageSendWithHook(
 		context.Background(), outboundcompose.ModeOff,
 		"mac", "sess", "act", "lark", "target", "scope", "chat", "draft body", "ask", "",
-		"", nil, nil, "", false, mentions, "", false,
+		"", nil, nil, "", false, mentions, "", false, visiblewrite.OriginMain, "",
 	); ran {
 		t.Fatal("ModeOff must not run the legacy shadow pipeline")
 	}
@@ -581,7 +581,7 @@ func TestComponentHookOptionAndPrivacyGate(t *testing.T) {
 // (core-only builds and unit tests) safe at every call site.
 func TestHookNilReceiversAreNoops(t *testing.T) {
 	var c *Component
-	c.HookPrepareMessageSend(context.Background(), "lark", "scope", "text", "ask", "", nil, visiblewrite.PrivacyExternalShared)
+	c.HookPrepareMessageSend(context.Background(), "lark", "scope", "text", "ask", "", nil, visiblewrite.PrivacyExternalShared, visiblewrite.OriginMain)
 	c.HookPrepareInbox(context.Background(), InboxShadowSnapshot{})
 	c.HookObserveSent(context.Background(), "lark", "scope")
 	c.HookObserveDocWrite(context.Background(), []byte(`{}`))

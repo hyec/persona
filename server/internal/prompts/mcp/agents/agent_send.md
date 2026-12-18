@@ -1,4 +1,4 @@
-{{if .Sota}}Send a message or user attachment to an existing Agent. Resume it with `resume` and `resume_why`; discover `agent_send_advanced` for new work, handoffs, approvals, or waits.
+{{if .Sota}}Send a message/user attachment to an existing Agent. Resume with `resume`+`resume_why`; discover `agent_send_advanced` for new work, handoffs, approvals, waits.
 
 ```json
 {

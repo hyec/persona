@@ -371,8 +371,8 @@ func (s *Service) beginLogicalSwitchWithBinding(ctx context.Context, machine, id
 	if err != nil {
 		return nil, err
 	}
-	if health, bad := s.models().LauncherUnusable(ctx, p.MachineID, p.Launcher); bad {
-		return nil, s.logicalUnhealthyTargetRefusal(ctx, p.MachineID, p.Launcher, health)
+	if health, bad := convswitch.UnusableForSwitchStart(ctx, s.models(), p.MachineID, p.Launcher); bad {
+		return nil, convswitch.UnhealthyTargetRefusal(ctx, s.models(), p.MachineID, p.Launcher, health)
 	}
 	p.ConfigDir, err = s.models().SwitchConfigDir(ctx, target.Engine, p.ConfigDir)
 	if err != nil {
@@ -700,20 +700,8 @@ func (s *Service) logicalSwitchRejectedNotice(ctx context.Context, c *db.Logical
 	if c == nil || op == nil || clearIntent(op) != nil {
 		return
 	}
-	l := s.lang(ctx)
 	title, target, source, targets := s.logicalSwitchNoticeContext(ctx, c, op)
-	reason = strings.TrimSpace(cmp.Or(reason, op.Error))
-	if len(reason) > logicalSwitchErrorLimit {
-		reason = strings.ToValidUTF8(reason[:logicalSwitchErrorLimit], "")
-	}
-	var text string
-	if reason != "" {
-		text = i18n.T(l, "assistant-conversation_segments.switch_rejected_notice", i18n.Args{
-			"title": title, "target": target, "source": source, "reason": reason})
-	} else {
-		text = i18n.T(l, "assistant-conversation_segments.switch_rejected_notice_no_reason", i18n.Args{
-			"title": title, "target": target, "source": source})
-	}
+	text := convswitch.RejectedNoticeText(s.lang(ctx), title, target, source, reason, op.Error)
 	for _, conversation := range targets {
 		id := "switch-rejected-" + op.OperationID + "-" + conversation
 		if _, err := s.appendFeedOnce(ctx, id, conversation, feedNotice, "", noticeBody{Text: text}); err != nil {
@@ -722,19 +710,14 @@ func (s *Service) logicalSwitchRejectedNotice(ctx context.Context, c *db.Logical
 	}
 }
 
-func (s *Service) rejectLogicalSwitchPreparation(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation, op *db.ConversationSwitch, clear *directionClearIntent, storedReason string, cause error) error {
-	if err := st.ResolveConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID, "rejected", storedReason); err != nil {
+func (s *Service) rejectLogicalSwitchPreparation(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation, op *db.ConversationSwitch, clear *directionClearIntent, storedReason string, cause error, unclaimedOnly ...bool) error {
+	if err := convswitch.RejectPreparation(ctx, st, c.MachineID, c.SessionID, op.OperationID, storedReason, len(unclaimedOnly) > 0 && unclaimedOnly[0]); err != nil {
 		return err
 	}
 	if clear != nil {
 		s.resumeDirectionClearDeliveries(c.MachineID, c.SessionID)
 	} else {
-		detail := storedReason
-		if cause != nil {
-			if text := strings.TrimSpace(logicalSwitchErrorText(cause)); text != "" && text != storedReason {
-				detail = storedReason + ": " + text
-			}
-		}
+		detail := convswitch.RejectionDetail(storedReason, cause)
 		s.logicalSwitchRejectedNotice(ctx, c, op, detail)
 		s.followHandoffEnded(c, op, detail)
 	}
@@ -859,6 +842,19 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 		handoff, claimed, err := st.ConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID)
 		if err != nil {
 			return err
+		}
+		expire := func() bool { return s.expireLogicalSwitch(ctx, st, c, time.Now()) }
+		rejectUnhealthy := func(cause error, unclaimed bool) error {
+			return s.rejectLogicalSwitchPreparation(ctx, st, c, op, clear, "target unhealthy", cause, unclaimed)
+		}
+		if clear == nil && !claimed && p.MachineID != "" && p.Launcher != "" {
+			nextHandoff, nowClaimed, done, gateErr := convswitch.PrepareHealthBeforeHandoff(ctx, st, s.models(), c, op, p.MachineID, p.Launcher, logicalSwitchPrepareLimit, expire, rejectUnhealthy)
+			if done || gateErr != nil {
+				return gateErr
+			}
+			if nowClaimed {
+				handoff, claimed = nextHandoff, true
+			}
 		}
 		if clear != nil && len(handoff) == 0 {
 			if err := s.prepareDirectionClear(ctx, st, c, clear); err != nil {
@@ -985,7 +981,16 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			if p.AllowOfflineSource && method == "assistant.segment.prepare" && !s.machineFallbackReady(ctx, c, p) {
 				return s.cancelMachineFallback(ctx, st, c)
 			}
-			raw, err := s.logicalPhysical(switchProtocolPhysical(ctx, c.Epoch), p.MachineID, method, params)
+			callCtx, cancelCall := ctx, func() {}
+			if clear == nil && method == "assistant.segment.prepare" {
+				var done bool
+				var gateErr error
+				if callCtx, cancelCall, done, gateErr = convswitch.PrepareHealthBeforeRPC(ctx, s.models(), op, p.MachineID, p.Launcher, logicalSwitchPrepareLimit, expire, rejectUnhealthy); done || gateErr != nil {
+					return gateErr
+				}
+			}
+			raw, err := s.logicalPhysical(switchProtocolPhysical(callCtx, c.Epoch), p.MachineID, method, params)
+			cancelCall()
 			// A failed receipt lookup leaves the earlier prepare unconfirmed. Only
 			// a definite failure of the initial prepare can reject it here.
 			if err != nil && method == "assistant.segment.prepare" && logicalNotTaken(err) {
@@ -1768,29 +1773,6 @@ func logicalNodeOperation(c *db.LogicalConversation, operation string) string {
 	data, _ := json.Marshal([3]string{c.MachineID, c.SessionID, operation})
 	digest := sha256.Sum256(data)
 	return "segment-" + hex.EncodeToString(digest[:])
-}
-
-func (s *Service) logicalUnhealthyTargetRefusal(ctx context.Context, machine, launcher string, health models.LauncherHealth) error {
-	lang := i18n.From(ctx)
-	reason := ""
-	if detail := strings.TrimSpace(clip(oneLine(health.Error), 120)); detail != "" {
-		reason = " (" + detail + ")"
-	}
-	args := i18n.Args{
-		"launcher": launcher,
-		"state":    health.State,
-		"reason":   reason,
-	}
-	key := "assistant-conversation_segments.target_unhealthy"
-	if alts := s.models().HealthyLauncherAlternatives(ctx, machine, launcher); len(alts) > 0 {
-		args["alternatives"] = strings.Join(alts, ", ")
-		key = "assistant-conversation_segments.target_unhealthy_alternatives"
-	}
-	return &rpc.Error{
-		Code:    CodeBadRequest,
-		Message: i18n.T(lang, key, args),
-		Data:    json.RawMessage(`{"delivered":"none","reason":"launcher_unhealthy"}`),
-	}
 }
 
 // specSwitchRequest is p with its spec and alias (projectSpec) on its target computer: a switch that names a runtime

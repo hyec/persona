@@ -293,7 +293,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone
     </>
   );
   return (
-    <div {...(cardKeys?.root ?? { tabIndex: -1 })} ref={tapGuard ? mergeRefs(tapGuard.ref, cardKeys?.root?.ref) : cardKeys?.root?.ref} data-pending-card aria-label={title} className="shrink-0 overflow-clip rounded-card bg-surface shadow-card outline-none dark:border dark:border-line dark:shadow-none focus-visible:ring-2 focus-visible:ring-accent" style={{ animation: `fade-up 350ms ${EASE} both` }}>
+    <div {...(cardKeys?.root ?? { tabIndex: -1 })} ref={tapGuard ? mergeRefs(tapGuard.ref, cardKeys?.root?.ref) : cardKeys?.root?.ref} data-pending-card aria-label={title} className="shrink-0 overflow-clip rounded-card bg-surface shadow-card outline-none dark:border dark:border-line dark:shadow-none focus-visible:ring-2 focus-visible:ring-accent" style={{ animation: `fade-up 150ms ${EASE} both` }}>
       <div className={compact ? "px-3.5 pt-3 pb-2" : "px-3.5 pt-3 pb-2.5"}>
         <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0 flex-1">

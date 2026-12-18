@@ -810,4 +810,127 @@ class SpaceProWave14AgentLifecycleTest {
         assertNotNull(retained)
         assertEquals("offline", retained!!.status)
     }
+
+    @Test
+    fun preservedStubAbsenceDoesNotUnlockUncertainDelete() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val stubKey = SessionKey("mac-1", "a-stub-delete")
+        val ops = FakeAgentOperations().apply {
+            deleteFailure = AgentOperationFailure(uncertain = true, IOException("timeout"))
+        }
+        val controller = newLiveController(CoroutineScope(dispatcher), emptyList(), ops = ops)
+        controller.ensureAgentSessionStubForTest(stubKey, "Preserved Offline Stub")
+
+        // Delete on preserved stub times out with uncertain error.
+        controller.deleteAgentSession(stubKey)
+        advanceUntilIdle()
+        assertTrue(controller.state.value.agentLifecycle.isUncertain(SpatialAgentLifecycleModel.OP_DELETE, stubKey))
+
+        // Active-session snapshot omitting the preserved stub MUST NOT falsely confirm deletion!
+        controller.reconcileLiveSnapshotForTest(sessions = emptyList())
+        assertTrue(controller.state.value.agentLifecycle.isUncertain(SpatialAgentLifecycleModel.OP_DELETE, stubKey))
+    }
+
+    @Test
+    fun renameUpdatesPreservedStubAcrossSubsequentSnapshots() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val stubKey = SessionKey("mac-1", "a-stub-rename")
+        val ops = FakeAgentOperations()
+        val controller = newLiveController(CoroutineScope(dispatcher), emptyList(), ops = ops)
+
+        // Read-only stub from ensureAgentSessionStub blocks rename cleanly.
+        val readOnlyKey = SessionKey("mac-1", "a-stub-readonly")
+        controller.ensureAgentSessionStubForTest(readOnlyKey, "Read-Only Stub")
+        controller.renameAgentSession(readOnlyKey, "Should Not Rename")
+        advanceUntilIdle()
+        assertTrue(ops.renamedCalls.isEmpty())
+
+        // Mutable preserved stub keeps its renamed title across subsequent active-session snapshots.
+        controller.seedPreservedSessionStubForTest(liveAgent(machineId = stubKey.machineId, sessionId = stubKey.sessionId, title = "Old Stub Title"))
+        controller.renameAgentSession(stubKey, "Renamed Stub Title")
+        advanceUntilIdle()
+        assertEquals(
+            "Renamed Stub Title",
+            controller.state.value.sessions.firstOrNull { it.key == stubKey }?.title,
+        )
+
+        // Subsequent active-session snapshot (which omits the stub) must preserve the renamed title!
+        controller.reconcileLiveSnapshotForTest(sessions = listOf(liveAgent(sessionId = "other")))
+        assertEquals(
+            "Renamed Stub Title",
+            controller.state.value.sessions.firstOrNull { it.key == stubKey }?.title,
+        )
+    }
+
+    @Test
+    fun archiveListReadTimeoutDoesNotReportUncertainWriteCode() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val archives = FakeAgentArchives(supported = true).apply {
+            listFailure = IOException("socket timeout")
+        }
+        val controller = newLiveController(CoroutineScope(dispatcher), emptyList(), archives = archives)
+
+        controller.refreshArchivedAgentSessions()
+        advanceUntilIdle()
+        val err = controller.state.value.agentLifecycle.archivesError
+        assertNotNull(err)
+        assertFalse(
+            "Archive list read failure must not use UNCERTAIN_ERROR_CODE",
+            err == SpatialAgentLifecycleModel.UNCERTAIN_ERROR_CODE,
+        )
+    }
+
+    @Test
+    fun preservedStubUncertainArchiveReconcilesFromAuthoritativeArchiveList() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val stubKey = SessionKey("mac-1", "a-stub-archive")
+        val archives = FakeAgentArchives(supported = true).apply {
+            archiveFailure = IOException("timeout")
+        }
+        val controller = newLiveController(CoroutineScope(dispatcher), emptyList(), archives = archives)
+        controller.ensureAgentSessionStubForTest(stubKey, "Preserved Stub")
+        controller.openAgentInSubwindow(stubKey, SubwindowTab.Chat)
+
+        // Uncertain archive on preserved stub locks OP_ARCHIVE.
+        controller.archiveAgentSession(stubKey)
+        advanceUntilIdle()
+        assertTrue(controller.state.value.agentLifecycle.isUncertain(SpatialAgentLifecycleModel.OP_ARCHIVE, stubKey))
+
+        // Active snapshot absence must NOT unlock it.
+        controller.reconcileLiveSnapshotForTest(sessions = emptyList())
+        assertTrue(controller.state.value.agentLifecycle.isUncertain(SpatialAgentLifecycleModel.OP_ARCHIVE, stubKey))
+
+        // Authoritative archive list containing the session MUST reconcile OP_ARCHIVE, clear stub, move row into archivedSessions, and close inspector!
+        archives.archived += liveAgent(machineId = stubKey.machineId, sessionId = stubKey.sessionId, title = "Preserved Stub", archived = true)
+        controller.refreshArchivedAgentSessions()
+        advanceUntilIdle()
+        assertFalse(controller.state.value.agentLifecycle.isUncertain(SpatialAgentLifecycleModel.OP_ARCHIVE, stubKey))
+        assertTrue(controller.state.value.agentLifecycle.archivedSessions.any { it.key == stubKey })
+        assertFalse(controller.state.value.sessions.any { it.key == stubKey })
+        assertEquals(SubwindowMode.None, controller.state.value.subwindowMode)
+        assertNull(controller.state.value.agentLifecycle.errorFor(stubKey))
+    }
+
+    @Test
+    fun activeSessionUncertainArchiveConfirmedByArchiveListMovesIntoArchivedInventoryImmediately() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val live = liveAgent(sessionId = "a-live-arch", title = "Live To Archive", status = "done", state = "idle")
+        val archives = FakeAgentArchives(supported = true).apply {
+            archiveFailure = IOException("timeout")
+        }
+        val controller = newLiveController(CoroutineScope(dispatcher), listOf(live), archives = archives)
+
+        controller.archiveAgentSession(live.key)
+        advanceUntilIdle()
+        assertTrue(controller.state.value.agentLifecycle.isUncertain(SpatialAgentLifecycleModel.OP_ARCHIVE, live.key))
+
+        // Archive list refresh returns the archived row BEFORE the active session snapshot removes it ->
+        // session MUST appear in archivedSessions immediately instead of vanishing from both lists!
+        archives.archived += live.copy(archived = true)
+        controller.refreshArchivedAgentSessions()
+        advanceUntilIdle()
+        assertFalse(controller.state.value.agentLifecycle.isUncertain(SpatialAgentLifecycleModel.OP_ARCHIVE, live.key))
+        assertTrue(controller.state.value.agentLifecycle.archivedSessions.any { it.key == live.key })
+        assertFalse(controller.state.value.sessions.any { it.key == live.key })
+    }
 }

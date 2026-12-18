@@ -218,10 +218,7 @@ done
 	if p := f.proc(id); p == nil || p.model.Model != "fallback-model" {
 		t.Fatalf("the next model did not answer: %+v", p)
 	}
-	notes := map[string]bool{
-		prompts.RenderInterject(prompts.Interject{}):                 true,
-		prompts.RenderInterject(prompts.Interject{Background: true}): true,
-	}
+	notes := map[string]bool{prompts.RenderInterject(prompts.Interject{}): true, prompts.RenderInterject(prompts.Interject{Background: true}): true}
 	lines := strings.Split(strings.TrimSpace(f.file("user.jsonl")), "\n")
 	for i, raw := range lines {
 		var line struct {
@@ -381,12 +378,7 @@ func TestCLIFixtureIdleWaitsOutTheModelSwitch(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	replacement := &assistantProc{id: id, agent: "claude", launcher: "claude", model: modelExecution{Model: "fallback-model"}, tasksObserved: true}
 	n.processes.Register(id, "", replacement)
-	n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {
-		retried: map[string]bool{"primary-model": true},
-		used:    map[string]bool{"primary-model": true, "fallback-model": true},
-		proc:    replacement,
-		running: true,
-	}})
+	n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {retried: map[string]bool{"primary-model": true}, used: map[string]bool{"primary-model": true, "fallback-model": true}, proc: replacement, running: true}})
 	if f.turnOver(id) {
 		t.Fatal("the registered replacement, not yet busy, ended a turn its recovery still holds")
 	}

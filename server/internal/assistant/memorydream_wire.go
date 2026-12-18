@@ -322,13 +322,11 @@ func (s *Service) dreamStyleOriginSessionIsGuest(ctx context.Context, session st
 	if session == "" {
 		return true
 	}
-	b := &s.guests
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if err := s.guestsLocked(ctx); err != nil {
+	isGuest, err := s.meetingSession().GuestExists(ctx, session)
+	if err != nil {
 		return true
 	}
-	return b.m[session] != nil
+	return isGuest
 }
 
 func (s *Service) dreamStyleOriginSessionInfo(ctx context.Context, session string) (origin, ref string, untrusted bool) {

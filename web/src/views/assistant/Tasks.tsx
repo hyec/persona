@@ -836,7 +836,14 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   const capsules = (
     <>
       {showNextOwn && (
-        <button type="button" data-next-own-ask onClick={openNextOwn} className={cx(DOCK_CAPSULE, "gap-2 bg-field font-medium text-ink hover:bg-hover")}>
+        <button
+          type="button"
+          data-next-own-ask
+          onPointerEnter={() => void LazyDecisionDock.preload().catch(() => {})}
+          onFocus={() => void LazyDecisionDock.preload().catch(() => {})}
+          onClick={openNextOwn}
+          className={cx(DOCK_CAPSULE, "gap-2 bg-field font-medium text-ink hover:bg-hover")}
+        >
           <span className="whitespace-nowrap">{t("assistant-tasks.next_unanswered")}</span>
           <span className="tabular-nums text-ink-2">{stackedAsks.length}</span>
         </button>
@@ -858,6 +865,8 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
             aria-controls={open ? trayId : undefined}
             title={tips[key]}
             aria-description={tips[key]}
+            onPointerEnter={() => void LazyAssistantTray.preload().catch(() => {})}
+            onFocus={() => void LazyAssistantTray.preload().catch(() => {})}
             onClick={() => setTray(open ? null : key)}
             // the open entry is the selected segment of the site's segmented control (the raised surface and its
             // hairline, #24551); what waits on you stands out by its mark and its count, on the same field as the rest

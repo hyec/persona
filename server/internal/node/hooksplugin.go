@@ -10,7 +10,7 @@ import (
 	"runtime"
 
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/readonlyguard"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 )
 
 // Persona's hooks (questions, permission requests and turn ends go to the phone; docs/integrations/claude-integration.md) reach
@@ -176,14 +176,14 @@ func (n *Node) claudeStartSettings(ctx context.Context, launcher, kind, cwd stri
 }
 
 func (n *Node) readonlyHooksPlugin() string {
-	return readonlyguard.EnsureReadonlyPlugin(filepath.Join(n.dir, "claude-hooks", "readonly"), readonlyPreToolEntry(runtime.GOOS, n.bin, n.dir), func(p string, b []byte) error {
+	return secgate.EnsureReadonlyPlugin(filepath.Join(n.dir, "claude-hooks", "readonly"), readonlyPreToolEntry(runtime.GOOS, n.bin, n.dir), func(p string, b []byte) error {
 		_ = os.MkdirAll(filepath.Dir(p), 0o700)
 		return writeFileAtomic(p, b)
 	})
 }
 
 func (n *Node) claudeReadonlyStartSettings(settings string) (string, error) {
-	return readonlyguard.WriteReadonlySettings(settings, readonlyPreToolEntry(runtime.GOOS, n.bin, n.dir), os.ReadFile, func(b []byte) (string, error) {
+	return secgate.WriteReadonlySettings(settings, readonlyPreToolEntry(runtime.GOOS, n.bin, n.dir), os.ReadFile, func(b []byte) (string, error) {
 		return writeModelSettings(n.dir, "readonly", b)
 	})
 }

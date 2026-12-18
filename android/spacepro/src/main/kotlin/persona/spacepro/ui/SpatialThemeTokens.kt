@@ -334,10 +334,10 @@ object SpatialPalettes {
         needsYouDot = Color(0xFF007AFF),
         needsYouText = Color(0xFF0064C8),
         workingDot = Color(0xFFE8890C),
-        workingText = Color(0xFFA35A00),
+        workingText = Color(0xFF8A4A00),
         unreadDot = Color(0xFF30A46C),
-        unreadText = Color(0xFF1D7A4C),
-        positiveText = Color(0xFF248A3D),
+        unreadText = Color(0xFF15693F),
+        positiveText = Color(0xFF166B2F),
         cautionContainer = Color(0xF5FFF5E3),
         cautionText = Color(0xFF964F00),
         dangerAccent = Color(0xFFB81D18),
@@ -806,6 +806,7 @@ internal fun coreOrHubErrorRes(lower: String): Int? = when (lower) {
     "core_err_api_unavailable" -> R.string.spacepro_err_core_api_unavailable
     "core_err_api_failed" -> R.string.spacepro_err_core_api_failed
     "core_err_request_expired" -> R.string.spacepro_err_core_request_expired
+    "terminal_input_disconnected" -> R.string.spacepro_terminal_input_disconnected
     "hub_err_connection_refused" -> R.string.spacepro_err_hub_connection_refused
     "hub_err_address_not_found" -> R.string.spacepro_err_hub_address_not_found
     "hub_err_unreachable" -> R.string.spacepro_err_hub_unreachable

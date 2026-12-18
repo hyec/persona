@@ -127,6 +127,7 @@ fun AssistantPane(
     photoActions: PhotoComposerActions? = null,
     savedPromptActions: SavedPromptActions? = null,
     starredActions: StarredMessageActions? = null,
+    swarmBoardActions: SwarmBoardActions? = null,
     onClearHighlightedMessage: (() -> Unit)? = null,
 ) {
     val activeSession = state.activeAssistantSession
@@ -158,6 +159,7 @@ fun AssistantPane(
         photoActions = photoActions,
         savedPromptActions = savedPromptActions,
         starredActions = starredActions,
+        swarmBoardActions = swarmBoardActions,
         onClearHighlightedMessage = onClearHighlightedMessage,
     )
 }
@@ -248,6 +250,7 @@ fun ConversationPane(
     photoActions: PhotoComposerActions? = null,
     savedPromptActions: SavedPromptActions? = null,
     starredActions: StarredMessageActions? = null,
+    swarmBoardActions: SwarmBoardActions? = null,
     onClearHighlightedMessage: (() -> Unit)? = null,
 ) {
     val palette = LocalSpatialPalette.current
@@ -338,6 +341,7 @@ fun ConversationPane(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val starredDrawerMaxHeight = (maxHeight * 0.42f).coerceIn(180.dp, 260.dp)
+        val swarmPanelMaxHeight = (maxHeight * 0.60f).coerceIn(260.dp, 460.dp)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -349,6 +353,14 @@ fun ConversationPane(
                     starredState = state.starredMessages,
                     actions = starredActions,
                     maxDrawerHeight = starredDrawerMaxHeight,
+                )
+            }
+            if (swarmBoardActions != null) {
+                SpatialSwarmBoardStripAndPanel(
+                    session = session,
+                    swarmState = state.swarmBoard,
+                    actions = swarmBoardActions,
+                    maxPanelHeight = swarmPanelMaxHeight,
                 )
             }
             val showsItemsError = itemsLoad != null && itemsLoad.errorKind != null && (rawItems.isEmpty() || !itemsLoad.anchored)

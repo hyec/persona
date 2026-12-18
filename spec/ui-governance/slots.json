@@ -820,8 +820,7 @@
           "containers": ["CoreTaskDetailScreen.trailingHeaderActions"],
           "bindings": ["TasksSessionPaneToggle", "TasksDetailPaneToggle"]
         },
-        "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksScreen.kt": {"bindings": ["CoreTasksScreen"], "containers": ["JListPage.actions"]},
-        "android/feature/agents/src/main/kotlin/persona/feature/agents/TodosScreen.kt": {"builders": ["TodosScreen"]}
+        "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksScreen.kt": {"bindings": ["CoreTasksScreen"], "containers": ["JListPage.actions"]}
       }
     },
     {
@@ -1306,6 +1305,20 @@
         }
       ],
       "reason": "Superseded by the tasks-kernel calendar (taskskernel/PersonalTodosCalendarSection.kt) during the #34278 /todos-to-/tasks cutover; the private CalendarOptionsButton binding belonged to the deleted legacy TodoCalendar host and has no live successor, so the whole source is retired rather than moved.",
+      "issue": "#34278"
+    },
+    {
+      "path": "android/feature/agents/src/main/kotlin/persona/feature/agents/TodosScreen.kt",
+      "slots": [
+        {
+          "client": "android",
+          "surface": "task-toolbar",
+          "adapter": "compose",
+          "role": "builders",
+          "symbol": "TodosScreen"
+        }
+      ],
+      "reason": "The legacy unreachable Agents to-do shell was retired in #34278 PR-4 after the /todos-to-/tasks cutover made the task kernel the only live route (PersonalTodosScreen / PersonalTodoDetailScreen / CoreTaskDetailScreen hosted by TasksKernelHost and TasksKernelCoreListHost). The TodosScreen builder had no successor slot: the kernel screens are already registered under their own task-toolbar entries, so this builder is removed rather than rebound.",
       "issue": "#34278"
     }
   ]

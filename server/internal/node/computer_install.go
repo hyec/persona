@@ -15,9 +15,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -38,82 +38,11 @@ var (
 	installArch = runtime.GOARCH
 )
 
-var jobTimeout = map[string]time.Duration{"install": 15 * time.Minute, "grant": 10 * time.Minute, "open": time.Minute}
+// cuaJob is the node's install or grant of Cua Driver. The shared one-job slot lives in node/nodekit so the
+// computer-use module's ego slot can use the identical machinery without importing the node root.
+var cuaJob nodekit.JobSlot
 
-// jobVerbs say a job's kind in Chinese, for "…in progress, wait for it to finish".
-var jobVerbs = map[string]string{"install": "安装", "grant": "请求授权", "open": "打开"}
-
-// jobSlot is one background job at a time (an install, a grant…): the running one, or the last. Cua Driver and ego
-// lite each have their own (cuaJob, egoJob).
-type jobSlot struct {
-	mu     sync.Mutex
-	job    *proto.ComputerJob
-	cancel context.CancelFunc
-}
-
-// cuaJob is the node's install or grant of Cua Driver.
-var cuaJob jobSlot
-
-func (s *jobSlot) current() *proto.ComputerJob {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.job == nil {
-		return nil
-	}
-	j := *s.job
-	return &j
-}
-
-// start runs run in the background as the slot's job of kind; one at a time. then, when set, runs after a success.
-func (s *jobSlot) start(kind string, run func(ctx context.Context, step func(string)) error, then func()) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if j := s.job; j != nil && j.State == "running" {
-		return fmt.Errorf("正在%s，等它做完", jobVerbs[j.Kind])
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), jobTimeout[kind])
-	job := &proto.ComputerJob{Kind: kind, State: "running", Started: time.Now().UTC()}
-	s.job, s.cancel = job, cancel
-	go func() {
-		defer cancel()
-		err := run(ctx, func(step string) {
-			s.mu.Lock()
-			job.Step = step
-			s.mu.Unlock()
-		})
-		s.mu.Lock()
-		switch {
-		case errors.Is(ctx.Err(), context.Canceled):
-			job.State, job.Step = "cancelled", ""
-		case err != nil:
-			job.State, job.Error = "failed", err.Error()
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				job.Error = "超时（" + jobTimeout[kind].String() + "）"
-			}
-		default:
-			job.State, job.Step = "done", ""
-		}
-		s.mu.Unlock()
-		if job.State == "done" && then != nil {
-			then()
-		}
-	}()
-	return nil
-}
-
-// cancelInstall stops a running install (a grant or an open waits on the Mac's own windows: closing those is the
-// user's).
-func (s *jobSlot) cancelInstall() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if j := s.job; j == nil || j.State != "running" || j.Kind != "install" {
-		return false
-	}
-	s.cancel()
-	return true
-}
-
-func currentJob() *proto.ComputerJob { return cuaJob.current() }
+func currentJob() *proto.ComputerJob { return cuaJob.Current() }
 
 // startJob runs a Cua Driver job; an install that worked asks for the permissions straight away.
 func startJob(kind string, run func(ctx context.Context, step func(string)) error) error {
@@ -121,10 +50,10 @@ func startJob(kind string, run func(ctx context.Context, step func(string)) erro
 	if kind == "install" {
 		then = func() { _ = startJob("grant", grantCua) }
 	}
-	return cuaJob.start(kind, run, then)
+	return cuaJob.Start(kind, run, then)
 }
 
-func cancelJob() bool { return cuaJob.cancelInstall() }
+func cancelJob() bool { return cuaJob.CancelInstall() }
 
 // installCua downloads Cua's installer, checks it, and runs it: into /Applications and ~/.local/bin, the shell's rc
 // files left alone, with its usage statistics off (also for the install itself).
@@ -241,7 +170,6 @@ func fetchScript(ctx context.Context, url string) ([]byte, error) {
 	return data, nil
 }
 
-// oneLine is the last n lines of a process's output on one line, for the app.
-func oneLine(out string, n int) string {
-	return strings.ReplaceAll(lastLines(strings.TrimSpace(out), n), "\n", " / ")
-}
+// oneLine is the last n lines of a process's output on one line, for the app. The implementation lives in nodekit so
+// the computer-use module's ego install notes use the identical formatting.
+func oneLine(out string, n int) string { return nodekit.OneLine(out, n) }

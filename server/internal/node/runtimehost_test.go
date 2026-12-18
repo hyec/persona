@@ -16,6 +16,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/bridgehub"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -322,7 +323,7 @@ func TestRuntimeHostBridgeRegistryWiring(t *testing.T) {
 	}
 	// Each typed accessor must return the registry-owned pointer, never a second state.
 	accessorState := map[string]any{
-		cursorACPRuntimeID: rh.cursorACP(), agyDesktopRuntimeID: rh.agyDesktop(), kiroRuntimeID: rh.kiro(),
+		cursor.ECursorACPRuntimeID: rh.cursorACP(), agyDesktopRuntimeID: rh.agyDesktop(), kiroRuntimeID: rh.kiro(),
 		opencodeRuntimeID: rh.opencode(), agyRuntimeID: rh.agy(), proto.EnginePaseo: rh.paseo(),
 		proto.EngineOrca: rh.orca(), proto.EngineCindy: rh.cindy(), proto.EngineT3Code: rh.t3code(),
 	}

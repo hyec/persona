@@ -35,6 +35,8 @@
   "bg_cat_scheduled_task": "Scheduled task",
   "bg_cat_extension": "Extension",
   "bg_cat_notice": "Task notice",
+  "bg_cat_auto_forward": "Auto-forward",
+  "bg_cat_auto_routed": "Auto-routed",
   "bg_review_accepted": "Accepted: {title}",
   "bg_review_rework": "Needs changes: {title}",
   "bg_review_cancelled": "Cancelled: {title}",

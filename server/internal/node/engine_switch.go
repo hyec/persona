@@ -14,7 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentexec"
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/readonlyguard"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/shellcmd"
@@ -557,7 +557,7 @@ func (n *Node) applyEngineSwitch(ctx context.Context, id, pane, from string, ps 
 		r, back = n.resumeWith(id, sendOpts{}), n.ranExecution(id, prev)
 		modeNow = r.mode
 	}
-	mode := readonlyguard.EngineSwitchMode(ps.Agent, modeNow, prev.DispatchReadonly)
+	mode := secgate.EngineSwitchMode(ps.Agent, modeNow, prev.DispatchReadonly)
 	// The last look before the first Ctrl+C: the checks took a while, and a turn may have started, a dialog come up or
 	// someone typed at the computer meanwhile.
 	if why := n.engineBusy(ctx, id, from); why != "" {
@@ -568,7 +568,7 @@ func (n *Node) applyEngineSwitch(ctx context.Context, id, pane, from string, ps 
 		return true, err
 	}
 	row := proto.Session{SessionID: id, Cwd: plan.cwd, Launcher: ps.Launcher, Agent: ps.Agent, Status: proto.StatusIdle, Starting: true,
-		StartedByPersona: had, UpdatedAt: time.Now().UTC(), WorkspaceID: plan.a.WorkspaceID, PendingSwitch: &ps}
+		StartedByPersona: had, UpdatedAt: time.Now().UTC(), WorkspaceID: plan.a.WorkspaceID, SessionPending: &proto.SessionPending{PendingSwitch: &ps}}
 	row.SetEngineHistory(plan.legs)
 	if !n.switches().begin(id, row) {
 		n.logf("session %s: switch to %s refused: another one is under way", id, engineName(ps.Agent))
@@ -1157,7 +1157,8 @@ func (h *pendingHandoff) message(message string) string {
 // hand) is listed whatever names it.
 func parkedRow(s *proto.Session) bool {
 	if s.Starting {
-		return s.PendingSwitch != nil && s.PendingSwitch.Agent != ""
+		ps := s.PendingSwitchValue()
+		return ps != nil && ps.Agent != ""
 	}
 	if s.PaneID != "" {
 		return false

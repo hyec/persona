@@ -500,6 +500,7 @@ func (s *Service) fallbackGroup(ctx context.Context, c assistantwire.InboxSource
 // the append with its current meta whether it is open or done; only one that no longer exists gets a new event that
 // continues it instead. It says whether an event could not be written (the model's word on it is lost).
 func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t connector.InboxThing, plan *groupPlan) (failed bool) {
+	syncExtRuleVis(ctx, s)
 	twinDisabled := !s.inboxConfig(ctx).Agent.Enabled // read before taking b.mu below
 	b := &s.inbox
 	b.mu.Lock()
@@ -560,7 +561,7 @@ func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t
 		}
 		setInboxExternalPath(ti, c.Via, t)
 		if ref, st, ok := inboxview.ExtractTerminalEntityState(ti.ExternalPath, t.ThreadState, t.Tags); ok &&
-			rc.providerAllowed != nil && rc.providerAllowed(c.ID) && !inboxVisibilityExcluded(ti, rc.visCfg) && mutedBy(b.mutes, ti) == nil {
+			rc.providerAllowed != nil && rc.providerAllowed(c.ID) && !inboxVisibilityExcluded(ti, rc.visCfg) && b.mutedBy(ti) == nil {
 			extra, _ := b.reconcileExternalEntityStateLocked(savedIDs, ref, st, now, false, rc, nil)
 			for _, x := range extra {
 				if !containsItem(saved, x) {
@@ -672,7 +673,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	// The hub assigns the messages, so it keeps the count (the connector's meta may hold only the newest ones): the
 	// event had count, it takes these. Its start is set once, when it is made.
 	it.Count, it.StartedAt = count+len(e.messages), started
-	m := mutedBy(b.mutes, it)
+	m := b.mutedBy(it)
 	reopened := wasDone && (e.reopen == nil || *e.reopen) && m == nil
 	keepDone := wasDone && !reopened
 	it.Meta, it.Group = thing.Meta, &InboxGroup{Connector: c.ID, Thread: thread}
@@ -683,6 +684,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	// its own most recent message as the receipt's source identity.
 	b.noteReceived(it, prev, nil, e.messages[max(0, len(e.messages)-1):]...)
 	if reopened {
+		it.retireTurn(false)
 		it.DoneAt, it.DoneBy = nil, ""
 		b.chainAdd(it, InboxChainEntry{Kind: ChainReopened, Via: it.Source,
 			Text: i18n.T(b.userLang(), "assistant-inbox_chain.reopened")})

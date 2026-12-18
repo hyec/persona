@@ -26,6 +26,10 @@ import (
 
 const egoExtensionID = "ego"
 
+// computerUseModule is the module the ego browser program belongs to after W8-2a (internal/modules/computer-use),
+// by id: the hub asks the run-time switch about it and never imports the module, as desktop.go does for screen-share.
+const computerUseModule = "computer-use"
+
 func jsonString(value string) string {
 	raw, _ := json.Marshal(value)
 	return string(raw)
@@ -77,7 +81,10 @@ func (h *Manager) browserOf(m *Machine) *proto.Browser {
 	m.mu.Lock()
 	darwin, last := m.info.OS == "darwin", m.browser
 	m.mu.Unlock()
-	if !s.On || !darwin {
+	// The ego program moved into the computer-use module (W8-2a): with that module switched off (or trimmed from the
+	// build), the node has no BrowserBridge and answers browser.* with errBrowserUnavailable, so the hub exposes no
+	// browser entry, state or tool. The extension's own on/off and per-machine list still gate the user's choice.
+	if !s.On || !darwin || !h.modules().On(computerUseModule) {
 		return nil
 	}
 	b := proto.Browser{}
@@ -212,6 +219,9 @@ func (h *Manager) postBrowserJob(w http.ResponseWriter, r *http.Request, m *Mach
 // Tool diagnostics below are model instructions and raw runtime output, not client interface copy.
 
 func (h *Manager) browserTools() []proto.Tool {
+	if !h.modules().On(computerUseModule) {
+		return nil
+	}
 	if s := h.machineExtension(egoExtensionID); !s.On || len(s.Machines) == 0 {
 		return nil
 	}

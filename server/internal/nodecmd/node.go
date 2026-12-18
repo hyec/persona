@@ -22,11 +22,12 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node"
 	"github.com/nwverse/persona/server/internal/node/modelrunreg"
-	"github.com/nwverse/persona/server/internal/node/tailcatnode"
+	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/runtimepkg"
 	"github.com/nwverse/persona/server/internal/sysmon"
+	"github.com/nwverse/persona/server/internal/telemetry"
 	"github.com/nwverse/persona/server/internal/tunnel"
 	"github.com/nwverse/persona/server/internal/update"
 )
@@ -149,6 +150,8 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 		log.SetOutput(rotLog)
 		defer log.SetOutput(os.Stderr)
 	}
+	// OTLP export when the environment (or a hub.json here) names a Collector; it never waits on one (internal/telemetry).
+	defer telemetry.Start("persona-node", b.Version, telemetry.HubBlock(identity.HomeDir()), nil, log.Printf).Stop()
 	stop := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -211,7 +214,7 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 	node.StartClaudePlugin(ctx, logger) // keeps the Persona plugin for Claude Code installed (node/claudeplugin.go)
 	tctx, tstop := context.WithCancel(context.Background())
 	defer tstop()
-	conns, stopped, err := tailcatnode.ServeTailcat(tctx, logger, askTailcatRestart)
+	conns, stopped, err := netdiag.ServeTailcat(tctx, logger, askTailcatRestart)
 	if err != nil {
 		logger.Printf("tailcat: %v (serving relays over ssh only)", err)
 	}
@@ -481,7 +484,7 @@ func runNodeTailcat(ctx context.Context, args []string) error {
 		if err := noExtraArgs("tailcat addr", args[1:]); err != nil {
 			exitNodeUsage(err)
 		}
-		addr, err := tailcatnode.TailcatAddr()
+		addr, err := netdiag.TailcatAddr()
 		if err != nil {
 			return err
 		}
@@ -572,7 +575,7 @@ func runSysmon(ctx context.Context, n int) {
 	began := time.Now()
 	var took, health time.Duration
 	home, _ := os.UserHomeDir()
-	paths := node.HealthPaths(home, identity.DataDir(home), nil)
+	paths := netdiag.HealthPaths(home, identity.DataDir(home), nil)
 	taken := sysmonSamples(ctx, n, 10*time.Second, func() {
 		t := time.Now()
 		s := c.Sample(t)

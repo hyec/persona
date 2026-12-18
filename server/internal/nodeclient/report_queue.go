@@ -188,10 +188,16 @@ func sendStoredReport(ctx context.Context, r Request, path string, send Dialer) 
 		return line, err
 	}
 	if reportPermanentlyRefused(line, err) {
-		if err := deadLetterReport(path); err != nil {
-			log.Printf("worker report %s: could not move to dead-letter: %v", filepath.Base(path), err)
+		moved, dlErr := deadLetterReport(path)
+		if dlErr != nil {
+			log.Printf("worker report %s: could not move to dead-letter: %v", filepath.Base(path), dlErr)
+			return line, nil
 		}
-		return line, nil
+		recordDeadLetter(r, path, line, moved)
+		// Replace the bare hub rejection with an explicit not-delivered result and
+		// the correction path, so the worker never mistakes a dead-lettered
+		// report for one the supervisor received.
+		return permanentRefusalResult(line, r), nil
 	}
 	message := "Report saved in the local delivery queue. Delivery is unconfirmed. The node will retry with the same report ID."
 	if errors.Is(err, ErrNoNode) {
@@ -212,19 +218,22 @@ func reportPermanentlyRefused(line []byte, err error) bool {
 		res.ErrorKind != proto.ToolErrorUnavailable && res.ErrorKind != proto.ToolErrorRateLimited
 }
 
-func deadLetterReport(path string) error {
+// deadLetterReport moves one refused record into the dead-letter directory.
+// moved is false when a concurrent call already settled the record (the source
+// file is gone), so callers raise visibility exactly once per report.
+func deadLetterReport(path string) (moved bool, err error) {
 	dir := filepath.Join(filepath.Dir(path), "dead-letter")
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
+		return false, err
 	}
 	if err := os.Rename(path, filepath.Join(dir, filepath.Base(path))); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil // a concurrent call already settled the record
+			return false, nil // a concurrent call already settled the record
 		}
-		return err
+		return false, err
 	}
 	log.Printf("worker report %s: permanently refused, moved to dead-letter", filepath.Base(path))
-	return nil
+	return true, nil
 }
 
 // ReplayReports retries unsettled reports. Callers provide scoped delivery.
@@ -285,9 +294,11 @@ func ReplayReports(ctx context.Context, send Dialer) error {
 				return err
 			}
 		} else if reportPermanentlyRefused(line, err) {
-			if err := deadLetterReport(report.path); err != nil {
-				return err
+			moved, dlErr := deadLetterReport(report.path)
+			if dlErr != nil {
+				return dlErr
 			}
+			recordDeadLetter(report.req, report.path, line, moved)
 		}
 	}
 	return nil

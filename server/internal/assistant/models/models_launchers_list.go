@@ -420,15 +420,15 @@ func (c *Component) MachineLaunchersFrom(ctx context.Context, machine string, re
 		!slices.ContainsFunc(out, func(l proto.Launcher) bool { return l.Name == "claude" }) {
 		out = append(out, proto.Launcher{Name: "claude", Source: "builtin", DisplayName: "Claude Code"})
 	}
-	agyAssistant := slices.ContainsFunc(res.Launchers, func(l proto.LauncherEnvelope) bool { return l.Agent == "agy" && l.Assistant })
-	agyPolicy := slices.ContainsFunc(res.Launchers, func(l proto.LauncherEnvelope) bool { return l.Agent == "agy" && l.Assistant && l.SupervisionPolicy })
-	agyBuiltin := slices.ContainsFunc(res.Launchers, func(l proto.LauncherEnvelope) bool { return l.Agent == "agy" && l.Assistant && l.BuiltinCompanion })
-	agyInboxPolicy := slices.ContainsFunc(res.Launchers, func(l proto.LauncherEnvelope) bool {
-		return l.Agent == "agy" && l.Assistant && l.BuiltinCompanion && l.InboxPolicy
-	})
-	agyGuestIsolation := slices.ContainsFunc(res.Launchers, func(l proto.LauncherEnvelope) bool {
-		return l.Agent == "agy" && l.Assistant && l.GuestIsolation
-	})
+	hasAgy := func(pred func(proto.LauncherEnvelope) bool) bool {
+		return slices.ContainsFunc(res.Launchers, func(l proto.LauncherEnvelope) bool { return l.Agent == "agy" && pred(l) })
+	}
+	agyAssistant := hasAgy(func(l proto.LauncherEnvelope) bool { return l.Assistant })
+	agyPolicy := hasAgy(func(l proto.LauncherEnvelope) bool { return l.Assistant && l.SupervisionPolicy })
+	agyBuiltin := hasAgy(func(l proto.LauncherEnvelope) bool { return l.Assistant && l.BuiltinCompanion })
+	agyInboxPolicy := hasAgy(func(l proto.LauncherEnvelope) bool { return l.Assistant && l.BuiltinCompanion && l.InboxPolicy })
+	agyGuestIsolation := hasAgy(func(l proto.LauncherEnvelope) bool { return l.Assistant && l.GuestIsolation })
+	agyEnforceReadonly := !res.HostRuntime && hasAgy(func(l proto.LauncherEnvelope) bool { return l.EnforceReadonly })
 	for _, m := range managed {
 		if m.Kind == "api" {
 			continue
@@ -439,7 +439,7 @@ func (c *Component) MachineLaunchersFrom(ctx context.Context, machine string, re
 			}),
 			Assistant: m.Agent == "agy" && agyAssistant, SupervisionPolicy: m.Agent == "agy" && agyPolicy,
 			BuiltinCompanion: m.Agent == "agy" && agyBuiltin, InboxPolicy: m.Agent == "agy" && agyInboxPolicy,
-			GuestIsolation: m.Agent == "agy" && agyGuestIsolation,
+			GuestIsolation: m.Agent == "agy" && agyGuestIsolation, EnforceReadonly: m.Agent == "agy" && agyEnforceReadonly,
 			PromptOptional: m.Agent == "codex" && codexOptional, RunHere: m.Agent == "codex" && codexHere, Pi: m.PiAPI() != ""})
 	}
 	return out, res.HostRuntime
@@ -1065,11 +1065,14 @@ func (s *Component) ApplyChannelModelEdges(ctx context.Context, name string, res
 	ch := channels[idx].upgradeLegacy(caps).supply()
 	out := make([]proto.AgentModel, 0, len(res.Models))
 	for _, m := range res.Models {
+		cm, listed := findListedChannelModel(ch, m)
+		if listed && !m.Custom {
+			m.OwnedBy = cm.OwnedBy
+		}
 		if m.Default || m.Custom || m.ID == "" || strings.EqualFold(m.ID, "default") {
 			out = append(out, m)
 			continue
 		}
-		cm, listed := findListedChannelModel(ch, m)
 		if !listed {
 			if len(rc.Families) > 0 {
 				if fam := proto.ModelFamily(proto.ChannelModel{}, cmp.Or(m.Resolved, m.ID)); fam != "" && !slices.Contains(rc.Families, fam) {

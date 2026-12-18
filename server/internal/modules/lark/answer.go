@@ -22,22 +22,24 @@ const answerCardMaxBytes = assistantwire.AnswerCardMaxBytes
 // outside RenderAnswer's body budget: the first card is measured whole, panel steps halved to fit, dropped at
 // zero (endHeader added at send fits the 2 KB margin). None for quiet.
 // name names the button of a bare address in the answer (linkNamer; nil: by its host).
-func answerCards(l i18n.Lang, name func(*url.URL) string, answer string, quiet bool, steps []string, foot string) []botAnswerCard {
+func answerCards(l i18n.Lang, name func(*url.URL) string, answer string, quiet bool, steps []string, foot string, pvact *botcard.PVactScope) []botAnswerCard {
 	if quiet {
 		return nil
 	}
 	// Charts (persona-card) become numbers over the whole answer before it is cut into cards: cut first, a chart
 	// longer than one card would read as nothing and leave an empty card.
 	a := botcard.RenderAnswerWith(botcard.PersonaCards(answer), botAnswerPiece, botAnswerCards, name)
+	a = botcard.AppendCompanionParts(a, answer, botAnswerCards, l, pvact) // native persona-view cards fill unused slots
 	out := make([]botAnswerCard, len(a.Parts))
 	for i, p := range a.Parts {
+		last := i == len(a.Parts)-1
 		build := func(panelSteps int) *botcard.Card {
 			c := p.Card(answer)
 			if i == 0 && steps != nil {
 				addProcessPanel(l, c, steps, panelSteps)
 			}
 			p.Fill(c)
-			if i == len(a.Parts)-1 {
+			if last {
 				if a.Clipped {
 					c.Note(i18n.T(l, "assistant-feishu_cards.only_beginning"))
 				}
@@ -54,7 +56,7 @@ func answerCards(l i18n.Lang, name func(*url.URL) string, answer string, quiet b
 				}
 			}
 		}
-		out[i] = botAnswerCard{card: c, fallback: p.Text}
+		out[i] = botAnswerCard{card: c, fallback: botcard.AnswerFallbackText(p.Text, last, a.Clipped, i18n.T(l, "assistant-feishu_cards.only_beginning"), foot)}
 	}
 	return out
 }

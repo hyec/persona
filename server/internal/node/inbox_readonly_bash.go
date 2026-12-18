@@ -11,7 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
-	"github.com/nwverse/persona/server/internal/node/readonlyguard"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/readonlycmd"
 	"github.com/nwverse/persona/server/internal/shellcmd"
@@ -428,35 +428,35 @@ func (n *Node) inboxReadOnlyLocalCommand(cmd string, args []string, baseCwd stri
 	case "basename", "dirname":
 		return n.inboxCheckPathNameUtil(cmd, args, baseCwd)
 	case "date":
-		return readonlyguard.CheckDate(args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckDate(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "echo":
 		// Layer 1 already guarantees every argument is a static literal (no expansions, substitutions, globs, or file writes).
 		return true
 	case "true", "false":
 		return len(args) == 0
 	case "cat":
-		return readonlyguard.CheckFileReader(args, baseCwd, "nbseEtTvAu", "", map[string]bool{
+		return secgate.CheckFileReader(args, baseCwd, "nbseEtTvAu", "", map[string]bool{
 			"--number": false, "--number-nonblank": false, "--squeeze-blank": false,
 			"--show-ends": false, "--show-tabs": false, "--show-all": false, "--show-nonprinting": false,
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "head":
-		return readonlyguard.CheckHead(args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckHead(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "tail":
-		return readonlyguard.CheckTail(args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckTail(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "wc":
-		return readonlyguard.CheckFileReader(args, baseCwd, "lwcmL", "", map[string]bool{
+		return secgate.CheckFileReader(args, baseCwd, "lwcmL", "", map[string]bool{
 			"--lines": false, "--words": false, "--bytes": false, "--chars": false,
 			"--max-line-length": false, "--total": true,
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "nl":
-		return readonlyguard.CheckFileReader(args, baseCwd, "p", "bdfhilnsvw", map[string]bool{
+		return secgate.CheckFileReader(args, baseCwd, "p", "bdfhilnsvw", map[string]bool{
 			"--body-numbering": true, "--section-delimiter": true, "--footer-numbering": true,
 			"--header-numbering": true, "--line-increment": true, "--join-blank-lines": true,
 			"--number-format": true, "--no-renumber": false, "--number-separator": true,
 			"--starting-line-number": true, "--number-width": true,
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "cut":
-		return readonlyguard.CheckFileReader(args, baseCwd, "nsz", "bcdf", map[string]bool{
+		return secgate.CheckFileReader(args, baseCwd, "nsz", "bcdf", map[string]bool{
 			"--bytes": true, "--characters": true, "--delimiter": true, "--fields": true,
 			"--complement": false, "--only-delimited": false, "--output-delimiter": true, "--zero-terminated": false,
 		}, false, false, n.inboxReadOnlyPathAllowed)
@@ -465,94 +465,94 @@ func (n *Node) inboxReadOnlyLocalCommand(cmd string, args []string, baseCwd stri
 			"--complement": false, "--delete": false, "--squeeze-repeats": false, "--truncate-set1": false,
 		}, 1, 2, nil)
 	case "column":
-		return readonlyguard.CheckFileReader(args, baseCwd, "txneLJd", "socNORTWH", map[string]bool{
+		return secgate.CheckFileReader(args, baseCwd, "txneLJd", "socNORTWH", map[string]bool{
 			"--table": false, "--separator": true, "--output-separator": true, "--output-width": true,
 			"--fillrows": false, "--json": false, "--table-columns": true, "--table-noheadings": false,
 			"--table-right": true, "--table-truncate": true, "--table-hide": true, "--table-wrap": true,
 			"--table-empty-lines": false,
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "fold":
-		return readonlyguard.CheckFileReader(args, baseCwd, "bs", "w", map[string]bool{
+		return secgate.CheckFileReader(args, baseCwd, "bs", "w", map[string]bool{
 			"--bytes": false, "--spaces": false, "--width": true,
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "fmt":
-		return readonlyguard.CheckFmt(args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckFmt(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "expand":
-		return readonlyguard.CheckFileReader(args, baseCwd, "i", "t", map[string]bool{
+		return secgate.CheckFileReader(args, baseCwd, "i", "t", map[string]bool{
 			"--initial": false, "--tabs": true,
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "unexpand":
-		return readonlyguard.CheckFileReader(args, baseCwd, "a", "t", map[string]bool{
+		return secgate.CheckFileReader(args, baseCwd, "a", "t", map[string]bool{
 			"--all": false, "--first-only": false, "--tabs": true,
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "rev":
-		return readonlyguard.CheckFileReader(args, baseCwd, "", "", nil, false, false, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckFileReader(args, baseCwd, "", "", nil, false, false, n.inboxReadOnlyPathAllowed)
 	case "tac":
-		return readonlyguard.CheckFileReader(args, baseCwd, "br", "s", map[string]bool{
+		return secgate.CheckFileReader(args, baseCwd, "br", "s", map[string]bool{
 			"--before": false, "--regex": false, "--separator": true,
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "strings":
-		return readonlyguard.CheckStrings(args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckStrings(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "file":
-		return readonlyguard.CheckFileReader(args, baseCwd, "biILhszkN0", "", map[string]bool{
+		return secgate.CheckFileReader(args, baseCwd, "biILhszkN0", "", map[string]bool{
 			"--brief": false, "--mime": false, "--mime-type": false, "--mime-encoding": false,
 			"--dereference": false, "--no-dereference": false, "--keep-going": false,
 			"--no-pad": false, "--print0": false,
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "stat":
 		// Reject -f fail-closed: GNU stat -f (--file-system) is boolean while BSD/macOS stat -f takes a format argument.
-		return readonlyguard.CheckFileReader(args, baseCwd, "Ltxsrl", "c", map[string]bool{
+		return secgate.CheckFileReader(args, baseCwd, "Ltxsrl", "c", map[string]bool{
 			"--dereference": false, "--format": true, "--printf": true, "--terse": false, "--file-system": false,
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "realpath", "readlink":
-		return readonlyguard.CheckRealpathReadlink(cmd, args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckRealpathReadlink(cmd, args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "b2sum", "shasum", "md5sum", "md5":
-		return readonlyguard.CheckChecksum(cmd, args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckChecksum(cmd, args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "diff":
-		return readonlyguard.CheckDiff(args, baseCwd, n.inboxReadOnlyPathAllowed, n.inboxReadOnlyContentSearchPathAllowed)
+		return secgate.CheckDiff(args, baseCwd, n.inboxReadOnlyPathAllowed, n.inboxReadOnlyContentSearchPathAllowed)
 	case "cmp":
-		return readonlyguard.CheckFileReader(args, baseCwd, "blsv", "in", map[string]bool{
+		return secgate.CheckFileReader(args, baseCwd, "blsv", "in", map[string]bool{
 			"--print-bytes": false, "--ignore-initial": true, "--verbose": false,
 			"--bytes": true, "--quiet": false, "--silent": false,
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "comm":
-		return readonlyguard.CheckFileReader(args, baseCwd, "123z", "", map[string]bool{
+		return secgate.CheckFileReader(args, baseCwd, "123z", "", map[string]bool{
 			"--check-order": false, "--nocheck-order": false, "--output-delimiter": true,
 			"--total": false, "--zero-terminated": false,
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "paste":
-		return readonlyguard.CheckFileReader(args, baseCwd, "sz", "d", map[string]bool{
+		return secgate.CheckFileReader(args, baseCwd, "sz", "d", map[string]bool{
 			"--delimiters": true, "--serial": false, "--zero-terminated": false,
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "ls":
-		return readonlyguard.CheckLS(args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckLS(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "tree":
-		return readonlyguard.CheckTree(args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckTree(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "du":
-		return readonlyguard.CheckDU(args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckDU(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "df":
-		return readonlyguard.CheckDF(args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckDF(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "sort":
 		writesFile, runsProgram := inspectSortArgs(args)
-		return !writesFile && !runsProgram && readonlyguard.CheckSort(args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return !writesFile && !runsProgram && secgate.CheckSort(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "uniq":
-		return larkgateport.SafeUniqArgs(args) && readonlyguard.CheckUniq(args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return larkgateport.SafeUniqArgs(args) && secgate.CheckUniq(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "sed":
-		return readonlyguard.CheckSed(args, baseCwd, inboxSedScriptReadsOnly, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckSed(args, baseCwd, inboxSedScriptReadsOnly, n.inboxReadOnlyPathAllowed)
 	case "jq":
-		return readonlyguard.CheckJQ(args, baseCwd, pipedIn, inboxJqFilterUsesEnvOrImport, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckJQ(args, baseCwd, pipedIn, inboxJqFilterUsesEnvOrImport, n.inboxReadOnlyPathAllowed)
 	case "grep", "egrep", "fgrep":
-		return readonlyguard.CheckGrep(args, baseCwd, n.inboxReadOnlyPathAllowed, n.inboxReadOnlyContentSearchPathAllowed)
+		return secgate.CheckGrep(args, baseCwd, n.inboxReadOnlyPathAllowed, n.inboxReadOnlyContentSearchPathAllowed)
 	case "rg":
-		return readonlyguard.CheckRG(args, baseCwd, pipedIn, n.inboxReadOnlyPathAllowed, n.inboxReadOnlyContentSearchPathAllowed)
+		return secgate.CheckRG(args, baseCwd, pipedIn, n.inboxReadOnlyPathAllowed, n.inboxReadOnlyContentSearchPathAllowed)
 	case "fd", "fdfind":
-		return readonlyguard.CheckFD(args, baseCwd, n.inboxReadOnlyPathAllowed, n.inboxResolveFDBaseDir)
+		return secgate.CheckFD(args, baseCwd, n.inboxReadOnlyPathAllowed, n.inboxResolveFDBaseDir)
 	case "find":
-		return readonlyguard.CheckFind(args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckFind(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "git":
 		return n.inboxCheckGit(args, baseCwd)
 	case "go":
-		return readonlyguard.CheckGo(args, baseCwd, n.inboxReadOnlyPathAllowed)
+		return secgate.CheckGo(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	default:
 		return false
 	}
@@ -987,7 +987,7 @@ func (n *Node) inboxCheckGit(args []string, baseCwd string) bool {
 				return false
 			}
 			return n.inboxReadOnlyPathAllowed(gitCwd, baseCwd, true)
-		case readonlyguard.IsReadOnlyGitGlobalFlag(arg):
+		case secgate.IsReadOnlyGitGlobalFlag(arg):
 		default:
 			// Explicitly rejects -c, --config-env, --exec-path, --upload-pack, --git-dir, --work-tree, etc.
 			return false
@@ -1005,7 +1005,7 @@ func (n *Node) inboxCheckGit(args []string, baseCwd string) bool {
 	subArgs := args[i+1:]
 	switch sub {
 	case "version":
-		return readonlyguard.CheckGitVersion(subArgs)
+		return secgate.CheckGitVersion(subArgs)
 	case "status":
 		return n.inboxCheckGitStatus(subArgs, gitCwd)
 	case "log", "shortlog":
@@ -1027,7 +1027,7 @@ func (n *Node) inboxCheckGit(args []string, baseCwd string) bool {
 	case "reflog":
 		return n.inboxCheckGitReflog(subArgs, gitCwd)
 	case "grep":
-		return readonlyguard.CheckGitGrep(
+		return secgate.CheckGitGrep(
 			subArgs,
 			gitCwd,
 			func(op string) bool { return n.inboxGitOperandAllowed(op, gitCwd, true) },
@@ -1035,7 +1035,7 @@ func (n *Node) inboxCheckGit(args []string, baseCwd string) bool {
 			n.inboxReadOnlyContentSearchPathAllowed,
 		)
 	case "blame", "annotate":
-		return readonlyguard.CheckGitBlame(
+		return secgate.CheckGitBlame(
 			subArgs,
 			func(val string) bool {
 				return !inboxHasCredentialSegment(val) && n.inboxReadOnlyPathAllowed(val, gitCwd, false)
@@ -1044,31 +1044,31 @@ func (n *Node) inboxCheckGit(args []string, baseCwd string) bool {
 			func(op string) bool { return n.inboxGitOperandAllowed(op, gitCwd, false) },
 		)
 	case "cat-file":
-		return readonlyguard.CheckGitCatFile(
+		return secgate.CheckGitCatFile(
 			subArgs,
 			func(op string) bool { return n.inboxGitOperandAllowed(op, gitCwd, false) },
 		)
 	case "ls-tree":
-		return readonlyguard.CheckGitLsTree(
+		return secgate.CheckGitLsTree(
 			subArgs,
 			func(p string) bool { return n.inboxGitPathspecAllowed(p, gitCwd, true) },
 			func(op string) bool { return n.inboxGitOperandAllowed(op, gitCwd, true) },
 		)
 	case "ls-files":
-		return readonlyguard.CheckGitLsFiles(
+		return secgate.CheckGitLsFiles(
 			subArgs,
 			func(p string) bool { return n.inboxGitPathspecAllowed(p, gitCwd, true) },
 		)
 	case "count-objects":
-		return readonlyguard.CheckGitCountObjects(subArgs)
+		return secgate.CheckGitCountObjects(subArgs)
 	case "submodule":
-		return readonlyguard.CheckGitSubmodule(
+		return secgate.CheckGitSubmodule(
 			subArgs,
 			func(p string) bool { return n.inboxGitPathspecAllowed(p, gitCwd, true) },
 			func(op string) bool { return n.inboxGitOperandAllowed(op, gitCwd, true) },
 		)
 	case "rev-parse", "rev-list", "describe", "merge-base", "name-rev", "for-each-ref", "show-ref", "cherry":
-		return readonlyguard.CheckGitReadOnlyPlumbing(
+		return secgate.CheckGitReadOnlyPlumbing(
 			sub,
 			subArgs,
 			func(p string) bool { return n.inboxGitPathspecAllowed(p, gitCwd, false) },
@@ -1267,13 +1267,13 @@ func (n *Node) inboxGitOperandAllowed(arg, gitCwd string, recursive bool) bool {
 }
 
 func (n *Node) inboxCheckGitStatus(args []string, gitCwd string) bool {
-	return readonlyguard.CheckGitStatus(args, func(p string) bool {
+	return secgate.CheckGitStatus(args, func(p string) bool {
 		return n.inboxGitPathspecAllowed(p, gitCwd, true)
 	})
 }
 
 func (n *Node) inboxCheckGitLogShowDiff(sub string, args []string, gitCwd string) bool {
-	return readonlyguard.CheckGitLogShowDiff(
+	return secgate.CheckGitLogShowDiff(
 		sub,
 		args,
 		func(p string) bool { return n.inboxGitPathspecAllowed(p, gitCwd, false) },
@@ -1282,11 +1282,11 @@ func (n *Node) inboxCheckGitLogShowDiff(sub string, args []string, gitCwd string
 }
 
 func inboxCheckGitBranch(args []string) bool {
-	return readonlyguard.CheckGitBranch(args)
+	return secgate.CheckGitBranch(args)
 }
 
 func inboxCheckGitTag(args []string) bool {
-	return readonlyguard.CheckGitTag(args)
+	return secgate.CheckGitTag(args)
 }
 
 func (n *Node) inboxCheckGitStash(args []string, gitCwd string) bool {

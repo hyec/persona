@@ -1,4 +1,6 @@
 /// <reference types="vitest/config" />
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, minify, normalizePath, type Logger, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
@@ -137,10 +139,11 @@ function startupPreload(idle: Set<string>): Plugin {
     },
     async writeBundle({ dir }, bundle) {
       if (!startup) this.error("startup-preload: index.html was not transformed, so the first screen's files are unknown");
-      await brotliCopies(dir!, [...new Set([...startup, ...earlyFiles])]);
-      // The Web development updater gates on compilation. Release builds retain
-      // their performance budgets; all modes still validate modules and resources.
+      // Vite copies public/ verbatim. Keep the local build cache out of the deployed client.
+      await rm(join(dir!, "pake/.pake-build-stamp.json"), { force: true });
+      // Development updates still validate modules and resources, but skip release compression and budgets.
       if (!enforceBudgets) return;
+      await brotliCopies(dir!, [...new Set([...startup, ...earlyFiles])]);
       const bytes = await firstScreenBytes(dir!, screens, Object.keys(bundle));
       const overBudget = firstScreenOverBudget(bytes);
       if (overBudget) this.error(overBudget);

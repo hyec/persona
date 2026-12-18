@@ -31,9 +31,8 @@ type Host interface {
 	// FleetOn says whether the assistant runs a fleet; this manager may then be another than the default one, which
 	// keeps the hub-wide settings.
 	FleetOn() bool
-	// LiveChanged tells the Live Activity's content again if it changed (fleetlive's LiveChanged, not forced): the
-	// quiet mode for Agent-introduced Unread changes what it counts.
-	LiveChanged()
+	// UnreadChanged refreshes either the published list or the Live Activity.
+	UnreadChanged(list bool)
 	// BotmuxOwner is the BotMux Owner Union ID (internal/assistant/botmuxowner), read and saved with these settings.
 	BotmuxOwner() Owner
 }
@@ -54,6 +53,9 @@ type Component struct {
 	// hideAgentIntro packs (generation << 2) | state (0=unloaded, 1=off, 2=on) for lock-free reads (#19545).
 	hideAgentIntro   atomic.Uint64
 	hideAgentIntroAt atomic.Int64
+	backgroundUnread atomic.Bool          // local fallback, also warmed on reconnect
+	sharedBackground atomic.Pointer[bool] // nil on the manager that owns display settings
+	backgroundMu     sync.Mutex           // serialize the startup read and explicit writes
 
 	pinsMu sync.Mutex
 	pins   *assistantwire.Pins

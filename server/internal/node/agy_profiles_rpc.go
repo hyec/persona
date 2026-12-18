@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/agentexec/agy/profile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -91,7 +92,7 @@ func clearAgyProfileSignInAndIndex(root *os.Root, id string) error {
 		return err
 	}
 	defer data.Close()
-	for _, name := range []string{agyProfileToken, agyUnifiedTokenFile, agyUnifiedSessionFile, "conversations", "conversation_summaries.db", "conversation_summaries.db-shm", "conversation_summaries.db-wal", "conversation_summaries.db-journal"} {
+	for _, name := range []string{agyProfileToken, agy.UnifiedTokenFile, agy.UnifiedSessionFile, "conversations", "conversation_summaries.db", "conversation_summaries.db-shm", "conversation_summaries.db-wal", "conversation_summaries.db-journal"} {
 		if err := data.RemoveAll(name); err != nil {
 			return err
 		}
@@ -139,10 +140,10 @@ func (n *Node) agyProfilesView() (assistantwire.AgyProfiles, error) {
 	out := assistantwire.AgyProfiles{PoolMode: mode}
 	seen := map[string]string{}
 	dataDir, _ := n.agyDataRootForEnv(nil)
-	identity, signedIn, _ := readAgyTokenFileState(filepath.Join(dataDir, agyProfileToken))
+	identity, signedIn, _ := agy.ReadTokenFileState(filepath.Join(dataDir, agyProfileToken))
 	isolation := "file"
 	if !signedIn {
-		if keychain, ok := strings.CutPrefix(agyKeychainStampFn(), "keychain:"); ok && keychain != "none" && keychain != "" {
+		if keychain, ok := strings.CutPrefix(agy.KeychainStampFn(), "keychain:"); ok && keychain != "none" && keychain != "" {
 			identity, signedIn, isolation = keychain, true, "keychain"
 		}
 	}

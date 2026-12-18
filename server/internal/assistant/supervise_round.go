@@ -67,6 +67,7 @@ type superviseRoundReply struct {
 	holdLease       supervisionHoldLease
 	SessionID       string `json:"session_id"`
 	Queued          bool   `json:"queued"`
+	QueuedDurable   bool   `json:"queued_durable,omitempty"`
 	Context         string `json:"context"`
 	Why             string `json:"why"`
 	TranscriptBytes int64  `json:"transcript_bytes"`

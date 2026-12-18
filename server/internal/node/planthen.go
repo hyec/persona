@@ -6,14 +6,14 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/hooks"
-	"github.com/nwverse/persona/server/internal/node/readonlyguard"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 )
 
 func planThenOf(mode, then string) string {
-	return readonlyguard.PlanThenOf(mode, then, permissionModes)
+	return secgate.PlanThenOf(mode, then, permissionModes)
 }
 func planThenFlags(mode, then string) string {
-	return readonlyguard.PlanThenFlags(mode, then, permissionModes)
+	return secgate.PlanThenFlags(mode, then, permissionModes)
 }
 func (n *Node) isDispatchReadonly(id string) bool {
 	if n.state != nil {

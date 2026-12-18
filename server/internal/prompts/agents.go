@@ -552,12 +552,70 @@ func DeliveryPRHintAllowed(workMode string) bool {
 
 // RenderWorkerSupervise is the supervision message a task leader's agent gets about its workers (agents/worker_supervise,
 // assistant/task_leader.go): what each task of its own needs, from the same entries a conversation's message lists.
+// The head counts worker tasks by to-do ID, not entries: one task can bring several updates to a message, such as
+// its worker's done report and the hub's review request, and those are listed next to each other (#34933).
 func RenderWorkerSupervise(entries []SuperviseEntry) string {
-	return render("agents/worker_supervise", struct{ Entries []SuperviseEntry }{entries})
+	entries = groupByTask(entries)
+	return render("agents/worker_supervise", struct {
+		Entries []SuperviseEntry
+		Tasks   int // distinct worker tasks among Entries; an entry without an ID is a task of its own
+	}{entries, workerTasks(entries)})
 }
 
-// workerSuperviseHeadRe is the first line of agents/worker_supervise, exactly as it renders.
-var workerSuperviseHeadRe = lazyre.New(`^Persona · supervision: [0-9]+ (?:of the worker tasks you handed out with task_plan need you|updates need your attention)\. This message is not from the user\.$`)
+// groupByTask moves every later entry for a to-do ID up behind its first one, keeping the order otherwise. Entries
+// without an ID stay where they are.
+func groupByTask(entries []SuperviseEntry) []SuperviseEntry {
+	seen := map[string]int{}
+	repeated := false
+	for _, e := range entries {
+		if e.ID == "" {
+			continue
+		}
+		seen[e.ID]++
+		repeated = repeated || seen[e.ID] > 1
+	}
+	if !repeated {
+		return entries
+	}
+	out := make([]SuperviseEntry, 0, len(entries))
+	placed := map[string]bool{}
+	for _, e := range entries {
+		if e.ID == "" {
+			out = append(out, e)
+			continue
+		}
+		if placed[e.ID] {
+			continue
+		}
+		placed[e.ID] = true
+		for _, same := range entries {
+			if same.ID == e.ID {
+				out = append(out, same)
+			}
+		}
+	}
+	return out
+}
+
+// workerTasks counts the distinct worker tasks among entries; agent_send replies are not worker tasks.
+func workerTasks(entries []SuperviseEntry) int {
+	ids := map[string]bool{}
+	n := 0
+	for _, e := range entries {
+		switch {
+		case e.Kind == "agent_send_replies":
+		case e.ID == "":
+			n++
+		case !ids[e.ID]:
+			ids[e.ID] = true
+			n++
+		}
+	}
+	return n
+}
+
+// workerSuperviseHeadRe is the first line of agents/worker_supervise, exactly as it renders, before and after #34933.
+var workerSuperviseHeadRe = lazyre.New(`^Persona · supervision: [0-9]+ (?:of the worker tasks you handed out with task_plan need you(?:, with [0-9]+ updates)?|updates need your attention)\. This message is not from the user\.$`)
 
 // IsWorkerSupervise says whether text is a supervision message a task leader's agent got (RenderWorkerSupervise),
 // read by its first line: the manager types it into the leader's terminal with nothing else that marks it (#24235).

@@ -1195,8 +1195,8 @@ func TestInPlaceGrowthMaintainsTotalBytesAndEvictsOverMaxBytes(t *testing.T) {
 		t.Helper()
 		want := 0
 		for _, e := range c.entries {
-			if e.bytes != sumItems(e.items)+256 {
-				t.Fatalf("%s: entry %+v bytes=%d, want %d", label, e.key, e.bytes, sumItems(e.items)+256)
+			if e.bytes != entryBytes(e) {
+				t.Fatalf("%s: entry %+v bytes=%d, want %d", label, e.key, e.bytes, entryBytes(e))
 			}
 			want += e.bytes
 		}

@@ -18,6 +18,9 @@ type Record struct {
 
 func Registration(j w.Job) w.Job {
 	p := j.ProbeSpec
+	if j.ManagementMode == "" {
+		j.ManagementMode = "manual"
+	}
 	j.DedupKey = model.DedupKey(model.ParseProbe(j.ProbeKind, j.ProbeTarget), model.ParseSelector(p.JobKey, p.Source, p.Tool)).Wire()
 	j.Title = model.ParseText(j.Title).Wire()
 	j.AckNote = model.ParseText(j.AckNote).Wire()

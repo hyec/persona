@@ -347,6 +347,31 @@ Only through the hub tunnel, no new externally exposed port:
   moving box (`MOCK_COMPUTER=ready MOCK_SCREEN=fake MOCK_SCREEN_ANIMATE=1`) `node web/e2e/screen-stats.mjs <web URL>`:
   off by default, measured numbers in light and dark, kept per Mac, no round-trip line while the hub's health is refused.
 
+#### Clipboard, browser shortcuts and the tab title on the web (#34991)
+
+- **Clipboard** (`clipboard.ts`): noVNC 1.7 already speaks both directions on the wire, ServerCutText / ClientCutText
+  and the Extended Clipboard pseudo-encoding (`0xC0A1E5CE`, UTF-8), and the hub and node relay those bytes unchanged.
+  Before #34991 the page never listened to noVNC's `clipboard` event and never called `clipboardPasteFrom`, so nothing
+  crossed. Now, only while the user is in control (noVNC drops both view only), and with no control of its own:
+  - Remote → here: each text the remote copies goes to this clipboard through the Async Clipboard API. A browser that
+    refuses for want of a recent gesture (Safari) gets it on the next click or key press on the screen, within 30 s; any
+    later, something copied here since could be overwritten.
+  - Here → remote: Ctrl+V or Cmd+V on the screen is kept from noVNC (which would cancel it) and focus moves to a hidden
+    box for that key press, so the browser's own paste lands there. Its `paste` event carries the text with no
+    permission and no prompt in any browser. Where none comes, the Async Clipboard read is tried. The text goes over,
+    the page waits 120 ms for an Extended Clipboard server to fetch it, then presses V on the remote, whose modifier
+    already went down. Text the remote already holds is not sent again. Coming back to the window, or taking control,
+    sends what changed only where reading needs no prompt (`clipboard-read` granted).
+- **Browser shortcuts**: noVNC stops every key it can, so Tab, Ctrl+L and Ctrl+F reach the remote. A browser never
+  gives a page Ctrl/Cmd+T, W, N, Ctrl+Tab or Ctrl+Shift+T: those still work on this browser's own tabs. Full screen
+  with the Keyboard Lock API (Chromium) and sending them from a menu wait on the screen page's UI-governance audit (a
+  manual clipboard panel too), as no new control lands on this standalone page before it.
+- **Tab title** (`title.ts`): the page sets `document.title` to the computer's name and the kind of screen,
+  "Studio Desktop · Screen (VNC)", with the state after it while not live (Connecting, Sign-in needed, Disconnected). A
+  page an app embeds or a chat's side panel shows keeps its title. The computer's page and its terminal spaces name the
+  computer in the App's tab title too (`onMachineTitle`).
+- **Tests**: `clipboard.test.ts`, `title.test.ts`, `ScreenView.clipboard.test.tsx`.
+
 ### Native client in the App (#1343, `apple/Modules/ScreenShare/`, the `screen-share` module)
 
 Picture in Picture (`AVSampleBufferDisplayLayer`) needs access to each frame, which noVNC in a WebView can't provide, so the App speaks RFB itself. The web still uses noVNC.
@@ -1500,7 +1525,8 @@ Flags used:
   - **Bound observations and actions.** The manager can send a sequence of scroll or cursor movements and an optional final click or text edit together if every action uses a token from the same snapshot. It checks the window list for this request and rechecks after an approval wait. Coordinates, inherited focus, keyboard shortcuts, different snapshots, unreadable windows and a listed protected window disable this shortcut. A token identifies a snapshot, and the driver still resolves it. Screen state can change during a call.
   - **Input checks** (`server/internal/protectedapps/input_guard.go`). The manager checks before asking for approval and before dispatch. The node checks direct driver calls at its existing hook. These checks look for disguised app names, suspicious input assembled across calls, and paste risks when a copy source or content is known. They do not monitor the system clipboard. Approved secret references keep their existing ticket path.
   - Input history uses the machine and full conversation identity internally. The driver still sees the short session label. Direct calls share history only within a named driver session. Process and window targets use the checked app and window lists. A bare row belongs to its window. A snapshot token with no proven owner stays unresolved because probing the target window could invalidate the token.
-  - Modified paste shortcuts use the same observed clipboard risk checks. The URL lookalike check examines HTTP(S) hostnames only. Plain text can use the documented `op://vault/item/field` form without authorizing a fill. Structured fills still require their provider and ticket checks.
+  - If the destination of a line reset is unclear, the guard checks subsequent input both with and without the previous line. It keeps up to eight distinct histories per session. If another reset would exceed that limit, specify the target window and try again.
+  - Modified paste shortcuts use the same observed clipboard risk checks. The URL lookalike check examines HTTP(S) hostnames only. In plain text assignments, quote the entire `op://vault/item/field` reference with matching single or double quotes if a name contains spaces. An unquoted value ends at whitespace. This exception covers only the reference and never authorizes a fill. Structured fills still require their provider and ticket checks.
   - This is a heuristic, with possible false positives and missed inputs. It cannot predict script effects or see actions outside the hooks. A process tracks up to 512 sessions, expires inactive input on access after ten minutes, and retains recent terminal or unresolved input fragments in memory. A declined card does not advance history. History describes approved attempts, including ones that may later fail at the driver. Do not log input or clipboard contents.
   - LCU: a native-app question about one of them is declined without a card (`lcuconfirm.NativeApp`). App-less steps already fail there.
   Each refusal tells the model which case applies and what can still be done: only the protected app is off limits, for example "System Settings is on top where this would click; act by `element_token`, or ask the user to move it out of the way or close it". When an app is named or aimed at, the model is told the user does that themselves, on the Mac or through the live screen, and not to retry. The hub log says which rule refused it and the app's name, and nothing else of the call.

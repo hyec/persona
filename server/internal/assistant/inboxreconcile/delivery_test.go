@@ -1377,7 +1377,7 @@ func TestServiceDeliverNotesExplicitNonGoneNeverDetachesOnCacheMiss(t *testing.T
 				Hub:     hub,
 				Store:   func() assistant.Store { return st },
 				Modules: []modapi.Module{},
-				Logf:    t.Logf,
+				Logf:    safeTestLogf(t),
 			})
 			triggerInboxPass(t, ctx, svc, 1)
 			waitUntil(t, 5*time.Second, "send attempted once", func() bool {

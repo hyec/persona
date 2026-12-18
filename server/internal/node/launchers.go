@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -491,7 +492,7 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 			l := proto.Launcher{Name: bin.name, Agent: bin.agent, Source: "zshrc",
 				DisplayName: bin.displayName, RuntimeFallback: bin.agent == agyAgent && !taken[bin.name]}
 			if bin.agent == cursorAgent {
-				l.PermissionModes = cursorACPPermissionModes
+				l.PermissionModes = cursor.ECursorACPPermissionModes
 			}
 			list = append(list, l)
 			if bin.agent == agyAgent && taken[bin.name] {

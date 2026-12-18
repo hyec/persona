@@ -50,6 +50,8 @@
   "draft_decision_undo": "撤销对这份草稿的不处理决定，恢复待处理，不发送回复。",
   "plan_waiting": "有 {n} 件事等你开始",
   "plan_waiting_single": "有一件事等你开始",
+  "worker_plan_covered": "这项工作已在进行或等待验收，请查看原任务。",
+  "worker_plan_rejected": "这份派工未通过检查，请重新发起。",
   "automatic_start_overlap": "这项工作与已有任务重叠。可以让 Persona 继续原任务，或说明哪些工作需要单独进行。",
   "plan_start_overlap_suspected": "这项工作可能已由「{title}」处理。",
   "plan_start_overlap_suspected_untitled": "这项工作可能已有任务在做。",

@@ -58,7 +58,20 @@ enum class HubWebDestination(val routePath: String) {
 
 sealed interface SubwindowMode {
     data object None : SubwindowMode
-    data class AgentInspector(val sessionKey: SessionKey, val tab: SubwindowTab = SubwindowTab.Terminal) : SubwindowMode
+    data class AgentInspector(
+        val sessionKey: SessionKey,
+        val tab: SubwindowTab = SubwindowTab.Terminal,
+        val returnWebDestination: HubWebDestination? = null,
+    ) : SubwindowMode
+    data class TerminalPane(
+        val paneKey: SessionKey,
+        val title: String,
+        val hostKind: String? = null,
+        val workspaceId: String? = null,
+        val tabId: String? = null,
+        val paneId: String = paneKey.sessionId.removePrefix(persona.core.contracts.api.TerminalAddress.PREFIX),
+        val isHomeSpace: Boolean = false,
+    ) : SubwindowMode
     data class NeedsYouReviewer(val interactionId: String? = null) : SubwindowMode
     data object PicoHooks : SubwindowMode
 }
@@ -357,6 +370,16 @@ data class MachineAgentTree(
     val workingCount: Int,
 )
 
+/** Server-reported terminal input control state (`TerminalControlEvent.state`). */
+enum class SpatialTerminalControlState {
+    Unknown,
+    Starting,
+    Active,
+    Busy,
+    TakenOver,
+    Unsupported,
+}
+
 data class TerminalSnapshot(
     val cols: Int = TerminalGeometry.DEFAULT_COLS,
     val rows: Int = TerminalGeometry.DEFAULT_ROWS,
@@ -367,6 +390,8 @@ data class TerminalSnapshot(
     val droppedScrollbackCount: Int = 0,
     val cursorRow: Int? = null,
     val cursorCol: Int? = null,
+    val controlState: SpatialTerminalControlState = SpatialTerminalControlState.Unknown,
+    val controlError: String? = null,
 )
 
 sealed interface PairingStatus {
@@ -525,6 +550,7 @@ data class SpatialUiState(
     val starredMessages: SpatialStarredMessagesState = SpatialStarredMessagesState(),
     val highlightedMessageTarget: HighlightedMessageTarget? = null,
     val agentLifecycle: SpatialAgentLifecycleState = SpatialAgentLifecycleState(),
+    val terminalPanes: SpatialTerminalPanesState = SpatialTerminalPanesState(),
     val drafts: Map<SessionKey, String> = emptyMap(),
     val optimisticMessages: Map<SessionKey, List<OptimisticMessage>> = emptyMap(),
     val pendingPhotos: Map<SessionKey, List<PendingPhoto>> = emptyMap(),
@@ -552,6 +578,8 @@ data class SpatialUiState(
     val savedWorkspace: SpatialWorkspaceSnapshot? = null,
     val hubFeatures: Set<String> = emptySet(),
     val sessionReviews: Map<SessionKey, SpatialSessionReviewState> = emptyMap(),
+    val agentModes: SpatialAgentModesState = SpatialAgentModesState(),
+    val swarmBoard: SpatialSwarmBoardState = SpatialSwarmBoardState(),
 ) {
     /** Clears strictly the top-most visible notice (`bannerNotice`, then `photoNotice`, then `approvalReceipt`). */
     fun withShownNoticeDismissed(): SpatialUiState = when {
@@ -574,8 +602,11 @@ data class SpatialUiState(
 
     /** Authoritative pending interactions sorted oldest-first (memoized once per immutable snapshot). */
     val actionableInteractions: List<Interaction> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val readOnlyStubKeys = sessions
+            .filter(SpatialSwarmBoardModel::isReadOnlySwarmStub)
+            .mapTo(HashSet()) { it.key }
         pendingInteractions
-            .filterNot { it.isDisplayMirror || it.isSupervisorHeld }
+            .filterNot { it.isDisplayMirror || it.isSupervisorHeld || it.sessionKey in readOnlyStubKeys }
             .map { it to (parseTime(it.createdAt)?.toEpochMilli() ?: Long.MAX_VALUE) }
             .sortedBy { it.second }
             .map { it.first }
@@ -602,7 +633,7 @@ data class SpatialUiState(
     }
 
     val needsYouCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        pendingInteractions.count { !it.isDisplayMirror && !it.isSupervisorHeld }
+        actionableInteractions.size
     }
 
     val assistantSessions: List<Session> by lazy(LazyThreadSafetyMode.PUBLICATION) {

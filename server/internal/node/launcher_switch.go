@@ -109,6 +109,9 @@ func (n *Node) putPendingSwitch(id string, ps *proto.PendingSwitch) {
 	} else {
 		n.switches().setPending(id, ps)
 	}
+	if ps != nil {
+		n.clearQueuedModelMemory(id)
+	}
 	n.notifySessions()
 }
 
@@ -234,6 +237,7 @@ func (n *Node) launcherModes(ctx context.Context, id, launcher, from, model, mod
 		return model == "" && mode == "" && effort == "", cancelled, nil
 	}
 	before := n.pendingSwitch(id)
+	beforeModel := n.queuedModelOf(id)
 	ps.At = time.Now().UTC()
 	n.putPendingSwitch(id, &ps)
 	unlock()
@@ -246,6 +250,10 @@ func (n *Node) launcherModes(ctx context.Context, id, launcher, from, model, mod
 		unlock := n.execution().Writes().Take(id)
 		if cur := n.pendingSwitch(id); cur != nil && *cur == ps {
 			n.putPendingSwitch(id, before)
+			if beforeModel != nil {
+				n.putQueuedModel(id, beforeModel)
+				n.notifySessionsSoon()
+			}
 		}
 		unlock()
 		return true, false, err
@@ -1088,7 +1096,7 @@ func (n *Node) applySwitch(ctx context.Context, id, pane string, ps proto.Pendin
 		return "", false, err // as for any message: nothing done, the switch waits (the assistant's is dropped)
 	}
 	row := proto.Session{SessionID: id, Cwd: plan.cwd, Launcher: ps.Launcher, Agent: "claude", Status: proto.StatusIdle,
-		Starting: true, StartedByPersona: had, UpdatedAt: time.Now().UTC(), WorkspaceID: plan.a.WorkspaceID, PendingSwitch: &ps}
+		Starting: true, StartedByPersona: had, UpdatedAt: time.Now().UTC(), WorkspaceID: plan.a.WorkspaceID, SessionPending: &proto.SessionPending{PendingSwitch: &ps}}
 	if !n.switches().begin(id, row) {
 		n.logf("session %s: switch to launcher %s refused: another one is under way", id, ps.Launcher)
 		return "", false, switchUnderWay() // not typed into a pane that one is quitting and starting again (whether or not it ended since)

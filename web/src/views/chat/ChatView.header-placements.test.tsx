@@ -6,6 +6,7 @@
 import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resolveSidebarConversationMenuPlacements } from "../sidebar-conversation-menu-placements";
 import { groupAssistantMenu } from "../agent-menu-layout";
 import { ChatHeaderContribution } from "../shell/chat/ChatHeaderActions";
 import { openAgentMore } from "../../test/agent-menu";
@@ -875,6 +876,29 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
     }]);
     const customized = projectConversationHeaderPlacements(snapshot.layout, snapshot.recommendation);
     expect(resolveConversationHeaderPlacements(width, offered, customized).hiddenIds.has(CONVERSATION_NEW_SEGMENT)).toBe(true);
+  });
+
+  it("respects hidden project and segment commands in the corresponding sidebar layout", () => {
+    const snapshot = makeSnapshot();
+    const effective: UIPlacementBucket[] = [
+      { scope: uIPlacementScope("web:regular"), region_id: REGION,
+        entries: [{ id: uIPlacementID(CONVERSATION_NEW_SEGMENT), visibility: "hidden", binding: { hosts: ["web"] } }] },
+      { scope: uIPlacementScope("web:regular"), region_id: uIPlacementRegionID("core/conversation.header-overflow"),
+        entries: [{ id: uIPlacementID("core/conversation.project"), visibility: "hidden", binding: { hosts: ["web"] } }] },
+    ];
+    const layout = { ...snapshot, effective };
+    expect(resolveSidebarConversationMenuPlacements(layout, "regular")).toMatchObject({ showProject: false, showNewSegment: false });
+    expect(resolveSidebarConversationMenuPlacements(layout, "compact")).toMatchObject({ showProject: true, showNewSegment: true });
+  });
+
+  it("reserves compose for a standalone chat and distinguishes replacement from clearing", () => {
+    const offered = ([CONVERSATION_NEW_CHAT, CONVERSATION_NEW_MAIN, CONVERSATION_CLEAR] as const).map((id) => ({ id, onSelect: vi.fn() }));
+    const { toolbar, overflow } = resolveConversationHeaderPlacements(900, offered);
+    expect(toolbar.find((item) => item.key === CONVERSATION_NEW_CHAT)?.icon).toBe("compose");
+    expect(overflow.find((item) => item.key === CONVERSATION_NEW_MAIN)).toMatchObject({
+      label: t("assistant-assistantchat.new_main_ellipsis"), icon: "repeat",
+    });
+    expect(overflow.find((item) => item.key === CONVERSATION_CLEAR)?.icon).not.toBe("repeat");
   });
 
   it("controls Assistant main chat context actions (compact, clear, new-main) in real time", async () => {

@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/secretref"
 )
 
 // Point is an extension point: a place in the hub a plugin contributes to (docs/plans/plan-extensions.md "contributes").
@@ -35,10 +36,11 @@ type Point struct {
 var connectorID = lazyre.New(`^[a-z][a-z0-9]*$`)
 
 // schemePattern is a secret_providers scheme (op), reservedSchemes the ones no provider may claim: addresses and the
-// app's own links, which a secret field never holds as a reference.
+// app's own links, which a secret field never holds as a reference. The canonical rules live in the secretref leaf so
+// the computer-use node module shares them.
 var (
-	schemePattern   = lazyre.New(`^[a-z][a-z0-9+.-]{0,15}$`)
-	reservedSchemes = []string{"http", "https", "file", "data", "persona", "about", "javascript"}
+	schemePattern   = secretref.SchemePattern
+	reservedSchemes = secretref.ReservedSchemes
 )
 
 // ConnectorItem is a contribution to connectors: the connector protocol's manifest (docs/protocol/connector-protocol.md), known

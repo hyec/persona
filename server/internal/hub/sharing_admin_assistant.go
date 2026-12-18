@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -127,7 +128,7 @@ type adminShareRevokeResponse struct {
 func (h *Hub) adminAssistantShareRoutes(mux *http.ServeMux) {
 	wrap := func(fn func(http.ResponseWriter, *http.Request, managerOwnerStore, string)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			shareHeaders(w)
+			publicshare.ShareHeaders(w)
 			if h.memberRefuses(w) {
 				return
 			}

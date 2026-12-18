@@ -39,5 +39,6 @@ type AgentsDisplay struct {
 	Sort               AgentsSort               `json:"sort"`
 	RowStyle           AgentsRowStyle           `json:"row_style"`
 
+	HideBackgroundUnread      bool `json:"hide_background_unread"`
 	HideAgentIntroducedUnread bool `json:"hide_agent_introduced_unread"`
 }

@@ -326,7 +326,7 @@ export function stateCounts(all: Session[], interactions: readonly Interaction[]
       if (backgroundWaiting(s)) c.waiting++;
       else c.working++;
     } else if (activityOf(s) === "unread") {
-      if (!hideAgentIntroducedUnread || !(s.agent_introduced || s.is_subagent)) c.unread++;
+      if (!hideAgentIntroducedUnread || !(s.background_unread ?? (s.agent_introduced || s.is_subagent))) c.unread++;
     }
   }
   return c;

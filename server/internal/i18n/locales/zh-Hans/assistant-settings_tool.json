@@ -292,6 +292,8 @@
   "change_terminal_cooldown": "终端模型冷却：{changes}。对后续模型不可用暂停生效。",
   "title_kb_rewrite_pacing": "知识库重写节奏",
   "change_kb_rewrite_pacing": "知识库重写节奏：{changes}。知识库会在五分钟内按新节奏运行。",
+  "title_recording_day_audio_upload": "全天录音音频上传",
+  "change_recording_day_audio_upload": "全天录音音频上传：{before} → {after}。",
   "replace_kb_rewrite_pacing": "知识库重写节奏：已保存的设置无法读取，将替换为 {settings}。知识库会在五分钟内按新节奏运行。",
   "title_report_lines": "进展汇报摘要",
   "change_report_lines": "进展汇报摘要：{before} → {after}。从下一次汇报起生效。",

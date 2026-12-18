@@ -36,14 +36,7 @@ func runtimeCompactFixture(t *testing.T) (*Node, *fakeRuntime, func(string, int6
 	cwd := filepath.Join(n.home, ".persona", "assistant")
 	push := func(status string, rev int64, turnError string) {
 		t.Helper()
-		row := proto.Session{SessionID: runtimeCompactTestID, Cwd: cwd, Status: status, Rev: rev, TurnError: turnError}
-		if err := host.peer.Notify("runtime.sessions", map[string]any{"sessions": []proto.Session{row}}); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "runtime row updated", func() bool {
-			got, _, ok := n.runtimes.rowOf(runtimeCompactTestID)
-			return ok && got.Status == status && got.Rev == rev && got.TurnError == turnError
-		})
+		pushAgyRow(t, n, host, proto.Session{SessionID: runtimeCompactTestID, Cwd: cwd, Status: status, Rev: rev, TurnError: turnError})
 	}
 	push(proto.StatusIdle, 1, "")
 	return n, host, push

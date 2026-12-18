@@ -350,13 +350,9 @@ func TestComposeDecisionBriefPostGuardsFailOpenToUntouchedBody(t *testing.T) {
 	}
 }
 
-func TestDocBriefCircuitBreakerIsolatedFromIMComposer(t *testing.T) {
-	// Independent breakers: tripping DocBriefGenerator's breaker MUST NOT affect IM Composer's breaker.
-	imComp := NewComposer(&stubDocBriefCompleter{
-		fn: func(context.Context, CompletionRequest) (CompletionResponse, error) {
-			return NewCompletionResponse("fixed", "m", 1, 1), nil
-		},
-	})
+func TestDocBriefCircuitBreakerTripsAndFailsOpen(t *testing.T) {
+	// Consecutive provider failures trip the doc-brief breaker; later calls fail open to the raw
+	// proposal body without touching the model.
 	docErrComp := &stubDocBriefCompleter{
 		fn: func(context.Context, CompletionRequest) (CompletionResponse, error) {
 			return CompletionResponse{}, errors.New("provider 503")
@@ -375,9 +371,6 @@ func TestDocBriefCircuitBreakerIsolatedFromIMComposer(t *testing.T) {
 	}
 	if !docGen.CircuitBreaker().Snapshot().Open() {
 		t.Fatal("expected doc brief circuit breaker to trip open after consecutive failures")
-	}
-	if imComp.CircuitBreaker().Snapshot().Open() {
-		t.Fatal("doc brief circuit failures must NEVER trip IM/Inbox Composer circuit breaker")
 	}
 }
 

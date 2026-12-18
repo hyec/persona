@@ -165,6 +165,12 @@ type SessionHierarchy struct {
 	ArchiveSource *ArchiveSource `json:"archive_source,omitempty"`
 	// AgentIntroduced marks Agent-introduced sessions (#19545); encoded as top-level "agent_introduced" when true.
 	AgentIntroduced bool `json:"agent_introduced,omitempty"`
+	// ScheduledRun is a runtime hint about a structured scheduler launch, never a session identity.
+	ScheduledRun bool `json:"scheduled_run,omitempty"`
+	// RuntimeFollowup is evidence of subsequent input, even outside Persona.
+	RuntimeFollowup bool `json:"runtime_followup,omitempty"`
+	// BackgroundUnread is the manager's list projection for selective Unread (#34961).
+	BackgroundUnread OptionalBool `json:"background_unread,omitempty"`
 	// TopicSummary carries the lightweight Conversation Topics rollup on assistant conversation list rows when a
 	// durable board exists (#18847 Phase 2). Stored here so ordinary Session rows stay inside their 1,536-byte
 	// allocation size class; encoded as top-level "topic_summary" only when non-nil. Use Session.TopicSummary /
@@ -340,7 +346,7 @@ func (h *SessionHierarchy) empty() bool {
 		h.ParentMachineID == "" && h.A2ATaskID == "" && h.SubagentOrigin == "" &&
 		h.Children == nil && len(h.EngineHistory) == 0 && h.CompletedTodo == nil && len(h.Aliases) == 0 &&
 		len(h.BackgroundEnded) == 0 && h.ContextBreakdown == nil && h.OutputTokens == 0 && len(h.QueuedUnconfirmed) == 0 && len(h.WithdrawnQueuedIDs) == 0 && !h.Deleted && h.View == nil && !h.BotmuxExternalTrigger &&
-		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && h.ContextSampleAt.IsZero() && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && !h.GoalTurn && h.ArchiveSource == nil && !h.AgentIntroduced && h.TopicSummary == nil && h.ExecutionMachineID == "" &&
+		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && h.ContextSampleAt.IsZero() && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && !h.GoalTurn && h.ArchiveSource == nil && !h.AgentIntroduced && !h.ScheduledRun && !h.RuntimeFollowup && h.BackgroundUnread == BoolUnset && h.TopicSummary == nil && h.ExecutionMachineID == "" &&
 		h.ActivitySummary == "" && h.ActivityOriginal == "" &&
 		h.CurrentCwd == "" && h.CurrentWorktree == "" && h.CurrentBranch == ""
 }
@@ -852,6 +858,26 @@ func (s *Session) SetAgentIntroduced(introduced bool) {
 	}
 	h := s.hierarchy()
 	h.AgentIntroduced = introduced
+	s.setHierarchy(h)
+}
+
+// BackgroundUnread reports a list-only classification. It never grants or revokes access.
+func (s *Session) BackgroundUnread() bool {
+	return s.Hierarchy != nil && s.Hierarchy.BackgroundUnread == BoolTrue
+}
+
+// ProjectBackgroundUnread consumes node hints on the manager's copy. A false
+// override lets an introduced session stay visible. Unset keeps legacy behavior.
+func (s *Session) ProjectBackgroundUnread(enabled, background bool) {
+	decided := enabled && s.State == StateUnread && (background || s.IsAgentIntroduced())
+	if !decided && (s.Hierarchy == nil || !s.Hierarchy.ScheduledRun && !s.Hierarchy.RuntimeFollowup && s.Hierarchy.BackgroundUnread == BoolUnset) {
+		return
+	}
+	h := s.hierarchy()
+	h.ScheduledRun, h.RuntimeFollowup, h.BackgroundUnread = false, false, BoolUnset
+	if decided {
+		h.BackgroundUnread = BoolOf(background)
+	}
 	s.setHierarchy(h)
 }
 

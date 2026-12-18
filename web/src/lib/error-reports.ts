@@ -7,7 +7,9 @@
 // Reporting never throws and never reports itself.
 
 import type { ErrorBreadcrumb, ErrorException, ErrorFrame, ErrorLevel, ErrorReport } from "./extension-wire";
-import { listenForWindowErrors, setErrorSink, type ErrorSink } from "./error-hook";
+import { listenForWindowErrors, setErrorSink, urlPath, type ErrorSink } from "./error-hook";
+
+export { urlPath };
 
 export const ERROR_REPORTS_FEATURE = "error_reports";
 export const QUEUE_KEY = "persona.errorReports";
@@ -23,14 +25,6 @@ const MAX_MESSAGE = 1024;
 const MAX_FRAMES = 50;
 
 // ── scrubbing ──────────────────────────────────────────
-
-/** A URL (or a path) cut to its path: no scheme, host, query or fragment. Anything that isn't one stays as it is. */
-export function urlPath(raw: string): string {
-  const s = raw.trim();
-  const m = /^[a-z][a-z0-9+.-]*:\/\/[^/?#\s]*([^?#\s]*)/i.exec(s);
-  if (m) return m[1] || "/";
-  return s.replace(/[?#].*$/s, "");
-}
 
 /** First-pass scrub of free text (an error message): URLs become their path, queries and fragments go, so do e-mail
  *  addresses. The hub scrubs again. */
@@ -494,6 +488,7 @@ const pageSink: ErrorSink = {
   error(error, mechanism) {
     reporter?.capture(error, { mechanism });
   },
+  pathPattern,
 };
 export { navigationCrumb, reportBoundary, reportError, requestCrumb } from "./error-hook";
 

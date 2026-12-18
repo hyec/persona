@@ -26,8 +26,14 @@ const media = vi.hoisted(() => {
   g.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   // jsdom has no CSS namespace
   g.CSS ??= { escape: (s: string) => s.replace(/["\\]/g, "\\$&") };
-  // the card is inside a folded summary, never drawn: the pill shows without any report
-  g.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } };
+  // the plan's chip in the running header is scrolled out of the chat's view: the pill shows
+  g.IntersectionObserver = class {
+    constructor(private cb: IntersectionObserverCallback) {}
+    observe(target: Element) { this.cb([{ target, isIntersecting: false } as unknown as IntersectionObserverEntry], this as unknown as IntersectionObserver); }
+    unobserve() {}
+    disconnect() {}
+    takeRecords() { return []; }
+  };
   return {
     set(q: string, matches: boolean) {
       const e = entry(q);

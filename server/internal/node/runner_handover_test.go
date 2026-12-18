@@ -34,7 +34,7 @@ func resetRunnerHandover(t *testing.T) {
 		runnerHandover.dataDir, runnerHandover.armed, runnerHandover.armedID, runnerHandover.frozen = "", false, "", false
 		runnerHandover.tx, runnerHandover.pending, runnerHandover.adopting, runnerHandover.report = nil, nil, false, nil
 		runnerHandover.Unlock()
-		runnerRecords.Get().Clear()
+		runnerRecords.Clear()
 	}
 	reset()
 	t.Cleanup(reset)
@@ -321,7 +321,7 @@ func killNodeOf(f *cliFixture, q *assistantProc) {
 	f.n.mu.Lock()
 	f.n.processes.Forget(q.id, "", f.n.processes.Session(q.id))
 	f.n.mu.Unlock()
-	runnerRecords.Get().Clear()
+	runnerRecords.Clear()
 }
 
 // A conversation the old image counted but cut, or that it handed over and the new one failed to take over, keeps

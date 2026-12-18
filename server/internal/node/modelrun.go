@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec"
+	"github.com/nwverse/persona/server/internal/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modelhttp"
@@ -927,7 +928,7 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 		// the real ~/.gemini/antigravity-cli. The updater stays off (matching modelRunAgyWarm), so cold runs never spawn
 		// `agy --bg-updater` and `agy --version` child processes.
 		script := "cd " + scriptPath(dir) + " && export AGY_CLI_DISABLE_AUTO_UPDATE=true"
-		if a := agyFileSignInAssignment(iso.DataDir()); a != "" {
+		if a := agy.FileSignInAssignment(iso.DataDir()); a != "" {
 			script += " " + a
 		}
 		script += " && "
@@ -951,7 +952,7 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 			if !iso.ByFlag() {
 				env = append(withoutEnv(env, []string{"HOME", "USERPROFILE"}), "HOME="+iso.Home(), "USERPROFILE="+iso.Home())
 			}
-			cmd.Env = withAgyFileSignIn(env, iso.DataDir())
+			cmd.Env = agy.WithFileSignIn(env, iso.DataDir())
 		}
 		killGroupOnCancel(cmd)
 		return runAgyModelCommandInDetailed(runCtx, cancelRun, cmd, p, iso.Home(), timedOut)
@@ -966,7 +967,7 @@ func runAgyColdIsolated(ctx context.Context, p proto.ModelRunParams, dir, realDa
 	run func(iso agygeminidir.Isolation, includeEffort bool) (proto.ModelRunAnswer, bool, error)) (proto.ModelRunAnswer, error) {
 	byFlag := agygeminidir.Takes(ctx, target, runAgyGeminiDirProbe)
 	for {
-		iso, err := agygeminidir.Prepare(dir, realDataRoot, sourceHome, agySignInFiles, byFlag)
+		iso, err := agygeminidir.Prepare(dir, realDataRoot, sourceHome, agy.SignInFiles, byFlag)
 		if err != nil {
 			return proto.ModelRunAnswer{}, err
 		}

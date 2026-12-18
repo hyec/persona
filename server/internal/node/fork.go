@@ -401,14 +401,8 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 			params["env"] = env
 		}
 	}
-	if h.agent() == agyAgent && st.Launcher != "" {
-		ch, err := n.agyChannelForRuntime(ctx, h, st.Launcher)
-		if err != nil {
-			return "", err
-		}
-		if ch != nil {
-			params["channel"] = ch
-		}
+	if err := n.applyAgySessionParams(ctx, h, source.SessionID, st.Launcher, params, false, true); err != nil {
+		return "", err
 	}
 	if h.agent() == agyAgent && assistant && st.IsMain && st.Guest == nil {
 		profile, err := n.runtimeWriteBoundary(ctx, h, n.runtimeAssistantCwd(source.SessionID, source.Cwd, st), true)
@@ -438,6 +432,7 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 		if n.state != nil {
 			n.state.put(out.ID, sessionState{Cwd: st.Cwd, Launcher: st.Launcher, Model: st.Model,
 				ModelFingerprint: st.ModelFingerprint, ModelEffort: st.ModelEffort, AppMode: st.AppMode, AppModeExplicit: st.AppModeExplicit, AppEffort: st.AppEffort,
+				DispatchReadonly: st.DispatchReadonly,
 				MCPPolicy:        n.forkMCPPolicy(recorded, st.MCPPolicy, st.Launcher, st.Cwd),
 				RuntimeAssistant: true, RemoteAgent: st.RemoteAgent || h.remoteAgent(), Origin: st.Origin, OriginKnown: true, StartedAt: time.Now().UTC()})
 		}
@@ -447,11 +442,12 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 			branch = &proto.Session{SessionID: out.ID}
 		}
 		startParams := runtimeStartParams{
-			Cwd:            firstNonEmpty(st.Cwd, source.Cwd),
-			Launcher:       firstNonEmpty(st.Launcher, source.Launcher),
-			Model:          firstNonEmpty(st.Model, source.Model),
-			Effort:         firstNonEmpty(st.ModelEffort, source.Effort),
-			PermissionMode: st.AppMode,
+			Cwd:             firstNonEmpty(st.Cwd, source.Cwd),
+			Launcher:        firstNonEmpty(st.Launcher, source.Launcher),
+			Model:           firstNonEmpty(st.Model, source.Model),
+			Effort:          firstNonEmpty(st.ModelEffort, source.Effort),
+			PermissionMode:  st.AppMode,
+			EnforceReadonly: st.DispatchReadonly,
 		}
 		n.recordAgyRuntimeStart(h, branch, startParams)
 		n.recordRuntimeStart(h, branch, startParams, "")

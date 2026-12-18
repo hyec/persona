@@ -252,6 +252,10 @@ func (s *Service) queuePRFallback(ctx context.Context, t Todo, ev prRoutedEvent,
 	if t.Supervision == nil {
 		return answer.cause
 	}
+	// Register the PR-channel announcement with the shared window so a concurrent Inbox parked fallback for the
+	// same head collapses onto this wake instead of raising a second supervision round (#34981). The durable wake
+	// below stays authoritative; the window only coordinates the redundant cross-channel announcement.
+	s.prCoalesceVerdict(ev, !ev.ParkAt.IsZero())
 	g := prEventFallbackSignal(t.ID, ev, answer.cause)
 	if ev.Kind == prEventKindConflict {
 		g = prConflictSignal(t.ID, ev.PRURL, ev.HeadSHA)

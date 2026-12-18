@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -33,11 +34,7 @@ func proxyPorts(t *testing.T) (alive, dead string) {
 
 func forgetProxyChecks(t *testing.T) {
 	t.Helper()
-	reset := func() {
-		proxySeen.Lock()
-		proxySeen.m = nil
-		proxySeen.Unlock()
-	}
+	reset := netdiag.ResetProxyChecks
 	reset()
 	t.Cleanup(reset)
 }

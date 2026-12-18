@@ -35,7 +35,7 @@ func (h *Hub) archivedListItem(mid, owner string, row proto.Session) (sessionlis
 	if err != nil {
 		return sessionlist.Item{}, false
 	}
-	item := indexedRow(mid, runtimeListID(mid, row.SessionID), &row, true, owner, "", "", proto.SessionChildren{}, raw, sessionlist.Item{})
+	item := sessionlist.IndexedRow(mid, sessionlist.ListID(mid, row.SessionID), &row, true, owner, "", "", proto.SessionChildren{}, raw, sessionlist.Item{})
 	item.Archived = true
 	return item, true
 }

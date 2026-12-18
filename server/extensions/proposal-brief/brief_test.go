@@ -62,23 +62,27 @@ func TestPrepareSignoffFlagsUnstatedDecision(t *testing.T) {
 	}
 }
 
-func TestPrepareNormalizesDocumentWhitespace(t *testing.T) {
+func TestPrepareLeavesTextEmptyWhenNotComposedWithTrailingWhitespace(t *testing.T) {
 	h := newBriefHandler()
-	raw := "Title   \n\n\n\nBody line   \n"
-	res, err := h.Prepare(context.Background(), wire.OutboundPrepareParams{
-		Surface: "document", Purpose: "inform", Ask: "summarize", Text: raw,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Text == "" {
-		t.Fatal("expected a normalized candidate")
-	}
-	if strings.Contains(res.Text, "\n\n\n") || strings.HasSuffix(res.Text, " ") {
-		t.Fatalf("normalization did not collapse blank lines/trailing spaces: %q", res.Text)
-	}
-	if res.Text != "Title\n\nBody line" {
-		t.Fatalf("normalized = %q", res.Text)
+	for _, tc := range []struct {
+		name    string
+		purpose string
+		raw     string
+	}{
+		{"inform with trailing whitespace", "inform", "Title   \n\n\n\nBody line   \n"},
+		{"proposal_review without model and trailing whitespace", "proposal_review", "# Proposal   \n\n## Background\nDetails with trailing spaces.   \n\n\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := h.Prepare(context.Background(), wire.OutboundPrepareParams{
+				Surface: "document", Purpose: tc.purpose, Ask: "summarize", Text: tc.raw,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Text != "" {
+				t.Fatalf("when !outcome.composed, out.Text must be empty (avoid spurious doc_guard_rejected), got %q", res.Text)
+			}
+		})
 	}
 }
 

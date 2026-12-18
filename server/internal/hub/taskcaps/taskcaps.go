@@ -61,22 +61,28 @@ func (p Presence) SummaryV2() bool {
 	return p.Contracts() && p.has(assistantwire.CapabilityTaskSummaryV2)
 }
 
+// Rounds reports whether the manager serves GET /api/v1/tasks/{id}/rounds (#34745).
+func (p Presence) Rounds() bool {
+	return p.Contracts() && p.has(assistantwire.CapabilityTaskRounds)
+}
+
 // Aggregate folds the live manager presences into the flags the hub may publish for a merged Core Task read.
 // Contracts is false for an empty roster or when any participant lacks the contract; the other booleans mean every
 // participant shares the finer capability. The caller assembles the ordered hello slice so the protocol documentation
 // parser can read the flags in the hub root package.
-func Aggregate(presences []Presence) (contracts, writes, search, summaryV2 bool) {
+func Aggregate(presences []Presence) (contracts, writes, search, summaryV2, rounds bool) {
 	if len(presences) == 0 {
-		return false, false, false, false
+		return false, false, false, false, false
 	}
-	writes, search, summaryV2 = true, true, true
+	writes, search, summaryV2, rounds = true, true, true, true
 	for _, presence := range presences {
 		if !presence.Contracts() {
-			return false, false, false, false
+			return false, false, false, false, false
 		}
 		writes = writes && presence.Writes()
 		search = search && presence.Search()
 		summaryV2 = summaryV2 && presence.SummaryV2()
+		rounds = rounds && presence.Rounds()
 	}
-	return true, writes, search, summaryV2
+	return true, writes, search, summaryV2, rounds
 }

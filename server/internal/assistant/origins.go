@@ -350,7 +350,7 @@ type BackfillResult struct {
 }
 
 // backfillOrigins notes an origin for every assistant conversation of the list that has none (redo: and judges the
-// backfill's own again). It never replaces one the start noted, so it can run any number of times.
+// backfill's own again). It never replaces one the start noted, and leaves a new one to a side start in flight (#35008).
 func (s *Service) backfillOrigins(ctx context.Context, machine string, list []proto.Session, redo bool) (BackfillResult, error) {
 	res := BackfillResult{Filled: map[string]int{}}
 	b := &s.origins
@@ -377,7 +377,7 @@ func (s *Service) backfillOrigins(ctx context.Context, machine string, list []pr
 			}
 			continue
 		}
-		if o != nil && (o.By != originByBackfill || !redo) || o == nil && !redo && b.checked[c.SessionID] {
+		if o != nil && (o.By != originByBackfill || !redo) || o == nil && (!redo && b.checked[c.SessionID] || s.startingAssistants.AsideStarting(s.canonical(firstNonEmpty(c.MachineID, machine)))) {
 			continue
 		}
 		todo = append(todo, c)

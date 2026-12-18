@@ -1,7 +1,7 @@
 // Package meetingbook is the assistant root's wiring for the resident meeting-session book: it builds the one
-// meetingsessionapp.Service with the root Service's machine, clock, room and save callbacks, parses the raw Agent
-// prompt hook event into the book's prompt rule, and adapts the book to the recording module's SessionPort. It lives
-// outside the assistant root package so the root ratchet counts only the thin forwarders left there.
+// meetingsessionapp.Service with the root Service's machine, clock and save callbacks, parses the raw Agent prompt hook
+// event into the book's prompt rule, and adapts the book to the recording module's SessionPort. It lives outside the
+// assistant root package so the root ratchet counts only the thin forwarders left there.
 //
 //persona:layer application
 package meetingbook
@@ -9,13 +9,16 @@ package meetingbook
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/meetingsession"
 	"github.com/nwverse/persona/server/internal/meetingsession/meetingsessionadapt"
 	"github.com/nwverse/persona/server/internal/meetingsession/meetingsessionapp"
+	"github.com/nwverse/persona/server/internal/meetingsessionwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // ErrNoRecording is what a turn send answers when the recording module is absent, matching the root's old error.
@@ -42,14 +45,13 @@ type Deps struct {
 	now              func() time.Time
 	canonicalMachine func(string) string
 	sameMachine      func(a, b string) bool
-	room             func(session string) bool
 	saveError        func(error)
 }
 
 // NewDeps assembles the book's root callbacks in construction order.
 func NewDeps(store meetingsessionapp.SettingsStore, now func() time.Time, canonicalMachine func(string) string,
-	sameMachine func(a, b string) bool, room func(session string) bool, saveError func(error)) Deps {
-	return Deps{store: store, now: now, canonicalMachine: canonicalMachine, sameMachine: sameMachine, room: room, saveError: saveError}
+	sameMachine func(a, b string) bool, saveError func(error)) Deps {
+	return Deps{store: store, now: now, canonicalMachine: canonicalMachine, sameMachine: sameMachine, saveError: saveError}
 }
 
 // New builds the one resident book over the root's settings store and callbacks.
@@ -58,7 +60,6 @@ func New(d Deps) *meetingsessionapp.Service {
 		meetingsessionapp.WithNow(d.now),
 		meetingsessionapp.WithCanonicalMachine(d.canonicalMachine),
 		meetingsessionapp.WithSameMachine(d.sameMachine),
-		meetingsessionapp.WithRoomCheck(d.room),
 		meetingsessionapp.WithSaveErrorHandler(d.saveError))
 }
 
@@ -129,14 +130,19 @@ func Stopped(status string) meetingsession.StopStatus {
 	return meetingsessionadapt.StopStatusFromSessionStatus(status)
 }
 
-// Port is the recording module's SessionPort over the one resident book. The accessor is unexported so the package
-// adds no exported-field record; NewPort is the only construction path.
+// Port is the recording module's SessionPort over the one resident book: turns, Just-me marks, guests and rooms. The
+// accessors are unexported so the package adds no exported-field record; NewPort is the only construction path.
 type Port struct {
-	book func() *meetingsessionapp.Service
+	book             func() *meetingsessionapp.Service
+	defaultRoomTools func() []string
 }
 
-// NewPort builds the SessionPort over the root's singleton accessor.
-func NewPort(book func() *meetingsessionapp.Service) Port { return Port{book: book} }
+// NewPort builds the SessionPort over the root's singleton accessor. defaultRoomTools supplies the meeting room's tool
+// list when GuestSetRoom registers a room without explicit tools; it is the root's module-aware list and is read on
+// each call so a module loaded after construction is honored.
+func NewPort(book func() *meetingsessionapp.Service, defaultRoomTools func() []string) Port {
+	return Port{book: book, defaultRoomTools: defaultRoomTools}
+}
 
 func (p Port) SessionTurnSent(ctx context.Context, machine, session, domain string, persona bool) (time.Time, error) {
 	return p.book().TurnSent(ctx, machine, session, domain, persona)
@@ -161,6 +167,39 @@ func (p Port) SessionTurnAgentRunning(ctx context.Context, machine string) (bool
 func (p Port) SessionJustMeMark(machine, session string) func() {
 	return p.book().JustMeMark(machine, session)
 }
+
+// GuestOf is the resident book's exact-machine guest lookup.
+func (p Port) GuestOf(ctx context.Context, machine, session string) ([]string, bool, error) {
+	return p.book().GuestOf(ctx, machine, session)
+}
+
+// RoomOf is the resident book's room-to-recording lookup.
+func (p Port) RoomOf(ctx context.Context, machine, session string) (string, bool, error) {
+	return p.book().RoomOf(ctx, machine, session)
+}
+
+// GuestSetRoom registers a meeting room. Without explicit tools it fills the host's default room tool list, matching
+// the assistant root's guestSetRoom; the record shape is the frozen meetingsessionwire.GuestRecord.
+func (p Port) GuestSetRoom(ctx context.Context, machine, id, recording string, tools ...string) error {
+	if len(tools) == 0 {
+		tools = p.defaultRoomTools()
+	}
+	rec := meetingsessionwire.GuestRecord{
+		MachineID: wireids.MachineID(machine),
+		Tools:     slices.Clone(tools),
+		Kind:      meetingsessionwire.GuestKindMeeting,
+		DomainID:  meetingsessionwire.DomainID(recording),
+	}
+	return p.book().PutGuest(ctx, id, rec)
+}
+
+// GuestDrop forgets a guest or room and its runtime mirrors.
+func (p Port) GuestDrop(ctx context.Context, id string) error {
+	return p.book().DropGuest(ctx, id)
+}
+
+// IsRoom reports whether session is a meeting room on any machine.
+func (p Port) IsRoom(session string) bool { return p.book().IsRoom(session) }
 
 // Hooks is the assistant root's guarded view of the one book. While the recording module is absent (On reports false)
 // reads answer their zero values, writes are dropped and TurnSent answers ErrNoRecording, exactly the root's

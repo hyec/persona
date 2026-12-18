@@ -993,6 +993,7 @@ func (e *todoEventEnv) leaders(ids ...string) {
 	for _, id := range ids {
 		if id != "" {
 			rows = append(rows, db.ConversationSpace{MachineID: machine, SessionID: id})
+			e.f.listSession(machine, id) // a direction's conversation is listed: its space is read from it (#34853)
 		}
 	}
 	e.s.noteConversationSpaces(ctx, rows)
@@ -4097,6 +4098,18 @@ func spaceSupervised(s *Service, space, lead string) {
 	defer s.trackReg.mu.Unlock()
 	s.trackReg.list, s.trackReg.at = append(s.builtinTracks(), trackEntry{Slug: space, Config: assistantwire.TrackKindConfig{
 		Supervision: "none"}, Supervisor: lead}), time.Now()
+	s.directions.seats.Invalidate()
+}
+
+// privateSpace turns space's privacy on (SpacePrivacy), as the owner does in its settings.
+func privateSpace(s *Service, space string) {
+	s.trackReg.mu.Lock()
+	for i := range s.trackReg.list {
+		if s.trackReg.list[i].Slug == space {
+			s.trackReg.list[i].Config.SpacePrivacy = true
+		}
+	}
+	s.trackReg.mu.Unlock()
 	s.directions.seats.Invalidate()
 }
 

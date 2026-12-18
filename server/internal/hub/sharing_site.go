@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -109,53 +109,6 @@ func (h *Hub) loadSharingSite(ctx context.Context) {
 	})
 }
 
-// isPublicShareOrigin reports whether raw is a canonical HTTP(S) origin reachable from the internet (not a loopback,
-// RFC1918/ULA private, CGNAT/VPN, link-local, or local-only hostname).
-func isPublicShareOrigin(raw string) bool {
-	origin := canonicalShareOrigin(raw)
-	if origin == "" {
-		return false
-	}
-	u, err := url.Parse(origin)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if host == "" {
-		return false
-	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		ip = ip.Unmap()
-		if ip.Zone() != "" {
-			return false
-		}
-		_, ok := publicIP(ip)
-		return ok && ip.IsGlobalUnicast()
-	}
-	if host == "localhost" || !strings.Contains(host, ".") || strings.HasPrefix(host, ".") || strings.Contains(host, "..") {
-		return false
-	}
-	for _, suffix := range []string{".localhost", ".local", ".home.arpa", ".internal", ".lan", ".localdomain", ".invalid"} {
-		if strings.HasSuffix(host, suffix) {
-			return false
-		}
-	}
-	return true
-}
-
-// originFromPublicURL parses an explicit http:// or https:// address whose path is empty or "/".
-func originFromPublicURL(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || !strings.Contains(raw, "://") {
-		return ""
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return ""
-	}
-	return canonicalShareOrigin(u.Scheme + "://" + u.Host)
-}
-
 // localPublicShareOrigins returns this hub's explicitly configured internet-reachable origins (public_url and
 // public.advertise, never unmanaged interface IPv6 addresses).
 func (h *Hub) localPublicShareOrigins() []string {
@@ -176,49 +129,29 @@ func (h *Hub) localPublicShareOrigins() []string {
 	}
 	var out []string
 	add := func(origin string) {
-		if isPublicShareOrigin(origin) && !slices.Contains(out, origin) {
+		if publicshare.IsPublicOrigin(origin) && !slices.Contains(out, origin) {
 			out = append(out, origin)
 		}
 	}
-	add(originFromPublicURL(h.cfg.PublicURL))
+	add(publicshare.PublicURLOrigin(h.cfg.PublicURL))
 	for _, raw := range h.cfg.Public.Advertise {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
 			continue
 		}
 		if strings.Contains(raw, "://") {
-			add(originFromPublicURL(raw))
+			add(publicshare.PublicURLOrigin(raw))
 			continue
 		}
 		if port > 0 {
 			if ep, ok := configuredEndpoint(raw, scheme, port, time.Time{}); ok {
-				add(canonicalShareOrigin(ep.URL))
+				add(publicshare.CanonicalOrigin(ep.URL))
 			}
 		} else {
-			add(originFromPublicURL(scheme + "://" + raw))
+			add(publicshare.PublicURLOrigin(scheme + "://" + raw))
 		}
 	}
 	return out
-}
-
-func shareOriginRank(origin string, local bool) int {
-	u, err := url.Parse(origin)
-	if err != nil {
-		return 1 << 20
-	}
-	_, ipErr := netip.ParseAddr(u.Hostname())
-	isIP := ipErr == nil
-	rank := 0
-	if u.Scheme != "https" {
-		rank += 4
-	}
-	if isIP {
-		rank += 2
-	}
-	if !local {
-		rank++
-	}
-	return rank
 }
 
 func (h *Hub) sharingOriginConflicts(origin string) bool {
@@ -242,10 +175,10 @@ func (h *Hub) defaultSharingOrigin() string {
 	best := ""
 	bestRank := 1 << 30
 	consider := func(origin string, local bool) {
-		if !isPublicShareOrigin(origin) || h.sharingOriginConflicts(origin) {
+		if !publicshare.IsPublicOrigin(origin) || h.sharingOriginConflicts(origin) {
 			return
 		}
-		rank := shareOriginRank(origin, local)
+		rank := publicshare.RankOrigin(origin, local)
 		if rank < bestRank {
 			best, bestRank = origin, rank
 		}
@@ -268,7 +201,7 @@ func (h *Hub) defaultSharingOrigin() string {
 				origins = vh.rec.AppOrigins
 			}
 			for _, raw := range origins {
-				consider(originFromPublicURL(raw), false)
+				consider(publicshare.PublicURLOrigin(raw), false)
 			}
 		}
 	}
@@ -294,7 +227,7 @@ func (h *Hub) sharingOriginTarget() (origin, source string, dedicated bool) {
 		return "", "", false
 	}
 	if h.cfg.Sharing != nil && strings.TrimSpace(h.cfg.Sharing.PublicOrigin) != "" {
-		if o := canonicalShareOrigin(strings.TrimSpace(h.cfg.Sharing.PublicOrigin)); o != "" {
+		if o := publicshare.CanonicalOrigin(strings.TrimSpace(h.cfg.Sharing.PublicOrigin)); o != "" {
 			return o, "config", !h.isAppOrigin(o, nil)
 		}
 		return "", "config", false
@@ -365,7 +298,7 @@ func (h *Hub) appOrigins(r *http.Request) []string {
 		if err != nil || u.Host == "" {
 			continue
 		}
-		if o := canonicalShareOrigin(u.Scheme + "://" + u.Host); o != "" && !slices.Contains(out, o) {
+		if o := publicshare.CanonicalOrigin(u.Scheme + "://" + u.Host); o != "" && !slices.Contains(out, o) {
 			out = append(out, o)
 		}
 	}
@@ -379,34 +312,18 @@ func (h *Hub) isAppOrigin(origin string, r *http.Request) bool {
 	return slices.Contains(h.appOrigins(r), origin)
 }
 
-// normalizeSharingSite accepts what a person types: surrounding spaces, a missing scheme (https) and one trailing
-// slash; the result is then held to canonicalShareOrigin.
-func normalizeSharingSite(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	if !strings.Contains(raw, "://") {
-		raw = "https://" + raw
-	}
-	if u, err := url.Parse(raw); err == nil && u.Path == "/" && u.RawQuery == "" && u.Fragment == "" {
-		raw = strings.TrimSuffix(raw, "/")
-	}
-	return raw
-}
-
 // checkSharingSite returns the canonical origin, or a code saying why raw can't be the sharing site: not a valid
 // origin, private-network-only mode, a private/local address outsiders cannot open, or a conflict with published
 // pages, previews, or the sandbox origin.
 func (h *Hub) checkSharingSite(raw string, r *http.Request) (string, string) {
-	origin := canonicalShareOrigin(normalizeSharingSite(raw))
+	origin := publicshare.CanonicalOrigin(publicshare.NormalizeSiteInput(raw))
 	if origin == "" {
 		return "", "site_invalid"
 	}
 	if h.cfg != nil && h.cfg.Security.PrivateNetworkOnly {
 		return "", "site_private_network"
 	}
-	if !isPublicShareOrigin(origin) {
+	if !publicshare.IsPublicOrigin(origin) {
 		return "", "site_private_address"
 	}
 	if h.cfg == nil {
@@ -485,7 +402,7 @@ func (h *Hub) sharingSiteEditor(ctx context.Context, r *http.Request, enroll boo
 		binding, release, err = owners.AdmitOwner(ctx, h.hubID(), hash)
 	}
 	if err != nil {
-		if errors.Is(err, db.ErrOwnerAdmission) && !enroll && firstShareEligible(r) {
+		if errors.Is(err, db.ErrOwnerAdmission) && !enroll && publicshare.FirstShareEligible(p.ID, p.Role, p.Kind) {
 			// Not the owner's yet, but its first share or this change makes it so (the write decides, under locks).
 			return true, ""
 		}
@@ -497,13 +414,6 @@ func (h *Hub) sharingSiteEditor(ctx context.Context, r *http.Request, enroll boo
 		return false, "needs_admin"
 	}
 	return true, ""
-}
-
-// firstShareEligible is a read-only guess for a caller not yet bound on a hub with at most one owner: an ordinary
-// full device credential would be enrolled by its first share.
-func firstShareEligible(r *http.Request) bool {
-	p := principalOf(r.Context())
-	return p.ID != "" && db.OrdinaryOwnerCredential(p.Role, p.Kind)
 }
 
 func (h *Hub) sharingSiteView(ctx context.Context, r *http.Request) sharingSiteView {

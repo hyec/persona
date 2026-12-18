@@ -50,7 +50,7 @@ func FastDoneSessionReady(
 		c.State == proto.StateNeedsYou || c.PendingInteractions > 0 ||
 		c.State == proto.StateWorking && !c.BackgroundWorking ||
 		len(c.Queued) > 0 || c.QueuedRelayed > 0 || hasPendingInput || queuedOut ||
-		c.PendingSwitch != nil || c.PendingEffort != nil || c.BypassPending || c.UltracodePending ||
+		c.PendingSwitchValue() != nil || c.PendingEffort != nil || c.BypassPending || c.UltracodePending ||
 		strings.TrimSpace(c.TurnError) != "" || c.TurnErrorKind != "" || c.TurnErrorResumes ||
 		rateLimited || limitWaiting || hasTurnError || taskprojection.AliveBackgroundWork(c, now) {
 		return false

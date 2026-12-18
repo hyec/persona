@@ -1248,10 +1248,10 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		if g.Todo == "" {
 			name := cmp.Or(s.leaderNames(ctx, []string{g.RaisedBy})[g.RaisedBy], g.RaisedBy)
 			ev := leaderdown.NewEvent(g.Report, g.To, g.RaisedBy, g.SpaceSlug, g.Machine, g.Session, g.Launcher, g.Key, g.Detail, g.At)
-			return leaderdown.Entry(ev, leaderdown.NewInfo(false, "", "", name, g.SpaceSlug, s.privateSupervisor(ctx, g.SpaceSlug)), s.privateSpaceName(ctx)), true, false
+			return leaderdown.Entry(ev, leaderdown.NewInfo(false, "", "", name, g.SpaceSlug, s.noticePrivate(ctx, g.SpaceSlug, g.RaisedBy)), s.privateSpaceName(ctx)), true, false
 		}
 	case sigDirectionIdle: // direction-level, no to-do: one line in main that nothing will wake the direction (#33595)
-		if s.privateSupervisor(ctx, g.SpaceSlug) {
+		if s.noticePrivate(ctx, g.SpaceSlug, g.RaisedBy) { // a space it raised without could not be told: private
 			return prompts.SuperviseEntry{Kind: g.Kind, Title: s.privateSpaceName(ctx), Detail: g.Kind}, g.To != "", false
 		}
 		return prompts.SuperviseEntry{Kind: g.Kind, Title: s.originDisplayName(ctx, s.settings(ctx), g.RaisedBy), Detail: g.Detail}, g.To != "", false
@@ -1632,7 +1632,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	}
 	if g.Kind == sigEscalated || g.Kind == sigLeaderStuck || g.Unreachable || g.Kind == sigStuckEscalated {
 		seat, _ := s.activeSupervisor(ctx, v.Supervisor)
-		if s.privateSupervisor(ctx, cmp.Or(g.SpaceSlug, seat.Space)) {
+		if s.privateSupervisor(ctx, cmp.Or(g.SpaceSlug, seat.Space)) || g.Kind == sigLeaderStuck && s.noticePrivate(ctx, g.SpaceSlug, g.RaisedBy) {
 			return prompts.SuperviseEntry{ID: t.ID, Kind: g.Kind, Title: s.privateSpaceName(ctx), Detail: g.Kind, SupervisorGone: g.Unreachable}, true, false
 		}
 	}

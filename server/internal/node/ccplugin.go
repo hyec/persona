@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -191,17 +192,42 @@ type ccPluginCompaction struct {
 	started   time.Time
 }
 
-// ccPluginRegistry is every session whose plugin polled this node since it started; its zero value is ready.
+// ccPluginRegistry is every session whose plugin polled this node since it started; its zero value is ready. The
+// permission ledger (pending/completed requests) is process-long when a Resident kernel is bound: every Node
+// generation shares it through resident.PermLedger (#33387 W6-3b). Without a Resident (ServeStandalone/tests) it
+// lazily owns a private ledger, so the zero value stays usable and behaviour is unchanged.
 type ccPluginRegistry struct {
-	refreshed      atomic.Int64 // last immediate process refresh, Unix nanoseconds
-	mu             sync.Mutex
-	sessions       map[string]*ccPluginSession
-	queued         map[string]ccPluginQueuedSettings
-	compactions    map[string]ccPluginCompaction
-	personaHooks   map[string]ccPluginPersonaHook
-	perms          map[ccPluginPermID]*ccPluginPerm
-	completedReqs  map[ccPluginPermID]time.Time
-	completedTools map[string]time.Time
+	refreshed    atomic.Int64 // last immediate process refresh, Unix nanoseconds
+	mu           sync.Mutex
+	sessions     map[string]*ccPluginSession
+	queued       map[string]ccPluginQueuedSettings
+	compactions  map[string]ccPluginCompaction
+	personaHooks map[string]ccPluginPersonaHook
+	// ledger is the permission authority. nil until bound to the shared
+	// Resident ledger or lazily created as this registry's private ledger.
+	ledger *resident.PermLedger
+}
+
+// permLedger returns the permission ledger, creating a private one for a
+// zero-value/standalone registry. The registry lock only guards the pointer
+// swap; ledger operations take the ledger's own lock afterwards, so the lock
+// order is registry.mu -> resident.PermLedger.mu and never reversed.
+func (r *ccPluginRegistry) permLedger() *resident.PermLedger {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ledger == nil {
+		r.ledger = resident.NewPermLedger()
+	}
+	return r.ledger
+}
+
+// bindPermLedger shares the process-long Resident ledger with every Node
+// generation assembled in AttachWithTransport. It runs once per Node before
+// Serve starts accepting plugin requests.
+func (r *ccPluginRegistry) bindPermLedger(l *resident.PermLedger) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ledger = l
 }
 
 // beginCompaction records the start for id, replacing an older report of that session and expiring abandoned ones.
@@ -379,16 +405,8 @@ func (r *ccPluginRegistry) classicPassedOver(id string, pid int) bool {
 
 // cancelPermissions withdraws every active plugin permission card for one session and process.
 func (r *ccPluginRegistry) cancelPermissions(sessionID string, pid int) {
-	var toCancel []*ccPluginPerm
-	r.mu.Lock()
-	for _, p := range r.perms {
-		if p.sessionID == sessionID && p.pid == pid {
-			toCancel = append(toCancel, p)
-		}
-	}
-	r.mu.Unlock()
-	for _, p := range toCancel {
-		p.cancelAsPassthrough()
+	for _, p := range r.permLedger().CancelSession(sessionID, pid) {
+		p.CancelAsPassthrough()
 	}
 }
 

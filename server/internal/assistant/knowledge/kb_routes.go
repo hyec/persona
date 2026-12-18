@@ -462,12 +462,55 @@ func (s *Component) routes() {
 			return
 		}
 		// results=1: entries ranked, a few lines each (the app since 2026-10-31); otherwise the lines as found.
-		isExt := r.Header.Get(assistantwire.RoleHeader) == roleExtension
+		isExt := r.Header.Get(assistantwire.RoleHeader) == roleExtension || strings.TrimSpace(r.Header.Get(assistantwire.ExtensionHeader)) != ""
 		var extGrant DocGrant
 		if isExt {
 			extGrant = s.host.ExtensionGrant(r.Context(), r.Header.Get(assistantwire.ExtensionHeader))
 		}
 		if r.URL.Query().Get("results") == "1" {
+			type kbSearchResultsResponse struct {
+				Results          []kb.Result `json:"results"`
+				MeetingNoMatched bool        `json:"meeting_no_matched,omitempty"`
+			}
+			filterMeetingNo := func(res []kb.Result) ([]kb.Result, bool) {
+				if kind != kb.KindRecording {
+					return res, false
+				}
+				want := strings.TrimSpace(r.URL.Query().Get("meeting_no"))
+				if want == "" {
+					return res, false
+				}
+				var matched, unlinked []kb.Result
+				for _, item := range res {
+					ok, conflict := e.Store.RecordingMeetingNoMatch(item.Entry.ID, want)
+					switch {
+					case ok:
+						matched = append(matched, item)
+					case !conflict:
+						unlinked = append(unlinked, item)
+					}
+				}
+				if len(matched) > 0 {
+					return matched, true
+				}
+				return unlinked, false
+			}
+			if r.URL.Query().Get("tiered") == "1" {
+				messages := r.URL.Query().Get("messages") != "0"
+				var skipPath func(rel string) bool
+				if isExt {
+					skipPath = DocSkipPath(e, func(sensitive bool, category string) bool {
+						return kbDocHiddenForGrant(extGrant, sensitive, category)
+					})
+				}
+				res := e.SearchTieredResults(q, kind, messages, 80, skipPath)
+				res, matched := filterMeetingNo(res)
+				if res == nil {
+					res = []kb.Result{}
+				}
+				apierr.WriteJSON(w, kbSearchResultsResponse{Results: res, MeetingNoMatched: matched})
+				return
+			}
 			var res []kb.Result
 			if kind == "" && !isExt {
 				res = e.Find(q, 80)
@@ -483,10 +526,11 @@ func (s *Component) routes() {
 				}
 				res = res[:min(len(res), 80)]
 			}
+			res, matched := filterMeetingNo(res)
 			if res == nil {
 				res = []kb.Result{}
 			}
-			apierr.WriteJSON(w, map[string]any{"results": res})
+			apierr.WriteJSON(w, kbSearchResultsResponse{Results: res, MeetingNoMatched: matched})
 			return
 		}
 		messages := r.URL.Query().Get("messages") != "0"

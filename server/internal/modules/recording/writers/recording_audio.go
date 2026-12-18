@@ -5,13 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"math"
 	"os"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
 // A hub-mode meeting's audio (docs/assistant/meeting-minutes.md "Audio from the phone", "Gaps and the final pass"):
@@ -49,19 +48,6 @@ type audioChunk struct {
 }
 
 func (c audioChunk) end() int64 { return c.From + c.N }
-
-// chunkName is the file of the chunk starting at sample from.
-func chunkName(from int64) string { return strconv.FormatInt(from, 10) + ".pcm" }
-
-// chunkFrom is the first sample of the chunk file name, false when it is not one.
-func chunkFrom(name string) (int64, bool) {
-	digits, ok := strings.CutSuffix(name, ".pcm")
-	if !ok || digits == "" || strings.TrimLeft(digits, "0123456789") != "" {
-		return 0, false
-	}
-	n, err := strconv.ParseInt(digits, 10, 64)
-	return n, err == nil && chunkName(n) == name
-}
 
 // audioIndex is index.json.
 type audioIndex struct {
@@ -164,7 +150,7 @@ func (rec *audioRec) loadLocked(s *store, id string) error {
 	}
 	var chunks []audioChunk
 	for _, ent := range entries {
-		from, ok := chunkFrom(ent.Name())
+		from, ok := recordingwire.AudioChunkFrom(ent.Name())
 		if !ok || !ent.Type().IsRegular() {
 			continue
 		}
@@ -266,7 +252,7 @@ func (rec *audioRec) fileLocked(s *store, id string, from int64, create bool) (*
 	if create {
 		flags |= os.O_CREATE | os.O_TRUNC
 	}
-	f, err := os.OpenFile(s.audioPath(id, chunkName(from)), flags, 0o600)
+	f, err := os.OpenFile(s.audioPath(id, recordingwire.AudioChunkName(from)), flags, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -420,36 +406,8 @@ func (s *store) audioSync(id string, rec *audioRec, last int64) (ack float64, mo
 		}
 	}
 	held := rec.heldLocked()
-	gaps := GapsIn(held, 0, gapsTo(held, rec.end))
+	gaps := GapsIn(held, 0, recordingwire.AudioGapsTo(held, rec.end))
 	return sampleAt(ackAt), !rec.known || !sameSpans(gaps, rec.gaps), nil
-}
-
-// gapsTo is where a recording's gaps end: its end (rounded to a sample) once it is known, else the end of the latest
-// audio held (during the meeting the gaps are those before ready.from).
-func gapsTo(held [][2]float64, end float64) float64 {
-	if end > 0 {
-		if math.IsInf(end, 0) || end >= float64(MaxAudioSeconds) {
-			return float64(MaxAudioSeconds)
-		}
-		return sampleAt(atSample(end))
-	}
-	if n := len(held); n > 0 {
-		return held[n-1][1]
-	}
-	return 0
-}
-
-// checkedAudioSample converts a recording timestamp in seconds to a sample index without overflowing int64.
-// Finite timestamps past MaxAudioSeconds clamp to audioMost+1 so writes report ErrAudioFull and reads report io.EOF
-// consistently across architectures.
-func checkedAudioSample(at float64) (int64, bool) {
-	if math.IsNaN(at) || math.IsInf(at, 0) || at < 0 {
-		return -1, false
-	}
-	if at >= float64(MaxAudioSeconds+1) {
-		return audioMost + 1, true
-	}
-	return atSample(at), true
 }
 
 // audioGaps are recording id's gaps for a recording that ends at end (0: not known yet), from the audio held now;
@@ -465,7 +423,7 @@ func (e *engine) audioGaps(id string, end float64) [][2]float64 {
 	if rec.gone() == nil && rec.loadLocked(st, id) == nil {
 		held = rec.heldLocked()
 	}
-	gaps := GapsIn(held, 0, gapsTo(held, end))
+	gaps := GapsIn(held, 0, recordingwire.AudioGapsTo(held, end))
 	rec.end, rec.gaps, rec.known = end, gaps, true
 	return gaps
 }
@@ -596,7 +554,7 @@ func (w *AudioWriter) Write(at float64, pcm []byte) error {
 	if w.closed.Load() {
 		return os.ErrClosed
 	}
-	s, ok := checkedAudioSample(at)
+	s, ok := recordingwire.CheckedAudioSample(at)
 	if !ok || len(pcm)%2 != 0 {
 		return ErrBadAudio
 	}
@@ -693,7 +651,7 @@ func (e *engine) audioReader(rawID string) (string, *audioRec, bool, error) {
 // 0 or more, a body that is not whole samples), ErrReadOnly, ErrNotHub, ErrTranscriptExpired, ErrTranscriptionFinal;
 // ErrAudioFull, with the gaps, when some of it lies past MaxAudioSeconds (the rest is stored).
 func (e *engine) AudioPut(rawID string, at float64, pcm []byte) ([][2]float64, error) {
-	s, ok := checkedAudioSample(at)
+	s, ok := recordingwire.CheckedAudioSample(at)
 	var bad error
 	if !ok || len(pcm)%2 != 0 {
 		bad = ErrBadAudio
@@ -724,7 +682,7 @@ func (e *engine) AudioPut(rawID string, at float64, pcm []byte) ([][2]float64, e
 // n < len(p) where a hole starts (0 when from is in one), io.EOF when nothing is held at or after from (also once the
 // audio is gone). ErrRecordingDeleted, ErrNotFound; ErrBadAudio for a position that is not 0 or more.
 func (e *engine) AudioRead(rawID string, from float64, p []byte) (int, error) {
-	s, ok := checkedAudioSample(from)
+	s, ok := recordingwire.CheckedAudioSample(from)
 	if !ok {
 		return 0, ErrBadAudio
 	}
@@ -754,7 +712,7 @@ func (e *engine) AudioRead(rawID string, from float64, p []byte) (int, error) {
 		}
 		c := rec.chunks[i]
 		k := min(want-read, c.end()-at)
-		f, err := os.Open(st.audioPath(id, chunkName(c.From)))
+		f, err := os.Open(st.audioPath(id, recordingwire.AudioChunkName(c.From)))
 		if err != nil {
 			return int(read * 2), err
 		}

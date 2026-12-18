@@ -31,6 +31,7 @@ func globalSecondaryPageBuckets() []assistantwire.UIPlacementBucket {
 				hostedPlacement("core/inbox.hand-off", more, "web", "android", "harmony", "ios"),
 				hostedPlacement("core/inbox.detail-status", pinned, "web", "android", "harmony", "ios"),
 				hostedPlacement("core/inbox.reply-quote", pinned, "web", "android", "harmony", "ios"),
+				web("core/inbox.handoff-images", hidden),
 			},
 		},
 		{

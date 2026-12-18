@@ -2,9 +2,9 @@ package assistant
 
 import (
 	"context"
-	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
@@ -645,29 +645,7 @@ func capacityUnavailableTurn(c proto.Session) bool {
 	return models.IsCapacityUnavailableSession(c, c.TurnError)
 }
 
-// riskyWords mark a next step the manager must not set off itself (docs/assistant/agent-work.md "Safety boundary"): it is only ever a
-// card.
-var riskyWords = []string{"push", "deploy", "部署", "发布", "上线", "merge", "合并", "合入", "发消息", "回复", "评论", "testflight",
-	"release", "推送", "推到", "comment", "发版", "提审", "send",
-	"发送", "删除", "delete", "购买", "付费", "续费", "充值", "生产", "production"} // i18n-ignore: matched against what the agent said
+var riskyWords = cardpolicy.RiskyWords()
 
-func risky(texts ...string) bool {
-	for _, t := range texts {
-		if len(riskyWordsIn(t)) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-// riskyWordsIn are the risky words in t (lower case).
-func riskyWordsIn(t string) []string {
-	t = strings.ToLower(t)
-	var out []string
-	for _, w := range riskyWords {
-		if strings.Contains(t, w) {
-			out = append(out, w)
-		}
-	}
-	return out
-}
+func risky(texts ...string) bool     { return cardpolicy.Risky(texts...) }
+func riskyWordsIn(t string) []string { return cardpolicy.RiskyWordsIn(t) }

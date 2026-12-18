@@ -35,6 +35,26 @@ iOS / Mac tab rows (`TabPanes.swift`) go by `AgentState.priority` instead: Needs
 
 Sessions started by another agent or Persona Manager carry `Session.agent_introduced: true` (distinct from sessions opened directly by the user). The hub-synced preference `hide_agent_introduced_unread` (`GET`/`PUT /api/v1/agents/display-settings`) defaults to `false`, leaving fresh and upgraded installs unchanged while clients surface a dismissible discovery tip when agent-introduced sessions appear in Unread. When opted in (`true`), normal finished-turn push notifications and Live Activity Unread counts skip agent-introduced sessions and Unread views hide them by default with an inline Show/Hide filter toggle; `Needs you` approvals, unanswered questions (`awaits_reply`), and turn errors are never suppressed.
 
+### Selective background Unread (#34961)
+
+People monitoring many Agents can choose `hide_background_unread` in the same display settings. It is off
+by default. It takes precedence in the list only. The old switch keeps its saved value and still controls
+finished notifications and Live Activity. See [the list contract](protocol.md#bounded-agents-lists-sessions_list-5929)
+for display copies and older clients.
+
+The manager checks the complete, folded view before publication. Unknown engagement, direct participation,
+handoff headings, owner channels, pending requests, unfinished work and failures take precedence over every
+positive signal. Explicit runtime children can be recognized without any first prompt. Parentless results
+need a Persona launch and a nonempty result. A small local rule-based score assigns two points for a creation
+record matching its linked task and one for corroborating Agent origin. A structured scheduler launch from
+a runtime earns two and a standalone run earns one more. A background wake contributes one. Three points
+are required. A missing or contradictory task link vetoes a creation record.
+
+A repeated title or a shared project earns nothing. Templates can be pasted by a person and a scheduler
+can change its title. The runtime checks a bounded dispatch envelope and input metadata in its existing
+summary snapshot. Only flags travel to the manager. No prompt, run identifier or argument is sent for
+classification. The list makes no model request, transcript read or per-row database query.
+
 ### Needs you that is not counted
 
 D6 and D11 of `docs/plans/plan-derived-counts.md` ("6. Decisions") decided this; `spec/fixtures/needs-you` pins the

@@ -305,7 +305,7 @@ func (h *Hub) executeClientOp(w http.ResponseWriter, r *http.Request, kind, id s
 		*stored = err == nil
 	}
 	if err != nil {
-		writeErrorBody(w, http.StatusServiceUnavailable, map[string]any{"state": "unknown"})
+		writeErrorBody(w, http.StatusServiceUnavailable, map[string]any{"code": "receipt_persist_failed", "state": "unknown", "delivered": "unknown"})
 		return
 	}
 	for key, values := range capture.header {

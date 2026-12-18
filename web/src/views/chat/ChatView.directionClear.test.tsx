@@ -16,6 +16,7 @@ vi.hoisted(() => {
 
 const captured = vi.hoisted(() => ({
   modern: false,
+  items: undefined as { id: string; seq: number; role: "user" | "assistant"; kind: "text"; text: string }[] | undefined,
   onSend: undefined as ((out: Outgoing) => Promise<boolean>) | undefined,
   session: {
     machine_id: "hub",
@@ -36,10 +37,10 @@ vi.mock("../shell/chat/Composer", async (importOriginal) => ({
 }));
 vi.mock("./useTranscript", () => ({
   useTranscript: () => ({
-    items: captured.modern ? [
+    items: captured.items ?? (captured.modern ? [
       { id: "earlier", seq: 1, role: "user", kind: "text", text: "Plan a visit." },
       { id: "answer", seq: 2, role: "assistant", kind: "text", text: "I found two places." },
-    ] : [],
+    ] : []),
     loading: false,
     firstRead: true,
     error: "",
@@ -104,6 +105,7 @@ describe("ChatView direction clear error banner", () => {
 
   beforeEach(() => {
     captured.modern = false;
+    captured.items = undefined;
     captured.session.session_id = "dir-1";
     captured.onSend = undefined;
     clearReplies = [];
@@ -285,5 +287,214 @@ describe("ChatView direction clear error banner", () => {
       localStorage.removeItem(`outbox-msg:${key}/before-clear`);
       localStorage.removeItem(`outbox-msg:${key}/after-clear`);
     }
+  });
+
+  it("shows an inline collapse button beside the active manual divider and lands at scrollTop 0 when collapsed", async () => {
+    captured.modern = true;
+    captured.items = [
+      { id: "old-u1", seq: 1, role: "user", kind: "text", text: "Earlier question one." },
+      { id: "old-a1", seq: 2, role: "assistant", kind: "text", text: "Earlier reply one." },
+      { id: "new-u1", seq: 3, role: "user", kind: "text", text: "Fresh session question." },
+      { id: "new-a1", seq: 4, role: "assistant", kind: "text", text: "Fresh session reply." },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/segments?")) {
+        return Response.json({
+          enabled: true,
+          reference_carry: true,
+          direction_clear: true,
+          epoch: 3,
+          fresh_sessions: [{ ordinal: 3, after_seq: 2, kind: "none" }],
+        });
+      }
+      return Response.json({});
+    }));
+
+    await act(async () => { root.render(<ChatView mid="hub" sid="dir-1" assistant />); });
+    await flush();
+
+    const scroller = host.querySelector<HTMLDivElement>("[data-chat-scroll]")!;
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1200 });
+
+    // Collapsed by default: no inline divider collapse button, top button shows no trailing hide hint.
+    expect(scroller.querySelector("[data-collapse-earlier-divider]")).toBeNull();
+    const topToggle = scroller.querySelector<HTMLButtonElement>("[data-earlier-sessions-toggle]")!;
+    expect(topToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(topToggle.textContent).not.toContain(t("assistant-assistantchat.segment_collapse"));
+
+    // Expand earlier sessions.
+    await act(async () => { topToggle.click(); });
+    await flush();
+
+    expect(topToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(topToggle.textContent).toContain(t("assistant-assistantchat.segment_collapse"));
+    expect(scroller.querySelector('[role="separator"]')?.textContent).toBe(t("assistant-assistantchat.segment_fresh"));
+
+    const dividerCollapse = scroller.querySelector<HTMLButtonElement>("[data-collapse-earlier-divider]")!;
+    expect(dividerCollapse).not.toBeNull();
+    expect(dividerCollapse.closest('[role="separator"]')).toBeNull();
+
+    // Simulate the reader being scrolled down near the divider when collapsing.
+    scroller.scrollTop = 640;
+    await act(async () => { dividerCollapse.click(); });
+    await flush();
+
+    expect(scroller.scrollTop).toBe(0);
+    expect(scroller.textContent).not.toContain("Earlier reply one.");
+    expect(scroller.querySelector("[data-collapse-earlier-divider]")).toBeNull();
+    expect(scroller.querySelector<HTMLButtonElement>("[data-earlier-sessions-toggle]")?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("shows the floating collapse pill only while scrolled inside earlier history and collapses back to top", async () => {
+    const rect = (top: number, height: number): DOMRect => ({
+      top, bottom: top + height, left: 0, right: 400, width: 400, height, x: 0, y: top, toJSON: () => ({}),
+    });
+    captured.modern = true;
+    captured.items = [
+      { id: "old-u1", seq: 1, role: "user", kind: "text", text: "Earlier history alpha." },
+      { id: "old-a1", seq: 2, role: "assistant", kind: "text", text: "Earlier history beta." },
+      { id: "new-u1", seq: 3, role: "user", kind: "text", text: "Current session start." },
+      { id: "new-a1", seq: 4, role: "assistant", kind: "text", text: "Current session reply." },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/segments?")) {
+        return Response.json({
+          enabled: true,
+          reference_carry: true,
+          direction_clear: true,
+          epoch: 3,
+          fresh_sessions: [{ ordinal: 3, after_seq: 2, kind: "reference" }],
+        });
+      }
+      return Response.json({});
+    }));
+
+    await act(async () => { root.render(<ChatView mid="hub" sid="dir-1" assistant />); });
+    await flush();
+
+    const scroller = host.querySelector<HTMLDivElement>("[data-chat-scroll]")!;
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 600 });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 2400 });
+    scroller.getBoundingClientRect = () => rect(0, 600);
+
+    const topToggle = scroller.querySelector<HTMLButtonElement>("[data-earlier-sessions-toggle]")!;
+    await act(async () => { topToggle.click(); });
+    await flush();
+
+    const divider = scroller.querySelector<HTMLElement>('[data-manual-boundary="true"]')!;
+    let topToggleY = 16;
+    let dividerY = 1200;
+    topToggle.getBoundingClientRect = () => rect(topToggleY, 44);
+    divider.getBoundingClientRect = () => rect(dividerY, 28);
+
+    // At the top: top toggle is visible -> floating pill stays hidden.
+    await act(async () => { scroller.dispatchEvent(new Event("scroll")); });
+    expect(host.querySelector("[data-collapse-earlier-pill]")).toBeNull();
+
+    // Scrolled into earlier history: top toggle above viewport, divider below viewport -> floating pill appears.
+    scroller.scrollTop = 420;
+    topToggleY = -404;
+    dividerY = 780;
+    await act(async () => { scroller.dispatchEvent(new Event("scroll")); });
+    const pill = host.querySelector<HTMLButtonElement>("[data-collapse-earlier-pill]");
+    expect(pill).not.toBeNull();
+    expect(pill!.closest("[data-chat-scroll]")).toBeNull();
+    expect(pill!.textContent).toContain(t("assistant-assistantchat.segment_collapse_earlier"));
+
+    // Scrolled until the boundary divider enters the viewport -> floating pill hides.
+    scroller.scrollTop = 760;
+    topToggleY = -744;
+    dividerY = 440;
+    await act(async () => { scroller.dispatchEvent(new Event("scroll")); });
+    expect(host.querySelector("[data-collapse-earlier-pill]")).toBeNull();
+
+    // Scrolled past the divider into the new session -> floating pill remains hidden.
+    scroller.scrollTop = 1400;
+    topToggleY = -1384;
+    dividerY = -200;
+    await act(async () => { scroller.dispatchEvent(new Event("scroll")); });
+    expect(host.querySelector("[data-collapse-earlier-pill]")).toBeNull();
+
+    // Scroll back up into earlier history and click the floating pill -> collapses and lands at scrollTop 0.
+    scroller.scrollTop = 500;
+    topToggleY = -484;
+    dividerY = 700;
+    await act(async () => { scroller.dispatchEvent(new Event("scroll")); });
+    const activePill = host.querySelector<HTMLButtonElement>("[data-collapse-earlier-pill]")!;
+    expect(activePill).not.toBeNull();
+    await act(async () => { activePill.click(); });
+    await flush();
+
+    expect(scroller.scrollTop).toBe(0);
+    expect(host.querySelector("[data-collapse-earlier-pill]")).toBeNull();
+    expect(scroller.textContent).not.toContain("Earlier history alpha.");
+  });
+
+  it("tracks the floating collapse pill across virtualized long histories and resets scrollTop on collapse", async () => {
+    const rect = (top: number, height: number): DOMRect => ({
+      top, bottom: top + height, left: 0, right: 400, width: 400, height, x: 0, y: top, toJSON: () => ({}),
+    });
+    const longItems: { id: string; seq: number; role: "user" | "assistant"; kind: "text"; text: string }[] = [];
+    for (let turn = 1; turn <= 34; turn++) {
+      const base = (turn - 1) * 2;
+      longItems.push(
+        { id: `u-${turn}`, seq: base + 1, role: "user", kind: "text", text: `Earlier prompt #${turn}` },
+        { id: `a-${turn}`, seq: base + 2, role: "assistant", kind: "text", text: `Earlier response #${turn}` },
+      );
+    }
+    const boundaryAfterSeq = longItems.at(-1)!.seq;
+    for (let turn = 1; turn <= 6; turn++) {
+      const base = boundaryAfterSeq + (turn - 1) * 2;
+      longItems.push(
+        { id: `nu-${turn}`, seq: base + 1, role: "user", kind: "text", text: `Fresh prompt #${turn}` },
+        { id: `na-${turn}`, seq: base + 2, role: "assistant", kind: "text", text: `Fresh response #${turn}` },
+      );
+    }
+    captured.modern = true;
+    captured.items = longItems;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/segments?")) {
+        return Response.json({
+          enabled: true,
+          reference_carry: true,
+          direction_clear: true,
+          epoch: 3,
+          fresh_sessions: [{ ordinal: 3, after_seq: boundaryAfterSeq, kind: "none" }],
+        });
+      }
+      return Response.json({});
+    }));
+
+    await act(async () => { root.render(<ChatView mid="hub" sid="dir-1" assistant />); });
+    await flush();
+
+    const scroller = host.querySelector<HTMLDivElement>("[data-chat-scroll]")!;
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 600 });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 6000 });
+    scroller.getBoundingClientRect = () => rect(0, 600);
+
+    const topToggle = scroller.querySelector<HTMLButtonElement>("[data-earlier-sessions-toggle]")!;
+    await act(async () => { topToggle.click(); });
+    await flush();
+
+    // Virtualizer mounts a bounded window (not all 41 rows).
+    expect(scroller.querySelector("[data-virtual-transcript]")).not.toBeNull();
+    topToggle.getBoundingClientRect = () => rect(-360, 44);
+
+    // Near the upper earlier history: manual boundary is unmounted and strictly below the viewport -> pill shows.
+    scroller.scrollTop = 420;
+    await act(async () => { scroller.dispatchEvent(new Event("scroll")); });
+    await flush();
+    expect(scroller.querySelector('[data-manual-boundary="true"]')).toBeNull();
+    const pill = host.querySelector<HTMLButtonElement>("[data-collapse-earlier-pill]");
+    expect(pill).not.toBeNull();
+
+    // Click pill -> collapses back to the new session at scrollTop 0.
+    await act(async () => { pill!.click(); });
+    await flush();
+    expect(scroller.scrollTop).toBe(0);
+    expect(host.querySelector("[data-collapse-earlier-pill]")).toBeNull();
+    expect(scroller.querySelector<HTMLButtonElement>("[data-earlier-sessions-toggle]")?.getAttribute("aria-expanded")).toBe("false");
   });
 });

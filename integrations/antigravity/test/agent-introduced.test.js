@@ -56,6 +56,7 @@ test("agy built-in subagents in assistant dir emit is_subagent+parent_session_id
   const legacyAsstId = "febbe963-0000-4000-8000-000000000001";
   const codingParentId = "11111111-2222-4333-8444-555555555551";
   const codingSubId = "11111111-2222-4333-8444-555555555552";
+  const scheduledId = "11111111-2222-4333-8444-555555555553";
 
   const writeTranscript = (id, steps, mtime = now) => {
     const logs = join(agyDir, "brain", id, ".system_generated", "logs");
@@ -96,9 +97,17 @@ test("agy built-in subagents in assistant dir emit is_subagent+parent_session_id
   ], old);
 
   // Normal non-assistant coding Agent and its subagent (#19545 contract).
+  // Only the Node has a start record for this session. The companion sees
+  // one explicit launch input and no .persona-session.json.
+  writeTranscript(scheduledId, [
+    { step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", content: "Run inventory", created_at: iso },
+    { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Inventory complete.", created_at: iso },
+  ]);
   writeTranscript(codingParentId, [
     { step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", content: "Fix bug", created_at: iso },
     { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Fixed.", created_at: iso },
+    { step_index: 2, type: "USER_INPUT", source: "USER_EXPLICIT", content: "I'll take over.", created_at: iso },
+    { step_index: 3, type: "PLANNER_RESPONSE", status: "DONE", content: "OK.", created_at: iso },
   ]);
   writeTranscript(codingSubId, [
     { step_index: 0, source: "SYSTEM", type: "SYSTEM_MESSAGE", content: `[Message] sender=${codingParentId} research`, created_at: iso },
@@ -120,6 +129,12 @@ test("agy built-in subagents in assistant dir emit is_subagent+parent_session_id
   ins.run(legacyAsstId, "CASCADE_RUN_STATUS_IDLE", 0, 0, 2, "Legacy chat", asstUri, oldIso, "", 0, "");
   ins.run(codingParentId, "CASCADE_RUN_STATUS_IDLE", 0, 0, 2, "Fix bug", repoUri, iso, "", 0, "");
   ins.run(codingSubId, "CASCADE_RUN_STATUS_IDLE", 0, 0, 2, "", repoUri, iso, codingParentId, 1, "research");
+  ins.run(scheduledId, "CASCADE_RUN_STATUS_IDLE", 0, 0, 2, "Inventory", repoUri, iso, "", 0, "");
+  db.exec("ALTER TABLE conversation_summaries ADD COLUMN preview TEXT");
+  db.exec("ALTER TABLE conversation_summaries ADD COLUMN last_user_input_step_index INTEGER DEFAULT -1");
+  db.prepare("UPDATE conversation_summaries SET last_user_input_step_index = 4 WHERE conversation_id = ?").run(codingSubId);
+  db.prepare("UPDATE conversation_summaries SET preview = ? WHERE conversation_id IN (?, ?, ?)")
+    .run("[CRON_JOB] id=example-42 phase=scan round=2", parentId, codingParentId, scheduledId);
   db.close();
 
   const node = await startFakeNode(t);
@@ -130,8 +145,8 @@ test("agy built-in subagents in assistant dir emit is_subagent+parent_session_id
   t.after(async () => { await runtime.stop(); });
   runtime.start();
   await node.ready;
-  // 5 rows expected: oldSubImgId (30d old, not pinned) is pruned; legacyAsstId (30d old, pinned as assistant) stays.
-  await waitUntil("sessions published", () => (node.last("runtime.sessions")?.sessions?.length ?? 0) === 5);
+  // 6 rows expected: oldSubImgId (30d old, not pinned) is pruned; legacyAsstId (30d old, pinned as assistant) stays.
+  await waitUntil("sessions published", () => (node.last("runtime.sessions")?.sessions?.length ?? 0) === 6);
 
   const liveById = Object.fromEntries(node.last("runtime.sessions").sessions.map((r) => [r.session_id, r]));
 
@@ -147,6 +162,16 @@ test("agy built-in subagents in assistant dir emit is_subagent+parent_session_id
   // 2. Legitimate assistant conversations remain pinned, non-subagent, and non-agent-introduced.
   const parentRow = liveById["agy2-" + parentId];
   assert.equal(parentRow.started_by_persona, true);
+  assert.equal(parentRow.scheduled_run, true);
+  const scheduled = liveById["agy2-" + scheduledId];
+  assert.equal(scheduled.started_by_persona, undefined);
+  assert.equal(scheduled.agent_introduced, undefined);
+  assert.equal(scheduled.scheduled_run, true, "scheduler evidence must reach the Node before ownership is restored");
+  assert.equal(scheduled.runtime_followup, undefined);
+  assert.equal(liveById["agy2-" + codingSubId].runtime_followup, true);
+  assert.equal(liveById["agy2-" + codingParentId].runtime_followup, true, "later input overrides a stale native index");
+  assert.equal(liveById["agy2-" + codingParentId].scheduled_run, undefined, "a later explicit input vetoes scheduling");
+  assert.ok(!JSON.stringify(liveById).includes("example-42"));
   assert.equal(parentRow.is_subagent, undefined);
   assert.equal(parentRow.agent_introduced, undefined);
 

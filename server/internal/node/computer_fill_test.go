@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -26,7 +27,7 @@ func computerFillTest(t *testing.T, mode string, values ...string) (string, prot
 	t.Helper()
 	n := fillTestNode(t)
 	mem := computerFillMemory
-	computerFillMemory = &fillMemory{m: map[string]*sessionFills{}}
+	computerFillMemory = nodekit.NewFillMemory()
 	t.Cleanup(func() { computerFillMemory = mem })
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "mode"), []byte(mode), 0o644); err != nil {

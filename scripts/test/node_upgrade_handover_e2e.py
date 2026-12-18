@@ -54,6 +54,7 @@ DEFAULT_SCENARIOS = [
     "TestResidentUpgradeLegacyKill",        # E4
     "TestResidentUpgradeWatchdogRollback",  # E7
     "TestResidentUpgradeCodexApproval",    # E5
+    "TestResidentUpgradeClaudePluginApproval",  # E6 (W6-3b)
     "TestResidentUpgradeRecoveryState",     # E2
 ]
 

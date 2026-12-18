@@ -432,7 +432,7 @@ function Starter({ main, cleared, onToggleSidebar }: { main?: boolean; cleared?:
       {main ? <MainRuntimeSlot starting={Boolean(main && sending)} /> : <NewChatStatus />}
       {main && <MainRotationSlot manager={manager} />}
       <div className={docked ? "flex min-h-0 flex-1 flex-col" : "flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 pb-[10vh]"}>
-        <div className={docked ? "contents" : "w-full max-w-[640px]"} style={docked ? undefined : { animation: `fade-up 450ms ${EASE} backwards` }}>
+        <div className={docked ? "contents" : "w-full max-w-[640px]"} style={docked ? undefined : { animation: `fade-up 160ms ${EASE} backwards` }}>
           {sending ? (
             // the conversation's middle with the message on its way: in the start's chunk, in long before a Send. Until it
             // is, "Preparing" holds its place (the box stays at the bottom), and if it never comes (offline, a redeploy)
@@ -486,7 +486,7 @@ function Starter({ main, cleared, onToggleSidebar }: { main?: boolean; cleared?:
                 onClick={x.onClick}
                 title={x.hint}
                 className="flex items-center gap-2 rounded-[10px] px-3 py-2 text-left text-[12.5px] text-ink-2 shadow-hairline transition-colors hover:bg-hover hover:text-ink"
-                style={{ animation: `fade-up 380ms ${EASE} ${120 + i * 60}ms both` }}
+                style={{ animation: `fade-up 150ms ${EASE} ${Math.min(i, 4) * 20}ms both` }}
               >
                 <Icon name={hubSuggestions?.[i]?.local ? "info" : "chevronRight"} size={12} stroke={2.2} className="shrink-0 text-ink-3" />
                 <span className="min-w-0 flex-1 truncate">{x.title}</span>

@@ -214,9 +214,21 @@ func WithSupervisedLinkEdit(ctx context.Context) context.Context {
 	return context.WithValue(ctx, supervisedLinkEdit{}, true)
 }
 
+type deliveryReleaseKeysKey struct{}
+
+// WithDeliveryReleaseKeys attaches live-host canonical URL keys authorizing the
+// narrow closed-superseded-PR/issue demotion. The keys are built outside the
+// write transaction by the assistant layer; the store only applies the pure rule.
+func WithDeliveryReleaseKeys(ctx context.Context, keys map[string]bool) context.Context {
+	return context.WithValue(ctx, deliveryReleaseKeysKey{}, keys)
+}
+
 func checkLinkEdit(ctx context.Context, before, after []repository.TaskRepository) error {
 	if ctx.Value(supervisedLinkEdit{}) == nil {
 		return nil
+	}
+	if keys, ok := ctx.Value(deliveryReleaseKeysKey{}).(map[string]bool); ok && len(keys) > 0 {
+		return repository.PreserveDeliveryWithProof(before, after, keys)
 	}
 	return repository.PreserveDelivery(before, after)
 }
@@ -344,6 +356,21 @@ func (d *Store) updateTodoRepositoryLink(ctx context.Context, id, canonicalURL s
 		return writeTodoRepositoriesTx(ctx, tx, cur)
 	})
 	return out, err
+}
+
+// DeliveryReleaseKeys reads the task's current delivery links and asks read for
+// each one's live host state, returning the canonical keys the release rule
+// authorizes. It runs no write.
+func (d *Store) DeliveryReleaseKeys(ctx context.Context, id string, read func(context.Context, string) (repository.ReviewStatus, error)) (map[string]bool, error) {
+	set, err := d.TodoRepositories(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	links := make([]repository.TaskLink, 0, 8)
+	for _, row := range set.Repositories {
+		links = append(links, row.Links...)
+	}
+	return repository.BuildDeliveryReleaseKeys(ctx, links, read), nil
 }
 
 func repositoryURLs(rows []repository.TaskRepository) []string {
