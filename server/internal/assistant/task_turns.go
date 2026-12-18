@@ -320,11 +320,10 @@ type turnsState struct {
 	recovering map[string]bool
 	tries      map[string]int
 	retry      map[turnRecoveryKey]turnRetry
-	// judging: the end of a turn of the task is being handled, from its receipt's reservation to its judgment
-	// (settleTurn, autoFinishTask); a service that stops waits for it (drainInflight). Its lock is a leaf: it is set with
-	// the receipt's reservation and read with it under the task lock (settleTurn, turnStartHeard), which must not wait
-	// for the ledger. The ledger's own looks read it with mu held (settling), so what they read of the ledger and of
-	// the marks is still one moment's.
+	// judging: a turn end of the task is being handled, from its receipt's reservation to its judgment; a service that
+	// stops waits for it (drainInflight). Set with the reservation and read with it under the task lock (settleTurn,
+	// turnStartHeard), it never waits for the ledger; the ledger's looks read it with mu held (settling), so what they
+	// read of the ledger and of the marks is one moment's.
 	judging taskapp.Judging
 	jmu     sync.Mutex
 	// out: a done judgment of the task is being made (autoFinishTask), under jmu. A look that takes the same turn up
@@ -719,11 +718,10 @@ func (s *Service) turnStartHeard(id string) (heard, settling bool) {
 	return started && !(receipted && !receipt.Before(work)), s.tasks.turns.settling(id)
 }
 
-// turnJudged keeps on the ledger the judgment written for todo's turn: c, the error when the judge could not say,
-// or skip when the hub does not judge the task. A judgment being put back (turnAgain) is on it already. One the judge
-// gave that does not close the task itself (WouldClose: the task closes, or its close waits) closes the turn's round
-// at its time, in the same write (RoundsClosed, closed; with no turn on the ledger, as for a Re-check, the close goes
-// alone). stored: the store has it (storeTurnsLocked), so what it causes may follow (applyTaskDone); not, it is judged again.
+// turnJudged keeps on the ledger the judgment written for todo's turn (c; err: the judge could not say; skip: the hub
+// does not judge it); one being put back (turnAgain) is on it already. One that does not close the task itself
+// (WouldClose) closes the turn's round at its time in the same write (closed; with no turn on the ledger, as for a
+// Re-check, the close alone). stored: the store has it (storeTurnsLocked), and only then may what it causes follow.
 func (s *Service) turnJudged(ctx context.Context, todo string, c taskDoneCheck, err error, skip string) (closed time.Time, stored bool) {
 	b := &s.tasks.turns
 	b.mu.Lock()
@@ -758,10 +756,9 @@ func (s *Service) turnJudged(ctx context.Context, todo string, c taskDoneCheck, 
 	return closed, true
 }
 
-// storeTurnsLocked writes the ledger, a write that fails tried twice more, and says whether the store has it, as kept
-// finds in what it reads: one that still fails may be stored all the same (an error after its commit), so the ledger
-// is read again from the store, and nothing is written over what it kept. A ledger that cannot be read is read when
-// it is next used; b.mu is held.
+// storeTurnsLocked writes the ledger, a failed write tried twice more, and says whether the store has it (kept): one
+// still failing may be stored all the same (an error after its commit), so the ledger is read again from the store,
+// and nothing is written over it until it is (saveTurnsLocked); b.mu is held.
 func storeTurnsLocked(ctx context.Context, s *Service, kept func(taskTurnsDoc) bool) bool {
 	for range 3 {
 		if s.saveTurnsLocked(ctx) == nil {
