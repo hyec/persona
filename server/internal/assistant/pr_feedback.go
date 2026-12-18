@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/coalesce"
-	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistant/prfacts"
 )
 
 const (
@@ -403,7 +403,7 @@ func (f *prFeedback) candidates(ctx context.Context, status TodoPRStatus, g gith
 			continue
 		}
 		body := strings.TrimSpace(item.Body)
-		if inboxcontext.ReviewNoWakeRe.MatchString(body) {
+		if prfacts.ReviewNoWakeRe.MatchString(body) {
 			continue
 		}
 		if !f.viewerChecked {
@@ -414,7 +414,7 @@ func (f *prFeedback) candidates(ctx context.Context, status TodoPRStatus, g gith
 			continue
 		}
 		anchor := "#issuecomment-"
-		substantive, failure := !inboxcontext.CommentedReviewLooksInformational(body), inboxcontext.FeedbackReportsFailure(body)
+		substantive, failure := !prfacts.CommentedReviewLooksInformational(body), prfacts.FeedbackReportsFailure(body)
 		if reviews {
 			inline, err := g.prReviewComments(ctx, f.pullPath, item.ID)
 			if err != nil {
@@ -564,16 +564,16 @@ func combinedPRReview(body string, inline []githubPRInlineComment) (preview stri
 	if body = strings.TrimSpace(body); body != "" {
 		parts = append(parts, body)
 	}
-	substantive, failure = !inboxcontext.CommentedReviewLooksInformational(body), inboxcontext.FeedbackReportsFailure(body)
+	substantive, failure = !prfacts.CommentedReviewLooksInformational(body), prfacts.FeedbackReportsFailure(body)
 	seen := make(map[int64]bool)
 	for _, c := range inline {
 		body := strings.TrimSpace(c.Body)
-		if body == "" || inboxcontext.ReviewNoWakeRe.MatchString(body) || c.ID > 0 && seen[c.ID] {
+		if body == "" || prfacts.ReviewNoWakeRe.MatchString(body) || c.ID > 0 && seen[c.ID] {
 			continue
 		}
 		seen[c.ID] = true
-		substantive = substantive || !inboxcontext.CommentedReviewLooksInformational(body)
-		failure = failure || inboxcontext.FeedbackReportsFailure(body)
+		substantive = substantive || !prfacts.CommentedReviewLooksInformational(body)
+		failure = failure || prfacts.FeedbackReportsFailure(body)
 		location := oneLine(c.Path)
 		if line := cmp.Or(c.Line, c.OriginalLine); location != "" && line > 0 {
 			location += ":" + strconv.Itoa(line)

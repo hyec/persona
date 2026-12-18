@@ -1,4 +1,4 @@
-package inboxcontext
+package inboxvisibility
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -21,8 +22,6 @@ const (
 	visibleDonePageFloor = 50
 	visibleDaysPageSize  = 200
 
-	// CodeExtensionConfirmForbidden is the HTTP error code returned when an extension token attempts to confirm a suggestion.
-	CodeExtensionConfirmForbidden = "extension_confirm_forbidden"
 	// CodeExtensionRuleForbidden is the HTTP error code returned when an extension token attempts to create a cross-chat inbox rule while a visibility boundary applies to the source.
 	CodeExtensionRuleForbidden = "extension_rule_forbidden"
 )
@@ -31,8 +30,7 @@ var (
 	// VisibleDoneMaxPages bounds how many raw done-history pages an extension request scans before reporting truncated=true.
 	VisibleDoneMaxPages = 200
 
-	errExtensionConfirmForbidden = i18n.ErrEnglish("inbox-errors.extension_confirm_forbidden")
-	errExtensionRuleForbidden    = i18n.ErrEnglish("inbox-errors.extension_rule_forbidden")
+	errExtensionRuleForbidden = i18n.ErrEnglish("inbox-errors.extension_rule_forbidden")
 )
 
 type bulkVisibilityKey struct{}
@@ -73,19 +71,6 @@ func BulkVisibility(ctx context.Context) (*assistantwire.InboxVisibilityConfig, 
 func RuleCreator(ctx context.Context) string {
 	v, _ := ctx.Value(bulkVisibilityKey{}).(bulkVisibilityOpt)
 	return v.extID
-}
-
-// SuggestedReplyChainText returns the localized handling-chain label for a reply suggestion card,
-// naming the publishing extension when publishedBy is non-empty instead of attributing it to the assistant.
-func SuggestedReplyChainText(l i18n.Lang, publishedBy, publishedByName string) string {
-	if publishedBy != "" {
-		label := strings.TrimSpace(publishedByName)
-		if label == "" {
-			label = publishedBy
-		}
-		return i18n.T(l, "assistant-inbox_chain.suggested_reply_extension", i18n.Args{"extension": label})
-	}
-	return i18n.T(l, "assistant-inbox_chain.suggested_reply")
 }
 
 // ParseDoneDaysZone validates an IANA timezone name for GET /api/v1/inbox/done/days.
@@ -251,7 +236,7 @@ func NewVisGate(
 func (g VisGate) FilterConfig(
 	w http.ResponseWriter, ctx context.Context, aiVisible bool,
 ) (*assistantwire.InboxVisibilityConfig, map[string]bool, bool) {
-	return AIVisibleFilterConfig(w, ctx, aiVisible, g.loadCfg, g.providers, g.unavailErr)
+	return inboxcontext.AIVisibleFilterConfig(w, ctx, aiVisible, g.loadCfg, g.providers, g.unavailErr)
 }
 
 // ItemUp checks inboxUp and enforces fail-closed ai_visible access on r.PathValue("id") for extensions.
@@ -297,10 +282,10 @@ func CheckExtensionItemIDAccess(
 	unavailErr, noItemErr error,
 	check func(id string, cfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) (visible bool, err error),
 ) bool {
-	if !IsExtensionRequest(r) {
+	if !inboxcontext.IsExtensionRequest(r) {
 		return true
 	}
-	cfg, allowed, ok := AIVisibleFilterConfig(w, r.Context(), true, loadCfg, providers, unavailErr)
+	cfg, allowed, ok := inboxcontext.AIVisibleFilterConfig(w, r.Context(), true, loadCfg, providers, unavailErr)
 	if !ok {
 		return false
 	}
@@ -311,15 +296,6 @@ func CheckExtensionItemIDAccess(
 	}
 	if !visible {
 		apierr.Write(w, http.StatusNotFound, noItemErr)
-		return false
-	}
-	return true
-}
-
-// CheckExtensionSuggestionConfirm refuses extension tokens trying to confirm an inbox suggestion.
-func CheckExtensionSuggestionConfirm(w http.ResponseWriter, r *http.Request, action, confirmAction string) bool {
-	if action == confirmAction && IsExtensionRequest(r) {
-		apierr.WriteCode(w, http.StatusForbidden, CodeExtensionConfirmForbidden, errExtensionConfirmForbidden)
 		return false
 	}
 	return true
@@ -382,7 +358,7 @@ func ServeBulk[T any, R any](
 	ctx := r.Context()
 	var hidden []string
 	var order map[string]int
-	if IsExtensionRequest(r) {
+	if inboxcontext.IsExtensionRequest(r) {
 		visCfg, allowed, ok := g.FilterConfig(w, ctx, true)
 		if !ok {
 			return
@@ -498,7 +474,7 @@ func ServeSetInboxParent[P any, I any](
 	if !g.inboxUp(w, r) {
 		return
 	}
-	ctx, extVis := r.Context(), IsExtensionRequest(r)
+	ctx, extVis := r.Context(), inboxcontext.IsExtensionRequest(r)
 	visCfg, allowed, ok := g.FilterConfig(w, ctx, extVis)
 	if !ok {
 		return
@@ -594,7 +570,7 @@ func ServeInboxGroups[Q any, R any](
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
-	ext := IsExtensionRequest(r)
+	ext := inboxcontext.IsExtensionRequest(r)
 	visCfg, err := g.loadCfg(r.Context())
 	if err != nil {
 		if ext {
@@ -1158,7 +1134,7 @@ func ServeInboxItemRule[In any, Opt any](
 	}
 	ctx := r.Context()
 	var visCfg *assistantwire.InboxVisibilityConfig
-	ext := IsExtensionRequest(r)
+	ext := inboxcontext.IsExtensionRequest(r)
 	if ext {
 		var allowed map[string]bool
 		var visOK bool
@@ -1175,7 +1151,7 @@ func ServeInboxItemRule[In any, Opt any](
 			apierr.Write(w, http.StatusNotFound, g.noItemErr)
 			return
 		}
-		ctx = WithExtensionRuleContext(ctx, visCfg, allowed, ExtensionID(r))
+		ctx = WithExtensionRuleContext(ctx, visCfg, allowed, inboxcontext.ExtensionID(r))
 	}
 	src, opt, ok, hasOpt := lookup(in)
 	if !ok {
@@ -1209,7 +1185,7 @@ func ServeInboxRuleList[R any](
 	if !g.inboxUp(w, r) {
 		return
 	}
-	if !IsExtensionRequest(r) {
+	if !inboxcontext.IsExtensionRequest(r) {
 		apierr.WriteJSON(w, map[string]any{key: list(nil, nil, false)})
 		return
 	}
@@ -1232,7 +1208,7 @@ func ServeInboxRuleDelete(
 	}
 	var visCfg *assistantwire.InboxVisibilityConfig
 	var allowed map[string]bool
-	ext := IsExtensionRequest(r)
+	ext := inboxcontext.IsExtensionRequest(r)
 	if ext {
 		var ok bool
 		visCfg, allowed, ok = g.FilterConfig(w, r.Context(), true)
@@ -1274,14 +1250,14 @@ func ServeInboxPolicyPatch[In any](
 	ctx := r.Context()
 	var visCfg *assistantwire.InboxVisibilityConfig
 	var allowed map[string]bool
-	ext := IsExtensionRequest(r)
+	ext := inboxcontext.IsExtensionRequest(r)
 	if ext {
 		var ok bool
 		visCfg, allowed, ok = g.FilterConfig(w, ctx, true)
 		if !ok {
 			return
 		}
-		ctx = WithExtensionRuleContext(ctx, visCfg, allowed, ExtensionID(r))
+		ctx = WithExtensionRuleContext(ctx, visCfg, allowed, inboxcontext.ExtensionID(r))
 	}
 	id := r.PathValue("id")
 	if !exists(id, visCfg, allowed, ext) {
@@ -1306,7 +1282,7 @@ func ServeInboxFolders(
 		return
 	}
 	all := r.URL.Query().Get("sources") == "all"
-	if !IsExtensionRequest(r) {
+	if !inboxcontext.IsExtensionRequest(r) {
 		apierr.WriteJSON(w, state(all, nil, nil, false))
 		return
 	}
@@ -1337,7 +1313,7 @@ func ServeInboxFoldersPut(
 	}
 	var visCfg *assistantwire.InboxVisibilityConfig
 	var allowed map[string]bool
-	ext := IsExtensionRequest(r)
+	ext := inboxcontext.IsExtensionRequest(r)
 	if ext {
 		var ok bool
 		visCfg, allowed, ok = g.FilterConfig(w, r.Context(), true)
@@ -1395,7 +1371,7 @@ func ServeInboxMerge[Raw any, Out any](
 		return
 	}
 	ctx := r.Context()
-	if IsExtensionRequest(r) {
+	if inboxcontext.IsExtensionRequest(r) {
 		visCfg, allowed, visOK := g.FilterConfig(w, ctx, true)
 		if !visOK {
 			return
@@ -1430,7 +1406,7 @@ func ServeInboxUnmerge[I any](
 		return
 	}
 	ctx := r.Context()
-	if IsExtensionRequest(r) {
+	if inboxcontext.IsExtensionRequest(r) {
 		visCfg, allowed, visOK := g.FilterConfig(w, ctx, true)
 		if !visOK {
 			return
@@ -1565,7 +1541,7 @@ func ServeInboxDone[Q any, P any](
 	if !g.inboxUp(w, r) {
 		return
 	}
-	extVis := IsExtensionRequest(r)
+	extVis := inboxcontext.IsExtensionRequest(r)
 	visCfg, allowed, ok := g.FilterConfig(w, r.Context(), extVis)
 	if !ok {
 		return
@@ -1597,7 +1573,7 @@ func ServeInboxDoneDays[D any](
 	if !g.inboxUp(w, r) {
 		return
 	}
-	extVis := IsExtensionRequest(r)
+	extVis := inboxcontext.IsExtensionRequest(r)
 	visCfg, allowed, ok := g.FilterConfig(w, r.Context(), extVis)
 	if !ok {
 		return
@@ -1628,7 +1604,7 @@ func ServeInboxTree[Tree any](
 	if !g.inboxUp(w, r) {
 		return
 	}
-	extVis := IsExtensionRequest(r)
+	extVis := inboxcontext.IsExtensionRequest(r)
 	visCfg, allowed, ok := g.FilterConfig(w, r.Context(), extVis)
 	if !ok {
 		return

@@ -1,4 +1,4 @@
-package todoradar
+package radar
 
 import (
 	"strings"

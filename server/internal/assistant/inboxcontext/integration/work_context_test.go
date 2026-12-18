@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistant/inboxvisibility"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -870,8 +871,8 @@ func TestExtensionAllInboxWriteRoutesEnforceAIVisiblePostgres(t *testing.T) {
 		{"sender policy", "/api/v1/inbox/policies", `{"item_id":"` + visSenderPol.ID + `","tag":"sender","tier":"noise"}`},
 	} {
 		code, out, raw := callWorkContext(t, svc, http.MethodPost, tc.path, tc.body, extHeaders)
-		if code != http.StatusForbidden || out["code"] != inboxcontext.CodeExtensionRuleForbidden || strings.Contains(raw, "PGSECRET") {
-			t.Fatalf("ext %s = %d %s, want 403 %s", tc.name, code, raw, inboxcontext.CodeExtensionRuleForbidden)
+		if code != http.StatusForbidden || out["code"] != inboxvisibility.CodeExtensionRuleForbidden || strings.Contains(raw, "PGSECRET") {
+			t.Fatalf("ext %s = %d %s, want 403 %s", tc.name, code, raw, inboxvisibility.CodeExtensionRuleForbidden)
 		}
 	}
 	{
@@ -1444,9 +1445,9 @@ func TestOwnerAndExtensionGroupsProviderAllowlistPostgres(t *testing.T) {
 // when an extension's visibility-filtered scan hits VisibleDoneMaxPages before exhausting history,
 // while owner requests omit truncated.
 func TestExtensionDoneHistorySignalsTruncationPostgres(t *testing.T) {
-	origMax := inboxcontext.VisibleDoneMaxPages
-	inboxcontext.VisibleDoneMaxPages = 1
-	t.Cleanup(func() { inboxcontext.VisibleDoneMaxPages = origMax })
+	origMax := inboxvisibility.VisibleDoneMaxPages
+	inboxvisibility.VisibleDoneMaxPages = 1
+	t.Cleanup(func() { inboxvisibility.VisibleDoneMaxPages = origMax })
 
 	svc, _, _, seedPG := newPGWorkContextHarness(t, w.InboxConfig{
 		Visibility: &w.InboxVisibilityConfig{

@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -122,7 +121,7 @@ func TestItemMentionedAndIsExtensionRequest(t *testing.T) {
 	}
 }
 
-func TestCheckExtensionSuggestionConfirmAndPartitionVisibleTargets(t *testing.T) {
+func TestCheckExtensionSuggestionConfirmAndChainText(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/inbox/id/suggestion", nil)
 	req.Header.Set(assistantwire.RoleHeader, "extension")
 	rec := httptest.NewRecorder()
@@ -133,177 +132,19 @@ func TestCheckExtensionSuggestionConfirmAndPartitionVisibleTargets(t *testing.T)
 		!strings.Contains(rec.Body.String(), "extensions cannot confirm inbox suggestions") {
 		t.Fatalf("unexpected extension confirm refusal: %d %s", rec.Code, rec.Body.String())
 	}
-
-	kept, hidden, err := PartitionVisibleTargets([]string{"v1", "h1", "h1", "v2"}, func(s string) string { return s },
-		func(id string) (bool, error) { return id != "h1", nil })
-	if err != nil || len(kept) != 2 || kept[0] != "v1" || kept[1] != "v2" || len(hidden) != 1 || hidden[0] != "h1" {
-		t.Fatalf("PartitionVisibleTargets = (%v, %v, %v)", kept, hidden, err)
+	en := i18n.Localize(errExtensionConfirmForbidden, i18n.En)
+	zh := i18n.Localize(errExtensionConfirmForbidden, i18n.ZhHans)
+	ja := i18n.Localize(errExtensionConfirmForbidden, i18n.Ja)
+	const key = "inbox-errors.extension_confirm_forbidden"
+	if en == "" || en != i18n.T(i18n.En, key) || zh == "" || zh != i18n.T(i18n.ZhHans, key) || zh == en || ja == "" || ja != i18n.T(i18n.Ja, key) || ja == en {
+		t.Fatalf("confirm_forbidden translations invalid: en=%q zh=%q ja=%q", en, zh, ja)
 	}
-
-	visCfg := &assistantwire.InboxVisibilityConfig{Sources: []string{"lark"}}
-	ctx := WithBulkVisibility(context.Background(), visCfg, map[string]bool{"lark": true})
-	gotCfg, gotAllowed, ok := BulkVisibility(ctx)
-	if !ok || gotCfg != visCfg || !gotAllowed["lark"] {
-		t.Fatalf("BulkVisibility = (%v, %v, %v)", gotCfg, gotAllowed, ok)
-	}
-
-	type skip struct{ id string }
-	skips := []skip{{id: "missing-2"}, {id: "stale-3"}, {id: "hidden-1"}, {id: "hidden-4"}}
-	OrderSkips(skips, func(s skip) string { return s.id }, map[string]int{
-		"hidden-1": 0, "missing-2": 1, "stale-3": 2, "hidden-4": 3,
-	})
-	wantOrder := []string{"hidden-1", "missing-2", "stale-3", "hidden-4"}
-	for i, w := range wantOrder {
-		if skips[i].id != w {
-			t.Fatalf("OrderSkips[%d] = %q, want %q (all=%v)", i, skips[i].id, w, skips)
-		}
-	}
-
-	// ExtensionRuleVisible enforces chat-only rules under an active boundary and fails closed on DirectChats.
-	boundCfg := &assistantwire.InboxVisibilityConfig{
-		Sources:     []string{"lark", "extconn"},
-		Chats:       []string{"chat-hidden"},
-		DirectChats: true,
-	}
-	allowed := map[string]bool{"lark": true, "mail": true}
-	isPubGroup := func(src, id string) bool { return src == "lark" && id == "chat-public" }
-	if ExtensionRuleVisible("lark", "sender", "ou_1", boundCfg, allowed, isPubGroup) {
-		t.Fatal("cross-chat sender rule must be hidden while visibility boundary applies")
-	}
-	if ExtensionRuleVisible("lark", "repo", "org/repo", boundCfg, allowed, isPubGroup) {
-		t.Fatal("cross-chat repo rule must be hidden while visibility boundary applies")
-	}
-	if ExtensionRuleVisible("lark", "chat", "chat-hidden", boundCfg, allowed, isPubGroup) {
-		t.Fatal("explicitly hidden chat rule must be hidden")
-	}
-	if ExtensionRuleVisible("lark", "chat", "dm-unknown", boundCfg, allowed, isPubGroup) {
-		t.Fatal("unknown chat under DirectChats=true must fail closed")
-	}
-	if ExtensionRuleVisible("extconn", "chat", "extchat", boundCfg, allowed, isPubGroup) {
-		t.Fatal("undeclared connector rule must be hidden")
-	}
-	if !ExtensionRuleVisible("lark", "chat", "chat-public", boundCfg, allowed, isPubGroup) {
-		t.Fatal("visible group chat rule should be visible")
-	}
-	if !ExtensionRuleVisible("mail", "sender", "a@example.com", boundCfg, allowed, isPubGroup) {
-		t.Fatal("unbounded source sender rule should stay visible")
-	}
-	// An unbounded source with no items in memory (absent from providerAllowed) must still be visible (N5-3).
-	if !ExtensionRuleVisible("github", "repo", "org/repo", boundCfg, allowed, isPubGroup) {
-		t.Fatal("unbounded empty source repo rule must not be over-filtered")
-	}
-	// English, zh-Hans, and ja localized errors must all resolve to their catalog translations (N5-5).
-	for _, tc := range []struct {
-		name string
-		err  error
-		key  string
-	}{
-		{"rule_forbidden", errExtensionRuleForbidden, "inbox-errors.extension_rule_forbidden"},
-		{"confirm_forbidden", errExtensionConfirmForbidden, "inbox-errors.extension_confirm_forbidden"},
-	} {
-		en := i18n.Localize(tc.err, i18n.En)
-		zh := i18n.Localize(tc.err, i18n.ZhHans)
-		ja := i18n.Localize(tc.err, i18n.Ja)
-		if en == "" || en != i18n.T(i18n.En, tc.key) {
-			t.Fatalf("%s en = %q, want %q", tc.name, en, i18n.T(i18n.En, tc.key))
-		}
-		if zh == "" || zh != i18n.T(i18n.ZhHans, tc.key) || zh == en {
-			t.Fatalf("%s zh-Hans = %q, want %q (distinct from en)", tc.name, zh, i18n.T(i18n.ZhHans, tc.key))
-		}
-		if ja == "" || ja != i18n.T(i18n.Ja, tc.key) || ja == en {
-			t.Fatalf("%s ja = %q, want %q (distinct from en)", tc.name, ja, i18n.T(i18n.Ja, tc.key))
-		}
-	}
-	// HTTP response honours zh-Hans writer language for extension confirm refusal.
 	zhRec := httptest.NewRecorder()
 	if CheckExtensionSuggestionConfirm(langRecorder{ResponseRecorder: zhRec, lang: i18n.ZhHans}, req, "confirm", "confirm") {
 		t.Fatal("zh-Hans extension confirm should be refused")
 	}
-	if wantZh := i18n.T(i18n.ZhHans, "inbox-errors.extension_confirm_forbidden"); !strings.Contains(zhRec.Body.String(), wantZh) {
+	if wantZh := i18n.T(i18n.ZhHans, key); !strings.Contains(zhRec.Body.String(), wantZh) {
 		t.Fatalf("zh-Hans confirm refusal body = %s, want %q", zhRec.Body.String(), wantZh)
-	}
-}
-
-type langRecorder struct {
-	*httptest.ResponseRecorder
-	lang i18n.Lang
-}
-
-func (r langRecorder) Lang() i18n.Lang { return r.lang }
-
-func TestCollectVisibleDoneAndTimesSignalTruncation(t *testing.T) {
-	origMax := VisibleDoneMaxPages
-	VisibleDoneMaxPages = 3
-	t.Cleanup(func() { VisibleDoneMaxPages = origMax })
-
-	baseTime := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-	type row struct {
-		id      string
-		at      time.Time
-		visible bool
-	}
-	// 4 full pages of 50 hidden rows + 1 visible row on page 0 -> hits the 3-page scan cap.
-	var pages int
-	fetchFull := func(before time.Time, beforeID string, fetchLimit int) ([]row, time.Time, string, int, error) {
-		pages++
-		out := make([]row, fetchLimit)
-		for i := range out {
-			ts := baseTime.Add(-time.Duration(pages*1000+i) * time.Second)
-			out[i] = row{id: "row", at: ts, visible: pages == 1 && i == 0}
-		}
-		last := out[len(out)-1]
-		return out, last.at, last.id, len(out), nil
-	}
-	kept, _, _, hasNext, truncated, err := CollectVisibleDone(5, time.Time{}, "", fetchFull,
-		func(r *row) bool { return r.visible },
-		func(r *row) (time.Time, string) { return r.at, r.id })
-	if err != nil || len(kept) != 1 || hasNext || !truncated || pages != 3 {
-		t.Fatalf("CollectVisibleDone truncated = (len=%d, hasNext=%v, truncated=%v, pages=%d, err=%v), want (1, false, true, 3, nil)",
-			len(kept), hasNext, truncated, pages, err)
-	}
-
-	pages = 0
-	times, daysTrunc, err := CollectVisibleDoneTimes(fetchFull,
-		func(r *row) bool { return r.visible },
-		func(r *row) *time.Time { return &r.at })
-	if err != nil || len(times) != 1 || !daysTrunc || pages != 3 {
-		t.Fatalf("CollectVisibleDoneTimes truncated = (len=%d, truncated=%v, pages=%d, err=%v), want (1, true, 3, nil)",
-			len(times), daysTrunc, pages, err)
-	}
-
-	// Exhausting history within the page budget reports truncated=false.
-	fetchShort := func(before time.Time, beforeID string, fetchLimit int) ([]row, time.Time, string, int, error) {
-		r := row{id: "only", at: baseTime, visible: true}
-		return []row{r}, r.at, r.id, 1, nil
-	}
-	kept2, _, _, hasNext2, truncated2, err := CollectVisibleDone(5, time.Time{}, "", fetchShort,
-		func(r *row) bool { return r.visible },
-		func(r *row) (time.Time, string) { return r.at, r.id })
-	if err != nil || len(kept2) != 1 || hasNext2 || truncated2 {
-		t.Fatalf("CollectVisibleDone short = (len=%d, hasNext=%v, truncated=%v, err=%v), want (1, false, false, nil)",
-			len(kept2), hasNext2, truncated2, err)
-	}
-}
-
-func TestVisibleGroupChatsLinearLookupAndSuggestedReplyChainText(t *testing.T) {
-	type item struct {
-		src, chat string
-		excluded  bool
-	}
-	items := map[string]item{
-		"a": {src: "lark", chat: " pub-group ", excluded: false},
-		"b": {src: "lark", chat: "mixed-1", excluded: false},
-		"c": {src: "lark", chat: "mixed-1", excluded: true},
-		"d": {src: "lark", chat: "dm-only", excluded: true},
-	}
-	vis := VisibleGroupChats(items,
-		func(it item) (string, string, bool) { return it.src, it.chat, true },
-		func(it item) bool { return it.excluded })
-	if !vis("lark", "pub-group") {
-		t.Fatal("visible group chat should be allowed")
-	}
-	if vis("lark", "mixed-1") || vis("lark", "dm-only") || vis("lark", "unknown") {
-		t.Fatal("excluded, mixed, and unknown chats must be rejected")
 	}
 	if got := SuggestedReplyChainText(i18n.En, "", ""); got != i18n.T(i18n.En, "assistant-inbox_chain.suggested_reply") {
 		t.Fatalf("assistant chain text = %q", got)
@@ -315,3 +156,10 @@ func TestVisibleGroupChatsLinearLookupAndSuggestedReplyChainText(t *testing.T) {
 		t.Fatalf("zh-Hans fallback extension chain text = %q, want extension id", got)
 	}
 }
+
+type langRecorder struct {
+	*httptest.ResponseRecorder
+	lang i18n.Lang
+}
+
+func (r langRecorder) Lang() i18n.Lang { return r.lang }

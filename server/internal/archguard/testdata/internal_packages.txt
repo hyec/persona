@@ -342,7 +342,6 @@ internal/assistant/tododir legacy
 internal/assistant/todohandoff legacy
 internal/assistant/todolist legacy
 internal/assistant/todopush legacy
-internal/assistant/todoradar refactor-split assistant
 internal/assistant/tonecard legacy
 internal/assistant/tonecards legacy
 internal/assistant/tonecardstore legacy

@@ -1,8 +1,8 @@
-// Package todoradar holds the deterministic selection rules shared by the
+// Package radar holds the deterministic selection rules shared by the
 // Assistant's stale to-do radar. It has no store or service dependencies.
 //
 //persona:layer library
-package todoradar
+package radar
 
 import (
 	"strings"

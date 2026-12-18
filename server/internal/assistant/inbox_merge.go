@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
-	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
+	"github.com/nwverse/persona/server/internal/assistant/inboxvisibility"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -331,7 +331,7 @@ type inboxMergeReply struct {
 func (s *Service) mergeInbox(ctx context.Context, targets []inboxBulkTarget, now time.Time) (inboxMergeReply, error) {
 	b := &s.inbox
 	out := inboxMergeReply{Members: []string{}, Skipped: []inboxBulkSkip{}}
-	visCfg, allowed, extVis := inboxcontext.BulkVisibility(ctx)
+	visCfg, allowed, extVis := inboxvisibility.BulkVisibility(ctx)
 	if !extVis {
 		fullCfg, configErr := s.inboxConfigFresh(ctx)
 		if configErr != nil {
@@ -441,7 +441,7 @@ func (s *Service) unmergeInbox(ctx context.Context, id string, now time.Time) ([
 
 func (s *Service) inboxMergeRoutes() {
 	s.handle("POST /api/v1/inbox/merge", func(w http.ResponseWriter, r *http.Request) {
-		inboxcontext.ServeInboxMerge(inboxVisGate(s), w, r,
+		inboxvisibility.ServeInboxMerge(inboxVisGate(s), w, r,
 			func(w http.ResponseWriter, r *http.Request) ([]inboxview.MergeItemTarget, bool) {
 				return inboxview.DecodeMergeRequest(w, r, mergeMax, errBulkTooMany)
 			},
@@ -455,7 +455,7 @@ func (s *Service) inboxMergeRoutes() {
 			func(err error) bool { return err == errMergeNone })
 	})
 	s.handle("POST /api/v1/inbox/merge/undo", func(w http.ResponseWriter, r *http.Request) {
-		inboxcontext.ServeInboxUnmerge(inboxVisGate(s), w, r,
+		inboxvisibility.ServeInboxUnmerge(inboxVisGate(s), w, r,
 			func(w http.ResponseWriter, r *http.Request) (string, bool) {
 				return inboxview.DecodeUnmergeRequest(w, r, errNoInboxItem)
 			},
@@ -471,7 +471,7 @@ func (s *Service) inboxMergeRoutes() {
 			})
 	})
 	s.handle("GET /api/v1/inbox/groups", func(w http.ResponseWriter, r *http.Request) {
-		inboxcontext.ServeInboxGroups(inboxVisGate(s), w, r, inboxview.ParseGroupQuery,
+		inboxvisibility.ServeInboxGroups(inboxVisGate(s), w, r, inboxview.ParseGroupQuery,
 			func(
 				q inboxview.GroupQuery, now time.Time,
 				visCfg *assistantwire.InboxVisibilityConfig, providerAllowed map[string]bool,

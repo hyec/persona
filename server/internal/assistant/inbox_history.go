@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistant/inboxvisibility"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -50,7 +50,7 @@ func (s *Service) inboxHistoryRoutes() {
 	// ?before=<done_at>&before_id=<id> (a page's next; none: from the newest), ?limit= (1 to inboxHistoryMax), and
 	// ?sources=all for the connectors' items, as GET /api/v1/inbox.
 	s.handle("GET /api/v1/inbox/done", func(w http.ResponseWriter, r *http.Request) {
-		inboxcontext.ServeInboxDone(inboxVisGate(s), w, r, inboxHistoryQuery, s.inboxHistory,
+		inboxvisibility.ServeInboxDone(inboxVisGate(s), w, r, inboxHistoryQuery, s.inboxHistory,
 			func(w http.ResponseWriter, r *http.Request, p inboxHistoryPage) bool {
 				return s.projectInboxItems(w, r, p.Items)
 			},
@@ -59,7 +59,7 @@ func (s *Service) inboxHistoryRoutes() {
 	// ?tz=<IANA zone> (required) and ?sources=all, as above: how many items each calendar day of the history has
 	// there, so the apps' Done shows every day's count and jumps to one with ?before= (#2967).
 	s.handle("GET /api/v1/inbox/done/days", func(w http.ResponseWriter, r *http.Request) {
-		inboxcontext.ServeInboxDoneDays(inboxVisGate(s), w, r, s.inboxDoneDays,
+		inboxvisibility.ServeInboxDoneDays(inboxVisGate(s), w, r, s.inboxDoneDays,
 			func(tz string, days []db.InboxDay, truncated bool) any {
 				return inboxDoneDays{TZ: tz, Days: days, Truncated: truncated}
 			},
@@ -83,7 +83,7 @@ func (s *Service) inboxDoneDays(
 	visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool,
 ) ([]db.InboxDay, bool, error) {
 	if st := s.inboxDB(); st != nil {
-		return inboxcontext.LoadDoneDays(extVis, loc,
+		return inboxvisibility.LoadDoneDays(extVis, loc,
 			func() ([]db.InboxDay, error) { return st.DoneInboxDays(ctx, tz, connectors) },
 			doneBatchLoader(s, ctx, st, db.InboxDoneQuery{Connectors: connectors}, true, visCfg, allowed),
 			func(it *InboxItem) *time.Time { return it.DoneAt }, makeInboxDay)
@@ -104,7 +104,7 @@ func (b *inboxBook) doneDaysFiltered(
 	loc *time.Location, connectors, extVis bool,
 	visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool,
 ) []db.InboxDay {
-	return inboxcontext.CollectDoneTimes(b.items, loc, func(it *InboxItem) (*time.Time, bool) {
+	return inboxvisibility.CollectDoneTimes(b.items, loc, func(it *InboxItem) (*time.Time, bool) {
 		ok := it.DoneAt != nil && (connectors || it.Connector == nil) && (!extVis || inboxVisibilityAllowedLocked(b, it, visCfg, allowed))
 		return it.DoneAt, ok
 	}, makeInboxDay)
@@ -121,7 +121,7 @@ func inboxHistoryQuery(v url.Values) (db.InboxDoneQuery, error) {
 	if err != nil {
 		return q, err
 	}
-	q.Limit, q.Before, q.BeforeID, err = inboxcontext.ParseDoneQuery(
+	q.Limit, q.Before, q.BeforeID, err = inboxvisibility.ParseDoneQuery(
 		v, inboxHistoryLimit, inboxHistoryMax, errInboxHistoryLimit, errInboxHistoryCursor,
 	)
 	return q, err
@@ -140,7 +140,7 @@ func doneBatchLoader(
 		}
 		b := &s.inbox
 		b.mu.Lock()
-		kept, lastAt, lastID := inboxcontext.DecodeDoneBatch(rows,
+		kept, lastAt, lastID := inboxvisibility.DecodeDoneBatch(rows,
 			func(r db.InboxRow) ([]byte, string, *time.Time) { return r.Data, r.ID, r.DoneAt },
 			func(raw []byte) (InboxItem, bool) {
 				var it InboxItem
@@ -164,7 +164,7 @@ func (s *Service) inboxHistory(
 	visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool,
 ) (inboxHistoryPage, error) {
 	b, st := &s.inbox, s.inboxDB()
-	items, next, truncated, err := inboxcontext.BuildDonePage(
+	items, next, truncated, err := inboxvisibility.BuildDonePage(
 		st != nil, q.Limit, q.Before, q.BeforeID, extVis,
 		func() []InboxItem {
 			b.mu.Lock()
@@ -201,7 +201,7 @@ func (b *inboxBook) doneItemsFiltered(
 	for _, it := range b.items {
 		all = append(all, it)
 	}
-	return inboxcontext.SelectDoneItems(all, q.Limit, q.Before, q.BeforeID, func(it *InboxItem) bool {
+	return inboxvisibility.SelectDoneItems(all, q.Limit, q.Before, q.BeforeID, func(it *InboxItem) bool {
 		if it.DoneAt == nil || (!q.Connectors && it.Connector != nil) || !q.Matches(it.Source, it.SourceLabel) {
 			return false
 		}

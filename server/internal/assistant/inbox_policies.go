@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
-	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistant/inboxvisibility"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -180,7 +180,7 @@ func (s *Service) setPolicy(ctx context.Context, p InboxPolicy) (InboxPolicy, in
 	defer b.policiesMu.Unlock()
 	now := time.Now().UTC()
 	b.mu.Lock()
-	next, p, found := inboxcontext.UpsertPolicy(b.policies, p,
+	next, p, found := inboxvisibility.UpsertPolicy(b.policies, p,
 		func(x InboxPolicy) bool { return x.ID != "" },
 		func(x, in InboxPolicy) bool {
 			return in.ID != "" && x.ID == in.ID || in.ID == "" && samePolicyTarget(x, in)
@@ -270,9 +270,9 @@ func (s *Service) inboxPolicyRoutes() {
 		return map[string]any{"policy": saved, "applied": applied}, nil
 	}
 	s.handle("GET /api/v1/inbox/policies", func(w http.ResponseWriter, r *http.Request) {
-		inboxcontext.ServeInboxRuleList(inboxVisGate(s), w, r, "policies",
+		inboxvisibility.ServeInboxRuleList(inboxVisGate(s), w, r, "policies",
 			func(visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) []InboxPolicy {
-				return inboxcontext.FilterVisibleRules(s.listedPolicies(), ext, s.inbox.mu.Lock, s.inbox.mu.Unlock,
+				return inboxvisibility.FilterVisibleRules(s.listedPolicies(), ext, s.inbox.mu.Lock, s.inbox.mu.Unlock,
 					func() func(string, string) bool { return inboxVisibleGroupChatsLocked(&s.inbox, visCfg) },
 					func(p InboxPolicy) (string, string, string) { return p.Source, p.Tag, p.Value }, visCfg, allowed)
 			})
@@ -285,7 +285,7 @@ func (s *Service) inboxPolicyRoutes() {
 			Twin      string `json:"twin"`
 			AutoAgent string `json:"auto_agent"`
 		}
-		inboxcontext.ServeInboxItemRule(inboxVisGate(s), w, r,
+		inboxvisibility.ServeInboxItemRule(inboxVisGate(s), w, r,
 			func(in policyIn) string { return in.ItemID },
 			func(in policyIn) error { return validatePolicyFields(in.Tier, in.Twin, in.AutoAgent) },
 			func(in policyIn) (string, MuteOption, bool, bool) {
@@ -296,7 +296,7 @@ func (s *Service) inboxPolicyRoutes() {
 				return savePolicy(ctx, InboxPolicy{
 					Source: src, Tag: opt.Tag, Value: opt.Value, Name: opt.Name,
 					Tier: in.Tier, Twin: in.Twin, AutoAgent: in.AutoAgent,
-					CreatedByExtension: inboxcontext.RuleCreator(ctx),
+					CreatedByExtension: inboxvisibility.RuleCreator(ctx),
 				})
 			})
 	})
@@ -306,7 +306,7 @@ func (s *Service) inboxPolicyRoutes() {
 			Twin      string `json:"twin"`
 			AutoAgent string `json:"auto_agent"`
 		}
-		inboxcontext.ServeInboxPolicyPatch(inboxVisGate(s), w, r,
+		inboxvisibility.ServeInboxPolicyPatch(inboxVisGate(s), w, r,
 			func(in patchIn) error { return validatePolicyFields(in.Tier, in.Twin, in.AutoAgent) },
 			func(id string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) bool {
 				b := &s.inbox
@@ -318,11 +318,11 @@ func (s *Service) inboxPolicyRoutes() {
 			},
 			errNoPolicy,
 			func(ctx context.Context, id string, in patchIn) (any, error) {
-				return savePolicy(ctx, InboxPolicy{ID: id, Tier: in.Tier, Twin: in.Twin, AutoAgent: in.AutoAgent, CreatedByExtension: inboxcontext.RuleCreator(ctx)})
+				return savePolicy(ctx, InboxPolicy{ID: id, Tier: in.Tier, Twin: in.Twin, AutoAgent: in.AutoAgent, CreatedByExtension: inboxvisibility.RuleCreator(ctx)})
 			})
 	})
 	s.handle("DELETE /api/v1/inbox/policies/{id}", func(w http.ResponseWriter, r *http.Request) {
-		inboxcontext.ServeInboxRuleDelete(inboxVisGate(s), w, r,
+		inboxvisibility.ServeInboxRuleDelete(inboxVisGate(s), w, r,
 			func(ctx context.Context, id string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) error {
 				_, err := s.removePolicy(ctx, func(p InboxPolicy) bool {
 					return p.ID == id && (!ext || inboxRuleVisibleLocked(&s.inbox, p.Source, p.Tag, p.Value, visCfg, allowed))

@@ -15,7 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
-	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistant/inboxvisibility"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -184,7 +184,7 @@ func (s *draftServiceMemStore) DoneInboxItems(_ context.Context, q db.InboxDoneQ
 	if limit <= 0 {
 		limit = 50
 	}
-	picked := inboxcontext.SelectDoneItems(all, limit, q.Before, q.BeforeID, func(e entry) bool {
+	picked := inboxvisibility.SelectDoneItems(all, limit, q.Before, q.BeforeID, func(e entry) bool {
 		return (q.Connectors || e.it.Connector == nil) && q.Matches(e.it.Source, e.it.SourceLabel)
 	}, func(e entry) time.Time { return *e.row.DoneAt }, func(e entry) string { return e.row.ID })
 	out := make([]db.InboxRow, len(picked))
@@ -215,7 +215,7 @@ func (s *draftServiceMemStore) DoneInboxDays(_ context.Context, zone string, con
 			times = append(times, *d)
 		}
 	}
-	return inboxcontext.CountDoneDays(times, loc, func(day string, count int) db.InboxDay {
+	return inboxvisibility.CountDoneDays(times, loc, func(day string, count int) db.InboxDay {
 		return db.InboxDay{Day: day, Count: count}
 	}), nil
 }

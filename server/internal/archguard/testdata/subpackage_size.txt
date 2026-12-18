@@ -3,7 +3,6 @@
 # ceiling for a package already over the default cap (25 files / 6000 lines) when the guard
 # landed. Rows only shrink; a package that reaches the cap drops off this list. Regenerate
 # with: SUBPACKAGE_SIZE_UPDATE=1 go test -count=1 -run '^TestSubpackageSizeCapOnlyShrinks$' ./internal/archguard/
-internal/assistant/inboxcontext 17 6361
 internal/assistant/knowledge 48 10174
 internal/assistant/launch 9 6494
 internal/assistant/models 158 58775

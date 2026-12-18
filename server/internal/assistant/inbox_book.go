@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxtranslate"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
+	"github.com/nwverse/persona/server/internal/assistant/inboxvisibility"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/triagepace"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -56,7 +57,7 @@ type inboxBook struct {
 	mutesMu               sync.Mutex // one read-change-save of the kept mutes at a time
 	policies              []InboxPolicy
 	policiesMu            sync.Mutex // one read-change-save of the kept policies at a time (inbox_policies.go)
-	extRuleVis            inboxcontext.RuleVisSnapshot
+	extRuleVis            inboxvisibility.RuleVisSnapshot
 	folderCfg             InboxFolderConfig
 	folderCfgMu           sync.Mutex // one read-change-save of the folder settings at a time (inbox_folders.go)
 	foldering             sync.Mutex // one folder pass at a time

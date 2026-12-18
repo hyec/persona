@@ -1,4 +1,4 @@
-package settings
+package segmentrotate
 
 import (
 	"bytes"
@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -28,9 +27,20 @@ func DecodeAutoFreshSegmentPatch(raw json.RawMessage) (assistantwire.AutoFreshSe
 }
 
 // FreshSegmentValues projects a resolved section rotation policy to the client view.
-func FreshSegmentValues(p segmentrotate.Policy) assistantwire.AutoFreshSegmentValues {
+func FreshSegmentValues(p Policy) assistantwire.AutoFreshSegmentValues {
 	return assistantwire.AutoFreshSegmentValues{
 		Enabled: p.Enabled(), IdleMinutes: p.IdleMinutes(), MinCompactions: p.MinCompactions(),
 		MaxItems: p.MaxItems(), MaxTokens: p.MaxTokens(),
+	}
+}
+
+// FreshSegmentSettings projects a resolved section rotation policy with its bounds to the client settings view.
+func FreshSegmentSettings(p Policy) *assistantwire.AutoFreshSegmentSettings {
+	return &assistantwire.AutoFreshSegmentSettings{
+		AutoFreshSegmentValues: FreshSegmentValues(p),
+		IdleMinutesDefault:     DefaultIdleMinutes, IdleMinutesMax: MaxIdleMinutes, IdleMinutesMin: MinIdleMinutes,
+		MinCompactionsDefault: DefaultMinCompactions, MinCompactionsMax: MaxMinCompactions,
+		MaxItemsDefault: DefaultMaxItems, MaxItemsMax: MaxItemsLimit,
+		MaxTokensDefault: DefaultMaxTokens, MaxTokensMax: MaxTokensLimit,
 	}
 }

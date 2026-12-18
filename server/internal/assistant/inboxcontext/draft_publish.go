@@ -199,6 +199,33 @@ func WriteReplyFallbackError(w http.ResponseWriter, err error, noItem, answerOnl
 	}
 }
 
+// CodeExtensionConfirmForbidden is the HTTP error code returned when an extension token attempts to confirm a suggestion.
+const CodeExtensionConfirmForbidden = "extension_confirm_forbidden"
+
+var errExtensionConfirmForbidden = i18n.ErrEnglish("inbox-errors.extension_confirm_forbidden")
+
+// SuggestedReplyChainText returns the localized handling-chain label for a reply suggestion card,
+// naming the publishing extension when publishedBy is non-empty instead of attributing it to the assistant.
+func SuggestedReplyChainText(l i18n.Lang, publishedBy, publishedByName string) string {
+	if publishedBy != "" {
+		label := strings.TrimSpace(publishedByName)
+		if label == "" {
+			label = publishedBy
+		}
+		return i18n.T(l, "assistant-inbox_chain.suggested_reply_extension", i18n.Args{"extension": label})
+	}
+	return i18n.T(l, "assistant-inbox_chain.suggested_reply")
+}
+
+// CheckExtensionSuggestionConfirm refuses extension tokens trying to confirm an inbox suggestion.
+func CheckExtensionSuggestionConfirm(w http.ResponseWriter, r *http.Request, action, confirmAction string) bool {
+	if action == confirmAction && IsExtensionRequest(r) {
+		apierr.WriteCode(w, http.StatusForbidden, CodeExtensionConfirmForbidden, errExtensionConfirmForbidden)
+		return false
+	}
+	return true
+}
+
 // AIVisibleFilterConfig loads the live inbox visibility config and provider allow-list when aiVisible is requested,
 // writing 503 on failure.
 func AIVisibleFilterConfig(w http.ResponseWriter, ctx context.Context, aiVisible bool, load func(context.Context) (*assistantwire.InboxVisibilityConfig, error), providers func(*assistantwire.InboxVisibilityConfig) map[string]bool, unavailErr error) (*assistantwire.InboxVisibilityConfig, map[string]bool, bool) {

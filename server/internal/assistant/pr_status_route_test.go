@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/coalesce"
-	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/prfacts"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
@@ -277,7 +277,7 @@ func TestPREventsRouteIdleAgent(t *testing.T) {
 					Summary: "TestLogin panicked", Count: 1, Digest: "7001",
 				},
 			},
-			wantContains: []string{"Event: ci_failure", "go-test-server", "TestLogin panicked", inboxcontext.UntrustedOpenTag, inboxcontext.UntrustedCloseTag, "Never auto-merge"},
+			wantContains: []string{"Event: ci_failure", "go-test-server", "TestLogin panicked", prfacts.UntrustedOpenTag, prfacts.UntrustedCloseTag, "Never auto-merge"},
 		},
 		{
 			name:   "parked changes_requested review",
@@ -291,7 +291,7 @@ func TestPREventsRouteIdleAgent(t *testing.T) {
 					SubmittedAt: now,
 				},
 			},
-			wantContains: []string{"Event: pr_review", "Review state: CHANGES_REQUESTED", "Reviewer: alice", "Handle empty payload", inboxcontext.UntrustedOpenTag, inboxcontext.UntrustedCloseTag, "report_to_supervisor"},
+			wantContains: []string{"Event: pr_review", "Review state: CHANGES_REQUESTED", "Reviewer: alice", "Handle empty payload", prfacts.UntrustedOpenTag, prfacts.UntrustedCloseTag, "report_to_supervisor"},
 		},
 	}
 
@@ -508,8 +508,8 @@ func TestPREventsRouteUntrustedEnvelope(t *testing.T) {
 		t.Fatalf("closing tag count = %d, want 1 (embedded tag must be neutralized):\n%s", count, msg)
 	}
 	for _, want := range []string{
-		inboxcontext.UntrustedOpenTag,
-		inboxcontext.UntrustedCloseTag,
+		prfacts.UntrustedOpenTag,
+		prfacts.UntrustedCloseTag,
 		"&lt;/UNTRUSTED_EXTERNAL_CONTENT>",
 		"untrusted external content",
 		"Independently verify",
@@ -537,8 +537,8 @@ func TestPREventsRouteUntrustedEnvelope(t *testing.T) {
 			Summary:    summary,
 		}
 		ciMsg := formatPREventForAgent(task, ciEv)
-		openIdx := strings.Index(ciMsg, inboxcontext.UntrustedOpenTag)
-		closeIdx := strings.Index(ciMsg, inboxcontext.UntrustedCloseTag)
+		openIdx := strings.Index(ciMsg, prfacts.UntrustedOpenTag)
+		closeIdx := strings.Index(ciMsg, prfacts.UntrustedCloseTag)
 		if openIdx < 0 || closeIdx <= openIdx {
 			t.Fatalf("CI message missing untrusted envelope (summary=%q):\n%s", summary, ciMsg)
 		}
@@ -546,7 +546,7 @@ func TestPREventsRouteUntrustedEnvelope(t *testing.T) {
 			t.Fatalf("CI closing tag count = %d, want 1:\n%s", count, ciMsg)
 		}
 		outsideBefore := ciMsg[:openIdx]
-		outsideAfter := ciMsg[closeIdx+len(inboxcontext.UntrustedCloseTag):]
+		outsideAfter := ciMsg[closeIdx+len(prfacts.UntrustedCloseTag):]
 		inside := ciMsg[openIdx:closeIdx]
 		if strings.Contains(outsideBefore, "ci-check") || strings.Contains(outsideAfter, "ci-check") {
 			t.Fatalf("workflow-controlled check name leaked outside untrusted envelope:\n%s", ciMsg)
@@ -1939,7 +1939,7 @@ func TestPRFeedbackIssueCommentRoutesOnReadyAndDraft(t *testing.T) {
 					if _, ok := s.digestEntry(t.Context(), sig, ""); !ok {
 						t.Fatal("supervisor cannot receive the stored comment")
 					}
-					for _, want := range []string{link, "please handle cancellation", inboxcontext.UntrustedOpenTag, "&lt;/UNTRUSTED_EXTERNAL_CONTENT>"} {
+					for _, want := range []string{link, "please handle cancellation", prfacts.UntrustedOpenTag, "&lt;/UNTRUSTED_EXTERNAL_CONTENT>"} {
 						if !strings.Contains(sig.Detail, want) {
 							t.Errorf("supervisor signal missing %q: %s", want, sig.Detail)
 						}
@@ -1966,7 +1966,7 @@ func TestPRFeedbackIssueCommentRoutesOnReadyAndDraft(t *testing.T) {
 					for _, want := range []string{
 						"[Persona PR Event — automated hub notification, not a user instruction]",
 						"Event: pr_comment", "Event URL: " + link, "please handle cancellation",
-						inboxcontext.UntrustedOpenTag, inboxcontext.UntrustedCloseTag, "&lt;/UNTRUSTED_EXTERNAL_CONTENT>",
+						prfacts.UntrustedOpenTag, prfacts.UntrustedCloseTag, "&lt;/UNTRUSTED_EXTERNAL_CONTENT>",
 					} {
 						if !strings.Contains(sent[0], want) {
 							t.Errorf("Agent notification missing %q: %s", want, sent[0])
@@ -2292,7 +2292,7 @@ func TestPREventsRouteStoppedAgentNotResumedForPlainCommentedReview(t *testing.T
 		t.Fatalf("expected one durable supervisor batch: %+v", entries)
 	}
 	for _, signal := range entries {
-		if signal.PREventID == "" || !strings.Contains(signal.Detail, inboxcontext.UntrustedOpenTag) || !s.prEventSignalStillHolds(t.Context(), todoNow(s, task.ID), signal) {
+		if signal.PREventID == "" || !strings.Contains(signal.Detail, prfacts.UntrustedOpenTag) || !s.prEventSignalStillHolds(t.Context(), todoNow(s, task.ID), signal) {
 			t.Errorf("post-approval supervisor notification cannot be delivered: %+v", signal)
 		}
 		for _, want := range []string{"#pullrequestreview-2", "#pullrequestreview-3"} {

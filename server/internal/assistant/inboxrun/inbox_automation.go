@@ -1,22 +1,14 @@
-package settings
+package inboxrun
 
 import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-// InboxAutomationConfigKey is the owner registration for command sources and
-// run-script rules (#32702). It lives in its own file so the setting catalog's
-// shared map is not edited by this feature (avoiding concurrent-PR conflicts).
-const InboxAutomationConfigKey = "assistant.inbox_automation"
-
-// InboxAutomationAuditKey is the read-only run-audit ring.
-const InboxAutomationAuditKey = "assistant.inbox_automation_audit"
-
-// InboxAutomationEntry builds the catalog description for one key. The owner
-// binds the supported actions at the call site.
-func InboxAutomationEntry(key string, actions []string) assistantwire.Setting {
+// AutomationEntry builds the catalog description for one Inbox automation setting key.
+// The owner binds the supported actions at the call site.
+func AutomationEntry(key string, actions []string) assistantwire.Setting {
 	switch key {
-	case InboxAutomationAuditKey:
+	case AuditKey:
 		return assistantwire.Setting{
 			Key:     key,
 			Actions: actions,
