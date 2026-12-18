@@ -782,7 +782,7 @@ func roundClosed(ctx context.Context, s *Service, todo string, at time.Time) (cl
 	b := &s.tasks.turns
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if ok = s.turnsReadLocked(ctx); ok && at.After(b.doc.RoundsClosed[todo]) {
+	if ok = s.turnsLocked(ctx); ok && at.After(b.doc.RoundsClosed[todo]) {
 		roundbind.CloseRound(&b.doc.RoundsClosed, todo, at)
 		ok = storeTurnsLocked(ctx, s, func(doc taskTurnsDoc) bool { return !doc.RoundsClosed[todo].Before(at) })
 	}
