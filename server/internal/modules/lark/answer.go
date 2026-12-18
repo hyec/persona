@@ -29,6 +29,8 @@ func answerCards(l i18n.Lang, name func(*url.URL) string, answer string, quiet b
 	// Charts (persona-card) become numbers over the whole answer before it is cut into cards: cut first, a chart
 	// longer than one card would read as nothing and leave an empty card.
 	a := botcard.RenderAnswerWith(botcard.PersonaCards(answer), botAnswerPiece, botAnswerCards, name)
+	// persona-view fences with native Feishu components become companion cards in the same part stream.
+	a.Parts = append(a.Parts, botcard.PersonaViewParts(answer)...)
 	out := make([]botAnswerCard, len(a.Parts))
 	for i, p := range a.Parts {
 		build := func(panelSteps int) *botcard.Card {
