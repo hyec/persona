@@ -116,7 +116,7 @@ vi.mock("../../ui/atoms", async (importOriginal) => ({
   toast: vi.fn(),
 }));
 
-const { ChatView } = await import("./ChatView");
+const { ChatView } = await import("../shell/chat/ChatView");
 const { toast } = await import("../../ui/atoms");
 const { t } = await import("../../i18n");
 const { applyCompleteSessions, getSession, getState, onHubEvent, send, setOutbox, subscribe } = await import("../../lib/store");

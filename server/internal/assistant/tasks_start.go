@@ -1965,12 +1965,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 	if code == "" {
 		code, args = startfailure.FromWords(err.Error()) // a missing directory, Claude Code's sign-in screen (#24265)
 	}
-	limit := 200
-	var wsProblem *taskworkspace.Problem
-	if code != "" || errors.As(err, &wsProblem) {
-		limit = proto.CodedStartErrorMax // keep full coded/workspace details and remedies
-	}
-	reason := clip(oneLine(s.startFailureText(ctx, t.Machine, s.models().StartLauncher(ctx, t.Launcher), err)), limit)
+	reason := startfailure.FormatReason(s.startFailureText(ctx, t.Machine, s.models().StartLauncher(ctx, t.Launcher), err), code != "", err)
 	if t.Queue != nil && !t.reconnectReplay {
 		// A queued start got past the gate and failed otherwise: its wait is over, and its card reads what happened
 		// next rather than "waiting" until the queue's bounds run out (#8092).

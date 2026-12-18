@@ -114,19 +114,23 @@ func (c *Component) PageToolListed(ctx context.Context, machine, session string,
 	return out
 }
 
-// PageToolListedChecked also returns identity-read failures. Discovery must not turn those into a cacheable ordinary
-// assistant list; ToolsFor's legacy no-error wrapper fails closed instead.
+// PageToolListedChecked also returns identity-read failures. With one, an attested routine gets no list and any other
+// caller gets tools without the page-routine-dependent ones (withoutPageRoutineTools): only those fail closed, every
+// other tool stays listed. Discovery must not turn that list into a cacheable one (mcpdiscovery gives it no revision).
 func (c *Component) PageToolListedChecked(ctx context.Context, machine, session string, tools []proto.Tool) ([]proto.Tool, error) {
 	if routine, routinePage, ok, err := c.host.PageRoutineOf(ctx, machine, session); err != nil {
-		return nil, err
+		if pageRoutineAttested(ctx) {
+			return nil, err
+		}
+		return withoutPageRoutineTools(tools), err
 	} else if ok {
 		_, _, _, _, allowedErr := c.host.PageRoutineGrant(ctx, machine, session, routine, routinePage, "", "", true)
 		out := make([]proto.Tool, 0, len(tools))
 		for _, t := range tools {
-			switch t.Name {
-			case "notify_user", "inbox_post", "phone_notify", assistantwire.ArtifactToolName:
+			switch {
+			case pageRoutineRefusedTool(t.Name):
 				continue
-			case PageToolName:
+			case t.Name == PageToolName:
 				if allowedErr == nil {
 					out = append(out, pageRoutineTool(routinePage))
 				}

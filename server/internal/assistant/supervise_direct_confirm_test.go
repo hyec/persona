@@ -291,9 +291,9 @@ func TestDirectDecisionReplyUnresolvedLegacyRelayBlocksInterjection(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, todo := decisionAgentReplyService(t)
 			t.Cleanup(func() { stopRelayTimer(s, "conv1") })
+			s.stopSuperviseTimers() // Both dispatches are explicit. A timer would race the second gather window change.
 			g := pendingDecisionReply(t, s, todo)
 			setSupervisorWorking(f)
-
 			head := relayMsg{
 				From: superviseTool, FromTitle: "督办", Tool: superviseTool,
 				Text: "older unresolved supervision", At: time.Now().Add(-time.Minute).UTC(),

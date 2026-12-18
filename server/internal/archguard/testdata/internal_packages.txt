@@ -121,6 +121,7 @@ internal/assistant/devicelist legacy
 internal/assistant/devupdate legacy
 internal/assistant/dictationsocket legacy
 internal/assistant/directionwake refactor-split direction state check and can_wait wait policy extracted from the assistant root package decision_wait.go
+internal/assistant/directionidle refactor-split direction idle sweep orchestration extracted from the assistant root package leader_reports.go
 internal/assistant/dispatchcap legacy
 internal/assistant/dispatchguard legacy
 internal/assistant/dispatchlimit legacy
@@ -139,6 +140,7 @@ internal/assistant/externalwatch legacy
 internal/assistant/exttools legacy
 internal/assistant/exttranscribe legacy
 internal/assistant/factbooks legacy
+internal/assistant/featurechannel core-capability feature channel decision core (whether each registered feature is on for a channel); the owner approved the merge of PR-34208 on 2026-12-18; design in issue-34178
 internal/assistant/feed legacy
 internal/assistant/feedwindow legacy
 internal/assistant/feishutier legacy
@@ -166,6 +168,7 @@ internal/assistant/inboxlark legacy
 internal/assistant/inboxoffer legacy
 internal/assistant/inboxreconcile legacy
 internal/assistant/inboxread refactor-split Inbox read-only snapshot deep-copy kernel and follow/brief projections extracted from the assistant root package (#34262)
+internal/assistant/inboxrun refactor-split extracted the command-source and run-script automation loops from the assistant root package; the root keeps thin wiring only
 internal/assistant/inboxsend refactor-split Inbox send version, repeat, doubt and failure-retention coordination rules extracted from the assistant root package (#34262)
 internal/assistant/inboxtranslate legacy
 internal/assistant/inboxview legacy
@@ -181,6 +184,7 @@ internal/assistant/inturn legacy
 internal/assistant/isolatedreview legacy
 internal/assistant/kblark legacy
 internal/assistant/kbsent legacy
+internal/assistant/kbgraph core-capability issue-34275
 internal/assistant/kbtools legacy
 internal/assistant/keptwatch legacy
 internal/assistant/kernel legacy
@@ -210,6 +214,7 @@ internal/assistant/managerhost legacy
 internal/assistant/mcpdedup legacy
 internal/assistant/mcpdiscovery legacy
 internal/assistant/mcpwaitreport legacy
+internal/assistant/meetingbook refactor-split the resident meetingsession turn/just-me book wiring, guarded no-module view and recording SessionPort adapter extracted from the assistant root recording.go
 internal/assistant/meetingtools legacy
 internal/assistant/memoryapp legacy
 internal/assistant/memorycontrols legacy
@@ -268,6 +273,7 @@ internal/assistant/questionreads legacy
 internal/assistant/quotaroute legacy
 internal/assistant/readiness legacy
 internal/assistant/reconcile legacy
+internal/assistant/relayfold refactor-split quiet-relay fold index moved out of the assistant root relay_later.go (issue-34760)
 internal/assistant/relaypriority legacy
 internal/assistant/remoteimagehttp legacy
 internal/assistant/repomirrors legacy
@@ -390,6 +396,7 @@ internal/cliwire legacy
 internal/closeout legacy
 internal/codexwake legacy
 internal/collab legacy
+internal/collabport refactor-split narrow extmgr-facing engine port and sentinel vocabulary extracted from the extmgr/collab direct dependency boundary (#34788)
 internal/collabwire legacy
 internal/compaction legacy
 internal/compat legacy
@@ -518,6 +525,7 @@ internal/node/runtimeextras legacy
 internal/node/runtimerelay core-capability W7-2b (#33387) per-plugin 0600 runtime.sock relay, short-lived run tickets and ext-namespace identity extracted so the node root stays line-neutral
 internal/node/screenport legacy
 internal/node/sessionsearch legacy
+internal/node/startreceipt refactor-split extracted the Agent start receipt store from the node root start_idempotency.go in issue-33341
 internal/node/steerrest legacy
 internal/node/subagentlife legacy
 internal/node/tailcatnode legacy
@@ -601,6 +609,7 @@ internal/supervise legacy
 internal/sysmon legacy
 internal/taskworkspace legacy
 internal/teamdocs legacy
+internal/telemetry core-capability owner approved a core telemetry package on 2026-12-18; design in issue-34778
 internal/terminalmaintenance legacy
 internal/testhome legacy
 internal/testkit legacy

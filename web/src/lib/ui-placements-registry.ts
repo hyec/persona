@@ -251,7 +251,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/conversation.direction-handoff",
         "core/conversation.chat-width",
       ),
-      migratedHosts: ["web/src/views/chat/ChatHeaderActions.tsx"],
+      migratedHosts: ["web/src/views/shell/chat/ChatHeaderActions.tsx"],
     },
   ],
   "conversation.interactive-cards": [
@@ -266,7 +266,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/message.use-as-context", "core/message.rewind-conversation", "core/message.rewind-code",
         "core/message.rewind-fork", "core/message.delete"),
       migratedHosts: [
-        "web/src/views/chat/MessageActions.tsx",
+        "web/src/views/shell/chat/MessageActions.tsx",
         "web/src/views/shell/chat/ReplyBar.tsx",
         "web/src/views/chat/ReplyTranslationButton.tsx",
       ],
@@ -285,7 +285,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
       ...items("core/message.more",
         "core/message.read-side-threads", "core/message.send-to-parent", "core/message.promote-side-question",
         "core/message.publish-review", "core/message.pick-for-forward"),
-      migratedHosts: ["web/src/views/chat/MessageActions.tsx"],
+      migratedHosts: ["web/src/views/shell/chat/MessageActions.tsx"],
       pendingEntries: ["core/message.edit-comment", "core/message.remove-comment", "core/message.jump-to-comment"],
     },
   ],

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Interaction, Item, Session } from "../../lib/types";
 import { getState, type AnsweredCard } from "../../lib/store";
-import { Header, spaceAgentsItem } from "./ChatView";
+import { Header, spaceAgentsItem } from "../shell/chat/ChatView";
 import { t } from "../../i18n";
 import { HEADER_SLOT, HEADER_SLOT_END, HEADER_SLOT_START } from "./header";
 import { Composer } from "../shell/chat/Composer";

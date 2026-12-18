@@ -71,13 +71,22 @@ func TestNodeRuntimeQuotaScopeFollowsAgyAccountSignIn(t *testing.T) {
 	if scopeA1 != scopeA2 {
 		t.Fatalf("same account access-token refresh changed quota scope: %q != %q", scopeA1, scopeA2)
 	}
+	if !proto.MatchesRuntimeQuotaScope(scopeA1, agyRuntimeID, agyAgent) {
+		t.Fatalf("signed-in scope %q does not match runtime:agy base scope", scopeA1)
+	}
+	if scopeA1 == proto.RuntimeQuotaScope(agyRuntimeID, agyAgent) {
+		t.Fatalf("signed-in scope %q equals bare unscoped value", scopeA1)
+	}
 
-	// Switching accounts produces a distinct quota scope.
+	// Switching accounts produces a distinct quota scope that still matches runtime:agy.
 	if err := os.WriteFile(tokenPath, []byte(`{"id_token_email":"b@example.com","refresh_token":"rt-b","access_token":"at-3"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	scopeB := n.runtimeQuotaScope(agyRuntimeID, agyAgent)
 	if scopeB == scopeA1 {
 		t.Fatalf("account switch kept same quota scope %q", scopeB)
+	}
+	if !proto.MatchesRuntimeQuotaScope(scopeB, agyRuntimeID, agyAgent) {
+		t.Fatalf("switched-account scope %q does not match runtime:agy base scope", scopeB)
 	}
 }

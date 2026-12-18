@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -278,7 +279,7 @@ func stuckOf(t Todo, agents []proto.Session, starting bool, progressAt, now time
 }
 
 func stuckDetail(t Todo, c stuckCase, retries *startAutoRetries, agents []proto.Session, proven map[[2]string]bool) string {
-	detail := supervisequeue.StuckTaskDetail(c.cause, c.minutes, clip(oneLine(t.StartError), proto.CodedStartErrorMax), autoRetrySummary(retries))
+	detail := supervisequeue.StuckTaskDetail(c.cause, c.minutes, startfailure.FormatStoredReason(t.StartError), autoRetrySummary(retries))
 	if c.cause == stuckStopped {
 		if holders := taskSettleHolders(t, agents, proven, nil); holders != "" {
 			detail += "; settle held by: " + holders

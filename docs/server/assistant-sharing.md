@@ -205,7 +205,7 @@ and Agent-session shares—via `DELETE /api/v1/admin/shares/{share_id}`:
 
 ## Client surfaces
 
-- **Web chat** (`web/src/views/chat/ChatView.tsx`, `web/src/sharing/SharingDialog.tsx`):
+- **Web chat** (`web/src/views/shell/chat/ChatView.tsx`, `web/src/sharing/SharingDialog.tsx`):
   every assistant conversation exposes **Share…** in its header menu (`⋯`, or the main
   chat title menu), routes to `/api/v1/assistant-shares`, offers the same work-details
   toggle as Agent shares (off by default), shows hidden-category breakdowns and

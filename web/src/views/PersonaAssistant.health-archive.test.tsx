@@ -22,7 +22,7 @@ vi.hoisted(() => {
     IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } },
   });
 });
-vi.mock("./chat/ChatView", () => ({
+vi.mock("./shell/chat/ChatView", () => ({
   ChatView: (p: { mid: string; sid: string; landAt?: string }) => <div data-chat={`${p.mid}/${p.sid}`} data-at={p.landAt ?? ""} />,
 }));
 vi.mock("./assistant/Readiness", () => ({

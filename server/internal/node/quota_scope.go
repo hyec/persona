@@ -26,7 +26,7 @@ func (n *Node) runtimeQuotaScope(runtime, launcher string) string {
 	if runtime == agyRuntimeID && launcher == agyAgent && n != nil && n.home != "" &&
 		os.Getenv("GEMINI_API_KEY") == "" && os.Getenv("GOOGLE_API_KEY") == "" {
 		if stamp := agyEffectiveSignInStamp(filepath.Join(n.agyDataRoot(), "antigravity-oauth-token"), nil); stamp != "" && stamp != "none" {
-			return proto.RuntimeQuotaScope(runtime, launcher+"\x00"+stamp)
+			return proto.RuntimeAccountQuotaScope(runtime, launcher, stamp)
 		}
 	}
 	return runtimeQuotaScope(runtime, launcher)

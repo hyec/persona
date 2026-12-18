@@ -564,9 +564,8 @@ func TestCodexFailedStopFollowsExactKeeperProcess(t *testing.T) {
 				}
 				if timing == "replaced after adoption" {
 					replacement = &assistantProc{id: p.id}
-					next.mu.Lock()
 					next.processes.Register(p.id, "", replacement)
-					next.mu.Unlock()
+					next.keeper().registerSession(replacement) // replacement generation owns the authority
 					next.state.update(p.id, backgroundTaskState(nil, []string{"replacement task"}))
 				}
 			}

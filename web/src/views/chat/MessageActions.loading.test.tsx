@@ -26,7 +26,7 @@ vi.mock("../../ui/media-query", async (original) => ({
 }));
 
 import { initI18n, t } from "../../i18n";
-import { MessageActions } from "./MessageActions";
+import { MessageActions } from "../shell/chat/MessageActions";
 import { ChatActionsContext } from "./chat-actions";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

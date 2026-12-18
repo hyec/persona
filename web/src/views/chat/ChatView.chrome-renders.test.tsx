@@ -77,7 +77,7 @@ import { resetManagerChoice } from "../../lib/manager-choice";
 import type { Interaction, Item, Machine, Session } from "../../lib/types";
 import type { Todo } from "../../lib/todos";
 import { t } from "../../i18n";
-import { ChatView } from "./ChatView";
+import { ChatView } from "../shell/chat/ChatView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

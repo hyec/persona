@@ -355,7 +355,7 @@ func (s *Service) memoryDreamStyleKBWriteAllowed(ctx context.Context, text, sess
 	if strings.TrimSpace(text) == "" {
 		return false
 	}
-	if check := kbWriteCheckOf(ctx); check != nil {
+	if check := knowledge.KBWriteCheckOf(ctx); check != nil {
 		if err := check(text); err != nil {
 			return false
 		}

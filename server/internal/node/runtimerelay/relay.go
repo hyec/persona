@@ -117,6 +117,34 @@ func (r *Relay) SocketPath() string { return r.cfg.socketPath }
 // Attempt is the run attempt bound into the ticket.
 func (r *Relay) Attempt() int64 { return r.attempt }
 
+// Renew extends the live attempt's ticket window by ttl. It is called by the
+// plugin lease renewal path so the fixed env ticket survives a reconnect after
+// its original short lifetime. It is nil-safe and reports false when the run
+// was stopped or replaced.
+func (r *Relay) Renew(ttl time.Duration) bool {
+	if r == nil {
+		return false
+	}
+	return r.auth.Renew(r.cfg.extID, r.attempt, ttl)
+}
+
+// RenewUntil extends the live attempt's ticket window to the absolute lease
+// deadline. It is nil-safe and reports false when the run was stopped/replaced.
+func (r *Relay) RenewUntil(until time.Time) bool {
+	if r == nil {
+		return false
+	}
+	return r.auth.RenewUntil(r.cfg.extID, r.attempt, until)
+}
+
+// RenewDeadline extends the ticket to until and returns until, so a lease
+// assignment can tie the ticket window to the same deadline in one expression.
+// It is nil-safe: a run without an agent-runtime relay just gets until back.
+func (r *Relay) RenewDeadline(until time.Time) time.Time {
+	r.RenewUntil(until)
+	return until
+}
+
 func (r *Relay) acceptLoop() {
 	defer r.wg.Done()
 	for {

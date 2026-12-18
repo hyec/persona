@@ -31,12 +31,12 @@ func specSum(s proto.PluginNodeStart) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (ph *pluginHost) lease(s proto.PluginNodeStart) time.Time {
+func (ph *pluginHost) lease(s proto.PluginNodeStart, relay *runtimerelay.Relay) time.Time {
 	d := time.Duration(s.LeaseSeconds) * time.Second
 	if d <= 0 {
 		d = pluginLeaseDefault
 	}
-	return ph.now().Add(d)
+	return relay.RenewDeadline(ph.now().Add(d)) // nil relay: no-op, deadline unchanged
 }
 
 // start runs s: nothing changes when it already runs as s says (lease renewed); another version/settings stop the
@@ -67,7 +67,7 @@ func (ph *pluginHost) start(ctx context.Context, s proto.PluginNodeStart) (proto
 	ph.mu.Lock()
 	cur := ph.running[id]
 	if cur != nil && cur.sum == sum && !cur.expired {
-		cur.leaseUntil = ph.lease(s)
+		cur.leaseUntil = ph.lease(s, cur.runtimeRelay)
 		st, why := cur.proc.Status()
 		ph.mu.Unlock()
 		state.State, state.Error = st, why
@@ -160,7 +160,7 @@ func (ph *pluginHost) run(s proto.PluginNodeStart, sum string) (*pluginRun, erro
 		spec.Env = append(spec.Env, env...)
 	}
 	spec.Init = func(context.Context) (extension.InitializeParams, error) { return params, nil }
-	r := &pluginRun{spec: s, sum: sum, leaseUntil: ph.lease(s), runtimeRelay: rtRelay}
+	r := &pluginRun{spec: s, sum: sum, leaseUntil: ph.lease(s, rtRelay), runtimeRelay: rtRelay}
 	spec.Handle = ph.programCalls(r)
 	spec.OnEvent = func(event string, params json.RawMessage) {
 		ph.sendRun(r, "plugin.node.event", proto.PluginNodeEvent{ID: s.ID, Revision: s.Revision, Event: event, Params: proto.PluginNodeEventParams(params)})
@@ -243,7 +243,7 @@ func (ph *pluginHost) renew(p proto.PluginNodeRenew) {
 	for _, id := range p.IDs {
 		if r := ph.running[id.String()]; r != nil && !r.expired {
 			r.spec.LeaseSeconds = p.LeaseSeconds
-			r.leaseUntil = ph.lease(r.spec)
+			r.leaseUntil = ph.lease(r.spec, r.runtimeRelay)
 		}
 	}
 }

@@ -25,6 +25,10 @@ const (
 	// it pages, with the counts kept whole (#24893). The hub lists tasks_search_v1 only while every manager whose tasks
 	// it merges names it, and passes `q` on as it is.
 	CapabilityTaskSearch = "tasks_search_v1"
+	// CapabilityTaskSummaryV2: the manager's Core TaskSummary carries the additive task scalars quiet and priority
+	// (#34745, Wave 2 strict domain separation). The hub lists tasks_summary_v2 only while every manager whose tasks it
+	// merges names it; absent fields stay omitted, so older managers keep their narrower summaries.
+	CapabilityTaskSummaryV2 = "tasks_summary_v2"
 
 	RouteTaskList     = "GET /api/v1/tasks"
 	RouteTaskRevision = "GET /api/v1/tasks/revision"

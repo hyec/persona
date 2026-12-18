@@ -49,7 +49,7 @@ import { Button, Collapse, cx, EASE, IconButton, Loading, PageLoading, Spinner, 
 import { focusables, trapTabIn } from "./ui/overlay";
 import { Empty } from "./ui/Empty";
 import { AgentsPage } from "./views/AgentsPage";
-import { ChatView } from "./views/chat/ChatView";
+import { ChatView } from "./views/shell/chat/ChatView";
 import { preloadCloseout } from "./views/chat/closeout-chunks";
 import { PersonaAssistant } from "./views/shell/overlays/PersonaAssistant";
 import { NewWorktreeHost } from "./views/shell/overlays/NewWorktreeHost";

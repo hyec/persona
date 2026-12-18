@@ -30,7 +30,7 @@ vi.hoisted(() => {
   });
 });
 // the conversation page as far as this needs it: the exact lookup ChatView makes (the real one) and whether it can send
-vi.mock("./chat/ChatView", async () => {
+vi.mock("./shell/chat/ChatView", async () => {
   const { useRuntimeSession } = await vi.importActual<typeof import("../lib/runtime-session")>("../lib/runtime-session");
   const { sessionCan: can } = await vi.importActual<typeof import("../lib/format")>("../lib/format");
   return {

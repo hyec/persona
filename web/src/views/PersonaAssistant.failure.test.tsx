@@ -15,7 +15,7 @@ vi.hoisted(() => {
   g.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } };
 });
 
-vi.mock("./chat/ChatView", () => ({
+vi.mock("./shell/chat/ChatView", () => ({
   ChatView: () => <div data-testid="chat-view">ChatView</div>,
 }));
 

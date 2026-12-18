@@ -434,7 +434,7 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // #7375: Export Conversation… in a chat's ⋯ adds 77 B to ja, measured in one environment against main at 47973bbb81 (ja
 // 480,562 B to 480,639 B; en 476,871 B to 476,941 B, zh-Hans 477,851 B to 477,922 B): the menu item, its word and the
 // import of its dialog. Reading the conversation, the Markdown and the dialog's words are a chunk of their own
-// (views/chat/ExportDialog.tsx, lib/chat-export.ts). That main measured 17 B over the 480,545 B budget in this
+// (views/shell/chat/ExportDialog.tsx, lib/chat-export.ts). That main measured 17 B over the 480,545 B budget in this
 // environment before the change; the budget moves to what this change measured, 480,639 B.
 // #7418: the budget stays where #7375 left it and the first screen gives back about 8.5 KB in each language, so the
 // next changes have room again (measured in one environment against main at 85cfde464d: ja 480,639 B to 471,693 B;
@@ -626,14 +626,14 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // en 479,417 B to 480,159 B, zh-Hans 480,166 B to 480,922 B): toasts held only by a mouse pointer and a sheet's focused
 // field kept in view above the keyboard (ui/atoms.tsx), Back closing the search palette and the composer's overlays
 // (lib/back-close.ts), the header on a gone tab's and an ambiguous link's page (App.tsx), a waiting card's field kept
-// unfolded and in sight with Android's keyboard (lib/viewport.ts, views/chat/ChatView.tsx), and the classes behind the
+// unfolded and in sight with Android's keyboard (lib/viewport.ts, views/shell/chat/ChatView.tsx), and the classes behind the
 // keyboard-aware palette and dock, the attachment ✕'s corner reach and Overview's task-card overlay (styles.css).
 // Where the toasts sit on a phone is a chunk of its own (ui/toast-lift.tsx) a narrow screen loads after the shell.
 // Main had 221 B of room, so the budget is this ja size plus those 221 B.
 // Preserve the backend workspace branch ceiling.
 // #11511: phone fixes add 272 B in ja, measured in one environment against main bb39eb7e10 (ja 482,369 B to 482,641 B;
 // en 479,515 B to 479,787 B, zh-Hans 480,246 B to 480,518 B): Conversation tasks in ⋯ on a phone and the chat's pills'
-// touch targets, with the Loading earlier row drawn over the top padding (views/chat/ChatView.tsx), and the Agents
+// touch targets, with the Loading earlier row drawn over the top padding (views/shell/chat/ChatView.tsx), and the Agents
 // page's scroll kept on Back with its title row's and By to-do rows' touch boxes (views/shell/navigation/Sidebar.tsx,
 // views/SidebarTree.tsx). Main had 157 B of room, so the budget is this ja size plus those 157 B (482,798 B).
 // #10822: Colored sidebar icons, an Appearance choice off by default: the choice's store and the built-in pages' colors
@@ -678,7 +678,7 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // 484,383 B; en 481,251 B to 481,536 B, zh-Hans 481,974 B to 482,259 B). Main had 108 B of room, so the budget is
 // main's 484,206 B ceiling plus those 285 B.
 // #13846: the module host serves the chat slots, Settings categories and card renderers (core/ChatSlots.tsx, the
-// served fields and the hub flag rule in core/module-host.ts, their places in views/chat/ChatView.tsx, Composer.tsx and
+// served fields and the hub flag rule in core/module-host.ts, their places in views/shell/chat/ChatView.tsx, Composer.tsx and
 // Interactions.tsx). 799 B in ja, measured in one environment against main 7be9a71cc (ja 484,445 B to 485,244 B; en
 // 481,786 B to 482,585 B, zh-Hans 482,421 B to 483,220 B). Main had 46 B of room, so the budget is main's 484,491 B
 // ceiling plus those 799 B. The web half of #13431 takes voice's first-screen parts off with the move into a module.

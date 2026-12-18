@@ -436,11 +436,15 @@ export function RefinedAgentStatusLine({
     }
   }
 
+  // On coarse pointers the strip pads 16 px above and below so its items' 44 px touch-hit areas are not clipped
+  // (#32047), but upward those areas (and the menu trigger's) would reach over the composer above and, coming later in
+  // the DOM, take its toolbar's taps (#34781). Clip hit-testing and painting at this line's own top edge only; the
+  // touch areas still reach down and sideways, and pt-0.5 keeps room for the focus rings.
   return (
-    <div data-composer-usage data-refined-status-line className="@container/agent-status min-w-0 px-2 pt-0.5">
+    <div data-composer-usage data-refined-status-line className="@container/agent-status min-w-0 px-2 pt-0.5 [@media(pointer:coarse)]:[clip-path:inset(0_-100vw_-100vh)]">
       {hasBaseSurface ? (
         <div className="flex min-w-0 items-center gap-1.5 @min-[30rem]/agent-status:gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden @min-[30rem]/agent-status:gap-2">
+          <div className="scrollbar-none -mx-1.5 -my-1 flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overflow-y-hidden px-1.5 py-1 @min-[30rem]/agent-status:gap-2 [@media(pointer:coarse)]:-my-4 [@media(pointer:coarse)]:py-4">
             {renderedGroups.length > 0 ? (
               renderedGroups.map((group, index) => (
                 <Fragment key={group.id}>

@@ -107,7 +107,11 @@ nonisolated enum ErrorReports {
         crashQueue = queue
         previousHandler = NSGetUncaughtExceptionHandler()
         NSSetUncaughtExceptionHandler { exception in
-            ErrorReports.crashQueue?.write(ErrorReports.report(exception: exception, callStack: exception.callStackSymbols))
+            if let queue = ErrorReports.crashQueue,
+               queue.write(ErrorReports.report(exception: exception, callStack: exception.callStackSymbols)) {
+                // MetricKit reports the same crash at a later launch (MetricKitReporter): it is not sent twice.
+                queue.noteException(pid: getpid(), name: exception.name.rawValue)
+            }
             ErrorReports.previousHandler?(exception)
         }
     }
@@ -182,6 +186,35 @@ nonisolated final class ErrorReportQueue: @unchecked Sendable {
     /// The hub takes no reports: nothing kept is ever sent.
     func clear() {
         lock.withLock { for f in filesLocked() { try? FileManager.default.removeItem(at: f) } }
+    }
+
+    // MARK: Exception notes
+
+    /// Where the uncaught-exception handler notes the exceptions it wrote, a file a process (`<pid>`, holding the name).
+    private var notes: URL { directory.appending(path: "exception-notes", directoryHint: .isDirectory) }
+
+    /// Notes that process `pid`'s uncaught exception `name` was written, so MetricKit's report of the same crash
+    /// (`MetricKitReporter`, at a later launch) is not written again. Called in the crash handler, right before the app dies.
+    func noteException(pid: Int32, name: String) {
+        lock.withLock {
+            try? FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
+            try? Data(name.utf8).write(to: notes.appending(path: "\(pid)"), options: .atomic)
+        }
+    }
+
+    /// Whether process `pid` noted the uncaught exception `name`. Its note goes either way, and so does any older than `maxAge`.
+    func takeExceptionNote(pid: Int32, name: String) -> Bool {
+        lock.withLock {
+            let file = notes.appending(path: "\(pid)")
+            let noted = (try? Data(contentsOf: file)).map { String(decoding: $0, as: UTF8.self) == name } ?? false
+            try? FileManager.default.removeItem(at: file)
+            let cutoff = now().addingTimeInterval(-Self.maxAge)
+            let all = (try? FileManager.default.contentsOfDirectory(at: notes, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            for f in all where ((try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) < cutoff {
+                try? FileManager.default.removeItem(at: f)
+            }
+            return noted
+        }
     }
 
     private func pruneLocked() {

@@ -34,6 +34,17 @@ func UpdateWriteText(args json.RawMessage) string {
 			parts = append(parts, r.Reason)
 		}
 	}
+	var relations struct {
+		Add []struct {
+			Basis  string `json:"basis"`
+			Source string `json:"source"`
+		} `json:"relations_add"`
+	}
+	if json.Unmarshal(args, &relations) == nil {
+		for _, relation := range relations.Add {
+			parts = append(parts, relation.Basis, relation.Source)
+		}
+	}
 	if p := u.Profile; p != nil {
 		for _, items := range [][]kbwire.ProfileItem{p.Facts, p.Views, p.Inferences} {
 			for _, it := range items {

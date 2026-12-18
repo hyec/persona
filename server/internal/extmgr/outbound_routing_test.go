@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/exttest"
+	"github.com/nwverse/persona/sdk/go/wire"
 	outboundstyle "github.com/nwverse/persona/server/extensions/outbound-style"
 	proposalbrief "github.com/nwverse/persona/server/extensions/proposal-brief"
 	"github.com/nwverse/persona/server/internal/outboundhook"
@@ -183,6 +184,66 @@ func TestOutboundRoutingStyleMessageThroughDispatcher(t *testing.T) {
 	}
 	if logs.joined() != "" {
 		t.Fatalf("a successful prepare must not emit fault logs: %s", logs.joined())
+	}
+}
+
+// TestOutboundRoutingStyleExternalScopesReachModel proves the PR-4a.5 fix end
+// to end: when the neutral request carries external_shared or public, the real
+// outbound-style program passes its eligibility gate and reaches
+// model.complete, returning the model candidate. An empty scope (the pre-fix
+// Core hook behaviour) would skip the model entirely.
+func TestOutboundRoutingStyleExternalScopesReachModel(t *testing.T) {
+	for _, scope := range []outboundhookwire.PrivacyScope{
+		outboundhookwire.PrivacyExternalShared,
+		outboundhookwire.PrivacyPublic,
+	} {
+		t.Run(string(scope), func(t *testing.T) {
+			host := exttest.Start(t, outboundstyle.Manifest, exttest.Serve(t, outboundstyle.Program()))
+			caller := &extTestOutboundCaller{host: host, observed: make(chan struct{}, 16)}
+			modelCalls := 0
+			host.Answer("model.complete", func(json.RawMessage) (any, error) {
+				modelCalls++
+				return wire.ModelCompleteResult{
+					Text:       "Please confirm the rollback window by Friday.",
+					Model:      "fixture-model",
+					StopReason: "end_turn",
+					Usage:      wire.ModelUsage{InputTokens: 20, OutputTokens: 12, Requests: 1},
+				}, nil
+			})
+			provider := &outboundProvider{id: "outbound-style", caller: caller}
+			disp := routingDispatcher(t, provider, newRoutingLogCapture())
+
+			results := disp.PrepareShadow(context.Background(), outboundhookwire.PrepareRequest{
+				Surface:      outboundhookwire.SurfaceMessage,
+				Purpose:      outboundhookwire.PurposeReview,
+				Channel:      outboundhookwire.ChannelIM,
+				Origin:       outboundhookwire.OriginMain,
+				PrivacyScope: scope,
+				Text:         "Please confirm the rollback window before Friday.",
+				Lang:         "en",
+			})
+			if modelCalls != 1 {
+				t.Fatalf("scope %s: model.complete calls = %d, want 1 (scope must pass eligibility)", scope, modelCalls)
+			}
+			if len(results) != 1 {
+				t.Fatalf("PrepareShadow results = %d, want 1: %+v", len(results), results)
+			}
+			if results[0].Text != "Please confirm the rollback window by Friday." {
+				t.Fatalf("candidate = %q, want model candidate", results[0].Text)
+			}
+
+			records := caller.snapshot()
+			if len(records) != 1 || records[0].method != "outbound.prepare" {
+				t.Fatalf("extension calls = %+v, want one outbound.prepare", records)
+			}
+			var params map[string]any
+			if err := json.Unmarshal(records[0].params, &params); err != nil {
+				t.Fatal(err)
+			}
+			if params["privacy_scope"] != string(scope) {
+				t.Fatalf("wire privacy_scope = %q, want %q", params["privacy_scope"], scope)
+			}
+		})
 	}
 }
 

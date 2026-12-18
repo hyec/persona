@@ -98,15 +98,9 @@ function verdict(place, target) {
 
 // Shell implementations may compose one another. Pages and modules consume core/ui-contracts.
 // Keep this boundary at the host level so ordinary view helpers and message body renderers remain reusable.
-// The navigation and overlay hosts now live under views/shell (SHELL_DIRS), so they are covered by the directory
-// rule and need no hardcoded entries. Only the app roots and the not-yet-relocated views/chat hosts remain listed.
-const HOSTS = new Set([
-  "main", "App",
-  "views/chat/ChatView", "views/chat/ConversationFrame", "views/chat/ChatHeaderActions", "views/chat/LeaderTimelineBar", "views/chat/Messages",
-  "views/chat/MessageStream", "views/chat/message-action-model", "views/chat/message-display-mode", "views/chat/SelectionMenu", "views/chat/Picking",
-  "views/chat/share-image", "views/chat/ExportDialog", "views/chat/ExportImage",
-  "views/chat/MessageActions",
-]);
+// Every business shell host (including the former views/chat conversation/stream/export hosts) now lives under
+// views/shell (SHELL_DIRS), so the directory rule covers it. Only the two application root entries stay hardcoded.
+const HOSTS = new Set(["main", "App"]);
 const CONTRACTS = "core/ui-contracts";
 const SHELL_DIRS = ["core/shell", "views/shell", "shell"];
 
@@ -194,8 +188,8 @@ function shellVerdict(file, abs, partial, audit, page) {
   }
   if (!page) {
     if (from.startsWith("core/") || shellHost(stem(from))) return null;
-    // The existing conversation and sidebar implementations are split across sibling files. The 6C-2B1
-    // composer/status hosts moved under views/shell/chat, so keep the chat sibling split transparent to the rule.
+    // The conversation implementation is split across sibling files: the shell hosts now live under
+    // views/shell/chat while ordinary helpers stay in views/chat. Keep that same-domain split transparent to the rule.
     if (from.startsWith("views/chat/") &&
         (target.startsWith("views/chat/") || target.startsWith("views/shell/chat/"))) return null;
     if (/^views\/(Sidebar|sidebar-)/.test(from) &&

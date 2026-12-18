@@ -73,7 +73,7 @@ import { Button, cx, IconButton, Menu, useMenu } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { SEARCH_FOCUS } from "../../../ui/SearchField";
 import { StatusMark } from "../../../ui/StatusMark";
-import { ChatView } from "../../chat/ChatView";
+import { ChatView } from "../chat/ChatView";
 import { SwarmBoardSlot } from "../../chat/SwarmBoardSlot";
 import { spaceLabel } from "../../../lib/space-name";
 import { sidebarConversations } from "../../SidebarDirections";

@@ -157,8 +157,11 @@ func (policy scope) safeFind(args []string, cwd string) bool {
 type scope struct {
 	stdinOnly, strictWorkspace  bool
 	root, home, space, rootHint string
-	denied                      *bool
-	state                       []string
+	// logicalRoot is the caller-supplied cwd before physical resolution. cd -L
+	// processes ".." against this logical (PWD) path; root is the physical cwd.
+	logicalRoot string
+	denied      *bool
+	state       []string
 }
 
 func (policy scope) local() bool { return policy.root != "" }
@@ -219,6 +222,7 @@ func EvaluateForDispatch(raw json.RawMessage, cwd string, external ExternalClass
 	if !ok {
 		return Verdict{Code: "deny_protected_path", Subject: "Bash"}
 	}
+	policy.logicalRoot = cwd
 	return policy.evaluate(raw, policy.root, external)
 }
 

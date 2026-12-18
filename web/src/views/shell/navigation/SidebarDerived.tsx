@@ -753,7 +753,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
 
       <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={nav} data-sidebar-rows onMouseOver={hoverOver} onMouseLeave={() => hover(null)} onPointerEnter={preloadRowMenu} onFocus={preloadRowMenu} className="relative isolate flex min-h-0 flex-1 flex-col scroll-pt-16 px-2.5">
-        <div ref={track} data-row-scroller data-sidebar-scroller className="relative min-h-0 flex-1 -mx-2.5 overflow-y-auto overscroll-contain px-2.5 pb-3">
+        <div ref={track} data-row-scroller data-sidebar-scroller className="relative min-h-0 flex-1 -mx-2.5 overflow-x-hidden overflow-y-auto overscroll-contain px-2.5 pb-3">
         {highlight}
         {narrow ? (
           <>
@@ -787,7 +787,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
                   id === NAV_CONVERSATION_DISPLAY ? (
                     <SidebarRowDisplayButton key={id} placementId={id} />
                   ) : (
-                    <SectionAdd key={id} placementId={id} icon="compose" label={t("sidebar.new_chat")} to={{ name: "persona-new" }} go={go} active={activeKey === "j:new"} />
+                    <SectionAdd key={id} placementId={id} icon="compose" label={t("sidebar.new_chat")} to={{ name: "persona-new" }} go={go} active={activeKey === "j:new"} className="[@media(pointer:coarse)]:size-11" />
                   ),
                 )}
               </div>
@@ -1143,7 +1143,7 @@ export function AgentsListDerived({ route, onNewAgent, workspaceActions }: { rou
   useScrollMemory(scroller, "/agents");
   return (
     <div className="relative flex h-full flex-col">
-      <div ref={scroller} data-row-scroller className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div ref={scroller} data-row-scroller className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
         <div ref={nav} onMouseOver={hoverOver} onMouseLeave={() => hover(null)} className="relative mx-auto max-w-[640px] px-2.5 pb-6">
           {highlight}
           {none ? <NoComputers body={t("agentspage.no_computers_body")} onAdd={adding.open} /> : <AgentsBlock reg={reg} hover={hover} activeKey={activeKey} go={go} onNewAgent={onNewAgent} workspaceActions={workspaceActions} add={false} />}

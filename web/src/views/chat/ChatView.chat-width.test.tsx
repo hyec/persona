@@ -58,7 +58,7 @@ vi.mock("../../lib/router", async (importOriginal) => ({
 }));
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }) }));
 
-const { ChatView, Header } = await import("./ChatView");
+const { ChatView, Header } = await import("../shell/chat/ChatView");
 const { initI18n, t } = await import("../../i18n");
 const { CHAT_WIDTH_KEY, CHAT_COMPOSER_WIDTH_KEY } = await import("../../ui/look");
 

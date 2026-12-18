@@ -114,8 +114,6 @@ func (s *Service) directionSessionRoutes() {
 	s.handle("GET /api/v1/assistant/directions/{id}", s.serveDirectionRead)
 }
 
-func directionTarget(raw json.RawMessage) (*string, error) { return convpins.DirectionTarget(raw) }
-
 type directionAsk struct {
 	key     [2]string
 	target  *string

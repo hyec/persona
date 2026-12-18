@@ -22,8 +22,8 @@ histories, binary or gitlink sides and file-mode changes have no comparable old 
 What counts as private comes from this machine, never from the repo: the values of ~/.config/persona/config.json
 (hosts, hub address, machine names, Apple ids, emails), ~/.config/persona/private-words.txt (one word per line:
 internal project names, people, anything else) and CLAUDE.local.md's `code spans`. On top of that, any private IPv4
-address, any email outside example.* domains, and the names in BANNED_NAMES (vendors and internal repositories that
-only extensions may name). A hit says what kind of value matched and where it comes from (a config key path such as
+address, any email outside example.* domains, any DSN-shaped value (a 32-hex key in a URL's user part, whatever the
+host), and the names in BANNED_NAMES (vendors and internal repositories that only extensions may name). A hit says what kind of value matched and where it comes from (a config key path such as
 `machines.id`, private-words.txt, CLAUDE.local.md, the home directory), never the value. Install as a hook:
 scripts/hooks/pre-commit (docs/operations/testing.md).
 
@@ -464,6 +464,11 @@ OK_EMAIL_DOMAINS = re.compile(r"(^|\.)(example(\.(com|org|net))?|test|invalid|lo
                               r"qq\.com|163\.com|126\.com|foxmail\.com|yeah\.net|188\.com|"
                               r"substack\.com|beehiiv\.com|"  # newsletter platforms (kb tests that their senders are not people)
                               r"b\.com)$")  # a@b.com: the placeholder in the Lark extension's skill (assistantskills/)
+# A Sentry-style DSN: a URL whose user part is a 32-hex public key (and an optional 32-hex secret). A DSN lets anyone
+# send to that project, so one never goes in the repository, whatever its host; the operator configures it on their own
+# hub. Placeholders spell the key with non-hex letters (https://<key>@<host>/<project>).
+DSN = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[0-9A-Fa-f]{32}(?::[0-9A-Fa-f]{32})?@[^\s/\"'<>]+")
+DSN_KIND = "DSN-shaped value (a 32-hex key in a URL's user part); use a placeholder such as https://<key>@<host>/<project>"
 REAL_TLDS = {"com", "net", "org", "io", "cn", "dev", "app", "ai", "co", "me", "cc", "info", "so", "xyz", "top", "edu",
              "gov", "uk", "jp", "us", "de", "fr", "hk", "tw", "sg", "in", "ru", "kr", "tech", "cloud", "site", "work", "biz"}
 # The public site (site/) shows a contact address on purpose: the OAuth consent screen requires one.
@@ -525,7 +530,11 @@ def problems(text, words, emails=True):
             continue
         if ip.is_private and not ip.is_loopback and not ip.is_unspecified and not any(ip in n for n in DOC_NETS):
             found.append(m.group(1))
+    dsns = [m.span() for m in DSN.finditer(text)] if "://" in text and "@" in text else []
+    found += [text[a:b] for a, b in dsns]
     for m in EMAIL.finditer(text) if emails and "@" in text and EMAIL_HINT.search(text) else ():
+        if any(a <= m.start() < b for a, b in dsns):
+            continue  # the DSN's key@host: reported once, as a DSN
         domain = m.group(1).lower()
         if not OK_EMAIL_DOMAINS.search(domain) and domain.rsplit(".", 1)[-1] in REAL_TLDS:
             found.append(m.group(0))
@@ -537,6 +546,8 @@ def private_kind(value, sources=None):
     from term_sources): the operator tells a false positive from a leak by it (#1065)."""
     if BANNED_NAMES.fullmatch(value):
         return "banned name (a vendor or internal repository; use the extension's own wording, #4967)"
+    if DSN.fullmatch(value):
+        return DSN_KIND
     kind = "private IP" if IPV4.fullmatch(value) else "email" if "@" in value else "private value (%d chars)" % len(value)
     where = (sources or {}).get(value)
     return kind + " from " + ", ".join(where) if where else kind

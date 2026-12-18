@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/kbgraph"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
@@ -31,6 +32,10 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		return "", err
 	}
 	switch name {
+	case "kb_graph":
+		outward := c.host.OutwardReader(ctx)
+		allowEntity := meetingtools.KBEntityAllow(ctx, e, kb.KindProject, outward, knowledge.DocSensitive)
+		return kbgraph.Run(ctx, e, args, outward, allowEntity)
 	case "kb_search":
 		a := struct {
 			Query    string `json:"query"`
@@ -163,13 +168,17 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		_ = json.Unmarshal(args, &a)
 		outward := c.host.OutwardReader(ctx) || meetingtools.IsRoomScope(ctx)
 		allowEntity := meetingtools.KBEntityAllow(ctx, e, a.Kind, outward, knowledge.DocSensitive)
+		keyPeople, selfPeople := relationGetPeople(ctx, e, a.Kind, a.ID, outward, allowEntity)
 		return knowledge.RenderKBGetTool(
 			e, a.Kind, a.ID, a.Section, a.From, a.To, a.RecentChars,
 			a.Limit, a.MaxBytes, a.Offset, outward, allowEntity, c.host.Location(ctx), c.host.Lang(ctx),
 			func(id string, m *kb.Minutes) string { return c.host.MinutesActionLines(ctx, id, m) },
 			func(id string, rc *kb.DayRecap) string { return c.host.RecapActionLines(ctx, id, rc) },
 			func(kind, id string) string { return c.recordingsAt(ctx, e, kind, id) },
+			keyPeople, selfPeople,
 		)
+	case "kb_relations":
+		return c.relationTool(ctx, e, args)
 	case "kb_update":
 		if e.Store.ReadOnly() {
 			return "", kb.ErrReadOnly

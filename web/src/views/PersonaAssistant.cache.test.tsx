@@ -20,7 +20,7 @@ vi.hoisted(() => {
     IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } },
   });
 });
-vi.mock("./chat/ChatView", () => ({
+vi.mock("./shell/chat/ChatView", () => ({
   ChatView: (p: { mid: string; sid: string; mainCache?: unknown; cache?: { main?: boolean }; onNewestItemsRequested?: () => void; onFirstItemsRead?: () => void; refreshError?: string; onRefresh?: () => void }) => (
     <div data-chat={`${p.mid}/${p.sid}`} data-cache={Boolean(p.cache || p.mainCache)} data-cache-main={String(p.cache?.main ?? Boolean(p.mainCache))} data-first-read={Boolean(p.onFirstItemsRead)}
       data-items-cap={p.onNewestItemsRequested === startFirstScreenItemsCap}>

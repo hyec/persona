@@ -19,7 +19,7 @@ vi.hoisted(() => {
   });
 });
 const mounts = vi.hoisted(() => ({ count: 0 }));
-vi.mock("./chat/ChatView", () => ({
+vi.mock("./shell/chat/ChatView", () => ({
   ChatView: (p: { mid: string; sid: string }) => {
     useEffect(() => { mounts.count++; }, []);
     return <div data-chat={`${p.mid}/${p.sid}`} />;

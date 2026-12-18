@@ -24,7 +24,7 @@ import { closePanel, getPanel, openPanel, subscribePanel } from "../../lib/panel
 import type { Session } from "../../lib/types";
 import { WORKSPACE_LAB_KEY } from "../../lib/labs";
 import { initI18n } from "../../i18n";
-import { ChatView } from "./ChatView";
+import { ChatView } from "../shell/chat/ChatView";
 import { SidePanel } from "../shell/overlays/SidePanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

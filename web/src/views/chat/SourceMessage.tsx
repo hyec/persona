@@ -21,7 +21,7 @@ import { useClamped } from "../../ui/use-clamped";
 import { useChatContext } from "./chat-context";
 import { useExpanded } from "./expanded";
 import { useFullText } from "./FullText";
-import { keepLineBreaks } from "./Messages";
+import { keepLineBreaks } from "../shell/chat/Messages";
 import { useReveal } from "./search-reveal";
 import { AttachedPhotos } from "./LazyPhotos";
 import { LazyFileCards } from "./LazyFileCards";

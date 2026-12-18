@@ -694,7 +694,7 @@ private fun SpatialInboxWorkbench(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Text(
-                                        text = thread!!.error!!,
+                                        text = thread.error.orEmpty(),
                                         style = spatialMetaStyle(),
                                         color = palette.dangerAccent,
                                         modifier = Modifier.weight(1f),

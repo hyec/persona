@@ -1,7 +1,7 @@
 {
   "title_ui_placements": "Interface Layout",
   "layout_conversation_header": "Conversation header",
-  "layout_conversation_new_segment": "New segment",
+  "layout_conversation_new_segment": "Start fresh session",
   "layout_conversation_tasks": "Tasks",
   "layout_composer_actions": "Composer",
   "layout_composer_model": "Model",
@@ -584,6 +584,7 @@
   "title_cross_space_borrow": "Let the main conversation borrow from private spaces",
   "change_cross_space_borrow": "“Let the main conversation borrow from private spaces”: {before} → {after}",
   "title_rework_escalation": "Escalate the model on rework",
+  "inbox_run_change": "Inbox automation registration ({summary}). Registered commands and scripts run on this host with the Persona manager's full local privileges; approve only absolute paths and arguments you trust.",
   "change_rework_escalation": "Rework-driven model escalation: {before} → {after}. The ladder applies to subsequent task reviews.",
   "title_urgent_call_oncall_enabled": "Feishu oncall emergency calls",
   "about_urgent_call_oncall_enabled": "off (default): Feishu oncall P0/P1 cards do not escalate to phone calls. on: qualifying cards from trusted bots push first and escalate to a call if unhandled after the push window. Remains inactive while trusted_senders is empty.",

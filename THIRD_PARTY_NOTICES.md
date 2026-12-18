@@ -668,7 +668,7 @@ over time; the state words follow `localizeAgentStatus.ts` and `workingStatus.ts
 transcript items (`web/src/lib/run-step.ts`).
 
 The web chat's top bar and its background work follow cindy's design at the owner's request (2026-11-12, #5421): the
-top bar (`Header` in `web/src/views/chat/ChatView.tsx`, after cindy's `SessionContentHeader`, `AgentDeviceIndicator`,
+top bar (`Header` in `web/src/views/shell/chat/ChatView.tsx`, after cindy's `SessionContentHeader`, `AgentDeviceIndicator`,
 `SessionRenameInput` and `GitContextBadge`), the goal bar over the composer (`web/src/views/chat/GoalBar.tsx`, after
 `GoalIndicator`) and the Background tasks side panel (`web/src/views/chat/BackgroundPanel.tsx`, after the right sidebar's
 `background-tasks` plugin, `BackgroundTasksBody` and `openBackgroundTasksTab`): layout, states, wording and how they

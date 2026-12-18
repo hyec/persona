@@ -11,7 +11,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToKey
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.time.Instant
@@ -42,14 +41,8 @@ import persona.core.contracts.api.TasksApi
 import persona.core.contracts.api.TodoHistoryCursor
 import persona.core.contracts.api.TodoHistoryPage
 import persona.core.contracts.api.TodoListSnapshot
-import persona.core.contracts.generated.TodoBoardEntry
-import persona.core.contracts.generated.TodoBoardProjection
-import persona.core.contracts.generated.TodoBoardRead
-import persona.core.contracts.generated.TodoBoardSectionKey
-import persona.core.contracts.generated.TodoBoardStatusGroup
 import persona.core.contracts.generated.TodoCounts
 import persona.core.contracts.generated.TodoCountsSections
-import persona.core.contracts.generated.TodoID
 import persona.core.contracts.generated.TodoListSection
 import persona.core.contracts.generated.TodoPhase
 import persona.core.contracts.generated.TodoReason
@@ -73,7 +66,7 @@ class TodoHistoryUiTest {
 
     @Before fun clearPrefs() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        for (name in listOf("todos_calendar", "todos_board", "todos_list")) {
+        for (name in listOf("todos_calendar", "todos_list")) {
             val _ = context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
         }
     }
@@ -188,78 +181,17 @@ class TodoHistoryUiTest {
         assertEquals(listOf(direct), api.historyReads)
     }
 
-    @Test fun boardShowClosedPagesRowsOutsideTheProjectionAndKeepsServerTotal() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        TodoCalendarPrefs(context).view = TodosView.Board
-        val api = HistoryApi(TodoListSnapshot(listOf(recent), closedCursors = listOf(direct))) {
-            TodoHistoryPage(listOf(recent, old))
-        }.apply {
-            board = TodoBoardRead(board = TodoBoardProjection(statusGroups = listOf(TodoBoardStatusGroup(
-                key = TodoBoardSectionKey.Done,
-                totalCount = 73,
-                visibleCount = 73,
-                entries = listOf(TodoBoardEntry(todoId = TodoID(recent.id))),
-            ))))
-        }
-        mount(api)
-        rule.onNodeWithTag("todo-board-show-closed").assertIsDisplayed()
-        assertEquals(emptyList<TodoHistoryCursor>(), api.historyReads)
-
-        rule.onNodeWithTag("todo-board-show-closed").performClick()
-        rule.onNodeWithTag("todo-board-kanban").performScrollToKey(TodoBoardSectionKey.Done.raw)
-        rule.onNodeWithTag("todo-board-card-${old.id}").assertIsDisplayed()
-        rule.onNodeWithText("73").assertIsDisplayed()
-        assertEquals(listOf(direct), api.historyReads)
-        assertEquals(1, api.boardReads)
-    }
-
-    @Test fun directDetailLoadFailureCanRetryAnItemOutsideTheWindow() {
-        val waiting = CompletableDeferred<Todo?>()
-        val api = HistoryApi(TodoListSnapshot(listOf(recent))).apply {
-            detail = {
-                if (detailReads.size == 1) waiting.await()
-                else old
-            }
-        }
-        val store = TasksStore(api, StubConnection(), scope).also { it.reloadTodos() }
-        rule.setContent {
-            PersonaTheme(reduceMotion = true) {
-                val todos by store.todos.collectAsState()
-                TodoDetailScreen(old.id, todos, emptyList(), emptyList(), store, {}, {}, {})
-            }
-        }
-        rule.onNodeWithText("Loading to-do…").assertIsDisplayed()
-        rule.onNodeWithText("To-do no longer exists").assertDoesNotExist()
-        rule.runOnIdle { val _ = waiting.completeExceptionally(IllegalStateException("temporarily unavailable")) }
-        rule.onNodeWithText("Couldn't load this to-do.").assertIsDisplayed()
-        rule.onNodeWithText("Retry").performClick()
-        rule.onNodeWithText(old.title).assertIsDisplayed()
-        assertEquals(listOf(old.id, old.id), api.detailReads)
-    }
-
     private class HistoryApi(
         private val snapshot: TodoListSnapshot,
         private val page: suspend (TodoHistoryCursor) -> TodoHistoryPage = { error("unexpected history read") },
     ) : TasksApi {
         val historyReads = mutableListOf<TodoHistoryCursor>()
-        val detailReads = mutableListOf<String>()
-        var detail: suspend (String) -> Todo? = { null }
-        var board: TodoBoardRead? = null
-        var boardReads = 0
 
         override suspend fun todos() = snapshot.todos
         override suspend fun todoList() = snapshot
         override suspend fun todoHistory(cursor: TodoHistoryCursor): TodoHistoryPage {
             historyReads += cursor
             return page(cursor)
-        }
-        override suspend fun todo(id: String): Todo? {
-            detailReads += id
-            return detail(id)
-        }
-        override suspend fun todoBoard(manager: String?): TodoBoardRead? {
-            boardReads++
-            return board
         }
         override suspend fun feed(conversation: String, since: String?): FeedResponse = FeedResponse()
         override suspend fun startPlan(id: String, remember: Boolean): TaskPlan = error("unused")

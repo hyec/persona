@@ -67,6 +67,7 @@ go server/extensions/office/... office
 go server/extensions/openai-speech openai-speech
 go server/extensions/outbound-style/... outbound-style
 go server/extensions/proposal-brief/... proposal-brief
+go server/extensions/recording/... recording
 go server/extensions/second-opinion second-opinion
 go server/extensions/volc/... volc
 go server/extensions/web-publishing web-publishing
@@ -317,6 +318,8 @@ go server/internal/assistant/externalwatch core
 go server/internal/assistant/exttools core
 go server/internal/assistant/exttranscribe core
 go server/internal/assistant/factbooks core
+go server/internal/assistant/featurechannel core
+go server/internal/assistant/featurechannel/featurechanneladapt core
 go server/internal/assistant/feed core
 go server/internal/assistant/feedwindow core
 go server/internal/assistant/feedwindow/integration core
@@ -348,6 +351,7 @@ go server/internal/assistant/inboxoffer/inboxofferadapt core
 go server/internal/assistant/inboxoffer/inboxoffertest core
 go server/internal/assistant/inboxreconcile core
 go server/internal/assistant/inboxread core
+go server/internal/assistant/inboxrun core
 go server/internal/assistant/inboxsend core
 go server/internal/assistant/inboxtranslate core
 go server/internal/assistant/inboxview core
@@ -363,6 +367,7 @@ go server/internal/assistant/inturn core
 go server/internal/assistant/isolatedreview core
 go server/internal/assistant/kblark core
 go server/internal/assistant/kbsent core
+go server/internal/assistant/kbgraph core
 go server/internal/assistant/kbtools core
 go server/internal/assistant/keptwatch core
 go server/internal/assistant/keptwatch/integration core
@@ -405,6 +410,7 @@ go server/internal/assistant/managerhost/integration core
 go server/internal/assistant/mcpdedup core
 go server/internal/assistant/mcpdiscovery core
 go server/internal/assistant/mcpwaitreport core
+go server/internal/assistant/meetingbook core
 go server/internal/assistant/meetingtools core
 go server/internal/assistant/memoryapp core
 go server/internal/assistant/memorycontrols core
@@ -485,6 +491,7 @@ go server/internal/assistant/quotaroute core
 go server/internal/assistant/readiness core
 go server/internal/assistant/reconcile core
 go server/internal/assistant/reconcile/integration core
+go server/internal/assistant/relayfold core
 go server/internal/assistant/relaypriority core
 go server/internal/assistant/relaypriority/integration core
 go server/internal/assistant/remoteimagehttp core
@@ -670,6 +677,7 @@ go server/internal/closeout core
 go server/internal/codexwake core
 go server/internal/collabwire core
 go server/internal/collab core
+go server/internal/collabport core
 go server/internal/compaction core
 go server/internal/compaction/discussion core
 go server/internal/compat core
@@ -757,6 +765,7 @@ go server/internal/hub/hubttft core
 go server/internal/hub/inboxdelta core
 go server/internal/hub/inboxdelta/deltatest core
 go server/internal/hub/keptentry core
+go server/internal/hub/lookupload core
 go server/internal/hub/machinecards core
 go server/internal/hub/machineid core
 go server/internal/hub/machineremove core
@@ -790,7 +799,9 @@ go server/internal/jsonsubset core
 go server/internal/kb core
 go server/internal/kb/historyconsent core
 go server/internal/kb/historyconsent/historyconsentadapt core
+go server/internal/kb/kbdocadapt core
 go server/internal/kb/kblexicon core
+go server/internal/kb/kbrel core
 go server/internal/kbcli core
 go server/internal/kbwire core
 go server/internal/knowledgeuihost core
@@ -892,6 +903,7 @@ go server/internal/node/runtimeextras core
 go server/internal/node/runtimerelay core
 go server/internal/node/screenport core
 go server/internal/node/sessionsearch core
+go server/internal/node/startreceipt core
 go server/internal/node/steerrest core
 go server/internal/node/subagentlife core
 go server/internal/node/subagentlife/integration core
@@ -995,6 +1007,7 @@ go server/internal/taskworkspace core
 go server/internal/taskworkspace/local core
 go server/internal/taskworkspace/local/managedworkspace core
 go server/internal/teamdocs core
+go server/internal/telemetry core
 go server/internal/terminalmaintenance core
 go server/internal/testhome core
 go server/internal/testkit core

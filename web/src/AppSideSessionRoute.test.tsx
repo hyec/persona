@@ -12,7 +12,7 @@ vi.hoisted(() => {
 });
 const drawn = vi.hoisted(() => ({ chatSid: "" }));
 vi.mock("./views/shell/navigation/Sidebar", () => ({ Sidebar: () => null, SidebarRail: () => null }));
-vi.mock("./views/chat/ChatView", () => ({
+vi.mock("./views/shell/chat/ChatView", () => ({
   ChatView: ({ sid }: { sid: string }) => {
     drawn.chatSid = sid;
     return null;

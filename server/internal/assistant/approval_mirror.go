@@ -23,7 +23,7 @@ var defaultApprovalMirrorTools = settings.DefaultApprovalMirrorTools()
 // is not a way to route read-only confirmations.
 var defaultApprovalMirrorReadTools = map[string]bool{
 	"Read": true, "Glob": true, "Grep": true, "WebFetch": true, "WebSearch": true,
-	"inbox_suggest": true, "kb_get": true, "kb_list": true, "kb_search": true,
+	"inbox_suggest": true, "kb_get": true, "kb_graph": true, "kb_list": true, "kb_search": true,
 	"lark_chats": true, "lark_messages": true, "lark_search": true,
 	"larkcli_chats": true, "larkcli_messages": true, "larkcli_search": true,
 }

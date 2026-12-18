@@ -1165,7 +1165,7 @@ a.path-link { text-decoration-color: transparent; }
    no code shows through it and the bar's tint reads as before. A scroll area with a sticky header of its own sets
    --sticky-top to that header's height, so the head stops under the header instead of going behind it. */
 .prose-j .code-block > [data-code-head] { position: sticky; top: var(--sticky-top, 0px); z-index: 1; background: inherit; }
-/* An exported image cuts a chat into pages with boxes that hide their overflow (views/chat/ExportImage.tsx), each a scroll
+/* An exported image cuts a chat into pages with boxes that hide their overflow (views/shell/chat/ExportImage.tsx), each a scroll
    box: a block running on from the page before would draw its head again over the code at the top of the next page. */
 [data-export-sheet] .prose-j .code-block > [data-code-head] { position: static; }
 /* The hand-written code views that bypass the shared CodeBlock (#25169): the Mermaid source strip, the extension

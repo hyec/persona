@@ -88,6 +88,7 @@ sealed interface QuickSwitchTarget {
     data class AgentSession(val session: Session, val machineName: String) : QuickSwitchTarget
     data class Workbench(val destination: HubWebDestination) : QuickSwitchTarget
     data class RemoteScreen(val machine: Machine) : QuickSwitchTarget
+    data class StarredMessage(val snapshot: persona.core.contracts.api.StarredSnapshot) : QuickSwitchTarget
 }
 
 data class QuickSwitchEntry(
@@ -183,6 +184,21 @@ object SpatialQuickSwitcherModel {
                 subtitle = machine.os.orEmpty(),
                 target = QuickSwitchTarget.RemoteScreen(machine),
                 priority = 7,
+            )
+        }
+
+        state.starredMessages.snapshots.forEach { star ->
+            val snippet = star.text.trim().replace('\n', ' ').take(96)
+            val title = listOfNotNull(
+                star.title.takeIf(String::isNotBlank),
+                star.speaker.takeIf(String::isNotBlank),
+            ).joinToString(" · ").ifBlank { snippet.take(40) }
+            entries += QuickSwitchEntry(
+                id = "star:${star.id ?: "${star.machineId}:${star.sessionId}:${star.itemId}"}",
+                title = title,
+                subtitle = snippet,
+                target = QuickSwitchTarget.StarredMessage(star),
+                priority = 5,
             )
         }
 
@@ -591,6 +607,7 @@ private fun QuickSwitchRow(
         is QuickSwitchTarget.AgentSession -> R.drawable.ic_lucide_terminal
         is QuickSwitchTarget.Workbench -> hubWebDestinationIconRes(target.destination)
         is QuickSwitchTarget.RemoteScreen -> R.drawable.ic_spacepro_screen
+        is QuickSwitchTarget.StarredMessage -> R.drawable.ic_lucide_star_filled
     }
     val kindRes = when (entry.target) {
         is QuickSwitchTarget.RestoreWorkspace -> R.string.spacepro_quick_switcher_kind_workbench
@@ -600,6 +617,7 @@ private fun QuickSwitchRow(
         is QuickSwitchTarget.AgentSession -> R.string.spacepro_quick_switcher_kind_agent
         is QuickSwitchTarget.Workbench -> R.string.spacepro_quick_switcher_kind_workbench
         is QuickSwitchTarget.RemoteScreen -> R.string.spacepro_quick_switcher_kind_screen
+        is QuickSwitchTarget.StarredMessage -> R.string.spacepro_quick_switcher_kind_starred
     }
     val kind = stringResource(kindRes)
     Row(

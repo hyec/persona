@@ -46,7 +46,7 @@ vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" })
 vi.mock("./InboxBack", () => ({ InboxBack: () => null }));
 
 import { applyCompleteSessions, reset } from "../../lib/store";
-const { ChatView } = await import("./ChatView");
+const { ChatView } = await import("../shell/chat/ChatView");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

@@ -372,7 +372,7 @@ func (n *Node) recoverAssistantResultFor(p *assistantProc, expected *assistantTu
 		}
 		if r == nil {
 			// Start the budget for the keeper to carry (#3495) only while adopt will see it.
-			carries := keeper != nil && keeper.procs[p.id] == p
+			carries := keeper != nil && keeper.sessions.Has(p.id, p)
 			if expected != nil || n.processes.Session(p.id) != p && !carries {
 				release()
 				return false

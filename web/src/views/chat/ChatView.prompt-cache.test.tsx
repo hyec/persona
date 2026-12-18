@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setRoute } from "../../lib/feed";
 import type { Session } from "../../lib/types";
-import { ChatView } from "./ChatView";
+import { ChatView } from "../shell/chat/ChatView";
 
 const mocks = vi.hoisted(() => ({
   session: {

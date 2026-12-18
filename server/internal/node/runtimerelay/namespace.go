@@ -1,14 +1,32 @@
 package runtimerelay
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
 // NamespacePrefix prefixes runtime ids that reach the host through a relay but
 // cannot prove a signed ticket. It keeps an untrusted extension runtime from
-// occupying a built-in family identity.
-const NamespacePrefix = "ext:"
+// occupying a built-in family identity. The separator is a dot so the result
+// stays inside the runtime id grammar (no ":" or "/" characters).
+const NamespacePrefix = "ext."
+
+// maxRuntimeIDLength is the exact protocol bound runtimeIDRe enforces
+// ("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$": at most 128 characters total).
+const maxRuntimeIDLength = 128
+
+// namespaceHashLength is the short deterministic hash appended when a
+// namespaced id has to be truncated. 16 hex chars (64 bits) distinguish the
+// unbounded original pairs the truncation collapses.
+const namespaceHashLength = 16
+
+// runtimeIDPattern is the package-local mirror of the node runtime id grammar.
+// The host re-checks the resolved id with its own runtimeIDRe; this copy lets
+// the namespace builder prove its output is already legal.
+var runtimeIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
 // reservedFamilies are the canonical identities only a verified ticket (or a
 // direct, lineage-checked built-in runtime) may claim. The set is the closed
@@ -41,16 +59,80 @@ func normalizeFamily(id string) string {
 	return b.String()
 }
 
+// sanitizeNamespaceSegment maps every character outside the runtime id body
+// alphabet to "-". The result is pure ASCII because any non-ASCII rune is one
+// replacement rune, so byte length equals the regex's rune count.
+func sanitizeNamespaceSegment(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-', r == '.':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
 // NamespacedRuntime returns the safe identity for an unverified relay runtime:
-// ext:<extension-id>/<runtime>. The result can never equal a reserved built-in
-// family because of the prefix.
+// ext.<sanitized-extension-id>.<sanitized-runtime-id>. Every illegal character
+// becomes "-"; an over-long pair is deterministically truncated and suffixed
+// with a hash of the original inputs so the result stays within 128 characters
+// and distinct long inputs do not collapse. The leading "ext." segment means
+// the result can never equal a reserved built-in family.
 func NamespacedRuntime(extID, runtimeID string) string {
 	extID = strings.TrimSpace(extID)
 	runtimeID = strings.TrimSpace(runtimeID)
 	if runtimeID == "" {
 		runtimeID = extID
 	}
-	return NamespacePrefix + extID + "/" + runtimeID
+	extPart := sanitizeNamespaceSegment(extID)
+	runtimePart := sanitizeNamespaceSegment(runtimeID)
+
+	candidate := NamespacePrefix + extPart + "." + runtimePart
+	if len(candidate) <= maxRuntimeIDLength && runtimeIDPattern.MatchString(candidate) {
+		return candidate
+	}
+
+	// Over-long (or otherwise unrepresentable): keep a bounded, readable prefix
+	// of each segment and append a deterministic hash of the originals.
+	sum := sha256.Sum256([]byte(extID + "\x00" + runtimeID))
+	hash := hex.EncodeToString(sum[:])[:namespaceHashLength]
+	// Fixed cost: "ext." (4) + the "." between segments (1) + the "-" before the
+	// hash (1) + hash. The remaining budget is shared by the two segments.
+	segmentBudget := maxRuntimeIDLength - len(NamespacePrefix) - 1 - 1 - namespaceHashLength
+	if segmentBudget < 4 {
+		segmentBudget = 4
+	}
+	half := segmentBudget / 2
+	if half < 1 {
+		half = 1
+	}
+	extPart = truncateSegment(extPart, half)
+	runtimePart = truncateSegment(runtimePart, segmentBudget-len(extPart))
+	out := NamespacePrefix + extPart + "." + runtimePart + "-" + hash
+	if len(out) > maxRuntimeIDLength || !runtimeIDPattern.MatchString(out) {
+		// Defensive floor: the arithmetic above always fits, but never return an
+		// id the host would reject. A pure hashed id is still grammar-legal.
+		fallback := NamespacePrefix + hash
+		if len(fallback) > maxRuntimeIDLength {
+			fallback = fallback[:maxRuntimeIDLength]
+		}
+		return fallback
+	}
+	return out
+}
+
+// truncateSegment keeps at most max bytes of s (s is ASCII after sanitization).
+func truncateSegment(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if len(s) <= max {
+		return s
+	}
+	return s[:max]
 }
 
 // Identity is the resolved hello identity after the ticket policy is applied.
@@ -79,9 +161,9 @@ func (i Identity) Authorized() bool { return i.authorized }
 //   - A ticket that was presented but fails verification (forged, expired or
 //     wrong grant) is rejected fail closed rather than silently downgraded.
 //   - No ticket at all degrades to the ext namespace. The forced
-//     "ext:<ext-id>/<runtime>" prefix means even a declared reserved name such
+//     "ext.<ext-id>.<runtime>" prefix means even a declared reserved name such
 //     as "claude" can never occupy the built-in identity; it becomes
-//     "ext:<ext-id>/claude" and cannot win built-in arbitration.
+//     "ext.<ext-id>.claude" and cannot win built-in arbitration.
 func ResolveIdentity(extID, declaredRuntime string, ticket Claims, ticketPresent, ticketValid bool) (Identity, error) {
 	if ticketPresent && !ticketValid {
 		return Identity{}, fmt.Errorf("%w: relay ticket was presented but is invalid", ErrTicket)
@@ -106,7 +188,7 @@ func ResolveIdentity(extID, declaredRuntime string, ticket Claims, ticketPresent
 // connection. A presented ticket is verified against the active grant and is
 // fail-closed: a forged/expired/stale ticket returns an error. A valid ticket
 // for the same extension lets the declared canonical id through. A ticket-less
-// relay connection is forced under ext:<ext-id>/<runtime>, so it can never
+// relay connection is forced under ext.<ext-id>.<runtime>, so it can never
 // occupy a reserved built-in family. A ticket-less direct connection keeps its
 // declared id (the built-in runtimes and bridges).
 func ResolveHello(relayExt, declaredRuntime, ticket string) (string, error) {

@@ -131,6 +131,8 @@ type managerInfo struct {
 	TasksDecisionLaterV1 bool `json:"tasks_decision_later_v1,omitempty"`
 	// TasksSearchV1: this manager's Task list takes `q` (assistantwire.CapabilityTaskSearch).
 	TasksSearchV1 bool `json:"tasks_search_v1,omitempty"`
+	// TasksSummaryV2: this manager's TaskSummary carries the quiet and priority scalars (assistantwire.CapabilityTaskSummaryV2).
+	TasksSummaryV2 bool `json:"tasks_summary_v2,omitempty"`
 	// ExtensionInfoAccessScoped signals support for per-Assistant extension trust on the live connection.
 	ExtensionInfoAccessScoped bool `json:"extension_info_access_scoped,omitempty"`
 	// ModuleFeatures lists the connected assistant's "modules" marker and active "module.<id>" flags.
@@ -222,6 +224,7 @@ func (h *Hub) managerList(ctx context.Context) ([]managerInfo, error) {
 			m.TasksInboxV1 = p.offersTaskInbox()
 			m.TasksDecisionLaterV1 = p.offersTaskDecisionLater()
 			m.TasksSearchV1 = p.offersTaskSearch()
+			m.TasksSummaryV2 = p.offersTaskSummaryV2()
 			m.ExtensionInfoAccessScoped = slices.Contains(p.Capabilities, assistantwire.CapabilityExtensionInfoAccessScoped)
 			m.AssistantNewSegment = slices.Contains(p.Capabilities, assistantwire.CapabilityAssistantNewSegment)
 			m.AssistantSegments = slices.Contains(p.Capabilities, assistantwire.CapabilityAssistantSegments)

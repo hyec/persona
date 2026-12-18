@@ -76,6 +76,35 @@ class SpatialAppController(
         get() = runtime.reviewApiOverride
         set(value) { runtime.reviewApiOverride = value }
 
+    /** Injectable override for deterministic unit tests of Saved Prompts. */
+    internal var savedPromptsApiOverride: persona.core.contracts.api.SavedPromptsApi?
+        get() = savedPromptsCoordinator.apiOverride
+        set(value) { savedPromptsCoordinator.apiOverride = value }
+
+    /** Injectable manager-scoped factory override for deterministic multi-assistant Saved Prompts tests. */
+    internal var savedPromptsApiFactoryOverride: ((manager: String?) -> persona.core.contracts.api.SavedPromptsApi?)?
+        get() = savedPromptsCoordinator.apiFactoryOverride
+        set(value) { savedPromptsCoordinator.apiFactoryOverride = value }
+
+    /** Injectable override for deterministic unit tests of Starred Messages. */
+    internal var starredMessagesApiOverride: persona.core.contracts.api.StarredMessagesApi?
+        get() = starredMessagesCoordinator.apiOverride
+        set(value) { starredMessagesCoordinator.apiOverride = value }
+
+    /** Injectable manager-scoped factory override for deterministic multi-assistant Starred Messages tests. */
+    internal var starredMessagesApiFactoryOverride: ((manager: String?) -> persona.core.contracts.api.StarredMessagesApi?)?
+        get() = starredMessagesCoordinator.apiFactoryOverride
+        set(value) { starredMessagesCoordinator.apiFactoryOverride = value }
+    /** Injectable override for deterministic unit tests of Agent lifecycle operations. */
+    internal var agentOperationsOverride: persona.core.contracts.api.AgentOperations?
+        get() = agentLifecycleCoordinator.agentOperationsOverride
+        set(value) { agentLifecycleCoordinator.agentOperationsOverride = value }
+
+    /** Injectable override for deterministic unit tests of Agent session archives. */
+    internal var agentArchivesOverride: persona.core.contracts.api.AgentArchives?
+        get() = agentLifecycleCoordinator.agentArchivesOverride
+        set(value) { agentLifecycleCoordinator.agentArchivesOverride = value }
+
     /** Bounded backoff delays (ms) for `/items` tail-load recovery (#22336); injectable for fast tests. */
     internal var itemsAutoRetryDelaysMs: LongArray
         get() = sessionStreamCoordinator.itemsAutoRetryDelaysMs
@@ -120,6 +149,84 @@ class SpatialAppController(
         activeTokenLocked = { runtime.activeToken },
         activeHubUrlLocked = { runtime.activeHubUrl },
         isCurrentLiveConnection = runtime::isCurrentLiveConnection,
+    )
+
+    private val savedPromptsCoordinator = SpatialSavedPromptsCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        isCurrentHubGen = runtime::isCurrentHubGen,
+    )
+
+    private val starredMessagesCoordinator = SpatialStarredMessagesCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        isCurrentHubGen = runtime::isCurrentHubGen,
+        onNavigateToVerifiedMessage = { snapshot, hubGen ->
+            if (!runtime.isCurrentHubGen(hubGen)) return@SpatialStarredMessagesCoordinator
+            val key = snapshot.source.sessionKey
+            if (snapshot.conversation == persona.core.contracts.api.StarredConversation.Assistant) {
+                val known = _state.value.sessions.any { it.key == key }
+                if (known) {
+                    selectPrimaryDestination(PrimaryDestination.Assistant)
+                    selectAssistantSession(key)
+                } else {
+                    openAssistantSearchResult(
+                        sessionKey = key,
+                        title = snapshot.title.ifBlank { snapshot.speaker },
+                        updatedAt = snapshot.writtenAt,
+                        manager = snapshot.sourceManager,
+                    )
+                }
+            } else {
+                sessionStreamCoordinator.ensureAgentSessionStub(
+                    sessionKey = key,
+                    title = snapshot.title.ifBlank { snapshot.speaker },
+                    updatedAt = snapshot.writtenAt,
+                )
+                openAgentInSubwindow(key, SubwindowTab.Chat)
+            }
+        },
+    )
+
+    internal var snapshotRefreshOverrideForTest: ((expectedHubGen: Long, onComplete: ((Boolean) -> Unit)?) -> Unit)? = null
+
+    private val agentLifecycleCoordinator: SpatialAgentLifecycleCoordinator = SpatialAgentLifecycleCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        activeHubScopeLocked = { runtime.activeHubScope },
+        activeTokenLocked = { runtime.activeToken },
+        activeHubUrlLocked = { runtime.activeHubUrl },
+        isCurrentHubGen = runtime::isCurrentHubGen,
+        onRequestSnapshotRefresh = { hubGen, onComplete ->
+            val testOverride = snapshotRefreshOverrideForTest
+            if (testOverride != null) {
+                testOverride(hubGen, onComplete)
+            } else {
+                connectionCoordinator.requestLiveSnapshotRefresh(hubGen, onComplete)
+            }
+        },
+        onOpenForkedSession = { hubGen, key -> sessionStreamCoordinator.openAgentInSubwindow(key, SubwindowTab.Chat, expectedHubGen = hubGen) },
+        onSessionRemoved = { hubGen, key -> sessionStreamCoordinator.closeSubwindowIfInspecting(hubGen, key) },
+        onClearPreservedSessionStubLocked = { key -> runtime.searchOpenedSessions.remove(key) },
+        isPreservedStubLocked = { key -> key in runtime.searchOpenedSessions },
+        onRegisterDemoSyntheticSessionLocked = { key, items ->
+            runtime.demoSyntheticItems[key] = items.toMutableList()
+        },
     )
 
     private val dictationCoordinator = SpatialDictationCoordinator(
@@ -221,6 +328,15 @@ class SpatialAppController(
         onRefreshHubParity = { hubGen, connection, childScope ->
             parityCoordinator.refreshHubParityFor(hubGen, connection, childScope)
         },
+        onActiveAssistantChanged = {
+            savedPromptsCoordinator.onActiveAssistantChanged()
+            starredMessagesCoordinator.onActiveAssistantChanged()
+        },
+        onSavedPromptsEvent = { manager, hubGen -> savedPromptsCoordinator.onSavedPromptsEvent(manager, hubGen) },
+        onStarredMessagesEvent = { manager, hubGen -> starredMessagesCoordinator.onStarredMessagesEvent(manager, hubGen) },
+        onReconcileSessionsLocked = { incoming, complete, machineId ->
+            agentLifecycleCoordinator.reconcileSessionsLocked(incoming, complete, machineId)
+        },
     )
 
     private val messageSendCoordinator = SpatialMessageSendCoordinator(
@@ -251,6 +367,9 @@ class SpatialAppController(
         terminalCoordinator = terminalCoordinator,
         parityCoordinator = parityCoordinator,
         knowledgeAndFilesCoordinator = knowledgeAndFilesCoordinator,
+        savedPromptsCoordinator = savedPromptsCoordinator,
+        starredMessagesCoordinator = starredMessagesCoordinator,
+        agentLifecycleCoordinator = agentLifecycleCoordinator,
         messageSendCoordinator = messageSendCoordinator,
         sessionStreamCoordinator = sessionStreamCoordinator,
         onCancelVoiceListening = ::cancelVoiceListening,
@@ -348,6 +467,28 @@ class SpatialAppController(
         request: persona.core.contracts.SecondOpinionRequest,
         manager: String? = null,
     ) = approvalCoordinator.requestSecondOpinion(targetKey, request, manager)
+    fun refreshSavedPrompts() = savedPromptsCoordinator.refreshSavedPrompts()
+    fun saveSavedPrompt(id: String?, name: String, text: String) =
+        savedPromptsCoordinator.saveSavedPrompt(id = id, rawName = name, rawText = text)
+    fun deleteSavedPrompt(
+        id: String,
+        expectedName: String? = null,
+        expectedText: String? = null,
+    ) = savedPromptsCoordinator.deleteSavedPrompt(id, expectedName, expectedText)
+    fun moveSavedPrompt(id: String, delta: Int) = savedPromptsCoordinator.moveSavedPrompt(id, delta)
+    fun refreshStarredIndex() = starredMessagesCoordinator.refreshStarredIndex()
+    fun refreshStarredList(clearMutationError: Boolean = false) =
+        starredMessagesCoordinator.refreshStarredList(clearMutationError)
+    fun retryStarredMutationOrRefresh() = starredMessagesCoordinator.retryFailedMutationOrRefresh()
+    fun toggleMessageStar(session: Session, row: TranscriptRow.MessageRow, speakerFallback: String) =
+        starredMessagesCoordinator.toggleStar(session, row, speakerFallback)
+    fun unstarSnapshot(snapshot: persona.core.contracts.api.StarredSnapshot) =
+        starredMessagesCoordinator.unstarSnapshot(snapshot)
+    fun openStarredSnapshot(snapshot: persona.core.contracts.api.StarredSnapshot) =
+        starredMessagesCoordinator.openStarredSnapshot(snapshot)
+    fun clearHighlightedMessage() {
+        _state.update { if (it.highlightedMessageTarget != null) it.copy(highlightedMessageTarget = null) else it }
+    }
     fun createNewAssistantChat() = parityCoordinator.createNewAssistantChat()
     suspend fun loadChatImage(sessionKey: SessionKey, itemId: String): ByteArray? =
         parityCoordinator.loadChatImage(sessionKey, itemId)
@@ -366,7 +507,16 @@ class SpatialAppController(
     }
 
     fun openQuickSwitcher() {
-        _state.update { if (it.quickSwitcherAvailable) it.copy(quickSwitcherOpen = true) else it }
+        var opened = false
+        _state.update {
+            if (it.quickSwitcherAvailable) {
+                opened = true
+                it.copy(quickSwitcherOpen = true)
+            } else it
+        }
+        if (opened && _state.value.starredMessages.supported) {
+            starredMessagesCoordinator.refreshStarredList()
+        }
     }
 
     fun closeQuickSwitcher() {
@@ -374,7 +524,17 @@ class SpatialAppController(
     }
 
     fun toggleQuickSwitcher() {
-        _state.update { if (it.quickSwitcherAvailable) it.copy(quickSwitcherOpen = !it.quickSwitcherOpen) else it }
+        var opened = false
+        _state.update {
+            if (it.quickSwitcherAvailable) {
+                val next = !it.quickSwitcherOpen
+                opened = next
+                it.copy(quickSwitcherOpen = next)
+            } else it
+        }
+        if (opened && _state.value.starredMessages.supported) {
+            starredMessagesCoordinator.refreshStarredList()
+        }
     }
 
     fun focusComputerAgents(machineId: String) {
@@ -500,8 +660,12 @@ class SpatialAppController(
     // ---- Session Selection, Companion Windows, and Multi-Window Lifecycle ----
 
     fun selectAssistantSession(sessionKey: SessionKey) = sessionStreamCoordinator.selectAssistantSession(sessionKey)
-    fun openAssistantSearchResult(sessionKey: SessionKey, title: String, updatedAt: String? = null) =
-        sessionStreamCoordinator.openAssistantSearchResult(sessionKey, title, updatedAt)
+    fun openAssistantSearchResult(
+        sessionKey: SessionKey,
+        title: String,
+        updatedAt: String? = null,
+        manager: String? = null,
+    ) = sessionStreamCoordinator.openAssistantSearchResult(sessionKey, title, updatedAt, manager)
 
     fun selectMachineFilter(machineId: String?) {
         if (_state.value.subwindowMode is SubwindowMode.AgentInspector) closeSubwindow()
@@ -650,9 +814,30 @@ class SpatialAppController(
     ) = messageSendCoordinator.startQuickAgentSession(machineId, agent, cwd, launcherName)
     fun interruptSession(sessionKey: SessionKey) = messageSendCoordinator.interruptSession(sessionKey)
 
+    // ---- Native Agent Session Lifecycle Operations (Wave 14) ----
+
+    fun refreshAgentLifecyclePreferences() = agentLifecycleCoordinator.refreshPreferences()
+    fun refreshArchivedAgentSessions(machineId: String? = null) =
+        agentLifecycleCoordinator.refreshArchivedSessions(machineId)
+    fun toggleAgentPin(sessionKey: SessionKey) = agentLifecycleCoordinator.togglePin(sessionKey)
+    fun toggleAgentMute(sessionKey: SessionKey) = agentLifecycleCoordinator.toggleMute(sessionKey)
+    fun renameAgentSession(sessionKey: SessionKey, title: String) =
+        agentLifecycleCoordinator.renameAgentSession(sessionKey, title)
+    fun forkAgentSession(sessionKey: SessionKey) = agentLifecycleCoordinator.forkAgentSession(sessionKey)
+    fun closeAgentSession(sessionKey: SessionKey) = agentLifecycleCoordinator.closeAgentSession(sessionKey)
+    fun deleteAgentSession(sessionKey: SessionKey) = agentLifecycleCoordinator.deleteAgentSession(sessionKey)
+    fun archiveAgentSession(sessionKey: SessionKey) = agentLifecycleCoordinator.archiveAgentSession(sessionKey)
+    fun restoreArchivedAgentSession(sessionKey: SessionKey) =
+        agentLifecycleCoordinator.restoreArchivedSession(sessionKey)
+    fun verifyUncertainAgentSession(sessionKey: SessionKey) =
+        agentLifecycleCoordinator.verifyUncertainSession(sessionKey)
+    fun dismissAgentLifecycleError(sessionKey: SessionKey? = null) =
+        agentLifecycleCoordinator.dismissError(sessionKey)
+
     // ---- Connection, Pairing, Demo, SSH Tunnel & WebView Auth ----
 
     fun reconnectHub() = connectionCoordinator.reconnectHub()
+    fun refreshLiveSnapshot() = connectionCoordinator.requestLiveSnapshotRefresh()
     fun probeLocalMacHub(endpoint: String = DEFAULT_LOCAL_HUB_URL) = connectionCoordinator.probeLocalMacHub(endpoint)
     fun connectDetectedLocalHub(context: Context) = connectionCoordinator.connectDetectedLocalHub(context)
     internal fun pairFromPrivateHandoff(context: Context, link: String) =
@@ -842,14 +1027,37 @@ class SpatialAppController(
         interactions: List<Interaction>? = null,
         mainAssistantId: String? = null,
     ) {
-        synchronized(runtime.hubStorageLock) {
-            connectionCoordinator.reconcileLiveSnapshotLocked(
+        val (hubGen, confirmedRemovals) = synchronized(runtime.hubStorageLock) {
+            val res = connectionCoordinator.reconcileLiveSnapshotLocked(
                 machines = machines,
                 sessions = sessions,
                 interactions = interactions,
                 mainAssistantId = mainAssistantId,
             )
+            runtime.lifecycleGen to res.confirmedRemovalKeys
         }
+        confirmedRemovals.forEach { key ->
+            sessionStreamCoordinator.closeSubwindowIfInspecting(hubGen, key)
+        }
+    }
+
+    internal fun reconcileMachineSessionsForTest(machineId: String, sessions: List<Session>) {
+        val (hubGen, confirmedRemovals) = synchronized(runtime.hubStorageLock) {
+            runtime.recordSessionsEventLocked(machineId, sessions)
+            val removals = agentLifecycleCoordinator.reconcileSessionsLocked(sessions, complete = false, machineId = machineId)
+            removals.forEach { runtime.searchOpenedSessions.remove(it) }
+            _state.update { current ->
+                current.copy(sessions = runtime.mergeMachineSessionsEventLocked(current.sessions, machineId, sessions))
+            }
+            runtime.lifecycleGen to removals
+        }
+        confirmedRemovals.forEach { key ->
+            sessionStreamCoordinator.closeSubwindowIfInspecting(hubGen, key)
+        }
+    }
+
+    internal fun ensureAgentSessionStubForTest(sessionKey: SessionKey, title: String) {
+        sessionStreamCoordinator.ensureAgentSessionStub(sessionKey, title)
     }
 
     companion object {

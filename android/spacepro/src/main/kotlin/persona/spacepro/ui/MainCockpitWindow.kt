@@ -131,6 +131,15 @@ private fun CockpitContent(
             onRetry = { key, id -> controller.retryPendingPhoto(context, key, id) },
         )
     }
+    val starredActions = remember(controller) {
+        StarredMessageActions(
+            onToggleStar = controller::toggleMessageStar,
+            onUnstarSnapshot = controller::unstarSnapshot,
+            onRefreshList = controller::refreshStarredList,
+            onRetryError = controller::retryStarredMutationOrRefresh,
+            onOpenSnapshot = controller::openStarredSnapshot,
+        )
+    }
     val followPoints = remember(isRtl) {
         setOf(ViewPoint.Front, if (isRtl) ViewPoint.Right else ViewPoint.Left)
     }
@@ -417,6 +426,18 @@ private fun CockpitContent(
                                 onRetryItems = controller::retrySessionItems,
                                 onLoadChatImage = controller::loadChatImage,
                                 photoActions = photoActions,
+                                savedPromptActions = remember(controller) {
+                                    SavedPromptActions(
+                                        onRefresh = controller::refreshSavedPrompts,
+                                        onSave = controller::saveSavedPrompt,
+                                        onDelete = { id, expectedName, expectedText ->
+                                            controller.deleteSavedPrompt(id, expectedName, expectedText)
+                                        },
+                                        onMove = controller::moveSavedPrompt,
+                                    )
+                                },
+                                starredActions = starredActions,
+                                onClearHighlightedMessage = controller::clearHighlightedMessage,
                             )
 
                             MainContentSlot.Agents -> AgentsPane(
@@ -430,6 +451,8 @@ private fun CockpitContent(
                                     controller.startQuickAgentSession(machineId, launcher.agentType, launcherName = launcher.name)
                                 },
                                 onOpenConnectionSettings = controller::openManualPairingSettings,
+                                onRefreshArchivedSessions = { controller.refreshArchivedAgentSessions() },
+                                onRestoreArchivedSession = controller::restoreArchivedAgentSession,
                             )
                         }
                     }
@@ -545,6 +568,9 @@ private fun CockpitContent(
                         is QuickSwitchTarget.RemoteScreen -> {
                             controller.openRemoteScreenWindow(context, target.machine)
                         }
+                        is QuickSwitchTarget.StarredMessage -> {
+                            controller.openStarredSnapshot(target.snapshot)
+                        }
                     }
                 },
             )
@@ -581,6 +607,16 @@ private fun CockpitDetail(
         onSendQuickPrompt = controller::sendQuickPrompt,
         onToggleToolGroup = controller::toggleToolGroupExpanded,
         photoActions = photoActions,
+        starredActions = remember(controller) {
+            StarredMessageActions(
+                onToggleStar = controller::toggleMessageStar,
+                onUnstarSnapshot = controller::unstarSnapshot,
+                onRefreshList = controller::refreshStarredList,
+                onRetryError = controller::retryStarredMutationOrRefresh,
+                onOpenSnapshot = controller::openStarredSnapshot,
+            )
+        },
+        onClearHighlightedMessage = controller::clearHighlightedMessage,
         onMarkPlanRead = controller::markPlanReviewed,
         onResolveInteraction = controller::resolveInteraction,
         onRetryItems = controller::retrySessionItems,
@@ -591,6 +627,21 @@ private fun CockpitDetail(
         onCloseSessionReviewPicker = controller::closeSessionReviewPicker,
         onRefreshSessionFiles = controller::refreshSessionFiles,
         onToggleSessionFileDiff = controller::toggleSessionFileDiff,
+        agentLifecycleActions = remember(controller) {
+            AgentLifecycleActions(
+                onTogglePin = controller::toggleAgentPin,
+                onToggleMute = controller::toggleAgentMute,
+                onRename = controller::renameAgentSession,
+                onFork = controller::forkAgentSession,
+                onArchive = controller::archiveAgentSession,
+                onCloseSession = controller::closeAgentSession,
+                onDeleteSession = controller::deleteAgentSession,
+                onRefreshArchived = { controller.refreshArchivedAgentSessions() },
+                onRestoreArchived = controller::restoreArchivedAgentSession,
+                onRefreshSnapshot = controller::verifyUncertainAgentSession,
+                onDismissError = controller::dismissAgentLifecycleError,
+            )
+        },
     )
 }
 

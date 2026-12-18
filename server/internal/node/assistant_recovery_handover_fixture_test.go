@@ -212,7 +212,7 @@ func TestAssistantKeepDiscardsRecoveryWithTheProcess(t *testing.T) {
 		if kept := k.adopt(b); len(kept) != 0 {
 			t.Fatalf("an exited process was adopted: %d", len(kept))
 		}
-		if b.recoveryReg().Lookup(id) != nil || b.processes.Session(id) != nil || k.procs[id] != nil {
+		if b.recoveryReg().Lookup(id) != nil || b.processes.Session(id) != nil || k.sessions.Present(id) {
 			t.Fatal("the !installed discard left the recovery row or the process in a table")
 		}
 	})
@@ -222,14 +222,14 @@ func TestAssistantKeepDiscardsRecoveryWithTheProcess(t *testing.T) {
 		if kept := k.adopt(b); len(kept) != 0 {
 			t.Fatalf("a reaped process was adopted: %d", len(kept))
 		}
-		if b.recoveryReg().Lookup(id) != nil || k.procs[id] != nil {
+		if b.recoveryReg().Lookup(id) != nil || k.sessions.Present(id) {
 			t.Fatal("the pre-install discard left the recovery row or keeper entry")
 		}
 	})
 	t.Run("replacement chain survives a late old-process forget", func(t *testing.T) {
 		k := newAssistantKeeper()
 		old, next := fakeAssistantProc(id, 5103, "", false, false), fakeAssistantProc(id, 5104, "", false, false)
-		k.procs[id] = old
+		k.sessions.Set(id, old)
 		row := &assistantTurnRecovery{proc: next}
 		k.recovery.Set(id, row)
 		k.forget(old)

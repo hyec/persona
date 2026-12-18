@@ -107,7 +107,7 @@ func (c *codexConn) finishInterrupt(err error) {
 		if err != nil {
 			if kept {
 				keepLaunch(&n.keeper().launches, p) // for its replacement
-				delete(n.keeper().procs, p.id)
+				n.keeper().sessions.Delete(p.id)
 			} else if current {
 				n.takeAssistantLocked(p.id)
 			}

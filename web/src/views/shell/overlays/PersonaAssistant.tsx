@@ -21,7 +21,7 @@ import { cx, EASE, IconButton, Loading } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { warmMarkdown } from "../../../ui/MarkdownOnDemand";
 import { whenIdle } from "../../../ui/stream/idle";
-import { ChatView, Header } from "../../chat/ChatView";
+import { ChatView, Header } from "../chat/ChatView";
 import { MainRotationSlot, MainRuntimeSlot } from "../../assistant/MainRuntimeSlot";
 import { Composer, type Outgoing } from "../chat/Composer";
 import { collaborationRolesEnabled } from "../../chat/chat-context";

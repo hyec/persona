@@ -72,10 +72,10 @@ func TestAdoptRacingAnExitNeverOrphansTheProcess(t *testing.T) {
 		a.keeperState, b.keeperState = k, k
 		p := fakeAssistantProc(id, 4100+i, "", false, false)
 		p.cx = &codexConn{p: p, key: key}
-		p.owner.Bind(a)
+		a.bindOwner(p)
 		a.processes.Register(id, key, p)
 		a.handOverAssistants()
-		if k.procs[id] != p {
+		if cur, ok := k.sessions.Get(id); !ok || cur != p {
 			t.Fatal("the running process was not kept")
 		}
 		var wg sync.WaitGroup
@@ -87,7 +87,7 @@ func TestAdoptRacingAnExitNeverOrphansTheProcess(t *testing.T) {
 			close(p.exited)
 		}()
 		wg.Wait()
-		if b.processes.Session(id) == p || b.processes.Provisional(key) == p || a.processes.Session(id) == p || a.processes.Provisional(key) == p || k.procs[id] == p {
+		if b.processes.Session(id) == p || b.processes.Provisional(key) == p || a.processes.Session(id) == p || a.processes.Provisional(key) == p || k.sessions.Has(id, p) {
 			t.Fatalf("round %d: the exited process stayed in a table", i)
 		}
 	}

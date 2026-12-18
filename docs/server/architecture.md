@@ -1447,7 +1447,10 @@ files in December 2026: 0.41M source lines and 0.66M test lines, up from about 3
 through new files. Go compiles a package's tests as one binary, so every change there, and every `go test -run` of a
 single test, compiles all 1.07M lines: about a minute and 17 GiB of memory each time on a 32-core Linux machine,
 half of it single-threaded, and a few Agent lanes on one machine run out of memory. The way out is components with
-packages of their own (#22545); meanwhile the root package only shrinks.
+packages of their own (#22545); meanwhile the root package only shrinks. The namespace and ownership decision for that
+shrink — `internal/assistant` as the Manager control-plane business tree, the L0 membership test, the call-closure
+freezes and the rolling-upgrade gates — is recorded in
+[Control-plane evolution](../architecture/control-plane-evolution.md) (#34788).
 
 - **The platform base** (`server/internal/assistant/platform`, #22547) is what every component reaches the assistant
   through: `platform.Base`, sixteen methods a component needs of the assistant as a whole (the store, the request's

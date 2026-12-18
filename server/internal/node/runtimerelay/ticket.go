@@ -100,6 +100,11 @@ type grant struct {
 	InstallID string
 	Revision  int64
 	Attempt   int64
+	// expiresUnix is the renewable end of this attempt's ticket window. It
+	// starts at the minted ticket's expiry and is extended by lease renewals
+	// (Renew). The signed claims carry the original window; the grant is the
+	// server-side authority for how long the fixed env ticket stays usable.
+	expiresUnix int64
 }
 
 // Authority mints and verifies relay tickets and holds the active run grants.
@@ -193,7 +198,52 @@ func (a *Authority) Mint(extID, installID string, revision, attempt int64, ttl t
 	mac := hmac.New(sha256.New, a.secret)
 	mac.Write([]byte(TicketVersion + "." + pb))
 	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	a.mu.Lock()
+	if g, ok := a.grants[extID]; ok && g.Attempt == attempt {
+		g.expiresUnix = c.expiresUnix
+		a.grants[extID] = g
+	}
+	a.mu.Unlock()
 	return TicketVersion + "." + pb + "." + sig, c, nil
+}
+
+// Renew extends the ticket window of the live attempt to now+ttl. It is called
+// from the plugin lease renewal path so the same env-injected ticket keeps
+// working across a transient relay reconnect after the original short lifetime.
+// It reports false when the attempt is no longer the active grant (stopped,
+// replaced or withdrawn), in which case the caller must not keep the relay.
+func (a *Authority) Renew(extID string, attempt int64, ttl time.Duration) bool {
+	if ttl <= 0 {
+		ttl = TicketLifetime
+	}
+	deadline := a.now().Add(ttl).Unix()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	g, ok := a.grants[extID]
+	if !ok || g.Attempt != attempt {
+		return false
+	}
+	g.expiresUnix = deadline
+	a.grants[extID] = g
+	return true
+}
+
+// RenewUntil extends the ticket window of the live attempt to the absolute
+// deadline (the plugin lease's expiry). It reports false when the attempt is
+// no longer the active grant.
+func (a *Authority) RenewUntil(extID string, attempt int64, until time.Time) bool {
+	if until.IsZero() {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	g, ok := a.grants[extID]
+	if !ok || g.Attempt != attempt {
+		return false
+	}
+	g.expiresUnix = until.Unix()
+	a.grants[extID] = g
+	return true
 }
 
 // Verify checks the signature, expiry and that the claims match the active
@@ -225,9 +275,6 @@ func (a *Authority) Verify(token string) (Claims, error) {
 	if c.extID == "" || c.attempt <= 0 {
 		return c, fmt.Errorf("%w: incomplete claims", ErrTicket)
 	}
-	if a.now().Unix() >= c.expiresUnix {
-		return c, fmt.Errorf("%w: expired", ErrTicket)
-	}
 	a.mu.Lock()
 	g, ok := a.grants[c.extID]
 	a.mu.Unlock()
@@ -236,6 +283,17 @@ func (a *Authority) Verify(token string) (Claims, error) {
 	}
 	if g.Attempt != c.attempt || g.Revision != c.revision || g.InstallID != c.installID {
 		return c, fmt.Errorf("%w: grant revision/attempt mismatch", ErrTicket)
+	}
+	// The grant deadline is the renewable window lease renewals extend. It
+	// starts at the signed expiry (set by Mint); a renewal moves it forward.
+	// A zero deadline falls back to the signed claim for grants minted before
+	// the field existed.
+	deadline := g.expiresUnix
+	if deadline == 0 {
+		deadline = c.expiresUnix
+	}
+	if a.now().Unix() >= deadline {
+		return c, fmt.Errorf("%w: expired", ErrTicket)
 	}
 	return c, nil
 }

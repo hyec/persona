@@ -39,7 +39,7 @@ vi.mock("../../../lib/assistant-start", () => ({
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("../../../lib/router", async (orig) => ({ ...(await orig<typeof import("../../../lib/router")>()), navigate }));
 // the main conversation's page once there is one: not what these tests look at
-vi.mock("../../../views/chat/ChatView", async (orig) => ({ ...(await orig<typeof import("../../../views/chat/ChatView")>()), ChatView: ({ sid }: { sid: string }) => <div data-chat-view={sid} /> }));
+vi.mock("../../../views/shell/chat/ChatView", async (orig) => ({ ...(await orig<typeof import("../../../views/shell/chat/ChatView")>()), ChatView: ({ sid }: { sid: string }) => <div data-chat-view={sid} /> }));
 // the assistant as the hub tells it when the page reads it again (null: no answer, as with no hub)
 const hubAssistant = vi.hoisted(() => ({ answer: null as unknown, held: null as Promise<void> | null }));
 vi.mock("../../../lib/readiness", async (orig) => ({

@@ -255,6 +255,49 @@ data class SpatialSecondOpinionState(
     val error: String? = null,
 )
 
+data class SpatialSavedPromptsState(
+    val prompts: List<persona.core.contracts.api.SavedPrompt> = emptyList(),
+    val activeManager: String? = null,
+    val supported: Boolean = true,
+    val loading: Boolean = false,
+    val saving: Boolean = false,
+    val mutatingId: String? = null,
+    val error: String? = null,
+    val saveError: String? = null,
+    val saveSuccessSeq: Long = 0L,
+) {
+    val isMutating: Boolean get() = saving || mutatingId != null
+}
+
+/** Wave 14 state for native Agent session lifecycle ops (Pin/Mute, Rename, Fork, Archive/Restore, Close, Delete). */
+data class SpatialAgentLifecycleState(
+    val pins: persona.core.contracts.api.AgentOperationPreferences = persona.core.contracts.api.AgentOperationPreferences(),
+    val mutes: persona.core.contracts.api.AgentOperationPreferences = persona.core.contracts.api.AgentOperationPreferences(),
+    val prefsLoaded: Boolean = false,
+    val prefsLoading: Boolean = false,
+    val archivesSupported: Boolean = false,
+    val archivedSessions: List<Session> = emptyList(),
+    val archivesLoaded: Boolean = false,
+    val archivesLoading: Boolean = false,
+    val archivesError: String? = null,
+    val busySessionKeys: Set<SessionKey> = emptySet(),
+    val uncertainOperations: Set<String> = emptySet(),
+    val pendingRenames: Map<SessionKey, String> = emptyMap(),
+    val pendingRemovals: Set<SessionKey> = emptySet(),
+    val errorsBySession: Map<SessionKey, String> = emptyMap(),
+    val successSeqBySession: Map<SessionKey, Long> = emptyMap(),
+) {
+    fun isPinned(session: Session): Boolean = SpatialAgentLifecycleModel.isPinned(session, pins)
+    fun isMuted(session: Session): Boolean = SpatialAgentLifecycleModel.isMuted(session, mutes)
+    fun isBusy(key: SessionKey): Boolean = key in busySessionKeys
+    fun isUncertain(kind: String, key: SessionKey): Boolean =
+        SpatialAgentLifecycleModel.operationKey(kind, key) in uncertainOperations
+    fun errorFor(key: SessionKey?): String? = if (key == null) null else errorsBySession[key]
+    fun successSeqFor(key: SessionKey?): Long = if (key == null) 0L else successSeqBySession[key] ?: 0L
+    fun effectiveSession(session: Session): Session =
+        pendingRenames[session.key]?.let { renamed -> session.copy(title = renamed) } ?: session
+}
+
 data class DirectionSummary(
     val id: String,
     val name: String,
@@ -332,6 +375,34 @@ sealed interface PairingStatus {
     data class Failed(val message: String) : PairingStatus
 }
 
+data class HighlightedMessageTarget(
+    val sessionKey: SessionKey,
+    val itemId: String,
+    val sourceFingerprint: String? = null,
+) {
+    fun matches(row: TranscriptRow.MessageRow): Boolean =
+        row.itemId == itemId && (sourceFingerprint == null || row.sourceFingerprint == sourceFingerprint)
+}
+
+data class SpatialStarredMessagesState(
+    val activeManager: String? = null,
+    val supported: Boolean = false,
+    val canWrite: Boolean = false,
+    val count: Int = 0,
+    val refs: Map<persona.core.contracts.api.StarredSource, String> = emptyMap(),
+    val snapshots: List<persona.core.contracts.api.StarredSnapshot> = emptyList(),
+    val pendingSources: Set<persona.core.contracts.api.StarredSource> = emptySet(),
+    val loadingIndex: Boolean = false,
+    val loadingList: Boolean = false,
+    val error: String? = null,
+    val mutationError: String? = null,
+) {
+    fun isStarred(source: persona.core.contracts.api.StarredSource): Boolean = source in refs
+    fun isPending(source: persona.core.contracts.api.StarredSource): Boolean = source in pendingSources
+    fun referenceId(source: persona.core.contracts.api.StarredSource): String? = refs[source]
+    val displayError: String? get() = mutationError ?: error
+}
+
 /** Transcript projection enforcing Super Rule 2 (collapsed tool steps). */
 sealed interface TranscriptRow {
     val stableId: String
@@ -345,6 +416,12 @@ sealed interface TranscriptRow {
         val imageCount: Int = 0,
         val imageItemIds: List<String> = emptyList(),
         val inlineImagePayloads: Map<String, ImagePayload> = emptyMap(),
+        val itemId: String? = null,
+        val itemRole: String? = null,
+        val senderName: String? = null,
+        val sourceFingerprint: String? = null,
+        val fullSize: Int? = null,
+        val starEligible: Boolean = false,
     ) : TranscriptRow
 
     data class ToolGroupRow(
@@ -444,6 +521,10 @@ data class SpatialUiState(
     val knowledge: SpatialKnowledgeState = SpatialKnowledgeState(),
     val sessionFilesBySession: Map<SessionKey, SpatialSessionFilesState> = emptyMap(),
     val secondOpinions: Map<String, SpatialSecondOpinionState> = emptyMap(),
+    val savedPrompts: SpatialSavedPromptsState = SpatialSavedPromptsState(),
+    val starredMessages: SpatialStarredMessagesState = SpatialStarredMessagesState(),
+    val highlightedMessageTarget: HighlightedMessageTarget? = null,
+    val agentLifecycle: SpatialAgentLifecycleState = SpatialAgentLifecycleState(),
     val drafts: Map<SessionKey, String> = emptyMap(),
     val optimisticMessages: Map<SessionKey, List<OptimisticMessage>> = emptyMap(),
     val pendingPhotos: Map<SessionKey, List<PendingPhoto>> = emptyMap(),
@@ -533,11 +614,23 @@ data class SpatialUiState(
     }
 
     val agentSessions: List<Session> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val pinnedPaths = agentLifecycle.pins.sessions.toHashSet()
+        val pendingRemovals = agentLifecycle.pendingRemovals
         sessions
-            .filter { !it.assistant }
+            .asSequence()
+            .filter { !it.assistant && !it.archived && it.key !in pendingRemovals }
+            .map { agentLifecycle.effectiveSession(it) }
             .map { it to (parseTime(it.updatedAt)?.toEpochMilli() ?: 0L) }
-            .sortedWith(compareBy<Pair<Session, Long>>({ it.first.foldedState.priority }, { -it.second }))
+            .sortedWith(
+                compareBy<Pair<Session, Long>>(
+                    { it.first.foldedState != AgentState.NeedsYou },
+                    { it.first.key.path !in pinnedPaths },
+                    { it.first.foldedState.priority },
+                    { -it.second },
+                ),
+            )
             .map { it.first }
+            .toList()
     }
 
     val filteredAgentSessions: List<Session> by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -553,7 +646,7 @@ data class SpatialUiState(
     }
 
     val agentTree: List<MachineAgentTree> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        buildAgentTree(machines, filteredAgentSessions)
+        buildAgentTree(machines, filteredAgentSessions, agentLifecycle.pins.sessions.toHashSet())
     }
 
     val activeAssistantSession: Session? by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -582,6 +675,7 @@ private fun pathBasename(path: String?): String {
 internal fun buildAgentTree(
     machines: List<Machine>,
     sessions: List<Session>,
+    pinnedSessionPaths: Set<String> = emptySet(),
 ): List<MachineAgentTree> {
     if (sessions.isEmpty()) return emptyList()
     val machineLookup = machines.associateBy { it.id }
@@ -614,15 +708,28 @@ internal fun buildAgentTree(
                                 worktreeLabel = wtKey.first,
                                 cwd = wtKey.second,
                                 sessions = wtSessions.sortedWith(
-                                    compareBy<Session>({ it.foldedState.priority }, { -(updatedMs[it.key] ?: 0L) }),
+                                    compareBy<Session>(
+                                        { it.foldedState != AgentState.NeedsYou },
+                                        { it.key.path !in pinnedSessionPaths },
+                                        { it.foldedState.priority },
+                                        { -(updatedMs[it.key] ?: 0L) },
+                                    ),
                                 ),
                             )
                         }
-                        .sortedBy { it.sessions.minOfOrNull { s -> s.foldedState.priority } ?: Int.MAX_VALUE }
+                        .sortedWith(
+                            compareBy<AgentWorktreeGroup>(
+                                { wt -> wt.sessions.none { it.foldedState == AgentState.NeedsYou } },
+                                { wt -> wt.sessions.none { it.key.path in pinnedSessionPaths } },
+                                { wt -> wt.sessions.minOfOrNull { it.foldedState.priority } ?: Int.MAX_VALUE },
+                            ),
+                        )
                     AgentRepoGroup(repoLabel = repoLabel, worktrees = worktrees)
                 }
                 .sortedWith(
                     compareBy<AgentRepoGroup>(
+                        { repo -> repo.worktrees.none { wt -> wt.sessions.any { it.foldedState == AgentState.NeedsYou } } },
+                        { repo -> repo.worktrees.none { wt -> wt.sessions.any { it.key.path in pinnedSessionPaths } } },
                         { repo -> repo.worktrees.minOfOrNull { wt -> wt.sessions.minOfOrNull { it.foldedState.priority } ?: Int.MAX_VALUE } ?: Int.MAX_VALUE },
                         { it.repoLabel.lowercase() },
                     ),
@@ -639,6 +746,7 @@ internal fun buildAgentTree(
         }
         .sortedWith(
             compareByDescending<MachineAgentTree> { it.needsYouCount }
+                .thenByDescending { tree -> tree.repos.any { r -> r.worktrees.any { w -> w.sessions.any { it.key.path in pinnedSessionPaths } } } }
                 .thenByDescending { it.workingCount }
                 .thenByDescending { it.online }
                 .thenBy { it.machineName.lowercase() },
@@ -753,6 +861,12 @@ fun projectTranscriptRows(
                 val imageCount = attached?.count ?: 0
                 if (body.isEmpty() && imageCount == 0) continue
                 flushTools()
+                val starEligible = item.kind == "text" &&
+                    item.role in setOf("user", "assistant") &&
+                    item.injected == null &&
+                    item.wake != true &&
+                    item.narration != true &&
+                    !item.id.startsWith("realtime-")
                 rows += TranscriptRow.MessageRow(
                     stableId = item.id,
                     isUser = isUser,
@@ -761,6 +875,12 @@ fun projectTranscriptRows(
                     imageCount = imageCount,
                     imageItemIds = attached?.imageItemIds.orEmpty(),
                     inlineImagePayloads = attached?.payloads.orEmpty(),
+                    itemId = item.id,
+                    itemRole = item.role,
+                    senderName = item.from?.trim()?.takeIf(String::isNotEmpty),
+                    sourceFingerprint = item.sourceFingerprint,
+                    fullSize = item.fullSize,
+                    starEligible = starEligible,
                 )
             }
             "image" -> {

@@ -24,7 +24,7 @@ const transcript = vi.hoisted(() => ({ items: [] as Item[], loading: false, erro
 vi.mock("./useTranscript", () => ({ useTranscript: () => transcript }));
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }) }));
 
-const { Header } = await import("./ChatView");
+const { Header } = await import("../shell/chat/ChatView");
 const { clearSidebarLocate, getPendingSidebarLocate, onSidebarLocate } = await import("../../lib/sidebar-api");
 const { reset } = await import("../../lib/store");
 const { initI18n, t } = await import("../../i18n");

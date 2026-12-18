@@ -7,7 +7,7 @@ import { prepareConversationSwitch } from "../../lib/conversation-switch";
 import { conversationPage } from "../../lib/conversation-page";
 import { getState, reset } from "../../lib/store";
 import type { Machine, Session } from "../../lib/types";
-import { Header } from "../chat/ChatView";
+import { Header } from "../shell/chat/ChatView";
 import { PersonaRow, SessionRow } from "../shell/navigation/SidebarRows";
 import { SidebarRowHoverHost } from "../SidebarRowHover";
 import { History } from "./History";

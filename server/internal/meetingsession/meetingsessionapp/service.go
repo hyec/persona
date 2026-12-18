@@ -16,6 +16,18 @@ import (
 // saveTimeout bounds a best-effort settings write, matching the previous books' five-second timeout.
 const saveTimeout = 5 * time.Second
 
+// loadTimeout bounds the one-time first read of a settings book while the service mutex is held. The pre-domain Just
+// me book bounded this read at five seconds (modules/recording/meeting_justme.go justMeLocked); a stalled settings
+// store must not block the hot reads indefinitely. The other two books get the same bound so no first load can hang
+// the mutex.
+const loadTimeout = 5 * time.Second
+
+// loadContext derives a bounded context for a first settings read from the caller's context. The bound is a field so
+// tests can shorten the real timer; production always uses loadTimeout.
+func (s *Service) loadContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, s.loadTimeout)
+}
+
 // Service is the resident meeting-session hot-state book. It owns the three settings maps and their lazy load and
 // sweep. Every field is unexported; the zero Service is not usable, and NewService is the only constructor.
 type Service struct {
@@ -24,7 +36,11 @@ type Service struct {
 
 	canonicalMachine func(string) string
 	sameMachine      func(a, b string) bool
+	roomCheck        func(session string) bool
 	onSaveError      func(error)
+
+	// loadTimeout bounds a first settings read; NewService sets it to loadTimeout.
+	loadTimeout time.Duration
 
 	mu sync.Mutex
 
@@ -43,6 +59,7 @@ func NewService(store SettingsStore, options ...Option) *Service {
 	s := &Service{
 		store:            store,
 		clock:            systemClock{},
+		loadTimeout:      loadTimeout,
 		canonicalMachine: func(machine string) string { return machine },
 		sameMachine:      func(a, b string) bool { return a == b },
 	}
@@ -65,7 +82,9 @@ func (s *Service) loadTurnsLocked(ctx context.Context) error {
 	if !s.turnsLoaded {
 		m := map[string]*meetingsessionwire.TurnRecord{}
 		if s.store != nil {
-			if _, err := s.store.Setting(ctx, TurnsKey, &m); err != nil {
+			readCtx, cancel := s.loadContext(ctx)
+			defer cancel()
+			if _, err := s.store.Setting(readCtx, TurnsKey, &m); err != nil {
 				return fmt.Errorf("meeting turns unreadable: %w", err)
 			}
 		}
@@ -85,7 +104,9 @@ func (s *Service) loadJustMeLocked(ctx context.Context) error {
 	if !s.justLoaded {
 		m := map[string]*meetingsessionwire.JustMeRecord{}
 		if s.store != nil {
-			if _, err := s.store.Setting(ctx, JustMeKey, &m); err != nil {
+			readCtx, cancel := s.loadContext(ctx)
+			defer cancel()
+			if _, err := s.store.Setting(readCtx, JustMeKey, &m); err != nil {
 				return fmt.Errorf("just me turns unreadable: %w", err)
 			}
 		}
@@ -106,7 +127,9 @@ func (s *Service) loadGuestsLocked(ctx context.Context) error {
 	}
 	m := map[string]*meetingsessionwire.GuestRecord{}
 	if s.store != nil {
-		if _, err := s.store.Setting(ctx, GuestsKey, &m); err != nil {
+		readCtx, cancel := s.loadContext(ctx)
+		defer cancel()
+		if _, err := s.store.Setting(readCtx, GuestsKey, &m); err != nil {
 			return fmt.Errorf("guest conversations unreadable: %w", err)
 		}
 	}

@@ -60,12 +60,23 @@ type JustMeMark struct {
 	Held    bool       `json:"held,omitempty"`
 }
 
+// RoomKind is the closed vocabulary of a RoomBinding's kind. The zero RoomKind is no room kind; only the constants
+// below name one. It is a named string so the wire contract never carries a bare "Kind" string, while its JSON value
+// stays the historical literal.
+type RoomKind string
+
+const (
+	// RoomKindMeeting marks a meeting's room conversation. Its JSON value is the historical guestKindMeeting
+	// literal "meeting", identical to GuestKindMeeting.
+	RoomKindMeeting RoomKind = "meeting"
+)
+
 // RoomBinding is the neutral read model of a meeting room conversation bound to a session.
 type RoomBinding struct {
 	Key      SessionKey `json:"key"`
 	DomainID DomainID   `json:"domain_id,omitempty"`
 	Tools    []string   `json:"tools,omitempty"`
-	Kind     string     `json:"kind,omitempty"`
+	Kind     RoomKind   `json:"kind,omitempty"`
 }
 
 // Snapshot is one session's aggregate hot state for a read. A nil Turn/JustMe/Room means that mark is absent.
@@ -102,6 +113,25 @@ type JustMeRecord struct {
 	Held      bool              `json:"held,omitempty"`
 }
 
+// GuestKind is the closed vocabulary of the assistant.guests "kind" discriminator. The zero GuestKind is a plain
+// guest conversation with no special kind (the historical empty string). The known values are the kinds the hub
+// writes today; a value from a newer peer is still decoded as this named string and preserved opaquely so the map
+// round-trips byte-for-byte, which is why the type stays string-backed rather than rejecting unknown values.
+type GuestKind string
+
+const (
+	// GuestKindPlain is the zero value: an ordinary guest conversation with no kind.
+	GuestKindPlain GuestKind = ""
+	// GuestKindMeeting marks a meeting's room conversation. It is the historical guestKindMeeting value.
+	GuestKindMeeting GuestKind = "meeting"
+	// GuestKindBotHandoff is a proxy-reply guest (historical guestKindBotHandoff).
+	GuestKindBotHandoff GuestKind = "bot_handoff"
+	// GuestKindBotGroup is a group @bot guest (historical guestKindBotGroup).
+	GuestKindBotGroup GuestKind = "bot_group"
+	// GuestKindLarkXDM is an allowlisted one-to-one larkx chat visitor (historical larkxdm.GuestKind).
+	GuestKindLarkXDM GuestKind = "larkx_dm"
+)
+
 // GuestRecord is one assistant.guests map value. It carries every guest kind so the map round-trips unchanged; the
 // session domain reads the meeting-room subset (GuestKindMeeting), and the other kinds are preserved opaquely. The tags
 // are the historical JSON shape, including the domain reference under "recording".
@@ -109,13 +139,10 @@ type GuestRecord struct {
 	MachineID      wireids.MachineID `json:"machine_id"`
 	Tools          []string          `json:"tools"`
 	At             time.Time         `json:"at"`
-	Kind           string            `json:"kind,omitempty"`
+	Kind           GuestKind         `json:"kind,omitempty"`
 	DomainID       DomainID          `json:"recording,omitempty"`
 	Handoff        string            `json:"handoff,omitempty"`
 	Group          string            `json:"group,omitempty"`
 	LarkxDM        string            `json:"larkx_dm,omitempty"`
 	RuntimeSession string            `json:"runtime_session,omitempty"`
 }
-
-// GuestKindMeeting marks a meeting's room conversation. It is the historical guestKindMeeting value.
-const GuestKindMeeting = "meeting"

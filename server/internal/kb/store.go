@@ -290,6 +290,8 @@ type Store struct {
 	dedupeMu sync.Mutex // projects/.dedupe.json's read-modify-write (dedupe.go)
 	// agentPlaced: which projects each placed Agent session works for (agent_projects.go), with its own mutex.
 	agentPlaced agentPlacements
+	// relations: the file-first knowledge graph ledger (relations.go), with its own leaf lock.
+	relations relationCache
 	// topicMu: a topic's points.json read-modify-write (the distill and merge steps, forgetting a source) and the
 	// sources' distill marks (topic_distill.go). Acquire before metaMu.
 	topicMu sync.Mutex

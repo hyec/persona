@@ -203,7 +203,6 @@ internal fun LazyListScope.todoViewDueSections(
     onSwipeDone: (Todo, Boolean) -> Unit,
     onRestore: (String) -> Unit,
     onSeen: (Todo, Long, Boolean) -> Unit,
-    bulk: TodoBulkState? = null,
     todosById: Map<String, Todo> = emptyMap(),
 ): Set<String> {
     val sections = consumeBoardDue(due, projection.unmergedRowsById(), narrowed = narrowed)
@@ -225,9 +224,6 @@ internal fun LazyListScope.todoViewDueSections(
                 onClick = { onToggleSection(foldKey) },
                 open = !folded,
                 action = {
-                    if (bulk != null && bulk.selecting) {
-                        TodoBulkSectionToggle("due-${section.key.raw}", title, sectionIds, bulk)
-                    }
                     JIcon(
                         if (folded) PersonaIcons.expand else PersonaIcons.collapse,
                         null,
@@ -257,7 +253,6 @@ internal fun LazyListScope.todoViewDueSections(
                 onSeen = if (seenOn && row.section == TodoListSection.JustFinished && !row.seen && row.todo.seenCanFile) {
                     { onSeen(row.todo, row.last, row.byView) }
                 } else null,
-                bulk = bulk,
                 todosById = todosById,
             )
         }
@@ -288,7 +283,6 @@ internal fun LazyListScope.todoLegacyDueSections(
     onSwipeDone: (Todo, Boolean) -> Unit,
     onRestore: (String) -> Unit,
     onSeen: (Todo, Long) -> Unit,
-    bulk: TodoBulkState? = null,
     todosById: Map<String, Todo> = emptyMap(),
 ): Set<String> {
     val placed: Map<String, Pair<Todo, Triage>> = triaged.sections.values.flatten()
@@ -313,9 +307,6 @@ internal fun LazyListScope.todoLegacyDueSections(
                 onClick = { onToggleSection(foldKey) },
                 open = !folded,
                 action = {
-                    if (bulk != null && bulk.selecting) {
-                        TodoBulkSectionToggle("due-${section.key.raw}", title, sectionIds, bulk)
-                    }
                     JIcon(
                         if (folded) PersonaIcons.expand else PersonaIcons.collapse,
                         null,
@@ -346,7 +337,6 @@ internal fun LazyListScope.todoLegacyDueSections(
                 onSeen = if (seenOn && triage.section == TriageSection.JustDone && todo.seenCanFile) ({
                     onSeen(todo, triage.last)
                 }) else null,
-                bulk = bulk,
                 todosById = todosById,
             )
         }

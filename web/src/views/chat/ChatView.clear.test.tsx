@@ -65,7 +65,7 @@ vi.mock("../assistant/Tasks", () => ({
 }));
 
 import { forgetMainCleared } from "../../lib/main-clear";
-import { ChatView } from "./ChatView";
+import { ChatView } from "../shell/chat/ChatView";
 
 function render(sid = "c1", assistant = true) {
   captured.onSend = undefined;

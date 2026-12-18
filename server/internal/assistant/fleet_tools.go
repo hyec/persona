@@ -119,11 +119,10 @@ func readAccess(s *Service) toolscope.Access {
 // know, is the whole list.
 func (s *Service) sessionMCPTools(ctx context.Context, machine, session string, assistant, guestHint bool) []proto.Tool {
 	tools, err := s.sessionMCPToolsChecked(ctx, machine, session, assistant, guestHint)
-	if err != nil {
+	if err != nil { // only a page-routine identity failure comes with tools: the ones not depending on it (guardTools)
 		s.logf("mcp tools: %v", err)
-		return []proto.Tool{}
 	}
-	return tools
+	return append([]proto.Tool{}, tools...)
 }
 
 func (s *Service) ownerConversationTools(ctx context.Context, machine, session string) []proto.Tool {
@@ -247,9 +246,9 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 			}
 			tools = append(tools, s.ownerConversationTools(ctx, machine, session)...)
 			tools = append(tools, s.inboxReconcileTools(ctx, machine, session)...)
-			tools, err = s.guardTools(ctx, machine, session, tools)
-			if err != nil {
-				return nil, err
+			tools, resultErr = s.guardTools(ctx, machine, session, tools) // a page-routine identity failure keeps the rest
+			if tools == nil && resultErr != nil {
+				return nil, resultErr
 			}
 			tools = exttools.FilterMainSpace(tools, s.ext, s.agentCallerSpace(ctx, machine, session))
 			if tool, ok := s.sessionReviews.scoped.AssistantTool(ctx); ok && s.agentCallerSpace(ctx, machine, session) == "" {
@@ -283,7 +282,7 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 			tools = roundTools(tools)
 		}
 		tools = foldadapt.FilterBaselineIfFolding(s.ToolFoldingOn(ctx), tools, s.toolFoldingScene(ctx, machine, session, assistant, false, tools), s.ToolFoldingSensitiveMode(ctx), s.ext, visibility.Allowlist)
-		return s.origins.publishing.WithNative(ctx, tools, visibility), nil
+		return s.origins.publishing.WithNative(ctx, tools, visibility), resultErr
 	}
 	// A plain guest's persisted allowlist names connector tools as they were when the guest was created. Intersect
 	// the listed tools with the connectors that currently offer each name, so a connector removed or a name rebound

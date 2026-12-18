@@ -2,10 +2,14 @@ package remotedriver
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"sync"
 
 	"github.com/nwverse/persona/server/internal/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhost"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // RPC method names. The session.* names are the established runtime.sock
@@ -16,11 +20,14 @@ const (
 	methodSend       = "session.send"
 	methodInterrupt  = "session.interrupt"
 	methodStop       = "session.close"
-	methodDiscover   = "runtime.sessions"
 	methodInvoke     = "driver.invoke"
 	methodUsage      = "driver.usage"
 	methodCheckpoint = "driver.checkpoint"
 	methodRestore    = "driver.restore"
+
+	// eventSessions is the runtime→node snapshot event name. It is never sent
+	// as a request; Discover serves the cache fed from this event.
+	eventSessions = "runtime.sessions"
 )
 
 // Driver implements the agentexec capability interfaces by translating each
@@ -29,6 +36,12 @@ const (
 type Driver struct {
 	conn Conn
 	caps Capabilities
+
+	// sessions is the last runtime.sessions snapshot the node fed in. That
+	// name is a runtime→node event, never a request, so Discover reads this
+	// cache instead of sending an RPC.
+	mu       sync.RWMutex
+	sessions []proto.Session
 }
 
 // New builds a Driver for conn with the capabilities advertised by hello.
@@ -41,6 +54,15 @@ func (d *Driver) Capabilities() Capabilities { return d.caps }
 
 // Info returns the underlying connection metadata.
 func (d *Driver) Info() Info { return d.conn.Info() }
+
+// ObserveSessions applies one runtime.sessions event snapshot. The node's
+// event path calls this for the connection so Discover serves the same cached
+// inventory the host registry holds.
+func (d *Driver) ObserveSessions(sessions []proto.Session) {
+	d.mu.Lock()
+	d.sessions = slices.Clone(sessions)
+	d.mu.Unlock()
+}
 
 // Compile-time proof that Driver is the full isomorphic capability set.
 var (
@@ -55,32 +77,74 @@ var (
 	_ agentexec.Restorer     = (*Driver)(nil)
 )
 
+// bindingFromSession projects a session.start reply row onto the Binding the
+// capability contract carries. The adapter key comes from the plan that opened
+// the session; the wire row supplies the id and launcher.
+func bindingFromSession(s proto.Session, plan agentexec.LaunchPlan) agentexec.Binding {
+	launcher := s.Launcher
+	if launcher == "" {
+		launcher = plan.Launcher.Name
+	}
+	return agentexec.Binding{
+		SessionID: wireids.SessionID(s.SessionID),
+		Launcher:  launcher,
+		Adapter:   plan.Adapter,
+	}
+}
+
 // Start implements agentexec.Starter.
 func (d *Driver) Start(ctx context.Context, plan agentexec.LaunchPlan, p agentexec.StartParams) (agentexec.Binding, error) {
-	var out startResultWire
-	if err := d.call(ctx, CapStart, methodStart, startWire{Plan: plan, Start: p}, &out); err != nil {
+	var out sessionStartResultWire
+	wire := startWire{
+		CWD:         p.Dir,
+		Prompt:      p.Initial.Text,
+		Launcher:    plan.Launcher.Name,
+		Model:       firstNonEmpty(p.Execution.Model, plan.Launcher.Model),
+		Effort:      p.Execution.Effort,
+		SessionID:   string(p.SessionID),
+		AgentType:   plan.Launcher.Agent,
+		ClientMsgID: string(p.Initial.ClientMsgID),
+		Images:      p.Initial.Images,
+		Resume:      string(plan.Previous.SessionID),
+	}
+	if err := d.call(ctx, CapStart, methodStart, wire, &out); err != nil {
 		return agentexec.Binding{}, err
 	}
-	return out.Binding, nil
+	return bindingFromSession(out.Session, plan), nil
 }
 
 // Send implements agentexec.Sender.
 func (d *Driver) Send(ctx context.Context, b agentexec.Binding, delivery agentexec.Delivery) (proto.MessageSendStatus, error) {
 	var out sendResultWire
-	if err := d.call(ctx, CapSend, methodSend, sendWire{Binding: b, Delivery: delivery}, &out); err != nil {
+	wire := sendWire{
+		SessionID:   string(b.SessionID),
+		Text:        delivery.Text,
+		Images:      delivery.Images,
+		ClientMsgID: string(delivery.ClientMsgID),
+	}
+	if err := d.call(ctx, CapSend, methodSend, wire, &out); err != nil {
 		return "", err
 	}
-	return out.Status, nil
+	// A missing ok is a successful answer (older/simpler runtimes reply
+	// {queued:true} or another ok-less success object); only an explicit
+	// ok:false rejects the send.
+	if out.OK != nil && !*out.OK {
+		return proto.MessageSendFailed, newCallError(methodSend, fmt.Errorf("runtime rejected session.send"))
+	}
+	if out.Queued {
+		return proto.MessageSendProcessing, nil
+	}
+	return proto.MessageSendDelivered, nil
 }
 
 // Interrupt implements agentexec.Interrupter.
 func (d *Driver) Interrupt(ctx context.Context, b agentexec.Binding) error {
-	return d.call(ctx, CapInterrupt, methodInterrupt, bindingWire{Binding: b}, &struct{}{})
+	return d.call(ctx, CapInterrupt, methodInterrupt, sessionIDWire{SessionID: string(b.SessionID)}, &struct{}{})
 }
 
 // Stop implements agentexec.Stopper.
 func (d *Driver) Stop(ctx context.Context, b agentexec.Binding) error {
-	return d.call(ctx, CapStop, methodStop, bindingWire{Binding: b}, &struct{}{})
+	return d.call(ctx, CapStop, methodStop, sessionIDWire{SessionID: string(b.SessionID)}, &struct{}{})
 }
 
 // Invoke implements agentexec.ModelInvoker. The node-side ModelRunHost and
@@ -88,20 +152,34 @@ func (d *Driver) Stop(ctx context.Context, b agentexec.Binding) error {
 // performs the isolated invocation under its own deadline.
 func (d *Driver) Invoke(ctx context.Context, req agentexec.ModelInvokeRequest) (proto.ModelRunAnswer, error) {
 	var out invokeResultWire
-	wire := invokeWire{Plan: req.Plan, Params: req.Params, AgyBacked: req.AgyBacked}
+	wire := invokeWire{
+		Model:     req.Params.Model,
+		Prompt:    req.Params.Prompt,
+		System:    req.Params.System,
+		Effort:    req.Params.Effort,
+		TimeoutMS: req.Params.TimeoutMS,
+	}
 	if err := d.call(ctx, CapModelInvoke, methodInvoke, wire, &out); err != nil {
 		return proto.ModelRunAnswer{}, err
 	}
-	return out.Answer, nil
+	if !out.OK {
+		return proto.ModelRunAnswer{}, newCallError(methodInvoke, fmt.Errorf("driver.invoke failed (%s): %s", out.Code, out.Error))
+	}
+	return proto.ModelRunAnswer{Text: out.Text, Model: out.Model}, nil
 }
 
-// Discover implements agentexec.Discoverer.
+// Discover implements agentexec.Discoverer from the event-fed session cache.
+// runtime.sessions is a runtime→node event, not a request, so no RPC is sent.
 func (d *Driver) Discover(ctx context.Context) ([]proto.Session, error) {
-	var out sessionsResultWire
-	if err := d.call(ctx, CapDiscover, methodDiscover, struct{}{}, &out); err != nil {
+	if !d.caps.Has(CapDiscover) {
+		return nil, newUnsupported(CapDiscover, eventSessions)
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return out.Sessions, nil
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return slices.Clone(d.sessions), nil
 }
 
 // ReadUsage implements agentexec.UsageReader.
@@ -116,7 +194,7 @@ func (d *Driver) ReadUsage(ctx context.Context, launcher proto.Launcher) ([]prot
 // Checkpoint implements agentexec.Checkpointer.
 func (d *Driver) Checkpoint(ctx context.Context, b agentexec.Binding) (sessionhost.Hosted, error) {
 	var out checkpointResultWire
-	if err := d.call(ctx, CapCheckpoint, methodCheckpoint, bindingWire{Binding: b}, &out); err != nil {
+	if err := d.call(ctx, CapCheckpoint, methodCheckpoint, sessionIDWire{SessionID: string(b.SessionID)}, &out); err != nil {
 		return sessionhost.Hosted{}, err
 	}
 	return out.Hosted, nil
@@ -124,11 +202,20 @@ func (d *Driver) Checkpoint(ctx context.Context, b agentexec.Binding) (sessionho
 
 // Restore implements agentexec.Restorer.
 func (d *Driver) Restore(ctx context.Context, hosted sessionhost.Hosted) (agentexec.Binding, error) {
-	var out startResultWire
+	var out sessionStartResultWire
 	if err := d.call(ctx, CapRestore, methodRestore, restoreWire{Hosted: hosted}, &out); err != nil {
 		return agentexec.Binding{}, err
 	}
-	return out.Binding, nil
+	return bindingFromSession(out.Session, agentexec.LaunchPlan{}), nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // call enforces the capability gate, races the transport against conn close

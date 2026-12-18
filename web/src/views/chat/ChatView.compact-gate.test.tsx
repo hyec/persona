@@ -9,7 +9,7 @@ import { credentialOwner } from "../../lib/api";
 import { COMPACT_FEATURE } from "../../lib/compaction";
 import { setRoute } from "../../lib/feed";
 import type { Session } from "../../lib/types";
-import { ChatView } from "./ChatView";
+import { ChatView } from "../shell/chat/ChatView";
 
 const mocks = vi.hoisted(() => ({
   session: {

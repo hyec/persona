@@ -21,7 +21,7 @@ vi.hoisted(() => {
     IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } },
   });
 });
-vi.mock("./chat/ChatView", () => ({
+vi.mock("./shell/chat/ChatView", () => ({
   ChatView: (p: { mid: string; sid: string; offline?: string }) => <div data-chat={`${p.mid}/${p.sid}`} data-offline={p.offline ?? ""} />,
 }));
 vi.mock("./assistant/Readiness", () => ({

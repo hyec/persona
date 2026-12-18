@@ -36,7 +36,7 @@ vi.mock("../lib/router", async (load) => ({ ...await load<typeof import("../lib/
   if (seen.navigateThrows) throw new Error("the router broke");
   seen.navigated.push(r);
 } }));
-vi.mock("./chat/ChatView", () => ({ ChatView: () => <div data-chat-view /> }));
+vi.mock("./shell/chat/ChatView", () => ({ ChatView: () => <div data-chat-view /> }));
 vi.mock("./assistant/Persona", async (load) => ({
   ...await load<typeof import("./assistant/Persona")>(), usePersona: () => ({ name: "Persona" }), PersonaAvatar: () => null,
 }));

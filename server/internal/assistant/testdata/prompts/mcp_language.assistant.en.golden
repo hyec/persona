@@ -1388,7 +1388,7 @@
             "research",
             "coordinate"
           ],
-          "description": "Default execute."
+          "description": "Default execute. Set \"research\" for writable acceptance, review, investigation or research workers that test or reference another PR; they must not report a delivery_pr. The role is not inferred from the prompt, so an undeclared worker keeps execute."
         },
         "completion_mode": {
           "type": "string",
@@ -3854,7 +3854,8 @@
                   "execute",
                   "research",
                   "coordinate"
-                ]
+                ],
+                "description": "How the task is carried out. You MUST set \"research\" for every writable acceptance, review, investigation or research ticket that tests or references another PR (such work must not report a delivery_pr); set \"coordinate\" for coordination. Omitted defaults to \"execute\", which is correct only for an implementation ticket that produces this task's own delivery PR. The server does not infer the role from the prompt, so an undeclared acceptance ticket keeps the legacy execute behaviour and may still be asked for delivery_pr."
               },
               "completion_mode": {
                 "type": "string",
@@ -4712,7 +4713,7 @@
             "research",
             "coordinate"
           ],
-          "description": "New work mode; omit to keep."
+          "description": "New work mode; omit to keep. Set \"research\" for writable acceptance, review, investigation or research work that checks or references another PR; such tasks must not claim a delivery_pr. The server does not infer the role from the prompt, so leaving it undeclared keeps the legacy execute behaviour."
         },
         "decision_id": {
           "type": "string",
@@ -5884,7 +5885,7 @@
   },
   {
     "name": "kb_history_plan",
-    "description": "Show or change what a source's history import reads. What is read of each chat comes from the knowledge base's selection (the same rules as daily ingestion; per-chat settings are changed here with `set`): the whole chat, only the user's own messages (with the messages around them) and mentions of the user, or nothing. Without `set` or `back_days` it refreshes the source's chat list and lists the chats grouped that way, largest first, with each chat's id and any per-chat setting of the user's. `set` changes per-chat settings, which apply to daily ingestion too: a chat by its id or exact name (a name two chats share is refused with their ids, a name no chat has gets close names; then nothing is changed); `read: false` never reads it, `read: true, store: true` keeps the whole chat (for `days`, or as the rules say), `read: true, store: false` only the user's messages and mentions, `reset: true` back to the rules. `back_days` limits how far back the import goes (null: as far as the rules keep messages). A change, or a refreshed list, that reads more than the user approved takes the approval back, so the import needs kb_history_resume again; reading less does not. Listing or changing never starts the import: show the user the list, apply the exceptions they name, show the result again, and only when they say to start call kb_history_resume. Needs `kb.history.enabled` in manager.json.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "Manage history selection shared with daily ingestion. No `set`/`back_days`: refresh/list chats by group, largest first, with ids/settings. `set` applies per chat and daily; id or unique exact name; duplicates refused with ids, unknown names get close suggestions and no changes. All/own+mentions/none; `days`/`reset` per schema. `back_days` bounds history; null follows retention. More reads revoke approval and need `kb_history_resume`; fewer do not. Listing/set never starts import: show list and result, apply named exceptions, and start only after user confirms via `kb_history_resume`. Requires `kb.history.enabled`.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -6338,6 +6339,136 @@
         }
       },
       "additionalProperties": false
+    },
+    "defer_loading": true
+  },
+  {
+    "name": "kb_graph",
+    "description": "Read visible KB edges. depth=1|2; max_bytes 1024-9000. Data only.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "entity"
+      ],
+      "properties": {
+        "entity": {
+          "type": "string",
+          "description": "projects/id, people/id or topics/id"
+        },
+        "depth": {
+          "type": "integer",
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "owns",
+              "reports_to",
+              "depends_on",
+              "consumes_from",
+              "overlaps_with",
+              "decides_for"
+            ]
+          }
+        },
+        "max_bytes": {
+          "type": "integer"
+        }
+      }
+    },
+    "defer_loading": true
+  },
+  {
+    "name": "kb_relations",
+    "description": "Modify KB edges in a known writable space. to=kind/id; owns/decides people-\u003eproject/topic, reports_to people-\u003eperson, depends_on project-\u003eproject/topic, consumes_from project-\u003eproject, overlaps_with same kind. Agent cannot replace human.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "kind",
+        "id"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "projects",
+            "people",
+            "topics"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "relations_add": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "to"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "owns",
+                  "reports_to",
+                  "depends_on",
+                  "consumes_from",
+                  "overlaps_with",
+                  "decides_for"
+                ]
+              },
+              "to": {
+                "type": "string",
+                "description": "target kind/id"
+              },
+              "weight": {
+                "type": "integer"
+              },
+              "basis": {
+                "type": "string",
+                "description": "one line, \u003c=160 bytes"
+              },
+              "source": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "relations_remove": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "to"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "owns",
+                  "reports_to",
+                  "depends_on",
+                  "consumes_from",
+                  "overlaps_with",
+                  "decides_for"
+                ]
+              },
+              "to": {
+                "type": "string",
+                "description": "target kind/id"
+              }
+            }
+          }
+        }
+      }
     },
     "defer_loading": true
   },

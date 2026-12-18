@@ -197,8 +197,8 @@ func TestSnapshotEntityMemoryKBCommunicationStyle(t *testing.T) {
 		t.Fatalf("legacy chat unexpectedly contains communication_style:\n%s", gotLegacy)
 	}
 
-	// kbWriteCheckOf enforces sensitivity check on communication_style writes.
-	checkedCtx := withKBWriteCheck(ctx, func(text string) error {
+	// knowledge.KBWriteCheckOf enforces the sensitivity check on communication_style writes.
+	checkedCtx := knowledge.WithKBWriteCheck(ctx, func(text string) error {
 		if strings.Contains(text, "blood-pressure-secret") {
 			return errors.New("sensitive health content blocked")
 		}

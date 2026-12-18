@@ -67,7 +67,7 @@ vi.mock("../shell/chat/Composer", async (load) => ({ ...await load<typeof import
 vi.mock("../../lib/panel", async (load) => ({ ...await load<typeof import("../../lib/panel")>(), usePanel: () => null }));
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }) }));
 
-const { ChatView, Header } = await import("./ChatView");
+const { ChatView, Header } = await import("../shell/chat/ChatView");
 const { ReadOnlyChatView } = await import("./ReadOnlyChatView");
 const MID = "hub";
 const SID = "direction-leader";

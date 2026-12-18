@@ -112,7 +112,9 @@ func windowHeadroomFor(w proto.UsageWindow, now time.Time, policy string) (pp fl
 		return 0, time.Time{}, false
 	}
 	p := paceFor(minutes)
-	allowed := (1 - p.reserve) * 100
+	// Round the percentage before subtracting usage. A fused multiply-subtract
+	// can otherwise leave positive headroom at exactly 90% weekly usage.
+	allowed := float64((1 - p.reserve) * 100)
 	ordered := policy == CandidatePolicyOrdered
 	if w.ResetsAt == nil || w.ResetsAt.IsZero() || w.ResetsAt.Unix() <= 0 {
 		if w.UsedPercent != 0 {
@@ -525,7 +527,7 @@ func (c *Component) machineLocalAccounts(ctx context.Context, accounts []proto.U
 // or the built-in Antigravity companion's single active account.
 func localQuotaSource(provider string, target proto.Launcher) string {
 	launcher, scope := target.Name, target.QuotaScope
-	if target.Assistant && target.Source != "" && scope == proto.RuntimeQuotaScope(target.Source, launcher) {
+	if target.Assistant && target.Source != "" && proto.MatchesRuntimeQuotaScope(scope, target.Source, launcher) {
 		return "runtime:" + target.Source
 	}
 	switch provider {
@@ -544,7 +546,7 @@ func localQuotaSource(provider string, target proto.Launcher) string {
 			}
 			return ""
 		}
-		if launcher == "agy" && (scope == "" || scope == proto.RuntimeQuotaScope("agy", launcher)) {
+		if launcher == "agy" && (scope == "" || proto.MatchesRuntimeQuotaScope(scope, "agy", launcher)) {
 			return "runtime:agy"
 		}
 		if scope == "" {

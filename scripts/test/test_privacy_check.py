@@ -216,6 +216,37 @@ class AddressHintTests(unittest.TestCase):
                 self.assertEqual(pc.problems(line, []), [])
 
 
+class DsnTests(unittest.TestCase):
+    # Built here so the repository scan of this file does not flag a whole DSN.
+    KEY = "0123456789abcdef" * 2
+
+    def dsn(self, host, secret=""):
+        return "https://" + self.KEY + secret + "@" + host + "/42"
+
+    def test_a_dsn_is_found_whatever_its_host(self):
+        for host in ("collector.invalid", "o1.ingest.example.com", "192.0.2.7:9000", "localhost"):
+            with self.subTest(host=host):
+                self.assertEqual(pc.problems("dsn = " + self.dsn(host), []), [self.dsn(host)[:-3]])
+
+    def test_the_old_form_with_a_secret_is_found(self):
+        value = self.dsn("sentry.example.org", ":" + "f" * 32)
+        self.assertEqual(pc.problems('SENTRY_DSN="' + value + '"', []), [value[:-3]])
+
+    def test_a_dsn_is_reported_once_and_as_a_dsn(self):
+        line = "dsn " + self.dsn("errors.corp-mail.io")
+        found = pc.problems(line, [])
+        self.assertEqual(len(found), 1)
+        self.assertTrue(pc.private_kind(found[0]).startswith("DSN-shaped value"))
+        self.assertNotIn(self.KEY, pc.private_kind(found[0]))
+
+    def test_placeholders_and_other_urls_are_not_dsns(self):
+        for line in ("https://<key>@<host>/<project>", "https://public@sentry.example.com/1",
+                     "http://collector.invalid:4318/v1/traces", "git@" + "example.com:" + self.KEY + ".git",
+                     "https://user:" + self.KEY + "@example.com/x", "https://" + self.KEY[:31] + "@example.com/1"):
+            with self.subTest(line=line):
+                self.assertEqual([w for w in pc.problems(line, []) if pc.DSN.fullmatch(w)], [])
+
+
 class LoopbackTests(unittest.TestCase):
     def test_build_config_override_cannot_read_hub_credentials(self):
         with tempfile.TemporaryDirectory(prefix="privacy-check-test-") as temp:

@@ -1,7 +1,7 @@
 {
   "title_ui_placements": "界面布局",
   "layout_conversation_header": "对话顶部",
-  "layout_conversation_new_segment": "新分段",
+  "layout_conversation_new_segment": "新开会话",
   "layout_conversation_tasks": "任务",
   "layout_composer_actions": "输入栏",
   "layout_composer_model": "模型",
@@ -584,6 +584,7 @@
   "title_cross_space_borrow": "允许主对话临时借阅隐私空间",
   "change_cross_space_borrow": "允许主对话临时借阅隐私空间：{before} → {after}",
   "title_rework_escalation": "打回时自动升级模型",
+  "inbox_run_change": "收件箱自动化登记（{summary}）。已登记的命令与脚本将在本机以 Persona 管理器的完整本地权限运行；请仅批准你信任的绝对路径与参数。",
   "change_rework_escalation": "打回时自动升级模型：{before} → {after}。梯子对后续任务评审生效。",
   "title_urgent_call_oncall_enabled": "飞书值班紧急来电",
   "about_urgent_call_oncall_enabled": "关闭（默认）：飞书值班 P0/P1 卡片不会升级为来电。开启：仅来自可信值班机器人的合规卡片先推送，等待窗口内未处理再升级为来电；可信机器人列表为空时不会生效。",

@@ -26,7 +26,7 @@ vi.hoisted(() => {
 });
 const events = vi.hoisted(() => ({ list: [] as { key: string; e: unknown }[], listen: true }));
 // the conversation's box, as far as drafts go: it hears its key's events while it is on the page
-vi.mock("./chat/ChatView", () => ({
+vi.mock("./shell/chat/ChatView", () => ({
   ChatView: (p: { mid: string; sid: string }) => {
     const key = `${p.mid}/${p.sid}`;
     useEffect(() => (events.listen ? onDraftEvent(key, (e: DraftEvent) => events.list.push({ key, e })) : undefined), [key]);

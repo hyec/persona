@@ -1,6 +1,7 @@
 package models
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -24,6 +25,28 @@ func TestUsageWindowMinutes(t *testing.T) {
 	}
 	if paceFor(300) != paceShort || paceFor(10080) != paceLong || paceFor(60) != paceShort {
 		t.Fatal("pace parameters by window length")
+	}
+}
+
+func TestOrderedHeadroomAtReserve(t *testing.T) {
+	now := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(time.Hour)
+	for _, tc := range []struct {
+		label string
+		limit float64
+	}{{"5h", 85}, {"7d", 90}} {
+		for _, used := range []float64{math.Nextafter(tc.limit, 0), tc.limit, math.Nextafter(tc.limit, 100)} {
+			w := proto.UsageWindow{Label: tc.label, UsedPercent: used, ResetsAt: &reset}
+			pp, recovers, ok := windowHeadroomFor(w, now, CandidatePolicyOrdered)
+			wantRecovery := reset
+			if used < tc.limit {
+				wantRecovery = now
+			}
+			if !ok || pp != tc.limit-used || !recovers.Equal(wantRecovery) {
+				t.Errorf("%s at %g%%: got %g points, recovery %v, known %v, want %g points, recovery %v, known true",
+					tc.label, used, pp, recovers, ok, tc.limit-used, wantRecovery)
+			}
+		}
 	}
 }
 
@@ -96,8 +119,11 @@ func TestLocalQuotaSources(t *testing.T) {
 		{"claude", proto.Launcher{Name: "renamed", QuotaScope: "claude:profile"}, "claude-cli:profile"},
 		{"codex", proto.Launcher{Name: "work", QuotaScope: "codex:home"}, "home"},
 		{"antigravity", proto.Launcher{Name: "agy", QuotaScope: proto.RuntimeQuotaScope("agy", "agy")}, "runtime:agy"},
+		{"antigravity", proto.Launcher{Name: "agy", QuotaScope: proto.RuntimeAccountQuotaScope("agy", "agy", "file:acct-a")}, "runtime:agy"},
+		{"antigravity", proto.Launcher{Name: "agy", Source: "agy", Assistant: true, QuotaScope: proto.RuntimeAccountQuotaScope("agy", "agy", "file:acct-a")}, "runtime:agy"},
 		{"antigravity", proto.Launcher{Name: "work"}, proto.AgyLauncherUsageSource("work")},
 		{"antigravity", proto.Launcher{Name: "work", Source: "companion", Assistant: true, QuotaScope: proto.RuntimeQuotaScope("companion", "work")}, "runtime:companion"},
+		{"antigravity", proto.Launcher{Name: "work", Source: "companion", Assistant: true, QuotaScope: proto.RuntimeAccountQuotaScope("companion", "work", "file:acct-a")}, "runtime:companion"},
 		{"antigravity", proto.Launcher{Name: "work", Source: "companion", QuotaScope: proto.RuntimeQuotaScope("companion", "work")}, ""},
 		{"antigravity", proto.Launcher{Name: "agy", QuotaScope: "unrelated"}, ""},
 	} {

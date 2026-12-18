@@ -159,6 +159,15 @@ describe("hovering sidebar rows", () => {
     // Moving onto the active row: fades out so CURRENT_ROW never double-composites with [data-glide]
     act(() => void activeRow.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: null })));
     expect(glide.style.opacity).toBe("0");
+
+    // Once the opacity fade ends, stale horizontal bounds are cleared so narrowing the sidebar never leaves a wide invisible span.
+    const fadeEnd = new Event("transitionend", { bubbles: true });
+    Object.defineProperty(fadeEnd, "propertyName", { value: "opacity" });
+    act(() => void glide.dispatchEvent(fadeEnd));
+    expect(glide.style.width).toBe("");
+    expect(glide.style.left).toBe("");
+    expect(scroller.className).toMatch(/\boverflow-x-hidden\b/);
+    expect(scroller.className).toMatch(/\boverflow-y-auto\b/);
   });
 
   it("clears glide on SubHeading, Section headings, and whitespace while keeping overlay row menu and 1px gap sweeps smooth (#22736)", async () => {

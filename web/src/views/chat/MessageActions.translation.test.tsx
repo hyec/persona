@@ -16,7 +16,7 @@ import { initI18n, t } from "../../i18n";
 import { ApiError, setToken } from "../../lib/api";
 import { LinkManager } from "../../lib/manager-choice";
 import { ChatActionsContext, type ChatActions } from "./chat-actions";
-import { MessageActions } from "./MessageActions";
+import { MessageActions } from "../shell/chat/MessageActions";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

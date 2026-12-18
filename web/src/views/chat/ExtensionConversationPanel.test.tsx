@@ -18,7 +18,7 @@ const chatSpies = vi.hoisted(() => ({
   lastProps: null as Record<string, unknown> | null,
 }));
 
-vi.mock("./ChatView", () => ({
+vi.mock("../shell/chat/ChatView", () => ({
   ChatView: (props: Record<string, unknown>) => {
     useEffect(() => {
       chatSpies.mounts += 1;

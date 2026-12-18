@@ -73,7 +73,7 @@ import { openFirstScreenGateForRoute } from "../../lib/first-screen-gate";
 import { resetRoster, setRoster } from "../../lib/managers";
 import { outboxKey } from "../../lib/outbox";
 import { applyCompleteSessions, getState, reset, setOutbox } from "../../lib/store";
-const { ChatView } = await import("./ChatView");
+const { ChatView } = await import("../shell/chat/ChatView");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

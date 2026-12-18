@@ -86,7 +86,7 @@ vi.mock("../../ui/atoms", async (importOriginal) => ({
   toast: toastSpy,
 }));
 
-const { ChatView } = await import("./ChatView");
+const { ChatView } = await import("../shell/chat/ChatView");
 const { t } = await import("../../i18n");
 const { loadPages } = await import("../../lib/lazy-page");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

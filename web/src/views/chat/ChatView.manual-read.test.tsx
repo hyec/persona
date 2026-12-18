@@ -59,7 +59,7 @@ vi.mock("../assistant/Tasks", () => ({
   TaskQuestions: () => null,
 }));
 
-const { ChatView } = await import("./ChatView");
+const { ChatView } = await import("../shell/chat/ChatView");
 const { setManualReadLocal } = await import("../../lib/manual-read");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

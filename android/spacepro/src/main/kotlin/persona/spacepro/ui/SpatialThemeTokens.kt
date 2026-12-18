@@ -832,6 +832,12 @@ internal fun coreOrHubErrorRes(lower: String): Int? = when (lower) {
     "hub_err_unknown" -> R.string.spacepro_err_hub_unknown
     "hub_err_computer_offline" -> R.string.spacepro_err_hub_computer_offline
     "hub_err_computer_reconnecting" -> R.string.spacepro_err_hub_computer_reconnecting
+    "saved_prompt_err_name" -> R.string.spacepro_saved_prompts_err_name
+    "saved_prompt_err_name_taken" -> R.string.spacepro_saved_prompts_err_name_taken
+    "saved_prompt_err_text" -> R.string.spacepro_saved_prompts_err_text
+    "saved_prompt_err_too_many" -> R.string.spacepro_saved_prompts_err_too_many
+    "starred_original_unavailable" -> R.string.spacepro_starred_original_unavailable
+    "agent_op_uncertain" -> R.string.spacepro_agent_op_uncertain
     else -> null
 }
 

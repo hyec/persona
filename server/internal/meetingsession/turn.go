@@ -18,8 +18,12 @@ type Turn struct {
 	audience Audience
 }
 
-// NewTurn makes the mark a batch was sent with: not seen starting and not ended.
+// NewTurn makes the mark a batch was sent with: not seen starting and not ended. It refuses the zero Ref and the
+// zero/unknown Audience as programmer defects, matching the core zero-value invariant: a constructed mark always
+// names a real session and one of the known audiences.
 func NewTurn(ref Ref, domain DomainID, sentAt instant.Instant, audience Audience) Turn {
+	ref.known("meetingsession.NewTurn")
+	audience.known("meetingsession.NewTurn")
 	return Turn{
 		ref:      ref,
 		domain:   domain,

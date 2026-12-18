@@ -12,7 +12,7 @@ import { chatLines, segments } from "../../lib/turns";
 import type { Item } from "../../lib/types";
 import { LatestMessageTime } from "./latest-message-time";
 import { ChatLineView } from "./Lines";
-import { MessageActions } from "./MessageActions";
+import { MessageActions } from "../shell/chat/MessageActions";
 import { ReplyBar } from "../shell/chat/ReplyBar";
 import { SegmentView } from "./SegmentView";
 

@@ -150,7 +150,7 @@ func TestWriteLaunchPolicyKeptAcrossConnections(t *testing.T) {
 	}
 	between := &assistantProc{id: "between", agent: "claude", writeLaunchPolicy: enforced, exited: make(chan struct{})}
 	k.mu.Lock()
-	k.procs["between"] = between
+	k.sessions.Set("between", between)
 	k.mu.Unlock()
 	k.forget(between) // exited between the two connections
 

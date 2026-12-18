@@ -54,7 +54,7 @@ vi.mock("../../lib/panel", async (importOriginal) => ({ ...await importOriginal<
 vi.mock("../../lib/router", async (importOriginal) => ({ ...await importOriginal<typeof import("../../lib/router")>(), useRoute: () => ({ name: "session", mid: "hub", id: "c1" }) }));
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }) }));
 
-const { ChatView } = await import("./ChatView");
+const { ChatView } = await import("../shell/chat/ChatView");
 const { QueuePanel } = await import("../shell/chat/QueuePanel");
 const { preloadQueuePanel } = await import("../shell/chat/QueueStrip");
 const { configureMessageFeedback, resetMessageFeedback } = await import("../../lib/message-send");

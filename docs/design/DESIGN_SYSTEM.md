@@ -810,7 +810,7 @@ The bar uses one row, 13 px medium text, 8 px horizontal and 6 px vertical paddi
   `android/core/designsystem/src/main/kotlin/persona/core/designsystem/Chat.kt`, `SendGutterMark` in
   `web/src/views/chat/SegmentView.tsx`), optically centered on one-line bubbles or aligned with the last line on
   multi-line bubbles (`8 pt` / `8 dp` trailing gap while interactive touch targets fit inside the outer gutter), and
-  keep an invariant wrapper tree (`MessageActions` `disabled` in `web/src/views/chat/MessageActions.tsx`; single
+  keep an invariant wrapper tree (`MessageActions` `disabled` in `web/src/views/shell/chat/MessageActions.tsx`; single
   `Layout` tree on Android and iOS) so send-state transitions produce `0` reflow and zero remount flash.
   - While sending online, the quiet clock hides during the first `500 ms` grace window so fast sends never flicker,
     fades in smoothly (`reveal`, disabled under Reduce Motion) only past `500 ms`, and clears immediately when a hub
@@ -1172,7 +1172,7 @@ the chat name, latest preview and a count of open items. It starts folded, sits 
 in place onto the regular item rows. Selecting offers the same group checkmark as other Inbox groups. A chat with one
 item uses the regular row. The disclosure uses the Inbox's 44 px touch target and exposes its expanded state.
 
-The web Agent conversation header's **Session overview** list button toggles a panel from the right side of the toolbar (`web/src/views/chat/ChatView.tsx`, `web/src/views/chat/SessionOverview.tsx`). The panel uses the app's surface and keeps its own scroll. It sits beside the conversation when there is room and above the transcript in a narrow conversation. The reader can keep it open while working in the chat. The environment and context sections use the current session's metadata. The subagent row shows running and ended counts and opens the tree on demand. Background activity uses the Background tasks panel's list rows, workflow details, output viewer and loop controls. A detail opened from the overview hides the mounted overview instead of squeezing it; Back or Escape closes the detail and restores the overview's scroll and originating row's focus. While the overview stays open, Cmd+B can close and reopen its detail. Turning the overview off or leaving its conversation closes the dependent detail and removes it from Cmd+B memory, so a later toggle cannot expose a stale origin. List-origin details keep ordinary Cmd+B memory. The finished task disclosure counts distinct terminal notices in the loaded transcript. The overview and its disclosures start closed.
+The web Agent conversation header's **Session overview** list button toggles a panel from the right side of the toolbar (`web/src/views/shell/chat/ChatView.tsx`, `web/src/views/chat/SessionOverview.tsx`). The panel uses the app's surface and keeps its own scroll. It sits beside the conversation when there is room and above the transcript in a narrow conversation. The reader can keep it open while working in the chat. The environment and context sections use the current session's metadata. The subagent row shows running and ended counts and opens the tree on demand. Background activity uses the Background tasks panel's list rows, workflow details, output viewer and loop controls. A detail opened from the overview hides the mounted overview instead of squeezing it; Back or Escape closes the detail and restores the overview's scroll and originating row's focus. While the overview stays open, Cmd+B can close and reopen its detail. Turning the overview off or leaving its conversation closes the dependent detail and removes it from Cmd+B memory, so a later toggle cannot expose a stale origin. List-origin details keep ordinary Cmd+B memory. The finished task disclosure counts distinct terminal notices in the loaded transcript. The overview and its disclosures start closed.
 
 Antigravity sessions with a Swarm roster (#13749) show a **Swarm** disclosure in Session overview. Its count is the
 number of workers in the native roster. Expanding it shows read-only worker names and activity states in the
@@ -6016,9 +6016,9 @@ picker shows the same mark and the source's name after the host. The
 associations an agent keeps show without an editor. Editing is
 the existing `Dialog` with a compact text button (**Manage links**), never an
 always-open form. `TaskRepositoryBindingsEditor` is the controlled editor;
-`TodoRepositoryBindings` owns existing-todo reads and writes and
-`NewTodoRepositoryBindings` contributes a draft to the parent's single creation
-request. These reuse `Group`, `Row`, `Pill`, `Button`, `IconButton`, `Menu`,
+on Android the taskskernel detail's `coreTaskLinksSection` / `CoreTaskLinkRow` and
+`CoreTaskAddLinkSheet` own existing-link reads and writes through `CoreTasksController`
+(the new-task sheet has no repository-binding draft). These reuse `Group`, `Row`, `Pill`, `Button`, `IconButton`, `Menu`,
 `Dialog`, `Collapse`, `SearchField`, `Loading`, `RowFailed`, shared settings
 inputs, semantic tokens and toast Undo for draft removal. There is no new page
 or workspace control.

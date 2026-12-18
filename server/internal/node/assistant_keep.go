@@ -2,12 +2,12 @@ package node
 
 import (
 	"log"
-	"maps"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/execpolicy"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
+	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -68,8 +68,7 @@ var (
 // handover state machine (handOffRunners), before the cache pool closes: closing a runner's cache would stop its runner.
 func (k *assistantKeeper) stopAll() {
 	k.mu.Lock()
-	kept := k.procs
-	k.procs = map[string]*assistantProc{}
+	kept := k.sessions.Drain()
 	warm := k.cacheWarm
 	k.mu.Unlock()
 	procs := make([]*assistantProc, 0, len(kept))
@@ -130,11 +129,11 @@ func waitExited(procs []*assistantProc, within time.Duration) (left []*assistant
 	return nil
 }
 
-// assistantKeeper holds the conversations between two connections of a resident node.
 type assistantKeeper struct {
 	cacheWarm *assistantCachePool
 	mu        sync.Mutex
-	procs     map[string]*assistantProc
+	sessions  *resident.Sessions[*assistantProc] // sole live-process authority, guarded by mu
+	router    *resident.Router[*Node]            // shared owner, bound once per reconnect
 	// recovery is the process-long cross-generation table shared with every Node generation (#33387, W5-5).
 	recovery     *assistantrecovery.Registry[*assistantTurnRecovery]
 	stoppedTasks map[string]*assistantProc
@@ -152,30 +151,43 @@ type assistantKeeper struct {
 }
 
 func newAssistantKeeper() *assistantKeeper {
-	return &assistantKeeper{procs: map[string]*assistantProc{}, recovery: assistantrecovery.NewRegistry[*assistantTurnRecovery](), hot: defaultHotUpgrade}
+	return &assistantKeeper{sessions: resident.NewSessions[*assistantProc](), router: resident.NewRouter[*Node](), recovery: assistantrecovery.NewRegistry[*assistantTurnRecovery](), hot: defaultHotUpgrade}
 }
 
-// keeper returns the process-long conversation compat view, the W6-1 transition seam to the Resident kernel.
-// A standalone/test Node with no keeper returns nil; callers keep their per-Node fallback.
-func (n *Node) keeper() *assistantKeeper {
-	return n.keeperState
+// keeper returns the process-long compat view; a standalone/test Node has none (nil).
+func (n *Node) keeper() *assistantKeeper { return n.keeperState }
+func (n *Node) bindOwner(p *assistantProc) { // shared keeper router, or a private one standalone (#4259)
+	if k := n.keeper(); k != nil {
+		p.owner.Share(n, k.router) // first use binds n; adopt owns every later reconnect rebind
+	} else if p.owner.Router() == nil {
+		p.owner.Bind(n, nil)
+	}
 }
-
-// keep takes the conversations of a Node whose connection ended; the ones it cannot keep are returned, to be stopped.
-// The resident registry is published empty at construction, so a gap result lands in the table the next adopt reads.
+func (k *assistantKeeper) registerSession(p *assistantProc) { // nil-keeper safe
+	if k == nil {
+		return
+	}
+	k.sessions.StoreLocked(&k.mu, p.id, p)
+}
+func (n *Node) publishSession(p *assistantProc) {
+	n.mu.Lock()
+	n.processes.Register(p.id, "", p)
+	n.keeper().registerSession(p)
+	n.mu.Unlock()
+}
 func (k *assistantKeeper) keep(owner *Node, procs map[string]*assistantProc) (stop []*assistantProc) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	// handOverAssistants holds owner.mu. Preserve recognition of existing gate and CLI commands, but none of their allows.
-	// A first failure can arrive between keep and adopt; it writes the shared recovery registry under its lock.
+	// handOverAssistants holds owner.mu: keep gate/CLI recognition but drop their allows; a failure in the keep-adopt gap still lands in the shared recovery registry.
 	owner.policy.Invalidate()
 	snapshot := owner.policy.Snapshot()
 	k.policy = &snapshot
 	k.launches.Merge(owner.policy.Launches())
 	for id, p := range procs {
 		if (p.agent == "claude" || p.agent == "codex" || p.agent == traexAgent) && p.attributable() {
-			k.procs[id] = p
+			k.sessions.Ensure(id, p)
 		} else {
+			k.sessions.DeleteIf(id, p)
 			k.rememberPendingTaskStopLocked(p)
 			keepLaunch(&k.launches, p)
 			stop = append(stop, p)
@@ -208,15 +220,15 @@ func (k *assistantKeeper) keepFallbacks(fallbacks map[string]*assistantFallback,
 
 var assistantAdoptBeforeInstallGate func(*assistantProc) // test seam: process dies between the attributable check and install (#33387 W5-5b)
 
-// adopt hands what is kept to the Node serving the new connection, including the remaining per-model retry budget.
 func (k *assistantKeeper) adopt(n *Node) []*assistantProc {
 	k.mu.Lock()
-	kept := maps.Clone(k.procs)
+	kept := k.sessions.Clone()
 	fallbacks, unavailable := k.fallbacks, k.unavailable
 	k.fallbacks, k.unavailable = nil, nil
 	snapshot := k.policy
 	k.policy = nil
 	k.mu.Unlock()
+	k.router.Bind(n) // one binding for every resident session; no per-proc traversal (#34694)
 	if snapshot != nil {
 		n.policy.Handover(*snapshot)
 	}
@@ -247,11 +259,11 @@ func (k *assistantKeeper) adopt(n *Node) []*assistantProc {
 		// Shared resident registry: adopt migrates chain fields only, never the dying Node's mutex (n->k->reg).
 		n.mu.Lock()
 		k.mu.Lock()
-		if k.procs[id] != p || !p.attributable() {
-			if k.procs[id] == p {
+		if cur, ok := k.sessions.Get(id); !ok || cur != p || !p.attributable() {
+			if ok && cur == p {
 				k.rememberPendingTaskStopLocked(p)
 				keepLaunch(&n.policy, p)
-				delete(k.procs, id)
+				k.sessions.Delete(id)
 				reg.DeleteIf(id, func(r *assistantTurnRecovery) bool { return r.proc == p }, nil)
 			}
 			k.mu.Unlock()
@@ -283,11 +295,11 @@ func (k *assistantKeeper) adopt(n *Node) []*assistantProc {
 		if !installed {
 			k.rememberPendingTaskStopLocked(p)
 			keepLaunch(&n.policy, p)
+			k.sessions.Delete(id) // a dead process leaves the authority; a replacement's entry is untouched by identity
 			if r != nil {
 				reg.DeleteIf(id, func(v *assistantTurnRecovery) bool { return v == r }, nil)
 			} // exact chain only, not a replacement
 		}
-		delete(k.procs, id)
 		k.mu.Unlock()
 		n.mu.Unlock()
 		if !installed { // the dead process is absent from n's tables; its row was dropped above, so the exit path has nothing to finish
@@ -309,14 +321,11 @@ func (k *assistantKeeper) adopt(n *Node) []*assistantProc {
 	return out
 }
 
-// installAdoptedLocked makes n owner of a kept process and registers it unless it exited meanwhile (false; n.mu held);
-// the caller drops this process's own chain on false. Exit (detachReaped) marks reaped before reading its owner, and
-// this reads reaped after binding: either it excludes the process or the exit removes it once n.mu frees. A dead
-// process must never stay in the directory/provisional index (pid reuse names the conversation; localAssistantRoots).
+// installAdoptedLocked registers p in n's derived view unless it exited meanwhile (false; n.mu held), linking its owner; the reaped-after-link check excludes an exit so a dead proc never stays in the directory index.
 func (n *Node) installAdoptedLocked(id string, p *assistantProc) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.owner.Bind(n)
+	n.bindOwner(p)
 	if !p.attributable() {
 		return false
 	}
@@ -354,14 +363,13 @@ func (n *Node) resumeAdoptedFailures(loaded bool) {
 	}
 }
 
-// forget drops a kept process that exited before adoption and removes only its own recovery row; a replacement's chain stays.
 func (k *assistantKeeper) forget(p *assistantProc) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.procs[p.id] == p {
+	if k.sessions.Has(p.id, p) {
 		k.rememberPendingTaskStopLocked(p)
 		keepLaunch(&k.launches, p)
-		delete(k.procs, p.id)
+		k.sessions.Delete(p.id)
 		k.recovery.DeleteIf(p.id, func(r *assistantTurnRecovery) bool { return r.proc == p }, nil) // only this proc's chain; a replacement's row stays
 	}
 }
@@ -381,8 +389,6 @@ func (k *assistantKeeper) rememberTaskStopLocked(p *assistantProc) {
 	k.stoppedTasks[p.id] = p
 }
 
-// ownerOr is the Node a process reports to: the one serving the hub now if it was taken over, else n (which started
-// it).
 func (p *assistantProc) ownerOr(n *Node) *Node {
 	if o := p.owner.Load(); o != nil {
 		return o

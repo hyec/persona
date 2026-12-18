@@ -16,3 +16,15 @@ func TestReadonlyGateGuidance(t *testing.T) {
 		}
 	}
 }
+
+func TestCDChainGuidanceRendersInAllLanguages(t *testing.T) {
+	for _, lang := range []Lang{"en", "zh-Hans", "ja"} {
+		msg := T(lang, "node-dispatch-readonly.deny_cd_chain", Args{"subject": "cd"})
+		if msg == "node-dispatch-readonly.deny_cd_chain" || !strings.Contains(msg, "cd") {
+			t.Errorf("%s: deny_cd_chain did not render: %q", lang, msg)
+		}
+		if strings.Count(msg, "report_to_supervisor") != 1 {
+			t.Errorf("%s: expected exactly one report_to_supervisor guidance: %s", lang, msg)
+		}
+	}
+}

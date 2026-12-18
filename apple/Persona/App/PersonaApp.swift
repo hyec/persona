@@ -42,6 +42,8 @@ struct PersonaApp: App {
                 .urgentCallCover() // an answered urgent call's page, over everything (UrgentCallView.swift)
                 .overlay { MeetingFloatingWindow() } // a meeting recording with its room put away (#8731 V5)
                 .locationAlwaysOffer() // once, after a location read failed in the background (#13200)
+                // MetricKit's crashes, hangs and slow launches for the error reports (#34775): after the first frame, off the main actor.
+                .task { MetricKitReporter.shared.start() }
                 #endif
                 #if DEBUG && os(iOS)
                 .task { ProductionContinuityShadow.shared.install() } // Lazy: no core is created until a real input arrives.

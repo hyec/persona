@@ -120,7 +120,10 @@ func (h *fakeHost) ToolLanguage(ctx context.Context) string {
 
 func (h *fakeHost) VisibleTools(ctx context.Context, machine, session string, assistant, guest bool, visibility assistantwire.ToolVisibilityDecision, language string) ([]proto.Tool, error) {
 	i := h.record(fmt.Sprintf("VisibleTools %s/%s %v %v %+v %s%s", machine, session, assistant, guest, visibility, language, where(ctx)))
-	if h.toolsErr != nil {
+	var identity *sessionauth.PageRoutineAuthorization
+	if errors.As(h.toolsErr, &identity) {
+		return next(h.tools, i), h.toolsErr // a page routine identity failure keeps the list (assistant guardTools)
+	} else if h.toolsErr != nil {
 		return nil, h.toolsErr
 	}
 	return next(h.tools, i), nil
@@ -384,6 +387,7 @@ func TestDiscoverPageRoutineIdentityFailureIsNotCacheable(t *testing.T) {
 	tools := []proto.Tool{
 		{Name: "a", Description: "first", InputSchema: json.RawMessage(`{"type":"object"}`)},
 		{Name: views.PageToolName, Description: "dashboard", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		{Name: "notify_user", Description: "notify", InputSchema: json.RawMessage(`{"type":"object"}`)},
 	}
 	for _, stage := range []string{"listing", "cursor"} {
 		for _, attested := range []bool{false, true} {
@@ -403,11 +407,7 @@ func TestDiscoverPageRoutineIdentityFailureIsNotCacheable(t *testing.T) {
 					same(t, "answer", out, map[string]any{"error": "identity unavailable"})
 					return
 				}
-				wantTools := []proto.Tool{}
-				if stage == "cursor" {
-					wantTools = tools[:1]
-				}
-				same(t, "answer", out, map[string]any{"tools": wantTools, "tool_language": "en"})
+				same(t, "answer", out, map[string]any{"tools": tools[:1], "tool_language": "en"})
 				if out["revision"] != nil || out["catalog_digest"] != nil || out["error"] != nil {
 					t.Fatalf("identity failure produced cacheable discovery metadata: %+v", out)
 				}

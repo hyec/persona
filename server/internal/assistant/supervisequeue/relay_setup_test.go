@@ -3,6 +3,7 @@ package supervisequeue_test
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,7 +75,7 @@ func TestSetupTrackerFakeClockAndClear(t *testing.T) {
 	}
 
 	tr.Record("conv-b", "box-2", proto.CodeClaudeMissing, 30*time.Second, time.Hour, now)
-	convs, machines := tr.ClearMatching(func(_, machine string) bool { return machine == "box-1" })
+	convs, machines := tr.ClearMatching("", func(_, machine string) bool { return machine == "box-1" })
 	if len(convs) != 1 || convs[0] != "conv-a" || machines[0] != "box-1" {
 		t.Fatalf("ClearMatching(box-1) = (%v, %v)", convs, machines)
 	}
@@ -252,5 +253,33 @@ func TestToolSetupFailureRetriesQuietlyThenTellsOnce(t *testing.T) {
 	}
 	if tr.Record(conv, "box", code, base, maxCap, now); supervisequeue.SetupNoticeDue(code, tr.Fails(conv)) {
 		t.Fatal("the first failure after a delivery told the owner")
+	}
+}
+
+// A broad resume (a profile, the machines or a machine's launchers read again; resumeSetupRelays without a conversation)
+// releases launcher and runtime setup holds, but leaves a tool-setup refusal its own backoff: clearing it restarted the
+// backoff at 30 s and retried at once, so changes arriving every 30 s or faster kept such a conversation from ever
+// backing off (#34104). A resume that names the conversation (its model picked again) still releases it.
+func TestBroadResumeKeepsToolSetupBackoff(t *testing.T) {
+	const base = 30 * time.Second
+	now := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
+	var tr supervisequeue.SetupTracker
+	tool := supervisequeue.SetupBackoffMaxFor(proto.CodeAgyMCPUnavailable, supervisequeue.SetupBackoffMax)
+	for range 3 {
+		tr.Record("agy-chat", "box", proto.CodeAgyMCPUnavailable, base, tool, now)
+	}
+	tr.Record("claude-chat", "box", proto.CodeLauncherMissing, base, supervisequeue.SetupBackoffMax, now)
+	every := func(string, string) bool { return true }
+	for _, named := range []string{"", "claude-chat"} {
+		if convs, _ := tr.ClearMatching(named, every); slices.Contains(convs, "agy-chat") {
+			t.Fatalf("ClearMatching(%q) released the tool-setup hold: %v", named, convs)
+		}
+	}
+	if tr.Fails("agy-chat") != 3 || tr.Remaining("agy-chat", now) != 2*time.Minute || tr.Fails("claude-chat") != 0 {
+		t.Fatalf("after broad resumes: agy %d failures, %v left; claude %d failures", tr.Fails("agy-chat"),
+			tr.Remaining("agy-chat", now), tr.Fails("claude-chat"))
+	}
+	if convs, machines := tr.ClearMatching("agy-chat", func(conv, _ string) bool { return conv == "agy-chat" }); !slices.Equal(convs, []string{"agy-chat"}) || machines[0] != "box" || tr.Len() != 0 {
+		t.Fatalf("a resume naming the conversation = (%v, %v), %d left", convs, machines, tr.Len())
 	}
 }

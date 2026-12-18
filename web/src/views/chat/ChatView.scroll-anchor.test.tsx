@@ -41,7 +41,7 @@ vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" })
 import { openFirstScreenGate, openFirstScreenGateForRoute } from "../../lib/first-screen-gate";
 import { resetRoster, setRoster } from "../../lib/managers";
 import { applyCompleteSessions, getState, reset } from "../../lib/store";
-const { ChatView } = await import("./ChatView");
+const { ChatView } = await import("../shell/chat/ChatView");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

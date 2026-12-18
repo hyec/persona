@@ -46,8 +46,8 @@ vi.mock("../lib/readiness", async (importOriginal) => ({
   codedFailure: () => null,
 }));
 // the conversation page itself is not under test: which conversation it shows is
-vi.mock("./chat/ChatView", async (orig) => ({
-  ...(await orig<typeof import("./chat/ChatView")>()),
+vi.mock("./shell/chat/ChatView", async (orig) => ({
+  ...(await orig<typeof import("./shell/chat/ChatView")>()),
   ChatView: (p: { sid: string }) => <div data-chat={p.sid} />,
 }));
 

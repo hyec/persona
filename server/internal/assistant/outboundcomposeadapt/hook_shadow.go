@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/outboundhook"
 	"github.com/nwverse/persona/server/internal/outboundhookwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
 
 // hookPrepareBudget is the total synchronous budget for one shadow prepare
@@ -162,7 +163,8 @@ func (c *Component) ShadowMessageSendWithHook(
 	ownerName ...string,
 ) bool {
 	if !privacyBlocked {
-		c.HookPrepareMessageSend(ctx, channel, accountScope, draft, ask, purpose, mentions)
+		c.HookPrepareMessageSend(ctx, channel, accountScope, draft, ask, purpose, mentions,
+			c.hookMessageSendCoreScope(channel, target, chatTitle, ownerName, prepOptions, defaultSender))
 	}
 	if mode != outboundcompose.ModeShadow {
 		return false
@@ -199,6 +201,45 @@ func (h *HookShadow) runPrepare(ctx context.Context, req outboundhookwire.Prepar
 	prepareCtx, cancel := context.WithTimeout(ctx, hookPrepareBudget)
 	defer cancel()
 	return h.disp.PrepareShadow(prepareCtx, req)
+}
+
+// hookEnforceBudget is the whole-fan-out parent budget for an enforced prepare.
+// The dispatcher additionally isolates each provider with its own
+// DefaultEnforceTimeout (4s); this parent bound keeps a chain of providers from
+// accumulating beyond the send path's deadline.
+const hookEnforceBudget = outboundhook.DefaultEnforceTimeout
+
+// EnforcePrepare runs the authoritative enforced prepare fan-out (4s per
+// provider) and returns successful candidates in registration order. It never
+// returns an error: timeout/error/panic providers are skipped by the dispatcher.
+func (h *HookShadow) EnforcePrepare(ctx context.Context, req outboundhookwire.PrepareRequest) []outboundhookwire.PrepareResult {
+	if h == nil || h.disp == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	prepareCtx, cancel := context.WithTimeout(ctx, hookEnforceBudget)
+	defer cancel()
+	h.stats.prepareCalls.Add(1)
+	results := h.disp.Prepare(prepareCtx, req)
+	h.stats.prepareCandidates.Add(int64(len(results)))
+	for _, res := range results {
+		if strings.TrimSpace(res.Text) != "" {
+			h.stats.prepareRewrites.Add(1)
+		}
+	}
+	return results
+}
+
+// ProviderCount returns the current live provider count (including sourced
+// providers). It is used only to choose an anonymous no-provider classification;
+// it never inspects provider text or identity values beyond the count.
+func (h *HookShadow) ProviderCount() int {
+	if h == nil || h.disp == nil {
+		return 0
+	}
+	return len(h.disp.Providers())
 }
 
 // ObserveSentShadow records one successful message send. The dispatcher makes
@@ -251,38 +292,87 @@ func (c *Component) HookPrepareInbox(ctx context.Context, snap InboxShadowSnapsh
 	if c == nil || c.hook == nil || !snap.Valid() {
 		return
 	}
+	c.runModeBridge(ctx)
+	// Classify with the same canonical table as ComposeInboxReply so the hook
+	// carries the real Core PrivacyScope instead of an empty string.
+	_, internalWS := ResolveInboxShadowTarget(snap.source, snap.larkFeedID, snap.larkIsGroup, snap.connThread, snap.mailThread, snap.mailFrom)
+	_, coreScope := resolveShadowChannelAndScope(snap.source, internalWS)
 	c.hook.PrepareMessageShadow(ctx, outboundhookwire.PrepareRequest{
-		Surface: outboundhookwire.SurfaceMessage,
-		Purpose: outboundhookwire.PurposeInform,
-		Channel: HookChannel(snap.source),
-		Origin:  outboundhookwire.OriginInboxAgent,
-		Text:    snap.draft,
-		Ask:     snap.ask,
-		IsGroup: snap.larkIsGroup,
-		Slots:   hookMentionSlots(snap.mentions),
+		Surface:      outboundhookwire.SurfaceMessage,
+		Purpose:      outboundhookwire.PurposeInform,
+		Channel:      HookChannel(snap.source),
+		Origin:       outboundhookwire.OriginInboxAgent,
+		PrivacyScope: hookPrivacyScope(coreScope),
+		Text:         snap.draft,
+		Ask:          snap.ask,
+		IsGroup:      snap.larkIsGroup,
+		Slots:        hookMentionSlots(snap.mentions),
 	})
 }
 
 // HookPrepareMessageSend builds the neutral message request for a message_send
 // draft and runs its shadow. The caller applies privacy review before calling.
-// purpose is the validated Core intent (inform/ask/review/signoff, or "" when
-// the caller supplied none); it is normalized onto the neutral vocabulary and
-// defaults to inform. mentions are structural slots only: their count is not
-// the number of recipients, so RecipientCount stays zero unless a real audience
-// count is known and supplied by a future caller.
-func (c *Component) HookPrepareMessageSend(ctx context.Context, channel, accountScope, text, ask, purpose string, mentions []connectorwire.OutboundMention) {
+// coreScope is the Core visible-write classification for the same draft
+// (self-chat owner-private, channel-derived external/public/internal); it is
+// mapped onto the neutral vocabulary so external providers reach model
+// eligibility instead of skipping on an empty scope. purpose is the validated
+// Core intent (inform/ask/review/signoff, or "" when the caller supplied none);
+// it is normalized onto the neutral vocabulary and defaults to inform. mentions
+// are structural slots only: their count is not the number of recipients, so
+// RecipientCount stays zero unless a real audience count is known and supplied
+// by a future caller.
+func (c *Component) HookPrepareMessageSend(ctx context.Context, channel, accountScope, text, ask, purpose string, mentions []connectorwire.OutboundMention, coreScope visiblewrite.PrivacyScope) {
 	if c == nil || c.hook == nil {
 		return
 	}
+	c.runModeBridge(ctx)
 	c.hook.PrepareMessageShadow(ctx, outboundhookwire.PrepareRequest{
-		Surface: outboundhookwire.SurfaceMessage,
-		Purpose: HookPurpose(purpose),
-		Channel: HookChannel(channel),
-		Origin:  outboundhookwire.OriginMain,
-		Text:    text,
-		Ask:     ask,
-		Slots:   hookOutboundMentionSlots(mentions),
+		Surface:      outboundhookwire.SurfaceMessage,
+		Purpose:      HookPurpose(purpose),
+		Channel:      HookChannel(channel),
+		Origin:       outboundhookwire.OriginMain,
+		PrivacyScope: hookPrivacyScope(coreScope),
+		Text:         text,
+		Ask:          ask,
+		Slots:        hookOutboundMentionSlots(mentions),
 	})
+}
+
+// hookMessageSendCoreScope classifies a message-send draft with the same rules
+// as the authoritative Core shadow envelope: a self-chat target is
+// owner-private; every other target goes through the channel/scope table.
+// Message-send targets currently fail closed with internalWorkspace=false
+// (cross-tenant groups do not attest same-tenant membership).
+func (c *Component) hookMessageSendCoreScope(channel, target, chatTitle string, ownerName []string, prepOptions []assistantwire.InboxOutboundOption, defaultSender proto.SenderKey) visiblewrite.PrivacyScope {
+	owner := ""
+	if len(ownerName) > 0 {
+		owner = ownerName[0]
+	}
+	if c != nil && c.isSelfChatTarget(channel, target, chatTitle, owner, prepOptions, defaultSender) {
+		return visiblewrite.PrivacyOwnerPrivate
+	}
+	_, scope := resolveShadowChannelAndScope(channel, false)
+	return scope
+}
+
+// hookPrivacyScope maps the Core visible-write travel boundary onto the
+// neutral outbound hook vocabulary. The canonical strings are identical by
+// contract; the explicit switch keeps the adapter typed and fails an unknown
+// scope closed to external_shared, the same conservative default used by
+// resolveShadowChannelAndScope.
+func hookPrivacyScope(scope visiblewrite.PrivacyScope) outboundhookwire.PrivacyScope {
+	switch scope {
+	case visiblewrite.PrivacyOwnerPrivate:
+		return outboundhookwire.PrivacyOwnerPrivate
+	case visiblewrite.PrivacyInternalWorkspace:
+		return outboundhookwire.PrivacyInternalWorkspace
+	case visiblewrite.PrivacyPublic:
+		return outboundhookwire.PrivacyPublic
+	case visiblewrite.PrivacyExternalShared:
+		return outboundhookwire.PrivacyExternalShared
+	default:
+		return outboundhookwire.PrivacyExternalShared
+	}
 }
 
 // HookPurpose maps a validated Core communication purpose string onto the

@@ -495,6 +495,7 @@ approval. Older nodes keep their ordinary per-command confirmations. No approval
   - `tasks_contracts_v1` signals that the default manager and every other connected manager offer the Core Task wire contract when the hub creates the hello (#19908). Use the manager roster to negotiate with an explicit target or set of targets.
   - `tasks_write_routes_v1` signals that the default manager and every other connected manager offer the Core Task command routes (#19908). Check the target manager's roster entry before sending a command.
   - `tasks_search_v1` signals that the default manager and every other connected manager filter `GET /api/v1/tasks` by `q`, the words in a task's title or notes, before paging (#24893). Without it clients search only the rows they have loaded and say so; a read with `q` that would ask a manager without it gets `409 task_search_unavailable`.
+  - `tasks_summary_v2` signals that the default manager and every other connected manager project the additive `quiet` and `priority` scalars on each `TaskSummary` of `GET /api/v1/tasks` (#34745). The fields stay optional and omitted when unset or from an older manager; without the flag clients treat them as absent rather than hiding or dropping the rows.
   - The assistant's cards, always listed since #5509 (an older hub lists them only with its `assistant.persona_view` / `assistant.html_views` switches on): `assistant_views` (declarative actions carry `expected_version`, live cards, and the APIs registered by in-body cards are available), `assistant_html_bridge` (`…/html-actions` is available; whether a client runs HTML still depends on its own security sign-off, and it does not run JS based on this flag). See the card APIs in the REST table and [assistant-views.md](../assistant/assistant-views.md).
   - `preview_origin` only when `preview.domain` is validly configured in `hub.json` (an extension's report cannot add it; #17857): `POST /api/v1/machines/{mid}/preview/grant` issues a short-lived one-time redemption URL on an isolated wildcard preview origin `https://<label>.<preview.domain>[:port]` that proxies HTTP and WebSocket (HMR) over the existing `port.dial` + `streams.Mux` tunnel ([preview.md](../web/preview.md) "Isolated preview origin"). Without it web clients use the headless browser stream (`GET …/preview/connect`).
   - `sandbox_origin` only when `sandbox.origin` is validly configured in `hub.json` (cross-origin HTTPS with no credentials, path, query, or fragment; an extension's report cannot add it): advertises the optional isolated sandbox origin (`hello.sandbox_origin`) for Lane 2C non-sensitive HTML/MCP views ([assistant-views.md](../assistant/assistant-views.md) "Context sensitivity, sandbox origin, and MCP `ui://`"). Zero-config single-domain hubs omit both the feature and `hello.sandbox_origin`.
@@ -7018,7 +7019,8 @@ Both fields are omitted when either value is unknown, while the manager is offli
 
 A manager's roster entry carries `tasks_contracts_v1: true` when its current connection names the contract and
 read-route capabilities and reports `tasks_kernel: true`. It also carries `tasks_write_routes_v1: true` when that
-connection names the write-route capability, and `tasks_search_v1: true` when its Task list takes `q`.
+connection names the write-route capability, `tasks_search_v1: true` when its Task list takes `q`, and
+`tasks_summary_v2: true` when its `TaskSummary` carries the `quiet` and `priority` scalars (#34745).
 Older, offline and opted-out managers omit the respective fields.
 Commands use the target entry. Merged Core Task reads require the read contract on each participating entry.
 Re-read the roster on the `managers` event, including when an opt-in changes. See
@@ -7071,8 +7073,9 @@ The roster records `host`, `machine_uid` (the host's `~/.persona/machine-uid` wh
 `capabilities` (at most 32 names) are stable names of what the manager supports, never renamed or reused. `conversation_topics`: the manager persists logical-conversation review boards, answers their four routes and emits versioned invalidations; the hub advertises the feature only for the connected default manager. `config.own`: it reads its own sections of the configuration from its `manager.json` (`docs/operations/config.md` ("manager.json")). For a manager without it, the hub logs once that it runs on its built-in defaults (the answer no longer carries them), and `GET /api/v1/managers` marks it `needs_update` while it is online. `http_body_stream`: it takes `http.request_streamed` (a large request body on a relay stream of its own, "Forwarding App requests" below); a manager without it gets every body inside `http.request`. `assistant_start_service_tier`: the manager forwards a new conversation's optional native `service_tier` to the node for acknowledgment before its first turn (#6240); the hub advertises the same feature only while the default manager names it and rejects an explicit tier sent to a manager that does not. `mcp_wait_v1`: it accepts and emits `mcp.wait` through `devices.notify` for explicitly opted-in MCP calls; the hub sends hub-mediated approval updates only to a manager whose current connection names it.
 
 A manager names `tasks_contracts_v1` in `manager.hello.capabilities` when it supports the Core Task wire contract.
-It names `tasks_read_routes_v1` and `tasks_write_routes_v1` when it serves the respective HTTP routes, and
-`tasks_search_v1` when its `GET /api/v1/tasks` takes `q`.
+It names `tasks_read_routes_v1` and `tasks_write_routes_v1` when it serves the respective HTTP routes,
+`tasks_search_v1` when its `GET /api/v1/tasks` takes `q`, and `tasks_summary_v2` when its `TaskSummary` projects
+`quiet` and `priority` (#34745).
 It sends its effective setting as `tasks_kernel: true` in `manager.snapshot` when the Task Kernel is on. Omission in a
 later snapshot clears the flag for that connection. A new connection needs its own snapshot before the hub publishes it.
 
@@ -8136,6 +8139,8 @@ unaudited write.
 | --- | --- | --- |
 | GET | `/api/v1/assistant/outbound-messages` | `{identity: "bot" \| "user", privacy: "rules_and_model" \| "rules_only" \| "model_only", approval_id?}`; default `bot`, for Lark via lark-cli only. An optional `approval_id` identifies the latest pending request. With query `approval=<id>`, returns `{status: "pending" \| "approved" \| "declined" \| "failed"}` for that card. |
 | POST | `/api/v1/assistant/outbound-messages` | `{identity}` requests a default-sender change; `{privacy}` requests a privacy mode change (default `rules_and_model`); `{revision, scope: {channel: "larkcli", target, scenario: "inbox_reply" \| "assistant_message", identity}}` requests a reversible `send` standing authorization. Empty `target` means all chats in this channel. Returns HTTP 202 with `{approval_id, status: "pending"}` after saving the card, or `{status: "unchanged"}` if the requested sender or privacy mode is already selected. An authenticated owner decision within 24 hours commits the exact change and card outcome together. The card survives a restart; a change to the original setting or registry revision needs a fresh card. Resolving a stale approval returns 409 `outbound_settings_changed`, and the receipt reports `failed`. Existing standing-authorizations GET/DELETE remains the inspect/revoke API. |
+| GET | `/api/v1/assistant/inbox-automation` | Returns `{config: <assistant.inbox_automation document>, audit: [<assistant.inbox_automation_audit entries>]}` for the manager-scoped owner. With query `approval=<id>` returns `{status: "pending" \| "approved" \| "declined" \| "failed"}` for an automation document card. |
+| POST | `/api/v1/assistant/inbox-automation` | Body `{config}` (a full `assistant.inbox_automation` document; a bare document is also accepted). The server re-validates every bound (`inboxrun.Config`): absolute fixed-argv paths, interval `60..86400`s, timeout `1..300`s, caps 32 sources/scripts/args and 128 rules. An unchanged normalized document returns `{status: "unchanged"}`; otherwise it returns HTTP 202 `{approval_id, status: "pending"}` with a `DecisionInPerson` owner card. The configuration is written only after the owner approves on the phone; a stale or invalidated document ends the card `failed`. |
 
 `app.call` AppInbox adds `inbox.message_policy {}` ->
 `{sender_identity: true}`. `inbox.reply` accepts optional outer
@@ -9477,7 +9482,10 @@ Actionable digests include `needs_you`, pending questions and options, owner ans
 decision. A2A requests and receipts that ask for input or authorization also keep their text inline.
 
 At or below the limit the payload goes in verbatim. Above it, a JSON summary gives the title, source, status,
-leading excerpt, original link when available, and `event_id` with `expand_event` arguments. The Manager writes the
+leading excerpt, original link when available, and `event_id` with `expand_event` arguments. Folded quiet relays
+use an index instead of a leading excerpt: every relay's usual header and the start of its text, sized so the whole
+block stays within 2,048 bytes, with relays that do not fit counted in a closing line (#34743). A relay the sender's wake
+cap held back goes in whole instead, ahead of the folded ones, when it fits 4,096 bytes (#34760). The Manager writes the
 original payload to its Postgres database before sending the reference. Existing provenance and delivery receipts
 continue to drive the folded transcript and retries. When a watch or relay opens a new chat, the payload is reserved
 before the start. It becomes readable when the node confirms the actual receiving session. An unconfirmed start

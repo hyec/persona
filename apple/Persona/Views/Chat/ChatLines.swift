@@ -1097,7 +1097,7 @@ extension ChatLines {
     }
 
     /// Whether to hold unanchored assistant feed cards and what timestamp cutoff clips historical cards.
-    /// Mirrors Web `holdUnanchoredFeed` (`web/src/views/chat/ChatView.tsx`) and `loadedFrom` (`web/src/lib/feed.ts`),
+    /// Mirrors Web `holdUnanchoredFeed` (`web/src/views/shell/chat/ChatView.tsx`) and `loadedFrom` (`web/src/lib/feed.ts`),
     /// and evaluates against the generation-matched transcript blocks snapshot on iOS: while the initial authoritative
     /// read is in flight (including disk-cache previews, unanchored incremental pushes, and in-flight async rebuilds),
     /// feed cards stay withheld so `TodayCard` does not briefly flash and disappear before the anchored transcript

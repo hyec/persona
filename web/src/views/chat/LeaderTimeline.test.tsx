@@ -16,7 +16,7 @@ import { groupAssistantLines } from "../assistant/Handoff";
 import { BackgroundFoldGroup } from "./BackgroundFoldGroup";
 import { ChatContext } from "./chat-context";
 import { forgetExpanded } from "./expanded";
-import LeaderTimelineBar from "./LeaderTimelineBar";
+import LeaderTimelineBar from "../shell/chat/LeaderTimelineBar";
 import { ChatLineView } from "./Lines";
 import { forgetReveals, revealItem } from "./search-reveal";
 

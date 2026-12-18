@@ -158,9 +158,11 @@ export function appCommands(input: AppCommandInput): PaletteCommand[] {
     if (!(def.paletteEnabled ?? existingShortcuts.includes(def.id)) || !input.available(def.id)) continue;
     const chord = input.bindings[def.id] ?? def.chord;
     const section = input.scopeLabels[def.scope];
-    if (chord.endsWith(`+${DIGITS}`)) {
+    // one per machine whether or not it has a key (a browser tab gives it none by default, shortcuts.ts machineChord)
+    if (def.digits) {
+      const digits = chord.endsWith(`+${DIGITS}`);
       input.machines.slice(0, 9).forEach((m, i) => {
-        out.push({ id: `app:${def.id}:${i + 1}`, title: t("lib-palette.switch_machine", { name: m.name }), section, icon: def.icon, chord: chord.replace(DIGITS, String(i + 1)), keywords: t("lib-palette.machine_keywords"), run: () => input.run(def.id, i + 1) });
+        out.push({ id: `app:${def.id}:${i + 1}`, title: t("lib-palette.switch_machine", { name: m.name }), section, icon: def.icon, chord: digits ? chord.replace(DIGITS, String(i + 1)) : undefined, keywords: t("lib-palette.machine_keywords"), run: () => input.run(def.id, i + 1) });
       });
       continue;
     }

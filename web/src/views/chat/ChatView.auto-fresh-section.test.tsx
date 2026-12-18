@@ -7,7 +7,7 @@ import { openFirstScreenGate } from "../../lib/first-screen-gate";
 import { resetRoster, setRoster } from "../../lib/managers";
 import { applyCompleteSessions, reset } from "../../lib/store";
 import type { AssistantInfo, Item } from "../../lib/types";
-import { ChatView } from "./ChatView";
+import { ChatView } from "../shell/chat/ChatView";
 
 const { read, transcript } = vi.hoisted(() => ({
   read: vi.fn(),

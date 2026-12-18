@@ -11,7 +11,7 @@ import { mockUrlSignResponse } from "../../test/url-sign-fixture";
 import type { LarkConversation } from "./legacy-lark-chats";
 
 vi.mock("../../lib/store", async (original) => ({ ...(await original<typeof import("../../lib/store")>()), useLarkOn: () => true }));
-vi.mock("../../views/chat/ChatView", () => ({
+vi.mock("../../views/shell/chat/ChatView", () => ({
   ChatView: ({ mid, sid, embedded }: { mid: string; sid: string; embedded?: boolean }) => (
     <div data-testid="embedded-coding-chat" data-mid={mid} data-sid={sid} data-embedded={String(Boolean(embedded))}>
       Coding chat {mid}/{sid}

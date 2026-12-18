@@ -6,7 +6,7 @@ import { t } from "../../i18n";
 import { IconButton, Menu, useMenu } from "../../ui/atoms";
 import { uIPlacementEntryVariantID, uIPlacementID, uIPlacementRegionID, uIPlacementScope } from "../../lib/ui-placements-wire";
 import { fixedChatKeys } from "./fixed-chat-placements";
-import { ChatHeaderActions } from "./ChatHeaderActions";
+import { ChatHeaderActions } from "../shell/chat/ChatHeaderActions";
 import {
   CONVERSATION_CLEAR,
   CONVERSATION_FILES,

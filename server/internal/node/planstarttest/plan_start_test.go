@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/node"
 	"github.com/nwverse/persona/server/internal/nodeclient"
+	"github.com/nwverse/persona/server/internal/procinfo"
 	"github.com/nwverse/persona/server/internal/proto"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -129,21 +130,27 @@ func runPluginPollProbe(sock, sid, home, cwd string) int {
 
 // runMCPDispatchProbe acts as a Claude process carrying --permission-mode bypassPermissions and
 // invokes mcp.call dispatch_start over the node's Unix socket so the node runs real peer-PID
-// sourcePermission attestation.
+// sourcePermission attestation. Its registry file carries procStart as Claude Code writes it on
+// Linux (field 22 of /proc/<pid>/stat): the node attests nothing for a file whose start is not the
+// running process's (sourceRegistryMatches). macOS has no comparable mark; the file's age stands in.
 func runMCPDispatchProbe(sock, sid, home, cwd string) int {
 	sessDir := filepath.Join(home, ".claude", "sessions")
 	if err := os.MkdirAll(sessDir, 0o700); err != nil {
 		return 2
 	}
 	pid := os.Getpid()
-	meta, _ := json.Marshal(map[string]any{
+	registry := map[string]any{
 		"pid":        pid,
 		"sessionId":  sid,
 		"cwd":        cwd,
 		"kind":       "interactive",
 		"entrypoint": "cli",
 		"startedAt":  time.Now().UnixMilli(),
-	})
+	}
+	if start, ok := strings.CutPrefix(procinfo.StartMark(pid), "linux:"); ok {
+		registry["procStart"] = start
+	}
+	meta, _ := json.Marshal(registry)
 	metaPath := filepath.Join(sessDir, strconv.Itoa(pid)+".json")
 	if err := os.WriteFile(metaPath, meta, 0o600); err != nil {
 		return 3

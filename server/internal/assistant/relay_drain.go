@@ -1037,7 +1037,7 @@ func (s *Service) resumeSetupRelays(ctx context.Context, machine, sid string, cl
 		}
 		return machine == "" || recordedMachine == "" || s.sameMachine(recordedMachine, machine)
 	}
-	convs, machines := b.setup.ClearMatching(match)
+	convs, machines := b.setup.ClearMatching(sid, match)
 	if clearNotice && s.relayLocked(ctx) && len(b.st.SetupNotified) > 0 {
 		changed := false
 		for _, conv := range slices.Collect(maps.Keys(b.st.SetupNotified)) {

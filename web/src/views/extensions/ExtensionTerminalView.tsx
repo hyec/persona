@@ -279,7 +279,7 @@ export function ExtensionTerminalView({ extension, target }: { extension: string
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-page" data-ext-terminal={`${extension}/${target}`}>
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-page/90 px-3 backdrop-blur-md">
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-page/90 px-3 backdrop-blur-md">
         <span className="flex size-6 shrink-0 items-center justify-center rounded-control border border-line bg-inset text-ink-2">
           <Icon name="terminal" size={13} />
         </span>

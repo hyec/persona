@@ -161,6 +161,7 @@ func (c *Component) usePageSlots(ctx context.Context, routine string, writer db.
 	}
 	var result string
 	var reading *db.AssistantPageRow
+	var verifiedReading *db.AssistantPageReadingRow
 	var displayAt time.Time
 	var clearedMark *db.AssistantPageRow
 	var superseded int64
@@ -179,7 +180,8 @@ func (c *Component) usePageSlots(ctx context.Context, routine string, writer db.
 		if expected != 0 && expected != page.Version {
 			return PageWriteError(db.ErrAssistantPageVersion)
 		}
-		result, err = c.pagePatch(context.WithValue(locked, pendingPageReading{}, &reading), store, page, writer, in)
+		pending := context.WithValue(context.WithValue(locked, pendingPageReading{}, &reading), pendingVerifiedPageReading{}, &verifiedReading)
+		result, err = c.pagePatch(pending, store, page, writer, in)
 		if err != nil {
 			return err
 		}
@@ -208,7 +210,11 @@ func (c *Component) usePageSlots(ctx context.Context, routine string, writer db.
 	}
 	c.pages.events.refresh.supersedeTerminal(in.ID, superseded)
 	if reading != nil {
-		c.pageReadingCommitted(ctx, reading)
+		if verifiedReading != nil {
+			c.pageReadingCommitted(ctx, reading, verifiedReading)
+		} else {
+			c.pageReadingCommitted(ctx, reading)
+		}
 	} else if !displayAt.IsZero() {
 		if runID := c.pages.events.refresh.runForWrite(clearedMark); runID != 0 {
 			c.completePageRefresh(ctx, in.ID, displayAt, runID)

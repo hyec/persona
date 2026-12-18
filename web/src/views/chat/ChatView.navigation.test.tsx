@@ -43,7 +43,7 @@ const transcript = vi.hoisted(() => ({
   expandFold: vi.fn<() => Promise<boolean>>(),
 }));
 vi.mock("./useTranscript", () => ({ useTranscript: () => transcript }));
-const { ChatView } = await import("./ChatView");
+const { ChatView } = await import("../shell/chat/ChatView");
 const { ReadOnlyChatView } = await import("./ReadOnlyChatView");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

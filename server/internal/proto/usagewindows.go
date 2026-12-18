@@ -224,6 +224,28 @@ func RuntimeQuotaScope(runtime, launcher string) string {
 	return fmt.Sprintf("runtime:%x", sha256.Sum256([]byte(runtime+"\x00"+launcher)))
 }
 
+// RuntimeAccountQuotaScope qualifies a runtime launcher scope with an active account stamp while
+// keeping the base RuntimeQuotaScope prefix recognizable for local usage-window attribution.
+func RuntimeAccountQuotaScope(runtime, launcher, stamp string) string {
+	base := RuntimeQuotaScope(runtime, launcher)
+	if stamp == "" {
+		return base
+	}
+	sum := sha256.Sum256([]byte(stamp))
+	return fmt.Sprintf("%s:%x", base, sum[:8])
+}
+
+// MatchesRuntimeQuotaScope reports whether scope is either the bare or account-qualified
+// RuntimeQuotaScope for (runtime, launcher).
+func MatchesRuntimeQuotaScope(scope, runtime, launcher string) bool {
+	base := RuntimeQuotaScope(runtime, launcher)
+	if scope == base {
+		return true
+	}
+	suffix, ok := strings.CutPrefix(scope, base+":")
+	return ok && suffix != ""
+}
+
 // AgyLauncherUsageSource identifies the usage command run through a local wrapper.
 func AgyLauncherUsageSource(launcher string) string {
 	digest := sha256.Sum256([]byte(launcher))

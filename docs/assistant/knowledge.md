@@ -1132,6 +1132,7 @@ A project can be deleted from the knowledge list on the web (#4412) and on the i
 - The chats, people and items that named it stop naming it. `.trash/<id>/trash.json` records which ones (`unlinked`, as `<kind>/<id>`), with the slug, the name and `deleted_at`.
 - Restoring moves the directory back, re-adds the project to the recorded entities that still exist, reindexes it and removes the trash entry. A project created with the same slug since then blocks the restore (`409`); nothing is overwritten.
 - Projects merged into it go with it (`.trash/<id>/merged/<slug>`, listed in `merged`) and come back with it, so their unmerge record still points at a project that exists.
+- Relation edges touching the deleted projects are stored in the trash entry's `relations` field and removed from the live ledger; a restore brings them back when their endpoints are still available.
 - Projects under it move up to its parent and are listed in `children`; a restore moves back those still there ("Project parents and milestones").
 - The trash is never searched, and compression running while a project is deleted doesn't link it again. Documents linked only from a project in the trash are kept by document retention, so a restore finds them.
 - Forgetting a source (`ForgetSource`) removes for good every trash entry that holds something the source brought in (its chats, people, items or posts, or timeline lines it wrote), so a restore can't bring forgotten data back.
@@ -1173,6 +1174,47 @@ code is `kb/project_tree.go`.
 
 Read only for extensions in this version: `kb.get` returns the fields in `meta`; `kb.update` does not take them. The
 iOS and Android apps decode the new fields and ignore them for now; moving projects is on the web.
+
+## Relation graph
+
+Projects, people and topics can carry directed statements about one another. The graph is an optional, file-first
+layer beside the entity directories; existing `meta.json`, `summary.md`, search indexes and app detail responses are
+unchanged.
+
+- **Ledger**: `.relations.json` in the knowledge-base root contains `{"version":1,"relations":[...]}`. Writes use a
+  temporary file and an atomic rename. The store keeps a mutex-protected copy and reloads it when the file's modification
+  time or size changes. A read-only store rejects updates, removals and restores.
+- **Kinds**: `owns` and `decides_for` point from people to projects or topics; `reports_to` from people to people;
+  `depends_on` from projects to projects or topics; `consumes_from` between projects; and `overlaps_with` between two
+  projects or two topics. Self-links and other endpoint combinations are invalid. Overlap is stored with the lower
+  reference first and can be read from either endpoint.
+- **Provenance and limits**: origins are `human` and `agent`. An agent statement does not replace a human statement for
+  the same endpoints and space. A basis is one line of at most 160 bytes. Each source reference has at most 64 edges and
+  the ledger at most 20,000; overflow evicts only the lowest-weight, oldest agent edge. Human edges are never evicted
+  automatically.
+- **Spaces**: an empty space is shared. A caller sees its own space and shared edges. Another space is visible only to a
+  known caller when the policy explicitly does not deny that space; missing policy fails closed. Relation writes from
+  an assistant turn require a known space and a writable knowledge-base policy, even when the basis is empty. The usual
+  text-sensitivity check still examines the basis and source.
+- **Deletion and forgetting**: deleting a project removes every edge touching it and any projects deleted with it, and
+  records those edges in the trash entry. Recreating the same slug therefore starts without the old graph. Restore
+  puts the recorded edges back only when both endpoints still exist and are eligible. Forgetting a connector source
+  removes edges with that source and edges touching people or topics physically removed by the operation.
+- **Writing through the assistant**: the deferred `kb_relations` tool accepts `kind` and `id` for the source entity, plus
+  `relations_add` entries with `kind`, `to`, optional `weight`, `basis` and `source`, and `relations_remove` entries with
+  `kind` and `to`. `to` is a full `projects/<id>`, `people/<id>` or `topics/<id>` reference. The call requires a known
+  writable space, validates every complete edge with the same rules as the store, and never runs ordinary entity update,
+  list locking or tree-undo paths.
+- **Reading**: the deferred `kb_graph` tool takes `entity`, optional `depth` 1 or 2, optional relation `kinds`, and
+  `max_bytes` (clamped to 1024–9000). It resolves merged projects, drops dangling endpoints, applies visibility before
+  every count and truncation, and bounds the result to 40 root edges, 8 second-hop edges per node and 100 edges overall.
+  Meeting rooms, guests and outward-facing sessions cannot call it. Its first line is compact JSON with visible node and
+  edge counts and a truncation flag; `more:` reports omitted visible edges.
+- **People folding**: when a project has more than 20 people in the full view or more than 8 in compact view, visible
+  owners and decision makers come first, followed by one-hop managers of those people, then self, previously ranked
+  links and stored order. At most 12 relation-priority seats are used in the full view and 5 in compact view. With no
+  visible key edge, ordering and the explanatory line stay exactly as before. Outward reads receive no relation
+  priority and no graph-read hint.
 
 ## Topics (#3783)
 

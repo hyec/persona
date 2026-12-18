@@ -223,13 +223,18 @@ func (t *SetupTracker) Conversations() []string {
 }
 
 // ClearMatching removes tracked setup-failure entries for which match(conv, machine) is true and returns
-// the sorted conversation IDs cleared along with their recorded machine IDs (parallel slice).
-func (t *SetupTracker) ClearMatching(match func(conv, machine string) bool) (convs, machines []string) {
+// the sorted conversation IDs cleared along with their recorded machine IDs (parallel slice). named is the one
+// conversation a change was about, or "" for a broad change (a profile, the machines or a machine's launchers read
+// again). A broad change leaves tool-setup entries (RelayToolSetupCodes) alone: it says nothing about whether the
+// runtime can load its tools now, and clearing restarts their backoff at its first step and retries at once, so
+// changes that keep coming (every 30 s, or every second or two under load) kept a refusing conversation from ever
+// backing off (#34104). Their own backoff, capped at ToolSetupBackoffMax, retries them.
+func (t *SetupTracker) ClearMatching(named string, match func(conv, machine string) bool) (convs, machines []string) {
 	if len(t.entries) == 0 {
 		return nil, nil
 	}
-	for conv := range t.entries {
-		if match(conv, t.entries[conv].machine) {
+	for conv, e := range t.entries {
+		if (conv == named || !ToolSetupCode(e.code)) && match(conv, e.machine) {
 			convs = append(convs, conv)
 		}
 	}

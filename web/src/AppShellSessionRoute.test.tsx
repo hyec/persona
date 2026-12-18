@@ -18,7 +18,7 @@ vi.mock("./views/shell/navigation/Sidebar", () => ({
   },
   SidebarRail: () => null,
 }));
-vi.mock("./views/chat/ChatView", () => ({
+vi.mock("./views/shell/chat/ChatView", () => ({
   ChatView: ({ sid, landAt }: { sid: string; landAt?: string }) => {
     drawn.chat++;
     drawn.chatSid = sid;

@@ -19,7 +19,7 @@ vi.hoisted(() => {
     IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } },
   });
 });
-vi.mock("./chat/ChatView", () => ({ ChatView: () => <div data-chat-view /> }));
+vi.mock("./shell/chat/ChatView", () => ({ ChatView: () => <div data-chat-view /> }));
 vi.mock("./assistant/Persona", async (load) => ({
   ...await load<typeof import("./assistant/Persona")>(), usePersona: () => ({ name: "Persona" }), PersonaAvatar: () => null,
 }));

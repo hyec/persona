@@ -19,6 +19,8 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
+
+	"github.com/nwverse/persona/server/extensions/outbound-style/engine"
 )
 
 const (
@@ -124,10 +126,15 @@ func (s *stats) recordSent(channel string) {
 // styleHandler answers outbound.prepare and outbound.observe.
 type styleHandler struct {
 	stats *stats
+
+	// composer is the migrated full style engine. It is nil in direct unit
+	// construction, which keeps the deterministic whitespace-only behavior;
+	// Program wires it with the hub-backed model completer.
+	composer *engine.Composer
 }
 
 // Prepare is the message-surface style step.
-func (h *styleHandler) Prepare(_ context.Context, p wire.OutboundPrepareParams) (wire.OutboundPrepareResult, error) {
+func (h *styleHandler) Prepare(ctx context.Context, p wire.OutboundPrepareParams) (wire.OutboundPrepareResult, error) {
 	h.stats.recordPrepare()
 
 	// This extension declares only the message surface. Calls for another
@@ -153,6 +160,19 @@ func (h *styleHandler) Prepare(_ context.Context, p wire.OutboundPrepareParams) 
 	}
 
 	normalized := normalizeMessage(p.Text)
+
+	// When the full engine is wired and the request is eligible (external
+	// human reader, a configured model, circuit closed, guards pass), use its
+	// validated model candidate. Any non-composed outcome (internal audience,
+	// unconfigured model, circuit open, guard/length fallback) falls through to
+	// the deterministic whitespace baseline below, preserving the exact
+	// legacy contract and codes.
+	if h.composer != nil {
+		if out, ok := h.composeWithEngine(ctx, p); ok {
+			return out, nil
+		}
+	}
+
 	// An empty normalization, or text already canonical, means no candidate:
 	// the hub passes the original through unchanged.
 	if normalized == "" || normalized == p.Text {
@@ -169,6 +189,39 @@ func (h *styleHandler) Prepare(_ context.Context, p wire.OutboundPrepareParams) 
 		}},
 		GuardCodes: []string{"style.whitespace"},
 	}, nil
+}
+
+// composeWithEngine runs the migrated composer and maps a successful model
+// candidate onto the wire result. It returns ok=false for every fail-open
+// baseline so Prepare can apply the deterministic whitespace contract.
+func (h *styleHandler) composeWithEngine(ctx context.Context, p wire.OutboundPrepareParams) (wire.OutboundPrepareResult, bool) {
+	m := engineMessage(p)
+	pack := engineContextPack(m)
+
+	// Bound the model call to the IM deadline; the composer itself retries
+	// zero times.
+	callCtx, cancel := context.WithTimeout(ctx, engine.DefaultIMDeadline)
+	defer cancel()
+
+	res := h.composer.Compose(callCtx, m, pack)
+	if !res.Composed() {
+		return wire.OutboundPrepareResult{}, false
+	}
+
+	h.stats.recordRewrite()
+	out := wire.OutboundPrepareResult{
+		Text:       res.FinalText(),
+		Model:      res.Outcome().ModelID(),
+		GuardCodes: engineGuardCodes(res.Outcome()),
+	}
+	if gr := res.GroupReview(); gr.Required() && gr.MissingDecisionAsk() {
+		out.Annotations = append(out.Annotations, wire.OutboundAnnotation{
+			Code:     "style.group_review",
+			Severity: "soft",
+			Message:  "The group message may be missing the decision or confirmation recipients need.",
+		})
+	}
+	return out, true
 }
 
 // Observe records delivered message events.

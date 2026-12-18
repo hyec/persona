@@ -30,6 +30,8 @@ type fakeConn struct {
 
 func newFakeConn() *fakeConn { return &fakeConn{done: make(chan struct{})} }
 
+func boolPtr(v bool) *bool { return &v }
+
 func (f *fakeConn) Call(ctx context.Context, method string, params, out any) error {
 	f.mu.Lock()
 	f.calls = append(f.calls, recordedCall{method: method, params: params})
@@ -71,14 +73,13 @@ func testBinding() agentexec.Binding {
 // echoHandler fills each typed result the Driver decodes.
 func echoHandler(_ context.Context, method string, _ any, out any) error {
 	switch o := out.(type) {
-	case *startResultWire:
-		o.Binding = testBinding()
+	case *sessionStartResultWire:
+		o.Session = proto.Session{SessionID: "sess-1", Launcher: "traex"}
 	case *sendResultWire:
-		o.Status = proto.MessageSendStatus("delivered")
-	case *sessionsResultWire:
-		o.Sessions = []proto.Session{{SessionID: "sess-1"}}
+		o.OK = boolPtr(true)
 	case *invokeResultWire:
-		o.Answer = proto.ModelRunAnswer{Text: "ok"}
+		o.OK = true
+		o.Text = "ok"
 	case *usageResultWire:
 		o.Accounts = []proto.UsageNodeAccount{{}}
 	case *checkpointResultWire:
@@ -89,16 +90,18 @@ func echoHandler(_ context.Context, method string, _ any, out any) error {
 
 // TestDriverForwardsTypedCalls proves every capability reaches the Conn as a
 // typed request on the documented method and the typed response maps back.
+// Discover is the event-fed cache and therefore produces no RPC call.
 func TestDriverForwardsTypedCalls(t *testing.T) {
 	conn := newFakeConn()
 	conn.handler = echoHandler
 	d := New(conn, allCaps())
+	d.ObserveSessions([]proto.Session{{SessionID: "sess-1"}})
 	ctx := context.Background()
 
 	if got, err := d.Start(ctx, agentexec.LaunchPlan{}, agentexec.StartParams{Initial: agentexec.Delivery{Text: "hi"}}); err != nil || got.SessionID != "sess-1" {
 		t.Fatalf("Start = %+v, %v", got, err)
 	}
-	if status, err := d.Send(ctx, testBinding(), agentexec.Delivery{Text: "go"}); err != nil || status != "delivered" {
+	if status, err := d.Send(ctx, testBinding(), agentexec.Delivery{Text: "go"}); err != nil || status != proto.MessageSendDelivered {
 		t.Fatalf("Send = %q, %v", status, err)
 	}
 	if err := d.Interrupt(ctx, testBinding()); err != nil {
@@ -124,7 +127,7 @@ func TestDriverForwardsTypedCalls(t *testing.T) {
 	}
 
 	calls := conn.snapshot()
-	want := []string{"session.start", "session.send", "session.interrupt", "session.close", "runtime.sessions", "driver.invoke", "driver.usage", "driver.checkpoint", "driver.restore"}
+	want := []string{"session.start", "session.send", "session.interrupt", "session.close", "driver.invoke", "driver.usage", "driver.checkpoint", "driver.restore"}
 	if len(calls) != len(want) {
 		t.Fatalf("calls = %d, want %d: %+v", len(calls), len(want), calls)
 	}
@@ -142,8 +145,33 @@ func TestDriverForwardsTypedCalls(t *testing.T) {
 	if _, ok := calls[0].params.(startWire); !ok {
 		t.Fatalf("Start params type = %T, want startWire", calls[0].params)
 	}
-	if _, ok := calls[5].params.(invokeWire); !ok {
-		t.Fatalf("Invoke params type = %T, want invokeWire", calls[5].params)
+	if _, ok := calls[4].params.(invokeWire); !ok {
+		t.Fatalf("Invoke params type = %T, want invokeWire", calls[4].params)
+	}
+}
+
+// TestDriverDiscoverServesEventCacheWithoutRPC pins the Issue-4 fix: the
+// runtime.sessions event name must never be sent as a request, and the cache
+// is a snapshot the caller may mutate without touching the Driver.
+func TestDriverDiscoverServesEventCacheWithoutRPC(t *testing.T) {
+	conn := newFakeConn()
+	d := New(conn, allCaps())
+
+	if sessions, err := d.Discover(context.Background()); err != nil || len(sessions) != 0 {
+		t.Fatalf("empty Discover = %+v, %v", sessions, err)
+	}
+	d.ObserveSessions([]proto.Session{{SessionID: "a"}, {SessionID: "b"}})
+	sessions, err := d.Discover(context.Background())
+	if err != nil || len(sessions) != 2 {
+		t.Fatalf("Discover after observe = %+v, %v", sessions, err)
+	}
+	sessions[0].SessionID = "mutated"
+	again, _ := d.Discover(context.Background())
+	if again[0].SessionID != "a" {
+		t.Fatalf("Discover must return a clone, got %+v", again)
+	}
+	if calls := conn.snapshot(); len(calls) != 0 {
+		t.Fatalf("Discover must never call Conn, got %+v", calls)
 	}
 }
 
@@ -218,7 +246,8 @@ func TestDriverClosedTransportIsAway(t *testing.T) {
 }
 
 // TestDriverDoneUnblocks proves a connection that vanishes while a Call is in
-// flight returns runtime_away instead of hanging.
+// flight returns runtime_away instead of hanging. Discover is cache-only, so a
+// blocking session.close call exercises the Done race.
 func TestDriverDoneUnblocks(t *testing.T) {
 	conn := newFakeConn()
 	release := make(chan struct{})
@@ -226,7 +255,7 @@ func TestDriverDoneUnblocks(t *testing.T) {
 	d := New(conn, allCaps())
 
 	done := make(chan error, 1)
-	go func() { _, err := d.Discover(context.Background()); done <- err }()
+	go func() { done <- d.Stop(context.Background(), testBinding()) }()
 	conn.closeDone() // peer vanished
 	select {
 	case err := <-done:
