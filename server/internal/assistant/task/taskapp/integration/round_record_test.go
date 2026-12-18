@@ -337,6 +337,7 @@ func TestAutoLinkedParentEndStandsForItsRound(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		supervisedByMain(t, database, todoID, now.Add(-time.Minute))
 		s.Close()
 		s = rr5Restart(t, hub, database, true)
 		_ = readStaleTodo(t, s, todoID)
@@ -377,9 +378,7 @@ func TestAutoLinkedParentEndStandsForItsRound(t *testing.T) {
 		hub.setSessions("box", cHist, pHist)
 		rr5NodeSessions(s, "box", cHist, pHist)
 
-		ok := runLoopFor(t, s, 4*time.Second, func() bool {
-			return hub.judgeCalls.Load()-callsBefore >= 1 && len(readTodoReceipts(t, database, todoID)) > 0
-		})
+		ok := runLoopFor(t, s, 4*time.Second, func() bool { return judgedForReview(t, s, hub, database, todoID, callsBefore) })
 		judged := hub.judgeCalls.Load() - callsBefore
 		receipts := readTodoReceipts(t, database, todoID)
 		if !ok || judged != 1 || len(receipts) == 0 {
@@ -410,6 +409,7 @@ func TestAutoLinkedParentEndStandsForItsRound(t *testing.T) {
 		hub.setConnectedAt("box", conn1)
 
 		const todoID = "todo_r5adv4_creation_autolink"
+		s := rr5Restart(t, hub, database, true) // a service has set the database up for to-dos
 		now := time.Now().UTC()
 		if err := database.CreateTodo(ctx, db.TodoRow{
 			ID: todoID, Title: "Creation-ID autolinked task", ItemType: db.ItemTypeTask,
@@ -417,7 +417,9 @@ func TestAutoLinkedParentEndStandsForItsRound(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		s := rr5Restart(t, hub, database, true)
+		supervisedByMain(t, database, todoID, now.Add(-time.Minute))
+		s.Close()
+		s = rr5Restart(t, hub, database, true)
 		_ = readStaleTodo(t, s, todoID)
 
 		parentID := "01a27901-r5adv4-auto-parent"
@@ -464,9 +466,7 @@ func TestAutoLinkedParentEndStandsForItsRound(t *testing.T) {
 		hub.setSessions("box", cHist, pHist)
 		rr5NodeSessions(s, "box", cHist, pHist)
 
-		ok := runLoopFor(t, s, 4*time.Second, func() bool {
-			return hub.judgeCalls.Load()-callsBefore >= 1 && len(readTodoReceipts(t, database, todoID)) > 0
-		})
+		ok := runLoopFor(t, s, 4*time.Second, func() bool { return judgedForReview(t, s, hub, database, todoID, callsBefore) })
 		judged := hub.judgeCalls.Load() - callsBefore
 		receipts := readTodoReceipts(t, database, todoID)
 		if !ok || judged != 1 || len(receipts) == 0 {
@@ -496,10 +496,12 @@ func TestAutoLinkedParentEndStandsForItsRound(t *testing.T) {
 		})
 		runSupervisionSweeps(t, s, hub.settleIntegrationHub, 4)
 
+		reopened := time.Now().UTC()
 		if code, body := resumeHTTPJSON(t, s, http.MethodPatch, "/api/v1/todos/"+todoID, map[string]any{"done": false}); code != http.StatusOK {
 			t.Fatalf("reopen todo: %d %s", code, body)
 		}
 		linkSpawnedChild(t, s, todoID, "box", childID, "Reopened child", "box/"+parentID)
+		roundStored(t, database, todoID, reopened, parentID, childID) // the reopened round's starts outlive the restart
 		callsBefore := hub.judgeCalls.Load()
 		receiptsBefore := len(readTodoReceipts(t, database, todoID))
 
@@ -525,7 +527,7 @@ func TestAutoLinkedParentEndStandsForItsRound(t *testing.T) {
 				judged, readTodoReceipts(t, database, todoID))
 		}
 
-		t3 := t2.Add(2 * time.Second)
+		t3 := time.Now().UTC() // the fresh end closes now, after the hold above
 		hub.setItems(parentID, closedCodexItems(t3, "r5adv4-reopen-p2", "Fresh reopened round 2 reply.")...)
 		p2Hist := exitedRow("box", parentID, "Codex parent", "codex", "codex_history", false, "", proto.SessionCapabilities{Read: true}, t3, 31)
 		hub.setSessions("box", c2Hist, p2Hist)
@@ -565,6 +567,48 @@ func settleLinks(t *testing.T, s *assistant.Service, hub *rrHub, database *db.DB
 		return true
 	})
 	runSupervisionSweeps(t, s, hub.settleIntegrationHub, 2)
+}
+
+// supervisedByMain has the main conversation supervise task todoID from at, as a task handed out by it is: a task made
+// without a supervisor would join main only as the sweep finds its first turn ended, which a judgment of that turn
+// already under way then drops as stale (and judges again).
+func supervisedByMain(t *testing.T, database *db.DB, todoID string, at time.Time) {
+	t.Helper()
+	if err := database.PutTodoSupervision(t.Context(), db.TodoSupervisionRow{TodoID: todoID, Supervisor: "main0001", UpdatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// judgedForReview reports whether task todoID was judged since callsBefore judge calls, its receipt is in the feed and
+// the judgment is stored: the task waits for review (so the test does not end with the judgment still being written).
+func judgedForReview(t *testing.T, s *assistant.Service, hub *rrHub, database *db.DB, todoID string, callsBefore int32) bool {
+	t.Helper()
+	cur := readStaleTodo(t, s, todoID)
+	return hub.judgeCalls.Load()-callsBefore >= 1 && len(readTodoReceipts(t, database, todoID)) > 0 &&
+		cur.Supervision != nil && cur.Supervision.State == "pending_review"
+}
+
+// roundStored waits until the database's record of task todoID's round starts has one for each of sids read since since.
+func roundStored(t *testing.T, database *db.DB, todoID string, since time.Time, sids ...string) {
+	t.Helper()
+	type start struct {
+		Session string    `json:"session"`
+		At      time.Time `json:"at"`
+	}
+	waitSettleUntil(t, "round starts stored", 5*time.Second, func() bool {
+		var rounds map[string]struct {
+			Links []start `json:"links"`
+		}
+		if _, err := database.Setting(t.Context(), "assistant.task_rounds", &rounds); err != nil {
+			return false
+		}
+		for _, sid := range sids {
+			if !slices.ContainsFunc(rounds[todoID].Links, func(l start) bool { return l.Session == sid && !l.At.Before(since) }) {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 // startLoop runs s's supervision loop until the stop it gives is called; stop waits for the loop to end.
