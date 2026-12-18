@@ -212,6 +212,6 @@ func (s *Service) allStoppedGroup(ctx context.Context, t Todo, tasks []Todo, lis
 			group.sessions = append(group.sessions, c)
 		}
 	}
-	group.proven = s.roundProofs(t, group.sessions).ProvenSet(group.sessions)
+	group.proven = s.roundProofs(ctx, t, group.sessions).ProvenSet(group.sessions)
 	return group
 }

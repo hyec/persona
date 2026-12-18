@@ -176,7 +176,7 @@ func TestRoundProofsRankAndLabels(t *testing.T) {
 	clean := map[string]string{"in-round": "within", "stale": "before"}
 	all := []proto.Session{inRound, stale, aborted, abortedMain, unread, live}
 	p := roundProofsOf(all, nil, clean, "aborted", "aborted-main")
-	for sid, want := range map[string]int{"live": 0, "in-round": 1, "unread": 1, "stale": 2, "aborted": 3, "aborted-main": 3} {
+	for sid, want := range map[string]int{"live": 0, "in-round": 1, "stale": 2, "unread": 3, "aborted": 4, "aborted-main": 4} {
 		if got := p.Rank(proto.Session{MachineID: "box", SessionID: sid}); got != want {
 			t.Errorf("Rank(%s) = %d, want %d", sid, got, want)
 		}
@@ -195,12 +195,40 @@ func TestRoundProofsRankAndLabels(t *testing.T) {
 		t.Errorf("representative = %s, want a stopped session over an aborted child", got)
 	}
 	if got := pick(inRound, unread); got != "in-round" {
-		t.Errorf("representative = %s, want the newest of the same rank", got)
+		t.Errorf("representative = %s, want a proven clean end over a stopped session with nothing proven", got)
+	}
+	if got := pick(unread, aborted); got != "unread" {
+		t.Errorf("representative = %s, want a stopped session over an aborted child", got)
 	}
 	if got := p.AbortedLabels(live); len(got) != 1 || got[0] != "box / aborted" {
 		t.Errorf("AbortedLabels = %v, want only the aborted sub-agent (never a main session)", got)
 	}
 	if got := p.AbortedLabels(aborted); len(got) != 0 {
 		t.Errorf("AbortedLabels must leave out the representative: %v", got)
+	}
+}
+
+// TestRoundProofsKeepWhatTheyRead: proofs answer from what they read and saw, not from what is on record later: a proof
+// dropped from the record (a computer that connected again) does not turn an aborted child into a peer of a clean
+// parent, and where the round starts is read again with the same proofs (Relink).
+func TestRoundProofsKeepWhatTheyRead(t *testing.T) {
+	round := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	child, parent := historyRow("child", true, round.Add(2*time.Minute)), historyRow("parent", false, round.Add(time.Minute))
+	onRecord := map[string]bool{"child": true}
+	p := NewRoundProofs([]proto.Session{child, parent}, func(c proto.Session, end string) (bool, RoundStart) {
+		return c.IsSubagent, RoundStart{end: end, base: "before", known: true}
+	}, func(c proto.Session) (bool, bool, string) { return false, onRecord[c.SessionID], "" })
+	if p.Saw(parent, false, "within") || !p.Released(child) {
+		t.Fatal("a clean parent end within the round did not release the child")
+	}
+	delete(onRecord, "child") // the record drops it meanwhile
+	if rep, _ := SelectRankedSession(p.SettledRows([]proto.Session{child, parent}), p.Rank); rep.SessionID != "parent" {
+		t.Errorf("representative = %s, want the clean parent over the newer aborted child", rep.SessionID)
+	}
+	earlier := p.Relink(func(c proto.Session, end string) (bool, RoundStart) {
+		return c.IsSubagent, RoundStart{end: end, base: "within", known: true}
+	})
+	if earlier.Clean() || earlier.Released(child) || !earlier.Aborted(child) {
+		t.Error("relinked to a round that starts at the parent's end, the child is still released")
 	}
 }

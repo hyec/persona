@@ -108,7 +108,7 @@ func (s *Service) verifyReconnectRows(ctx context.Context, machine string, connA
 		}
 	}
 	t, _ := s.taskOf(ctx, machine, rows[0].SessionID)
-	p := taskapp.NewRoundProofs(rows, s.roundLink(t), func(c proto.Session) (bool, bool, string) {
+	p := taskapp.NewRoundProofs(rows, s.roundLink(ctx, t), func(c proto.Session) (bool, bool, string) {
 		return !interrupted[c.SessionID], interrupted[c.SessionID], ends[c.SessionID]
 	})
 	for _, row := range rows {
@@ -123,7 +123,7 @@ func (s *Service) verifyReconnectRows(ctx context.Context, machine string, connA
 	if p.Holds(rows) { // the task's links outside the batch, on any computer, as listed and proven now, may stand for it
 		raw := s.taskAgentsIn(ctx, t, machineSessions{})
 		all := taskapp.WithRows(rows, currentTaskAgents(raw, supersededAgents(t, raw)))
-		if s.proveStoppedAgents(ctx, t, all); s.roundProofs(t, all).Holds(rows) {
+		if _, q := s.proveStoppedRound(ctx, t, all); q.Holds(rows) {
 			return proto.Session{}, false, false
 		}
 	}

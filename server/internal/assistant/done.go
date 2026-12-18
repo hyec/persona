@@ -561,7 +561,12 @@ func (s *Service) autoFinishTaskMode(t Todo, work time.Time, worked bool, immedi
 // (accepted, cancelled, closed by hand, or a review that has written its acceptance and not closed the to-do yet)
 // gets none of it: the judgment is of work that is over (#7539).
 func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, worked bool, c taskDoneCheck, err error) {
-	defer s.markRound(ctx, t.ID, true, nil, nil) // the round its judgment closes: the next starts where its links are now
+	var closed time.Time // once the judgment is written: the round it closes, whose ends count no more (markRound)
+	defer func() {
+		if !closed.IsZero() {
+			s.markRound(ctx, t.ID, closed)
+		}
+	}()
 	if cur, ok := s.todoNow(t.ID); ok && cur.hasTaskRuntime() && !sameTaskRuntime(t, cur) {
 		s.discardTurnJudgment(ctx, t.ID, work, false)
 		return
@@ -604,6 +609,7 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 				}
 				return
 			}
+			closed = time.Now().UTC()
 			if !c.WouldClose {
 				s.logf("task %s: not closed: %s (%s)", t.ID, c.Verdict, c.Reason)
 				if !s.isOutageCausedUnjudged(ctx, t, c, nil) {
@@ -677,6 +683,7 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 			}) {
 			s.logf("task %s: review deferred until %s (recent owner input)", t.ID, until.UTC().Format(time.RFC3339))
 			s.todosChanged(ctx)
+			closed = time.Now().UTC()
 			return
 		}
 	}
@@ -690,6 +697,9 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 	}
 	s.turnJudged(ctx, t.ID, c, err, "")     // on the turn's ledger before its signal: judged once, told once (task_turns.go)
 	s.superviseJudged(ctx, t, work, c, err) // never closed here: its supervisor reviews it (supervise.go)
+	if err == nil {
+		closed = time.Now().UTC()
+	}
 }
 
 // doneCheckRoute: POST /api/v1/todos/{id}/done-check runs the judgment on a todo as it is and answers it. Without

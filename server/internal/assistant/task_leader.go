@@ -923,7 +923,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	reworkCap := s.maxReworkRounds(ctx)
 	// The round view is re-read inside the write closure under completionMu:
 	// a turn start after the pre-check must invalidate the accept (#33827 P1).
-	v, _, err := s.updateSupervisionGuardedWithClose(ctx, t.ID, guard, func(v *Supervision) bool {
+	v, changed, err := s.updateSupervisionGuardedWithClose(ctx, t.ID, guard, func(v *Supervision) bool {
 		if verdict == reviewAccepted && v.AutoReview != nil {
 			if autoReviewErr = codereview.RunningAcceptRefusal(v.AutoReview.viewInput(t.ID, time.Now().UTC()), reviewFallback); autoReviewErr != nil {
 				return false
@@ -975,7 +975,9 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	if err != nil {
 		return "", s.taskCloseToolError(ctx, err, taskCloseGuideLeader)
 	}
-	s.markRound(ctx, t.ID, true, nil, nil) // reviewed: a new round starts where its links are now
+	if changed {
+		s.markRound(ctx, t.ID, time.Time{}) // reviewed: a new round starts where its links are now
+	}
 	if findingErr != nil {
 		return "", findingErr
 	}

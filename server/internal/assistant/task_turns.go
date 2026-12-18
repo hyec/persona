@@ -1083,8 +1083,8 @@ func (s *Service) noteProofRowAt(c proto.Session, conn time.Time, gen uint64, ab
 }
 
 // roundProofs is what the proofs cached on their computers' current connections say of t's agents for its round.
-func (s *Service) roundProofs(t Todo, agents []proto.Session) taskapp.RoundProofs {
-	link, b := s.roundLink(t), &s.tasks.turns
+func (s *Service) roundProofs(ctx context.Context, t Todo, agents []proto.Session) taskapp.RoundProofs {
+	link, b := s.roundLink(ctx, t), &s.tasks.turns
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return taskapp.NewRoundProofs(agents, link, func(c proto.Session) (bool, bool, string) {
@@ -1094,13 +1094,10 @@ func (s *Service) roundProofs(t Todo, agents []proto.Session) taskapp.RoundProof
 	})
 }
 
-// roundLink is t's taskapp.RoundLink: its round opened at the latest of its creation, reopening, check, owner wait and
-// reviews, or at a session's link, and starts on it where taskapp.RoundBases says (markRound).
-func (s *Service) roundLink(t Todo) taskapp.RoundLink {
+// roundOpens are the times a round of t opened at: its creation, reopening, reviews, owner wait and pending review.
+// A judgment's own (its check) is not one: a judgment closes a round once it is written (markRound).
+func roundOpens(t Todo) []*time.Time {
 	opens := []*time.Time{&t.CreatedAt, t.ReopenedAt}
-	if t.Check != nil {
-		opens = append(opens, &t.Check.At)
-	}
 	if v := t.Supervision; v != nil {
 		for _, r := range v.Reviews {
 			opens = append(opens, &r.At)
@@ -1109,30 +1106,52 @@ func (s *Service) roundLink(t Todo) taskapp.RoundLink {
 			opens = append(opens, &v.Waits.At)
 		}
 	}
-	return taskapp.NewRoundLink(opens, func(c proto.Session) (bool, time.Time, bool) {
+	return opens
+}
+
+// reviewedAt is when v last reviewed its task or had it wait for its owner: a round of it opens then (roundOpens).
+func reviewedAt(v *Supervision) (at time.Time) {
+	if v == nil {
+		return at
+	}
+	if n := len(v.Reviews); n > 0 {
+		at = v.Reviews[n-1].At
+	}
+	if v.Waits != nil && v.Waits.At.After(at) {
+		at = v.Waits.At
+	}
+	return at
+}
+
+// roundLink is t's taskapp.RoundLink: its round opened at the latest of roundOpens and the round its last judgment
+// closed, or at a session's link, and starts on it where taskapp.RoundBases says (markRound).
+func (s *Service) roundLink(ctx context.Context, t Todo) taskapp.RoundLink {
+	closed, base := s.tasks.rounds.Of(ctx, s.store(), t.ID)
+	return taskapp.NewRoundLink(append(roundOpens(t), &closed), func(c proto.Session) (bool, time.Time, bool) {
 		for _, a := range t.Agents {
 			if a.active() && a.MachineID == c.MachineID && a.SessionID == c.SessionID {
 				return true, a.LinkedAt, a.Source == sourceSpawned
 			}
 		}
 		return false, time.Time{}, false
-	}, s.tasks.rounds.Of(t.ID))
+	}, base)
 }
 
-// markRound records where task id's round starts on its active links (taskapp.RoundBases.Mark): as a round opens (fresh:
-// a judgment, review or reopening; prev, started: a link was written, of a session started for it) and for a held child.
-func (s *Service) markRound(ctx context.Context, id string, fresh bool, prev taskapp.RoundLink, started func(proto.Session) bool) {
+// markRound is the one way where task id's round starts is recorded (taskapp.RoundBases.Mark): after a link of it is
+// written (RoundBases.Linked), its round opens (a review, a wait, a reopening) or is closed by a judgment written at
+// closed (zero: none), and for a held child.
+func (s *Service) markRound(ctx context.Context, id string, closed time.Time) {
 	t, ok := s.todoNow(id)
-	if !s.tasks.rounds.Open(ctx, s.store(), id, fresh) || !ok || t.DoneAt != nil {
+	if !ok || t.DoneAt != nil {
 		return
 	}
-	var links []proto.Session
+	linked := map[[2]string]time.Time{}
 	for _, a := range t.Agents {
 		if a.active() {
-			links = append(links, proto.Session{MachineID: a.MachineID, SessionID: a.SessionID})
+			linked[[2]string{a.MachineID, a.SessionID}] = a.LinkedAt
 		}
 	}
-	s.tasks.rounds.Mark(ctx, s.store(), id, links, s.roundLink(t), prev, started, s.machineFresh, func(c proto.Session) (string, bool) {
+	s.tasks.rounds.Mark(ctx, s.store(), id, closed, taskapp.RoundOpened(roundOpens(t)), linked, s.machineFresh, func(c proto.Session) (string, bool) {
 		items, ok := s.lastTurnItems(ctx, c.MachineID, c.SessionID)
 		return taskapp.RoundEnd(items), ok
 	})
@@ -1176,15 +1195,21 @@ func (s *Service) invalidateMachineProofs(machine string) {
 	b.mu.Unlock()
 }
 
-// proveStoppedAgents settles the rows of task t its cached proofs prove (RoundProofs.SettledRows) and verifies any other
-// node-proven stopped, history-only, or archived row against its transcript (a native turn end on the current reachable
-// connection; an aborted read-only stopped child settles as non-representative once another link stands for the round).
+// proveStoppedAgents is proveStoppedRound's rows.
 func (s *Service) proveStoppedAgents(ctx context.Context, t Todo, listed []proto.Session) []proto.Session {
-	p, now, held := s.roundProofs(t, listed), s.taskActivityNow(), false
-	agents := p.SettledRows(listed)
-	var out []proto.Session
+	rows, _ := s.proveStoppedRound(ctx, t, listed)
+	return rows
+}
+
+// proveStoppedRound settles the rows of task t its proofs prove (RoundProofs.SettledRows): those cached, and those of
+// any other node-proven stopped, history-only, or archived row verified against its transcript (a native turn end on
+// the current reachable connection, kept on record; an aborted read-only stopped child settles as non-representative
+// once another link stands for the round). The proofs it settles them by come with them, for the one whose turn stands
+// for the round (RoundProofs.Rank): a proof on record a reconnection drops later changes neither.
+func (s *Service) proveStoppedRound(ctx context.Context, t Todo, listed []proto.Session) ([]proto.Session, taskapp.RoundProofs) {
+	p, now, held := s.roundProofs(ctx, t, listed), s.taskActivityNow(), false
 	b := &s.tasks.turns
-	for i, c := range agents {
+	for _, c := range p.SettledRows(listed) {
 		if !taskapp.ProvenStoppedRow(c) || !s.machineFresh(c.MachineID) {
 			continue
 		}
@@ -1206,23 +1231,14 @@ func (s *Service) proveStoppedAgents(ctx context.Context, t Todo, listed []proto
 			s.noteOpenRowEpoch(c, conn, gen)
 			continue
 		}
-		if s.noteProofRowAt(c, conn, gen, interrupted, end); p.Saw(c, interrupted, end) {
-			held = true
-			continue
-		}
-		if out == nil {
-			out = slices.Clone(agents)
-		}
-		out[i].Status = proto.StatusIdle
+		s.noteProofRowAt(c, conn, gen, interrupted, end)
+		held = p.Saw(c, interrupted, end) || held
 	}
-	if held { // a held child: where the round starts on links not read since it opened, and a clean end read above
-		s.markRound(ctx, t.ID, false, nil, nil)
-		return s.roundProofs(t, listed).SettledRows(listed)
+	if held { // a held child: where the round starts on links not read since it opened
+		s.markRound(ctx, t.ID, time.Time{})
+		p = p.Relink(s.roundLink(ctx, t))
 	}
-	if out != nil {
-		return out
-	}
-	return agents
+	return p.SettledRows(listed), p
 }
 
 // taskJudging marks the end of a turn of todo as being handled, from its receipt's reservation to its judgment
@@ -1255,7 +1271,7 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 	if missing {
 		agents = append(slices.Clone(agents), pending)
 	}
-	now, actNow, allFresh, p := time.Now(), s.taskActivityNow(), true, s.roundProofs(t, agents)
+	now, actNow, allFresh, p := time.Now(), s.taskActivityNow(), true, s.roundProofs(ctx, t, agents)
 	b := &s.tasks.turns
 	b.mu.Lock()
 	if !s.turnsLocked(ctx) {
@@ -1316,7 +1332,8 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 		confirmed = confirmed || c.Status != proto.StatusOffline && c.CreationID() == t.ID
 	}
 	startUnknown := known && e.Signal != nil && e.Signal.Kind == sigUnjudged && e.Signal.Key == "start-unknown@"+t.ID && confirmed
-	if len(candidates) == 0 {
+	fallback := len(candidates) == 0 // the representative, picked before a stopped row's last turn was read
+	if fallback {
 		if waiting || !taskAgentsSettledCurrent(t, probe, gone) {
 			b.mu.Unlock()
 			s.flushWatchTurnSignals(ctx, t, startUnknown, tell)
@@ -1394,7 +1411,8 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 		}) {
 			s.restoreUnlinkedJudgment(recoveryCtx, t, e)
 		}
-		for _, row := range candidates {
+		for i := 0; i < len(candidates); i++ {
+			row := candidates[i]
 			key, look := turnRecoveryKey{Todo: t.ID, Machine: row.MachineID, Session: row.SessionID}, lookOf(row)
 			_, conn := s.machineProofEpoch(row.MachineID)
 			b.mu.Lock()
@@ -1405,6 +1423,13 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 				continue
 			}
 			looked := s.recoverTurn(recoveryCtx, t, row)
+			if unjudged := e.State == turnDone && !e.settled() && (e.Machine != row.MachineID || e.Session != row.SessionID); fallback &&
+				i == 0 && known && unjudged && s.roundProofs(recoveryCtx, t, agents).Aborted(row) {
+				// An aborted child stands for nothing: the agent whose turn the ledger has unjudged is looked at instead.
+				if j := slices.IndexFunc(agents, func(c proto.Session) bool { return c.MachineID == e.Machine && c.SessionID == e.Session }); j >= 0 {
+					candidates = append(candidates, agents[j])
+				}
+			}
 			b.mu.Lock()
 			if looked {
 				b.looked[key] = look
@@ -1537,7 +1562,7 @@ func (s *Service) recoverUnjudgedResumed(ctx context.Context, t Todo, curRaw []p
 			return
 		}
 	}
-	agents := s.proveStoppedAgents(ctx, cur, curRaw)
+	agents, proofs := s.proveStoppedRound(ctx, cur, curRaw)
 	if !taskAgentsSettledCurrent(cur, agents, gone) {
 		return
 	}
@@ -1548,7 +1573,7 @@ func (s *Service) recoverUnjudgedResumed(ctx context.Context, t Todo, curRaw []p
 			return
 		}
 	}
-	target, ok := taskapp.SelectRankedSession(agents, s.roundProofs(cur, curRaw).Rank)
+	target, ok := taskapp.SelectRankedSession(agents, proofs.Rank)
 	if !ok {
 		return
 	}
@@ -1706,7 +1731,7 @@ func (s *Service) recoverTurn(ctx context.Context, t Todo, last proto.Session) (
 	}
 	end, closed := turnEndForSession(last, items)
 	interrupted := closed && taskapp.TurnEndInterrupted(items)
-	if interrupted && s.roundProofs(t, []proto.Session{last}).Releasable(last) {
+	if interrupted && s.roundProofs(ctx, t, []proto.Session{last}).Releasable(last) {
 		s.noteProofRowAt(last, conn, gen, true, taskapp.RoundEnd(items)) // ranks it after a peer whose clean end can stand for the round
 	}
 	ref := SessionRef{MachineID: last.MachineID, SessionID: last.SessionID}

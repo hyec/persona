@@ -2182,6 +2182,9 @@ func (s *Service) linkTodoSpace(ctx context.Context, todoID, mid, space string) 
 			linkedCount++
 		}
 	}
+	if linkedCount > 0 {
+		s.markRound(ctx, todoID, time.Time{})
+	}
 
 	s.linksChanged(ctx)
 	s.todosChanged(ctx)
@@ -2283,7 +2286,8 @@ func (s *Service) setTodoRowLocked(id string, row db.TodoRow, guard func(*Todo) 
 			s.notifyInboxTaskTerminal(todoTerminalEvent(out))
 		}
 		if reopened {
-			s.dropSourcePlan(id) // what was planned to be told may not be what it comes to now (todo_source.go)
+			go s.markRound(s.runCtx(), id, time.Time{}) // its new round starts where its links are now
+			s.dropSourcePlan(id)                        // what was planned to be told may not be what it comes to now (todo_source.go)
 			s.dropReopenedCheck(id)
 			s.workEvent("", "", todoReopenedEvent, reopenedEvent) // a wrong "done" in the work stats (agents_work_wrong_done.go)
 		}
@@ -2516,7 +2520,7 @@ func (s *Service) linkTodoAgentWithSourceAllowingDone(ctx context.Context, todoI
 type todoAgentLinkMode struct {
 	allowDone bool
 	recovered *proto.Session // A recovered Agent must still be unlinked when the link commits.
-	started   bool           // The session was started for this link: it has no turn before it (markRound).
+	started   bool           // The session was started for this link: it has no turn before it (RoundBases.Linked).
 	still     func() bool    // A decision made before the write lock must still hold under it (errTodoLinksChanged).
 }
 
@@ -2526,7 +2530,6 @@ func (s *Service) linkTodoAgentMembership(ctx context.Context, todoID, mid, sid,
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return err
 	}
-	was, _ := s.todoNow(todoID)
 	if !mode.allowDone {
 		if err := s.lockTodoWritingWithIdleFence(ctx, mid, sid); err != nil {
 			return err
@@ -2552,9 +2555,7 @@ func (s *Service) linkTodoAgentMembership(ctx context.Context, todoID, mid, sid,
 		s.dispatchRolePipelineForTodo(ctx, todoID)
 	}
 	s.noteTodoCustody(ctx, todoID, mid, sid, source)
-	s.markRound(ctx, todoID, false, s.roundLink(was), func(c proto.Session) bool {
-		return (len(runs) > 0 || mode.started) && c.MachineID == mid && c.SessionID == sid
-	})
+	s.markRound(ctx, todoID, time.Time{})
 	if !mode.allowDone && startError == "" {
 		if todo, ok := s.todoNow(todoID); ok {
 			s.reconcileOpenPlansForTodo(ctx, todo)
@@ -2670,9 +2671,12 @@ func (s *Service) writeTodoAgentMembership(ctx context.Context, todoID, mid, sid
 	}
 
 	if target, ok := s.todos.todos[todoID]; ok {
-		found := false
+		found, was := false, time.Time{}
 		for i := range target.Agents {
 			if target.Agents[i].MachineID == mid && target.Agents[i].SessionID == sid {
+				if target.Agents[i].active() && target.DoneAt == nil {
+					was = target.Agents[i].LinkedAt // it stays linked: its round starts where it did
+				}
 				target.Agents[i].ReleasedAt = nil
 				target.Agents[i].DismissedAt = nil
 				target.Agents[i].Source = source
@@ -2698,6 +2702,7 @@ func (s *Service) writeTodoAgentMembership(ctx context.Context, todoID, mid, sid
 			target.Agents = append(target.Agents, TodoAgent{MachineID: mid, SessionID: sid, LinkedAt: now, Title: title, Cwd: cwd,
 				Agent: agent, StartError: startError, Source: source, Via: via})
 		}
+		s.tasks.rounds.Linked(todoID, proto.Session{MachineID: mid, SessionID: sid}, now, was, len(runs) > 0 || mode.started)
 		if source == "assistant_start" || source == sourceSpawned || source == sourceReview || source == "dispatched" {
 			s.recordAgentIntroduced(mid, sid)
 		}
