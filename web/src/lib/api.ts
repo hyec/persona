@@ -3,7 +3,7 @@ import { type SignOutDiagnostics, type SignOutReason, storedCredentials, storeCr
 
 import { MANAGER_HEADER, defaultManager, managerHeaderFor, shownManager } from "./manager-choice";
 import { BASE } from "./base";
-import { edgeAuthStatus, hubAuthRejected, intercepted, reloadForSignIn, responseContentType } from "./edge-auth";
+import { edgeAuthStatus, hubAuthRejected, hubRequestId, intercepted, reloadForSignIn, responseContentType } from "./edge-auth";
 import { requestCrumb } from "./error-hook";
 import { currentLanguage, t } from "../i18n";
 import { HubUnreachableError, isNetworkFailure, isProgramError } from "./network-failure";
@@ -256,7 +256,12 @@ function http401Diagnostics(path: string, res: Response, isJson: boolean): SignO
 }
 
 /** Only the Hub's own refusal may end the session. The header is authoritative; an older Hub is recognized by its
- *  JSON error body. A non-JSON proxy refusal was handled as edge sign-in interception before this point. */
+ *  JSON error body. A non-JSON proxy refusal was handled as edge sign-in interception before this point.
+ *
+ *  Keep the legacy JSON fallback for now: a cached web shell can still reach an older Hub, the transport has no
+ *  trustworthy Hub version to gate on (development builds are not semver-ordered), and not every Hub in a rolling
+ *  upgrade carries the marker yet. Remove the fallback only once the supported Hub floor emits the marker on all its
+ *  own auth refusals; until then a manager-relayed JSON 401 without the marker is a known false-positive risk. */
 function isHub401(res: Response, isJson: boolean, data: Record<string, unknown>): boolean {
   return res.status === 401 && (hubAuthRejected(res) || (isJson && typeof data.error === "string"));
 }
@@ -623,7 +628,7 @@ async function runSharedGet(key: string, entry: InFlightGet, path: string, init:
           }
           const msg = typeof data.error === "string" && data.error ? data.error : `HTTP ${res.status}`;
           noteCompat409(res.status, data);
-          throw new ApiError(res.status, msg, data, isJson, res.headers?.get("X-Request-Id") ?? undefined, path, retryAfterOf(res.headers), readFailed);
+          throw new ApiError(res.status, msg, data, isJson, hubRequestId(res), path, retryAfterOf(res.headers), readFailed);
         }
         return { data: compatibleEnvelope(data), rawText: text, isJson, headers: res.headers, status: res.status };
       } catch (e) {
@@ -702,7 +707,7 @@ async function request<T>(path: string, init: ApiOptions, binary = false): Promi
     }
     const msg = typeof data.error === "string" && data.error ? data.error : `HTTP ${res.status}`;
     noteCompat409(res.status, data);
-    throw new ApiError(res.status, msg, data, isJson, res.headers?.get("X-Request-Id") ?? undefined, path, retryAfterOf(res.headers), readFailed);
+    throw new ApiError(res.status, msg, data, isJson, hubRequestId(res), path, retryAfterOf(res.headers), readFailed);
   }
   onResponse?.(res.headers, res.status);
   return compatibleEnvelope(data) as T;

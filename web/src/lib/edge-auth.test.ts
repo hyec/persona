@@ -28,7 +28,14 @@ describe("what a layer in front of the hub answers with", () => {
     expect(intercepted(res(401))).toBe(false); // the hub's JSON 401 is the token's business
     expect(intercepted(res(401, "basic", "application/problem+json"))).toBe(false);
     expect(intercepted(res(401, "basic", "text/plain", false, { "X-Persona-Auth": "rejected" }))).toBe(false);
+    for (const status of [401, 403, 407, 511]) {
+      // A manager or the Hub itself can relay a non-JSON error; its request id proves it reached the Hub.
+      expect(intercepted(res(status, "basic", "text/plain", false, { "X-Request-Id": "1234abcd" }))).toBe(false);
+    }
     expect(intercepted(res(500, "basic", "text/plain"))).toBe(false);
+  });
+  it("does not let a request id mask an edge redirect", () => {
+    expect(intercepted(res(302, "basic", "text/plain", false, { "X-Request-Id": "1234abcd" }))).toBe(true);
   });
 });
 
