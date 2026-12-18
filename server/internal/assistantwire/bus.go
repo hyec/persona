@@ -736,6 +736,9 @@ var Routes = []string{
 	// Hub transcription's gap uploads (meeting_transcribe.go there, "Phase 5: hub transcription"); its audio socket is
 	// one of SocketRoutes.
 	"PUT /api/v1/recordings/{id}/audio",
+	// All-day audio staging: the upload switch and sealing a finished part (day_audio_upload.go, meeting_audio.go there).
+	"PUT /api/v1/recordings/day-audio-upload",
+	"POST /api/v1/recordings/{id}/audio/complete",
 }
 
 // SocketRoutes are the assistant's routes that upgrade to a WebSocket. The hub relays them over a relay stream
