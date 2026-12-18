@@ -50,6 +50,9 @@ func roundOf(b *RoundBases, todo string, opened, linked time.Time, links ...stri
 
 func session(id string) proto.Session { return proto.Session{MachineID: "box", SessionID: id} }
 
+// online says every computer is on its current connection.
+func online(string) bool { return true }
+
 // TestRoundBasesMarkAndRestart: a start is read once per round and link, survives a restart (a new RoundBases over
 // the same store), stands until a new round forgets it, and is never taken from a link that cannot be read.
 func TestRoundBasesMarkAndRestart(t *testing.T) {
@@ -67,11 +70,11 @@ func TestRoundBasesMarkAndRestart(t *testing.T) {
 		t.Fatal("Open failed on a readable store")
 	}
 	links := []proto.Session{session("parent"), session("offline")}
-	b.Mark(ctx, st, "todo", links, roundOf(&b, "todo", opened, opened, "parent", "offline"), nil, read)
+	b.Mark(ctx, st, "todo", links, roundOf(&b, "todo", opened, opened, "parent", "offline"), nil, nil, online, read)
 	if reads != 2 {
 		t.Fatalf("reads = %d, want one for each link", reads)
 	}
-	b.Mark(ctx, st, "todo", links, roundOf(&b, "todo", opened, opened, "parent", "offline"), nil, read)
+	b.Mark(ctx, st, "todo", links, roundOf(&b, "todo", opened, opened, "parent", "offline"), nil, nil, online, read)
 	if reads != 3 {
 		t.Fatalf("reads = %d: a link with a start is read again, or an unreadable one is not tried again", reads)
 	}
@@ -116,12 +119,12 @@ func TestRoundBasesLinkedAgain(t *testing.T) {
 	read := func(c proto.Session) (string, bool) { return ends[c.SessionID], true }
 	var b RoundBases
 	b.Open(ctx, st, "todo", false)
-	b.Mark(ctx, st, "todo", []proto.Session{session("parent"), session("back")}, roundOf(&b, "todo", opened, first, "parent", "back"), nil, read)
+	b.Mark(ctx, st, "todo", []proto.Session{session("parent"), session("back")}, roundOf(&b, "todo", opened, first, "parent", "back"), nil, nil, online, read)
 	ends["parent"], ends["back"] = "k2", "b2" // both wrote an end since
 	_, read1, _ := b.Of("todo")(session("back"))
 	relinked := read1.Add(time.Nanosecond)              // linked again after the starts were read, before this Mark
 	was := roundOf(&b, "todo", opened, first, "parent") // "back" was released then
-	b.Mark(ctx, st, "todo", []proto.Session{session("parent"), session("back")}, roundOf(&b, "todo", opened, relinked, "parent", "back"), was, read)
+	b.Mark(ctx, st, "todo", []proto.Session{session("parent"), session("back")}, roundOf(&b, "todo", opened, relinked, "parent", "back"), was, nil, online, read)
 	link := roundOf(&b, "todo", opened, relinked, "parent", "back")
 	if _, r := link(session("parent"), "k2"); !r.Counts() {
 		t.Error("a link linked again while active lost its start: its end since does not count")
@@ -133,11 +136,11 @@ func TestRoundBasesLinkedAgain(t *testing.T) {
 	// start does not stand for the new round.
 	var c RoundBases
 	c.Open(ctx, &memoryRoundStore{}, "todo", false)
-	c.Mark(ctx, nil, "todo", []proto.Session{session("parent")}, roundOf(&c, "todo", opened, first, "parent"), nil, read)
+	c.Mark(ctx, nil, "todo", []proto.Session{session("parent")}, roundOf(&c, "todo", opened, first, "parent"), nil, nil, online, read)
 	_, read2, _ := c.Of("todo")(session("parent"))
 	review := read2.Add(time.Nanosecond)
 	before := roundOf(&c, "todo", opened, first, "parent")
-	c.Mark(ctx, nil, "todo", []proto.Session{session("parent")}, roundOf(&c, "todo", review, review, "parent"), before, func(proto.Session) (string, bool) { return "", false })
+	c.Mark(ctx, nil, "todo", []proto.Session{session("parent")}, roundOf(&c, "todo", review, review, "parent"), before, nil, online, func(proto.Session) (string, bool) { return "", false })
 	if _, r := roundOf(&c, "todo", review, review, "parent")(session("parent"), "k3"); r.known {
 		t.Error("a start read before a later mark was carried over a link written again")
 	}
@@ -155,9 +158,9 @@ func TestRoundBasesKeep(t *testing.T) {
 		links = append(links, session(fmt.Sprintf("s%d", i)))
 	}
 	for i := range 300 {
-		b.Mark(ctx, st, fmt.Sprintf("closed%d", i), links[:1], roundOf(&b, "", opened, opened), nil, func(proto.Session) (string, bool) { return "k1", true })
+		b.Mark(ctx, st, fmt.Sprintf("closed%d", i), links[:1], roundOf(&b, "", opened, opened), nil, nil, online, func(proto.Session) (string, bool) { return "k1", true })
 	}
-	b.Mark(ctx, st, "open", links, roundOf(&b, "open", opened, opened), nil, func(proto.Session) (string, bool) { return "k1", true })
+	b.Mark(ctx, st, "open", links, roundOf(&b, "open", opened, opened), nil, nil, online, func(proto.Session) (string, bool) { return "k1", true })
 	b.Keep(ctx, st, func(todo string) bool { return todo == "open" })
 	var after RoundBases
 	after.Open(ctx, st, "open", false)
@@ -166,5 +169,47 @@ func TestRoundBasesKeep(t *testing.T) {
 	}
 	if got := len(after.tasks["open"]); got != 5000 {
 		t.Fatalf("starts of the open task = %d, want all 5000 links", got)
+	}
+}
+
+// TestRoundBasesStartedSession: a session started for the task just now has no turn before it: its start is no end,
+// recorded with no read of its transcript, and its first end counts.
+func TestRoundBasesStartedSession(t *testing.T) {
+	ctx, st := context.Background(), &memoryRoundStore{}
+	opened := time.Now().UTC().Add(-time.Minute)
+	reads := 0
+	var b RoundBases
+	b.Open(ctx, st, "todo", false)
+	b.Mark(ctx, st, "todo", []proto.Session{session("new"), session("old")}, roundOf(&b, "todo", opened, opened, "new", "old"), nil,
+		func(c proto.Session) bool { return c.SessionID == "new" }, online,
+		func(proto.Session) (string, bool) { reads++; return "k0", true })
+	if reads != 1 {
+		t.Fatalf("reads = %d, want only the session that was not started for the task", reads)
+	}
+	link := roundOf(&b, "todo", opened, opened, "new", "old")
+	if _, r := link(session("new"), "k1"); !r.Counts() {
+		t.Error("the first end of a session started for the task does not count")
+	}
+	if _, r := link(session("old"), "k0"); r.Counts() {
+		t.Error("an existing session's end from before its link counts")
+	}
+}
+
+// TestRoundBasesOfflineComputer: a link on a computer that is not on its current connection is not read, and has no
+// start until a later Mark finds it there.
+func TestRoundBasesOfflineComputer(t *testing.T) {
+	ctx, opened := context.Background(), time.Now().UTC().Add(-time.Minute)
+	reads := 0
+	read := func(proto.Session) (string, bool) { reads++; return "k1", true }
+	var b RoundBases
+	b.Open(ctx, nil, "todo", false)
+	b.Mark(ctx, nil, "todo", []proto.Session{session("parent")}, roundOf(&b, "todo", opened, opened, "parent"), nil, nil,
+		func(string) bool { return false }, read)
+	if _, r := roundOf(&b, "todo", opened, opened, "parent")(session("parent"), "k2"); reads != 0 || r.known {
+		t.Fatalf("an offline computer was read (%d) or its link has a start", reads)
+	}
+	b.Mark(ctx, nil, "todo", []proto.Session{session("parent")}, roundOf(&b, "todo", opened, opened, "parent"), nil, nil, online, read)
+	if _, r := roundOf(&b, "todo", opened, opened, "parent")(session("parent"), "k2"); reads != 1 || !r.Counts() {
+		t.Fatalf("once connected, the link was not read (%d) or a new end does not count", reads)
 	}
 }

@@ -1094,9 +1094,8 @@ func (s *Service) roundProofs(t Todo, agents []proto.Session) taskapp.RoundProof
 	})
 }
 
-// roundLink is t's taskapp.RoundLink: a sub-agent is one its row or its link's source ("spawned") says is; the round
-// opened at the latest of t's creation, reopening, check, owner wait and reviews, or at a session's link, and starts
-// on it where taskapp.RoundBases says (markRound: each judgment reads the starts of the next round).
+// roundLink is t's taskapp.RoundLink: its round opened at the latest of its creation, reopening, check, owner wait and
+// reviews, or at a session's link, and starts on it where taskapp.RoundBases says (markRound).
 func (s *Service) roundLink(t Todo) taskapp.RoundLink {
 	opens := []*time.Time{&t.CreatedAt, t.ReopenedAt}
 	if t.Check != nil {
@@ -1121,8 +1120,8 @@ func (s *Service) roundLink(t Todo) taskapp.RoundLink {
 }
 
 // markRound records where task id's round starts on its active links (taskapp.RoundBases.Mark): as a round opens (fresh:
-// a judgment, review or reopening; prev: the task's before a link was written) and as the sweep proves its stopped rows.
-func (s *Service) markRound(ctx context.Context, id string, fresh bool, prev taskapp.RoundLink) {
+// a judgment, review or reopening; prev, started: a link was written, of a session started for it) and for a held child.
+func (s *Service) markRound(ctx context.Context, id string, fresh bool, prev taskapp.RoundLink, started func(proto.Session) bool) {
 	t, ok := s.todoNow(id)
 	if !s.tasks.rounds.Open(ctx, s.store(), id, fresh) || !ok || t.DoneAt != nil {
 		return
@@ -1133,12 +1132,9 @@ func (s *Service) markRound(ctx context.Context, id string, fresh bool, prev tas
 			links = append(links, proto.Session{MachineID: a.MachineID, SessionID: a.SessionID})
 		}
 	}
-	s.tasks.rounds.Mark(ctx, s.store(), id, links, s.roundLink(t), prev, func(c proto.Session) (string, bool) {
-		if !s.machineFresh(c.MachineID) {
-			return "", false
-		}
+	s.tasks.rounds.Mark(ctx, s.store(), id, links, s.roundLink(t), prev, started, s.machineFresh, func(c proto.Session) (string, bool) {
 		items, ok := s.lastTurnItems(ctx, c.MachineID, c.SessionID)
-		return taskapp.RoundEnd(items), ok && s.machineFresh(c.MachineID)
+		return taskapp.RoundEnd(items), ok
 	})
 }
 
@@ -1184,7 +1180,6 @@ func (s *Service) invalidateMachineProofs(machine string) {
 // node-proven stopped, history-only, or archived row against its transcript (a native turn end on the current reachable
 // connection; an aborted read-only stopped child settles as non-representative once another link stands for the round).
 func (s *Service) proveStoppedAgents(ctx context.Context, t Todo, listed []proto.Session) []proto.Session {
-	s.markRound(ctx, t.ID, false, nil)
 	p, now, held := s.roundProofs(t, listed), s.taskActivityNow(), false
 	agents := p.SettledRows(listed)
 	var out []proto.Session
@@ -1220,8 +1215,9 @@ func (s *Service) proveStoppedAgents(ctx context.Context, t Todo, listed []proto
 		}
 		out[i].Status = proto.StatusIdle
 	}
-	if held && p.Clean() {
-		return s.roundProofs(t, listed).SettledRows(listed) // a clean end read above may stand for a held child
+	if held { // a held child: where the round starts on links not read since it opened, and a clean end read above
+		s.markRound(ctx, t.ID, false, nil, nil)
+		return s.roundProofs(t, listed).SettledRows(listed)
 	}
 	if out != nil {
 		return out

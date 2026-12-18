@@ -2493,7 +2493,7 @@ func (s *Service) linkTodoAgent(ctx context.Context, todoID, mid, sid, title, cw
 func (s *Service) newLinkedTodo(ctx context.Context, title, notes, machine, sid, cwd, agent string) (string, error) {
 	todo, err := s.newTodo(ctx, title, notes, "", "", true)
 	if err == nil {
-		err = s.linkTodoAgent(ctx, todo.ID, machine, sid, title, cwd, agent)
+		err = s.linkTodoAgentMembership(ctx, todo.ID, machine, sid, title, cwd, agent, "", "manual", "", todoAgentLinkMode{started: true})
 	}
 	return todo.ID, err
 }
@@ -2516,6 +2516,7 @@ func (s *Service) linkTodoAgentWithSourceAllowingDone(ctx context.Context, todoI
 type todoAgentLinkMode struct {
 	allowDone bool
 	recovered *proto.Session // A recovered Agent must still be unlinked when the link commits.
+	started   bool           // The session was started for this link: it has no turn before it (markRound).
 	still     func() bool    // A decision made before the write lock must still hold under it (errTodoLinksChanged).
 }
 
@@ -2551,7 +2552,9 @@ func (s *Service) linkTodoAgentMembership(ctx context.Context, todoID, mid, sid,
 		s.dispatchRolePipelineForTodo(ctx, todoID)
 	}
 	s.noteTodoCustody(ctx, todoID, mid, sid, source)
-	s.markRound(ctx, todoID, false, s.roundLink(was)) // where its round starts on the link: what the session had closed with before it
+	s.markRound(ctx, todoID, false, s.roundLink(was), func(c proto.Session) bool {
+		return (len(runs) > 0 || mode.started) && c.MachineID == mid && c.SessionID == sid
+	})
 	if !mode.allowDone && startError == "" {
 		if todo, ok := s.todoNow(todoID); ok {
 			s.reconcileOpenPlansForTodo(ctx, todo)
