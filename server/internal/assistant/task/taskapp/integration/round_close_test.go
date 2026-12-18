@@ -318,7 +318,7 @@ func TestConcurrentLinksKeepARelinkedStart(t *testing.T) {
 }
 
 // outageStore is the database whose writes all fail once the judgment's check is written (armed), until healed; it
-// counts the writes of supervision it refused.
+// counts the writes it refused.
 type outageStore struct {
 	*db.DB
 	armed, down atomic.Bool
@@ -332,6 +332,7 @@ func (w *outageStore) PutSetting(ctx context.Context, key string, v any) error {
 		}
 	}
 	if w.down.Load() {
+		w.refused.Add(1)
 		return errors.New("simulated transient database write outage")
 	}
 	return w.DB.PutSetting(ctx, key, v)
@@ -345,8 +346,8 @@ func (w *outageStore) PutTodoSupervision(ctx context.Context, r db.TodoSupervisi
 	return w.DB.PutTodoSupervision(ctx, r)
 }
 
-// TestUnstoredJudgmentLeavesTheRoundOpen: a judgment whose writes the store refused (the turn's judgment, the review
-// it asks for) closes no round, so a sweep after the store heals stores no close either, and after a restart the same
+// TestUnstoredJudgmentLeavesTheRoundOpen: a judgment whose write the store refused (the turn's judgment) closes no
+// round and asks for no review, so a sweep after the store heals stores no close either, and after a restart the same
 // parent end next to the aborted child is judged and the task waits for its review.
 func TestUnstoredJudgmentLeavesTheRoundOpen(t *testing.T) {
 	restore := assistant.SetSuperviseTimings(10*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond)
