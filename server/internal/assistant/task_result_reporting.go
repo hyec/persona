@@ -214,11 +214,7 @@ func (s *Service) replaceDeferredTaskAction(ctx context.Context, id string, expe
 // receipt and normal supervisor routing, under the lock used for new work.
 func (s *Service) resumeDeferredTaskAction(ctx context.Context, t Todo, expected taskTurn) bool {
 	var closed time.Time // the close stored as the review is released (roundClosed): its round is marked past the lock
-	defer func(id string) {
-		if !closed.IsZero() {
-			s.markRound(ctx, id, closed)
-		}
-	}(t.ID)
+	defer markClosed(ctx, s, t.ID, &closed)
 	s.tasks.completionMu.Lock()
 	defer s.tasks.completionMu.Unlock()
 	e, ok := s.turnOf(ctx, t.ID)

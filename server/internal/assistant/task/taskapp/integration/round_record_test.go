@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
-	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -872,7 +872,7 @@ func TestReconnectDuringSettleNeverPicksTheAbortedChild(t *testing.T) {
 	cHist := exitedRow("box2", childID, "Aborted child", "codex", "codex_history", true, parentID, proto.SessionCapabilities{Read: true}, t1.Add(time.Second), 6)
 	var taken atomic.Int32
 	var armed atomic.Bool
-	t.Cleanup(taskapp.SetProofsTaken(func(todo string) {
+	t.Cleanup(roundbind.SetProofsTaken(func(todo string) {
 		if todo != todoID {
 			return
 		}

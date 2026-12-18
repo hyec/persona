@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/reviewgate"
-	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/supervision"
 	"github.com/nwverse/persona/server/internal/conversationlog/logread"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -333,11 +333,11 @@ func (s *Service) ownerResultHistory(ctx context.Context, machine, conversation 
 		if replyID != "" || !more {
 			break
 		}
-		hasRound := taskapp.HasSupervisionRoundInput(items)
+		hasRound := supervision.HasSupervisionRoundInput(items)
 		if turn == "" && (supervising || hasRound) {
 			break
 		}
-		if hasRound && taskapp.OwnerResultPagePredates(page.Items, after) {
+		if hasRound && supervision.OwnerResultPagePredates(page.Items, after) {
 			cutoff = true
 			break
 		}
@@ -349,7 +349,7 @@ func (s *Service) ownerResultHistory(ctx context.Context, machine, conversation 
 	if replyID, durableComplete, aborted = s.ownerResultDurableWakeReply(ctx, machine, conversation, history, before, after, turn); replyID != "" || aborted || durableComplete || ctx.Err() != nil {
 		return replyID, supervising
 	}
-	carry := taskapp.OwnerResultPrefixBeforeFirstInput(items)
+	carry := supervision.OwnerResultPrefixBeforeFirstInput(items)
 	for range ownerResultFallbackMaxPages {
 		if ctx.Err() != nil {
 			break
@@ -384,10 +384,10 @@ func (s *Service) ownerResultHistory(ctx context.Context, machine, conversation 
 		if !more {
 			break
 		}
-		if taskapp.HasSupervisionRoundInput(page.Items) && taskapp.OwnerResultPagePredates(page.Items, after) {
+		if supervision.HasSupervisionRoundInput(page.Items) && supervision.OwnerResultPagePredates(page.Items, after) {
 			break
 		}
-		carry = taskapp.OwnerResultPrefixBeforeFirstInput(window)
+		carry = supervision.OwnerResultPrefixBeforeFirstInput(window)
 		before = first
 	}
 	return "", supervising
@@ -404,7 +404,7 @@ type ownerResultDurableTarget struct {
 }
 
 func (s *Service) ownerResultDurableWakeReply(ctx context.Context, machine, conversation, history string, before int, after time.Time, turn proto.TaskResultTurnID) (replyID string, durableComplete, aborted bool) {
-	if history == "" || !taskapp.OwnerResultNeedleSafe(string(turn)) {
+	if history == "" || !supervision.OwnerResultNeedleSafe(string(turn)) {
 		return "", false, false
 	}
 	var histStore conversationHistoryStore
@@ -632,7 +632,7 @@ func (s *Service) ownerResultRoundReply(ctx context.Context, machine, conversati
 		return "", true
 	}
 	roundItems := accumulated[wakeIdx:]
-	if !taskapp.OwnerResultItemsSafe(roundItems, true) {
+	if !supervision.OwnerResultItemsSafe(roundItems, true) {
 		return "", true
 	}
 	replyID, _ = transcript.AssistantReplyDelivery(roundItems, after, conversation, turn)
@@ -663,7 +663,7 @@ func ownerResultPageIntegrityOK(page historyPage, meta *historyPageMeta) bool {
 // ownerResultPageUsable checks payload safety independently of page coverage: truncated
 // items can affect reply, round, or turn-boundary classification even when Partial is false.
 func ownerResultPageUsable(page historyPage, meta *historyPageMeta, checkSupervisionTools bool) bool {
-	return ownerResultPageIntegrityOK(page, meta) && taskapp.OwnerResultItemsSafe(page.Items, checkSupervisionTools)
+	return ownerResultPageIntegrityOK(page, meta) && supervision.OwnerResultItemsSafe(page.Items, checkSupervisionTools)
 }
 
 func (d *ownerResultDelivery) messageID() string {

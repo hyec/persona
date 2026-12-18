@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -263,7 +264,7 @@ type proofLook struct {
 	Gen                      uint64
 }
 
-// rowProof is a row's (look) transcript proof: end, its native turn end (taskapp.RoundEnd); at, when seen open (openRow).
+// rowProof is a row's (look) transcript proof: end, its native turn end (roundbind.RoundEnd); at, when seen open (openRow).
 type rowProof struct {
 	look proofLook
 	at   time.Time
@@ -320,11 +321,11 @@ type turnsState struct {
 	recovering map[string]bool
 	tries      map[string]int
 	retry      map[turnRecoveryKey]turnRetry
-	// judging: a turn end of the task is being handled, from its receipt's reservation to its judgment; a service that
-	// stops waits for it (drainInflight). Set with the reservation and read with it under the task lock (settleTurn,
-	// turnStartHeard), it never waits for the ledger; the ledger's looks read it with mu held (settling), so what they
-	// read of the ledger and of the marks is one moment's.
-	judging taskapp.Judging
+	// judging: the task's turn ends being handled, from a receipt's reservation to its judgment (drainInflight waits
+	// for them). Set and read under the task lock (settleTurn, turnStartHeard), it never waits for the ledger; the
+	// ledger's looks read it with mu held (settling), so what they read of the ledger and the marks is one moment's.
+	judging roundbind.Judging
+	rounds  roundbind.RoundBases // where each open task's round starts on its links (markRound)
 	jmu     sync.Mutex
 	// out: a done judgment of the task is being made (autoFinishTask), under jmu. A look that takes the same turn up
 	// again does not ask the model alongside it: it leaves a follow-up that judges the turn when that judgment ends
@@ -513,7 +514,7 @@ func (s *Service) pruneTurns(ctx context.Context) {
 		go s.publishSessions(m)
 	}
 	if s.todosLoaded() { // the starts of the rounds of tasks no longer open (markRound)
-		s.tasks.rounds.Keep(ctx, s.store(), func(id string) bool { t, ok := s.todoNow(id); return ok && t.DoneAt == nil })
+		s.tasks.turns.rounds.Keep(ctx, s.store(), func(id string) bool { t, ok := s.todoNow(id); return ok && t.DoneAt == nil })
 	}
 	b := &s.tasks.turns
 	b.mu.Lock()
@@ -718,10 +719,9 @@ func (s *Service) turnStartHeard(id string) (heard, settling bool) {
 	return started && !(receipted && !receipt.Before(work)), s.tasks.turns.settling(id)
 }
 
-// turnJudged keeps on the ledger the judgment written for todo's turn (c; err: the judge could not say; skip: the hub
-// does not judge it); one being put back (turnAgain) is on it already. One that does not close the task itself
-// (WouldClose) closes the turn's round at its time in the same write (closed; with no turn on the ledger, as for a
-// Re-check, the close alone). stored: the store has it (storeTurnsLocked), and only then may what it causes follow.
+// turnJudged keeps todo's judgment on the ledger (c; err: the judge could not say; skip: not judged; one turnAgain puts
+// back is there already) and, unless it closes the task (WouldClose), its round's close in the same write (closed; for
+// a Re-check with no turn, the close alone). stored: the store has it; only then may what it causes follow.
 func (s *Service) turnJudged(ctx context.Context, todo string, c taskDoneCheck, err error, skip string) (closed time.Time, stored bool) {
 	b := &s.tasks.turns
 	b.mu.Lock()
@@ -745,7 +745,7 @@ func (s *Service) turnJudged(ctx context.Context, todo string, c taskDoneCheck, 
 	}
 	if closes {
 		closed = at
-		taskapp.CloseRound(&b.doc.RoundsClosed, todo, at)
+		roundbind.CloseRound(&b.doc.RoundsClosed, todo, at)
 	}
 	if !storeTurnsLocked(ctx, s, func(doc taskTurnsDoc) bool {
 		j := doc.Turns[todo].Judged
@@ -769,15 +769,21 @@ func storeTurnsLocked(ctx context.Context, s *Service, kept func(taskTurnsDoc) b
 	return s.turnsReadLocked(ctx) && kept(s.tasks.turns.doc)
 }
 
-// roundClosed is when a judgment of task todo last closed its round, as the ledger keeps it (ok false: it cannot be
-// read). A close at at is stored first, a deferred review's once it is released (resumeDeferredTaskAction): ok false
-// as well when the store does not have it.
+// markClosed marks task id's round as closed at *closed once its caller returns (zero: none closed; markRound).
+func markClosed(ctx context.Context, s *Service, id string, closed *time.Time) {
+	if !closed.IsZero() {
+		s.markRound(ctx, id, *closed)
+	}
+}
+
+// roundClosed is when the ledger says a judgment of task todo last closed its round (ok false: it cannot be read). A
+// later close at at, as a deferred review's once released, is stored first: ok false as well if the store lacks it.
 func roundClosed(ctx context.Context, s *Service, todo string, at time.Time) (closed time.Time, ok bool) {
 	b := &s.tasks.turns
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if ok = s.turnsReadLocked(ctx); ok && at.After(b.doc.RoundsClosed[todo]) {
-		taskapp.CloseRound(&b.doc.RoundsClosed, todo, at)
+		roundbind.CloseRound(&b.doc.RoundsClosed, todo, at)
 		ok = storeTurnsLocked(ctx, s, func(doc taskTurnsDoc) bool { return !doc.RoundsClosed[todo].Before(at) })
 	}
 	return b.doc.RoundsClosed[todo], ok
@@ -1129,11 +1135,11 @@ func (s *Service) noteProofRowAt(c proto.Session, conn time.Time, gen uint64, ab
 }
 
 // roundProofs is what the proofs cached on their computers' current connections say of t's agents for its round.
-func (s *Service) roundProofs(ctx context.Context, t Todo, agents []proto.Session) taskapp.RoundProofs {
+func (s *Service) roundProofs(ctx context.Context, t Todo, agents []proto.Session) roundbind.RoundProofs {
 	link, b := s.roundLink(ctx, t), &s.tasks.turns
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return taskapp.NewRoundProofs(agents, link, func(c proto.Session) (bool, bool, string) {
+	return roundbind.NewRoundProofs(agents, link, func(c proto.Session) (bool, bool, string) {
 		gen, conn := s.machineProofEpochLocked(c.MachineID)
 		ref, look, fresh := SessionRef{MachineID: c.MachineID, SessionID: c.SessionID}, proofLookOf(c, conn, gen), s.machineFresh(c.MachineID)
 		return fresh && b.closed[ref].look == look, fresh && b.abortedStopped[ref].look == look, b.closed[ref].end
@@ -1156,16 +1162,16 @@ func roundOpens(t Todo) []*time.Time {
 	return opens
 }
 
-// roundLink is t's taskapp.RoundLink: its round opened at the latest of roundOpens and the round its last judgment
+// roundLink is t's roundbind.RoundLink: its round opened at the latest of roundOpens and the round its last judgment
 // closed (roundClosed; a ledger that cannot be read: now, so no end counts), or at a session's link, and starts on it
-// where taskapp.RoundBases says (markRound).
-func (s *Service) roundLink(ctx context.Context, t Todo) taskapp.RoundLink {
-	closed, base := s.tasks.rounds.Of(ctx, s.store(), t.ID)
+// where roundbind.RoundBases says (markRound).
+func (s *Service) roundLink(ctx context.Context, t Todo) roundbind.RoundLink {
+	closed, base := s.tasks.turns.rounds.Of(ctx, s.store(), t.ID)
 	judged, ok := roundClosed(ctx, s, t.ID, time.Time{})
 	if !ok {
 		judged = time.Now()
 	}
-	return taskapp.NewRoundLink(append(roundOpens(t), &closed, &judged), func(c proto.Session) (bool, time.Time, bool) {
+	return roundbind.NewRoundLink(append(roundOpens(t), &closed, &judged), func(c proto.Session) (bool, time.Time, bool) {
 		for _, a := range t.Agents {
 			if a.active() && a.MachineID == c.MachineID && a.SessionID == c.SessionID {
 				return true, a.LinkedAt, a.Source == sourceSpawned
@@ -1175,11 +1181,11 @@ func (s *Service) roundLink(ctx context.Context, t Todo) taskapp.RoundLink {
 	}, base)
 }
 
-// markRound is the one way where task id's round starts is recorded (taskapp.RoundBases.Mark): after a link of it is
+// markRound is the one way where task id's round starts is recorded (roundbind.RoundBases.Mark): after a link of it is
 // written (RoundBases.Linked), its round opens (a review, a wait, a reopening) or is closed by a judgment the ledger
 // stored at closed (zero: none), and for a held child.
 func (s *Service) markRound(ctx context.Context, id string, closed time.Time) {
-	s.tasks.rounds.Mark(ctx, s.store(), id, closed, func() (time.Time, map[[2]string]time.Time, bool) {
+	s.tasks.turns.rounds.Mark(ctx, s.store(), id, closed, func() (time.Time, map[[2]string]time.Time, bool) {
 		t, ok := s.todoNow(id) // read by Mark once no other Mark of it is going: the task as it is then
 		judged, read := roundClosed(ctx, s, id, time.Time{})
 		if !ok || !read || t.DoneAt != nil {
@@ -1191,10 +1197,10 @@ func (s *Service) markRound(ctx context.Context, id string, closed time.Time) {
 				linked[[2]string{a.MachineID, a.SessionID}] = a.LinkedAt
 			}
 		}
-		return taskapp.RoundOpened(append(roundOpens(t), &judged)), linked, true
+		return roundbind.RoundOpened(append(roundOpens(t), &judged)), linked, true
 	}, s.machineFresh, func(c proto.Session) (string, bool) {
 		items, ok := s.lastTurnItems(ctx, c.MachineID, c.SessionID)
-		return taskapp.RoundEnd(items), ok
+		return roundbind.RoundEnd(items), ok
 	})
 }
 
@@ -1247,7 +1253,7 @@ func (s *Service) proveStoppedAgents(ctx context.Context, t Todo, listed []proto
 // the current reachable connection, kept on record; an aborted read-only stopped child settles as non-representative
 // once another link stands for the round). The proofs it settles them by come with them, for the one whose turn stands
 // for the round (RoundProofs.Rank): a proof on record a reconnection drops later changes neither.
-func (s *Service) proveStoppedRound(ctx context.Context, t Todo, listed []proto.Session) ([]proto.Session, taskapp.RoundProofs) {
+func (s *Service) proveStoppedRound(ctx context.Context, t Todo, listed []proto.Session) ([]proto.Session, roundbind.RoundProofs) {
 	p, now, held := s.roundProofs(ctx, t, listed), s.taskActivityNow(), false
 	b := &s.tasks.turns
 	for _, c := range p.SettledRows(listed) {
@@ -1267,7 +1273,7 @@ func (s *Service) proveStoppedRound(ctx context.Context, t Todo, listed []proto.
 			continue
 		}
 		_, closed := turnEndForSession(c, items)
-		interrupted, end := closed && taskapp.TurnEndInterrupted(items), taskapp.RoundEnd(items)
+		interrupted, end := closed && taskapp.TurnEndInterrupted(items), roundbind.RoundEnd(items)
 		if !closed || interrupted && !p.Releasable(c) {
 			s.noteOpenRowEpoch(c, conn, gen)
 			continue
@@ -1326,7 +1332,7 @@ func (s *Service) watchTurn(ctx context.Context, t Todo, agents []proto.Session)
 			waiting = true // another Agent's wait must not hide a recorded event recipient
 		}
 	}
-	last, _ := taskapp.SelectRankedSession(agents, p.Rank)
+	last, _ := roundbind.SelectRankedSession(agents, p.Rank)
 	if missing {
 		last = pending
 	}
@@ -1602,7 +1608,7 @@ func (s *Service) recoverUnjudgedResumed(ctx context.Context, t Todo, curRaw []p
 			return
 		}
 	}
-	target, ok := taskapp.SelectRankedSession(agents, proofs.Rank)
+	target, ok := roundbind.SelectRankedSession(agents, proofs.Rank)
 	if !ok {
 		return
 	}
@@ -1761,7 +1767,7 @@ func (s *Service) recoverTurn(ctx context.Context, t Todo, last proto.Session) (
 	end, closed := turnEndForSession(last, items)
 	interrupted := closed && taskapp.TurnEndInterrupted(items)
 	if interrupted && s.roundProofs(ctx, t, []proto.Session{last}).Releasable(last) {
-		s.noteProofRowAt(last, conn, gen, true, taskapp.RoundEnd(items)) // ranks it after a peer whose clean end can stand for the round
+		s.noteProofRowAt(last, conn, gen, true, roundbind.RoundEnd(items)) // ranks it after a peer whose clean end can stand for the round
 	}
 	ref := SessionRef{MachineID: last.MachineID, SessionID: last.SessionID}
 	b := &s.tasks.turns
@@ -1791,7 +1797,7 @@ func (s *Service) recoverTurn(ctx context.Context, t Todo, last proto.Session) (
 			if b.closed == nil {
 				b.closed = map[SessionRef]rowProof{}
 			}
-			b.closed[ref] = rowProof{look: proofLookOf(last, conn, gen), end: taskapp.RoundEnd(items)}
+			b.closed[ref] = rowProof{look: proofLookOf(last, conn, gen), end: roundbind.RoundEnd(items)}
 			delete(b.openRow, ref)
 		}
 	} else {

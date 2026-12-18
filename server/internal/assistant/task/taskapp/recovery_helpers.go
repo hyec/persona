@@ -17,13 +17,8 @@ import (
 
 // FindListedMachineSession is FindListedSession among the rows of list on machine (or on none named).
 func FindListedMachineSession(list []proto.Session, machine, id string) (proto.Session, bool) {
-	var machineRows []proto.Session
-	for _, c := range list {
-		if c.MachineID == "" || c.MachineID == machine {
-			machineRows = append(machineRows, c)
-		}
-	}
-	return FindListedSession(machineRows, id)
+	other := func(c proto.Session) bool { return c.MachineID != "" && c.MachineID != machine }
+	return FindListedSession(slices.DeleteFunc(slices.Clone(list), other), id)
 }
 
 // FindListedSession finds the row in list with SessionID == id, else the unique row whose Aliases name id.

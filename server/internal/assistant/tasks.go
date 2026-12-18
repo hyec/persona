@@ -485,7 +485,6 @@ type tasksState struct {
 	// receipt is due when the task settles after working since the last one.
 	working      map[string]time.Time
 	receipted    map[string]time.Time
-	rounds       taskapp.RoundBases       // where each open task's round starts on its links (markRound)
 	stageReplies map[SessionRef][3]string // task id, last snippet and turn time; a new turn must recheck its evidence
 	// awaitingAnswer remembers a stopped status whose transcript still ends in a tool.
 	awaitingAnswer map[SessionRef]bool

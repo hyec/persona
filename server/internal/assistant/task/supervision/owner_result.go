@@ -1,4 +1,4 @@
-package taskapp
+package supervision
 
 import (
 	"encoding/json"

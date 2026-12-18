@@ -565,11 +565,7 @@ func (s *Service) autoFinishTaskMode(t Todo, work time.Time, worked bool, immedi
 // gets none of it: the judgment is of work that is over (#7539).
 func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, worked bool, c taskDoneCheck, err error) (unstored bool) {
 	var closed, stored = time.Time{}, false // the round the judgment closes, once the ledger stores it: marked past the lock
-	defer func() {
-		if !closed.IsZero() {
-			s.markRound(ctx, t.ID, closed)
-		}
-	}()
+	defer markClosed(ctx, s, t.ID, &closed)
 	if cur, ok := s.todoNow(t.ID); ok && cur.hasTaskRuntime() && !sameTaskRuntime(t, cur) {
 		s.discardTurnJudgment(ctx, t.ID, work, false)
 		return
