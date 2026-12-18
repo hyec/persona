@@ -263,6 +263,7 @@ import {
 import type { ClaudeTakeoverCapability, ClaudeTakeoverPlan, SessionTakeoverCapability } from '../core/ClaudeTakeover';
 import {
   canForkFallbackForClaudeTakeover,
+  DRIVER_TAKEOVER_CODEX,
   extractClaudeTakeoverCapability,
   extractSessionTakeoverCapability,
   isClaudeTakeoverOffered,
@@ -6952,7 +6953,11 @@ export class ClientModel {
       return false;
     }
     const cap = extractSessionTakeoverCapability(data);
-    return !!cap && cap.kind !== 'claude';
+    // takeOverSession() below implements only the Codex transport (/codex/...).
+    // The generic descriptor-declared driver transport arrives in W7-2; until then
+    // fail closed for kind "driver" (and any unknown kind) so it is never advertised
+    // as a Codex takeover. Claude has its own claudeTakeoverOffered() flow.
+    return !!cap && cap.kind === DRIVER_TAKEOVER_CODEX;
   }
 
   takeoverCanResume(): boolean {

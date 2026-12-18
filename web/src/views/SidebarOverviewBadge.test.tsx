@@ -17,7 +17,7 @@ const agent: Session = { machine_id: "mac", session_id: "waiting", title: "Waiti
 const inboxItem: InboxItem = { id: "unread", source: "mail", account: "example", account_name: "Example mail", kind: "mail", title: "Unread example", preview: "Synthetic", tier: "action", read: false, count: 1, updated_at: at };
 let host: HTMLDivElement;
 let root: Root;
-let sidebar: typeof import("./Sidebar");
+let sidebar: typeof import("./shell/navigation/Sidebar");
 let gate: typeof import("../lib/first-screen-gate");
 let inboxStore: typeof import("../lib/inbox");
 let store: typeof import("../lib/store");
@@ -55,7 +55,7 @@ beforeAll(async () => {
     import("../lib/inbox"),
     import("../lib/managers"),
     import("../lib/manager-choice"),
-    import("./Sidebar"),
+    import("./shell/navigation/Sidebar"),
     import("../lib/api"),
     import("../App"),
     import("./inbox/Inbox"),
@@ -71,7 +71,7 @@ beforeEach(async () => {
   inboxStore = await import("../lib/inbox");
   managers = await import("../lib/managers");
   managerChoice = await import("../lib/manager-choice");
-  sidebar = await import("./Sidebar");
+  sidebar = await import("./shell/navigation/Sidebar");
   localStorage.clear();
   inboxPaths = [];
   inboxItems = [inboxItem];

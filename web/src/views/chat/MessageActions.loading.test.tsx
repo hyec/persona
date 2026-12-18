@@ -8,11 +8,11 @@ const loading = vi.hoisted(() => {
   const ready = new Promise<void>((done) => { release = done; });
   return { ready, release, started: vi.fn(), copied: vi.fn(async () => true) };
 });
-vi.mock("./ReplyBar", async (original) => {
+vi.mock("../shell/chat/ReplyBar", async (original) => {
   loading.started();
   await loading.ready;
   return {
-    ...await original<typeof import("./ReplyBar")>(),
+    ...await original<typeof import("../shell/chat/ReplyBar")>(),
     placeSideBar: (_row: HTMLElement, _bar: HTMLElement, place: (below: boolean) => void) => place(false),
   };
 });

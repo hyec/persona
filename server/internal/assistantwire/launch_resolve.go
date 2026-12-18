@@ -3,6 +3,7 @@ package assistantwire
 import (
 	"cmp"
 	"slices"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -30,6 +31,22 @@ type DispatchStartArgs struct {
 	Worktree             struct {
 		Branch string `json:"branch"`
 	} `json:"worktree"`
+}
+
+// Normalize trims the identifiers and free-text fields used by auto placement and launch resolution.
+func (a *DispatchStartArgs) Normalize() {
+	a.Machine = strings.TrimSpace(a.Machine)
+	a.Cwd = strings.TrimSpace(a.Cwd)
+	a.Prompt = strings.TrimSpace(a.Prompt)
+	a.Launcher = strings.TrimSpace(a.Launcher)
+	a.Runtime = strings.TrimSpace(a.Runtime)
+	a.Channel = strings.TrimSpace(a.Channel)
+	a.Model = strings.TrimSpace(a.Model)
+	a.Effort = strings.TrimSpace(a.Effort)
+	a.Speed = strings.TrimSpace(a.Speed)
+	a.Capability = strings.TrimSpace(a.Capability)
+	a.Tier = strings.TrimSpace(a.Tier)
+	a.Worktree.Branch = strings.TrimSpace(a.Worktree.Branch)
 }
 
 // LaunchDraftInput is the wire-level draft input passed from any dispatch entry point into launchadapt.

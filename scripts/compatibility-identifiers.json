@@ -1129,7 +1129,7 @@
       "path_tokens": [],
       "external_refs": []
     },
-    "server/internal/assistant/settings_alias_test.go": {
+    "server/internal/assistant/settings/integration/settings_alias_test.go": {
       "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
       "tokens": [
         "jarvis_settings"

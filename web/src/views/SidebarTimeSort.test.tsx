@@ -37,7 +37,7 @@ import {
 import { refresh, reset } from "../lib/store";
 import type { Session } from "../lib/types";
 import { Toasts } from "../ui/atoms";
-import { Sidebar } from "./Sidebar";
+import { Sidebar } from "./shell/navigation/Sidebar";
 import { SidebarRowDisplayMenu } from "./SidebarDisplayMenus";
 import { DirectionsOrderRow, SidebarTimeSortRow } from "./settings/LookSettings";
 

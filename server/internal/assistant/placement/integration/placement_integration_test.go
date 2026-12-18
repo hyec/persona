@@ -407,13 +407,18 @@ func (st *intMemStore) PutPlacement(_ context.Context, row db.PlacementRow) erro
 	return nil
 }
 
-func newIntegrationService(t *testing.T, adm map[string]any) (*assistant.Service, *intTestHub, *intTestDevices, *intMemStore) {
+func newIntegrationService(t *testing.T, adm map[string]any, health ...models.LauncherHealth) (*assistant.Service, *intTestHub, *intTestDevices, *intMemStore) {
 	t.Helper()
 	ctx := context.Background()
 	st := &intMemStore{
 		MemStore:       &platformtest.MemStore{},
 		planUpdated:    make(chan db.TaskPlanRow, 16),
 		placementAdded: make(chan struct{}, 1),
+	}
+	if len(health) > 0 {
+		if err := st.PutSetting(ctx, models.LaunchersHealthKey, models.HealthStore{Records: health}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := st.PutSetting(ctx, "assistant", map[string]any{
 		"machine_id":           "hub-box",

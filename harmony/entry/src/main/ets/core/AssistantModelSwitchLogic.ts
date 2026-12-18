@@ -35,6 +35,7 @@ export interface AssistantSessionSnapshot {
   sourceInstanceId: string;
   isCodex: boolean;
   pick?: AssistantPickState;
+  driver?: DriverDescriptorWire;
 }
 
 export interface LauncherDefaultConfig {

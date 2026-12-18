@@ -166,7 +166,7 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("arguments: %v", err)
 	}
-	a.Machine, a.Cwd, a.Prompt = strings.TrimSpace(a.Machine), strings.TrimSpace(a.Cwd), strings.TrimSpace(a.Prompt)
+	a.Normalize()
 	if a.Machine == "" || a.Cwd == "" || a.Prompt == "" {
 		return "", errors.New("machine, cwd and prompt are required; nothing was started")
 	}
@@ -176,7 +176,7 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 			return "", errors.New("the calling computer is unknown; nothing was started")
 		}
 		task := PlanTask{Cwd: a.Cwd, Machine: from.ID, Launcher: a.Launcher, Tier: a.Tier}
-		task.Model, task.Effort, task.Runtime, task.Capability = a.Model, a.Effort, a.Runtime, a.Capability
+		task.Model, task.Effort, task.Runtime, task.Channel, task.Speed, task.Capability = a.Model, a.Effort, a.Runtime, a.Channel, a.Speed, a.Capability
 		task.PlacementConstraints = a.PlacementConstraints
 		if err := s.normalizePlacementConstraints(ctx, &task); err != nil {
 			return "", fmt.Errorf("placement_constraints: %v; nothing was started", err)
@@ -209,10 +209,10 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	a.Cwd = proto.ExpandHome(a.Cwd, am.Home)
 	source := a2aRef{machine, session}
 	launch := a2aLaunch{
-		CWD: a.Cwd, Launcher: strings.TrimSpace(a.Launcher), Runtime: strings.TrimSpace(a.Runtime),
-		Channel: strings.TrimSpace(a.Channel), Model: strings.TrimSpace(a.Model), Effort: strings.TrimSpace(a.Effort),
-		Speed: strings.TrimSpace(a.Speed), Capability: strings.TrimSpace(a.Capability),
-		Tier: strings.TrimSpace(a.Tier), Branch: strings.TrimSpace(a.Worktree.Branch), Title: clip(oneLine(a.Prompt), 100),
+		CWD: a.Cwd, Launcher: a.Launcher, Runtime: a.Runtime,
+		Channel: a.Channel, Model: a.Model, Effort: a.Effort,
+		Speed: a.Speed, Capability: a.Capability,
+		Tier: a.Tier, Branch: a.Worktree.Branch, Title: clip(oneLine(a.Prompt), 100),
 	}
 	callerCeiling, callerCeilingSource := s.callerCapabilityCeiling(ctx, machine, session)
 	launch.CallerCeiling, launch.CallerCeilingSource = callerCeiling, callerCeilingSource

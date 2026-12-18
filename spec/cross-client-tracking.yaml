@@ -238,7 +238,7 @@ items:
         - harmony/entry/src/main/ets/components/PhoneAllChats.ets
         - harmony/tests/client-operations.test.mjs
         - harmony/tests/assistant-recent-chats.test.mjs
-        - web/src/views/Sidebar.tsx
+        - web/src/views/shell/navigation/Sidebar.tsx
         - web/src/views/assistant/History.tsx
         - docs/protocol/protocol.md
   - id: subscription-quota-account-label
@@ -315,7 +315,7 @@ items:
       paths:
         - server/internal/assistantwire/relays_deliver.go
         - server/internal/assistant/keptwatch/deliver.go
-        - web/src/views/chat/QueuePanel.tsx
+        - web/src/views/shell/chat/QueuePanel.tsx
         - docs/assistant/quiet-relay-delivery.md
         - harmony/entry/src/main/ets/components/ComposerTopStrip.ets
         - harmony/entry/src/main/ets/models/RelayDelivery.ets
@@ -1491,7 +1491,7 @@ items:
       paths:
         - server/internal/assistant/todo_accept_verifications.go
         - web/src/lib/accept-verifications.ts
-        - web/src/views/assistant/AssistantTrayContents.tsx
+        - web/src/views/shell/overlays/AssistantTrayContents.tsx
         - apple/Persona/Views/Assistant/Tasks/AcceptAllVerifications.swift
         - apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift
         - apple/PersonaTests/AcceptAllVerificationsTests.swift
@@ -2572,7 +2572,7 @@ items:
         - apple/PersonaTests/StarterCallTests.swift
         - apple/PersonaUITests/StarterCallUITests.swift
         - web/src/modules/voice/dialing.ts
-        - web/src/views/PersonaAssistant.tsx
+        - web/src/views/shell/overlays/PersonaAssistant.tsx
         - docs/assistant/voice.md
         - harmony/entry/src/main/ets/core/StarterCallCoordinator.ts
         - harmony/entry/src/main/ets/components/ConversationVoiceHost.ets

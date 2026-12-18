@@ -1,8 +1,7 @@
-// Command outbound-style runs the message-surface outbound reference
-// extension over the Persona extension protocol.
+// Package outboundstyle's program wiring and built-in entry point.
 //
 //persona:layer application
-package main
+package outboundstyle
 
 import (
 	"context"
@@ -15,18 +14,22 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
+// Manifest is the embedded extension manifest, shared by the standalone
+// binary (cmd/outbound-style), the built-in subcommand (personad outbound-style)
+// and the composition root's builtinext.RegisterStandard descriptor.
+//
 //go:embed manifest.json
-var manifestBytes []byte
+var Manifest []byte
 
-// program wires the real style handler into the outbound namespace. The
+// Program wires the real style handler into the outbound namespace. The
 // Methods literal keys are the contract's "prepare" and "observe" calls;
 // For(extensionID) scopes them to this manifest's contribution id.
-func program() ext.Program {
+func Program() ext.Program {
 	h := &styleHandler{stats: newStats()}
 	return ext.Program{
 		ID:       extensionID,
 		Version:  extensionVersion,
-		Manifest: manifestBytes,
+		Manifest: Manifest,
 		Namespaces: map[string]ext.Handler{
 			ext.OutboundNamespace: ext.Methods{
 				"prepare": ext.Method(h.Prepare),
@@ -39,14 +42,16 @@ func program() ext.Program {
 	}
 }
 
-func main() {
-	// Some hosts and `personad extension test` ask for the manifest first.
+// Run is the built-in subcommand entry (personad outbound-style). It serves the
+// same program as the standalone binary; ext.Main also answers the manifest
+// probe the host sends before spawning the process.
+func Run(ctx context.Context, _ string) error {
 	if len(os.Args) > 1 && os.Args[1] == "manifest" {
-		_, _ = os.Stdout.Write(manifestBytes)
-		return
+		_, err := os.Stdout.Write(Manifest)
+		return err
 	}
-	if err := ext.Serve(context.Background(), os.Stdin, os.Stdout, program()); err != nil &&
-		!errors.Is(err, io.EOF) {
-		os.Exit(1)
+	if err := ext.Serve(ctx, os.Stdin, os.Stdout, Program()); err != nil && !errors.Is(err, io.EOF) {
+		return err
 	}
+	return nil
 }

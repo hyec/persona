@@ -63,8 +63,9 @@ type pending struct {
 	// it ends the interaction unless the hook claims it again in time.
 	orphaned *time.Timer
 	// checkedAt / checking bound transcript reads for a plan answered outside Persona.
-	checkedAt time.Time
-	checking  bool
+	checkedAt  time.Time
+	checking   bool
+	receivedAt time.Time // hub receive time; skew fallback for node-stamped CreatedAt (fleetstate.EffectiveWaitAt)
 	// answeredBy is who resolved it (Resolution.AnsweredBy), so the hub can say the assistant answered, with why
 	// (Resolution.Reason) and its answers then (a question's: never a secret).
 	answeredBy, answeredReason string
@@ -812,7 +813,7 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 		}
 	}
 	nativeCodex, _ := ctx.Value(nativeCodexCardKey{}).(*nativeCodexCard)
-	p := &pending{ix: ix, done: make(chan proto.Resolution, 1), prepared: prepared, seenTTL: seenTTL, deadlineChanged: make(chan struct{}, 1), nativeCodex: nativeCodex}
+	p := &pending{ix: ix, done: make(chan proto.Resolution, 1), prepared: prepared, seenTTL: seenTTL, deadlineChanged: make(chan struct{}, 1), nativeCodex: nativeCodex, receivedAt: time.Now().UTC()}
 	if restoredHandoff != nil {
 		p.restoreStandaloneHandoff(*restoredHandoff)
 		ix = p.ix
@@ -1938,7 +1939,13 @@ func (s *Service) pendingCards() ([]proto.Interaction, map[string]bool) {
 // visiblePendingCards is the ambient projection, never the authoritative transport inventory.
 func (s *Service) visiblePendingCards(opts ...inventoryOption) ([]proto.Interaction, map[string]bool) {
 	out, told := s.pendingCards()
-	return fleetstate.VisiblePendingCards(out, told, s.supersededCutoffs(opts...), s.canonical, s.directoryHiddenSession)
+	receivedAt := map[string]time.Time{}
+	s.fleet.mu.Lock()
+	for id, p := range s.fleet.interactions {
+		receivedAt[id] = p.receivedAt
+	}
+	s.fleet.mu.Unlock()
+	return fleetstate.VisiblePendingCards(out, told, s.supersededCutoffs(opts...), receivedAt, s.canonical, s.directoryHiddenSession)
 }
 
 func (s *Service) visiblePendingInteractions() []proto.Interaction {

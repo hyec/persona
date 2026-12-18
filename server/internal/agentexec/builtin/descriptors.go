@@ -42,11 +42,14 @@ func typedModes(in []string) []agentexec.PermissionMode {
 	return out
 }
 
-// typedEfforts is typedModes for the closed EffortLevel vocabulary.
-func typedEfforts(in []string) []agentexec.EffortLevel {
+// typedEfforts is typedModes for the closed EffortLevel vocabulary. Its input
+// is proto's closed DriverEffortLevel enum (the model-run vocabulary carries
+// the typed set), so the bridge is an enum-to-enum projection rather than a
+// cast back from arbitrary strings.
+func typedEfforts(in []proto.DriverEffortLevel) []agentexec.EffortLevel {
 	out := make([]agentexec.EffortLevel, len(in))
 	for i, id := range in {
-		out[i] = agentexec.ParseEffortLevel(id)
+		out[i] = agentexec.EffortLevelFromWire(id)
 	}
 	return out
 }

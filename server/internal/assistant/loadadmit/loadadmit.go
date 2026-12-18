@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 )
 
 const (
@@ -31,11 +33,11 @@ const (
 	WorkloadHeavy    = "heavy"
 
 	// MemoryLightBytes is the light per-slot memory budget (1 GiB).
-	MemoryLightBytes int64 = GiB
+	MemoryLightBytes int64 = admissionline.SessionMemoryLightBytes
 	// MemoryStandardBytes is the standard per-slot memory budget (2.5 GiB).
-	MemoryStandardBytes int64 = 5 * GiB / 2
+	MemoryStandardBytes int64 = admissionline.SessionMemoryStandardBytes
 	// MemoryHeavyBytes is the heavy per-slot memory budget (6 GiB).
-	MemoryHeavyBytes int64 = 6 * GiB
+	MemoryHeavyBytes int64 = admissionline.SessionMemoryHeavyBytes
 
 	// CPULightCores is the light per-slot CPU budget (0.5 core).
 	CPULightCores = 0.5

@@ -5,6 +5,7 @@ import type { HubRepository } from './HubRepository';
 import { segment } from './HubRepository';
 import { ResourceRow, Wire } from './Wire';
 import type { JsonObject } from '../core/Domain';
+import type { DriverDescriptorWire } from '../core/DriverDescriptor';
 import {
   isPiEffortSwitchingAllowed,
   isPiSessionRow,
@@ -64,6 +65,9 @@ function parseLauncherOption(raw: Record<string, Object>): AssistantLauncherOpti
   if (!runtimeAgent && name.startsWith('execution:')) {
     runtimeAgent = executionRouteParts(name).runtime;
   }
+  // Pass the raw descriptor through; the core comparison helpers parse it.
+  const driverRaw = Wire.object(raw, 'driver');
+  const driver = Object.keys(driverRaw).length > 0 ? driverRaw as Object as DriverDescriptorWire : undefined;
   return {
     name,
     displayName: Wire.text(raw, 'display_name', Wire.text(raw, 'name')).trim(),
@@ -73,7 +77,8 @@ function parseLauncherOption(raw: Record<string, Object>): AssistantLauncherOpti
     effort: Wire.text(raw, 'effort').trim(),
     assistant: Wire.bool(raw, 'assistant'),
     supervisionPolicy: Wire.bool(raw, 'supervision_policy'),
-    unavailableReason
+    unavailableReason,
+    driver
   };
 }
 
@@ -127,6 +132,8 @@ export function sessionSnapshotFromRow(row: ResourceRow): AssistantSessionSnapsh
   const agent = Wire.text(data, 'agent').trim();
   const sourceKind = Wire.text(data, 'source_kind').trim();
   const sourceInstanceId = Wire.text(data, 'source_instance_id').trim();
+  const driverRaw = Wire.object(data, 'driver');
+  const driver = Object.keys(driverRaw).length > 0 ? driverRaw as Object as DriverDescriptorWire : undefined;
   return {
     launcher,
     model: row.kind === 'conversation' ? '' : Wire.text(data, 'model').trim(),
@@ -136,7 +143,8 @@ export function sessionSnapshotFromRow(row: ResourceRow): AssistantSessionSnapsh
     sourceKind,
     sourceInstanceId,
     isCodex: Wire.bool(data, 'codex') || agent === 'codex' || launcher === 'codex' || launcher === 'codex-app',
-    pick: parsePickState(data)
+    pick: parsePickState(data),
+    driver
   };
 }
 
@@ -641,7 +649,7 @@ export class AssistantModelSwitchController {
 
   isOtherEngineLauncher(row: ResourceRow, option: AssistantLauncherOption): boolean {
     const snap = sessionSnapshotFromRow(row);
-    return isOtherEngine(sessionEngine(snap), launcherEngine(option));
+    return isOtherEngine(sessionEngine(snap), launcherEngine(option), snap.driver, option.driver);
   }
 
   requiresExplicitSwitch(row: ResourceRow, option: AssistantLauncherOption): boolean {
@@ -656,7 +664,7 @@ export class AssistantModelSwitchController {
   }
 
   otherEngineDisplay(option: AssistantLauncherOption): string {
-    return otherEngineName(launcherEngine(option));
+    return otherEngineName(launcherEngine(option), option.driver);
   }
 
   async toggleSegments(client: ClientModel, row: ResourceRow, enabled: boolean): Promise<boolean> {

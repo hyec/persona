@@ -6,7 +6,7 @@ import { openAgentMore } from "../../test/agent-menu";
 import { act, useEffect, useReducer } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Outgoing } from "./Composer";
+import type { Outgoing } from "../shell/chat/Composer";
 import { openFirstScreenGateForRoute } from "../../lib/first-screen-gate";
 import type { AssistantInfo, Item, Machine, Session } from "../../lib/types";
 
@@ -37,8 +37,8 @@ const captured = vi.hoisted(() => ({
   machines: undefined as Machine[] | undefined,
 }));
 
-vi.mock("./Composer", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./Composer")>(),
+vi.mock("../shell/chat/Composer", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../shell/chat/Composer")>(),
   Composer: ({ onSend, ...props }: NonNullable<typeof captured.composer> & { onSend: (out: Outgoing) => Promise<boolean> }) => {
     captured.onSend = onSend;
     captured.composer = props;
@@ -128,7 +128,7 @@ configureMessageFeedback({ getSession, send, onHubEvent, subscribe, receiptsAllo
 const { SESSIONS_LOOKUP_FEATURE } = await import("../../lib/runtime-list");
 // ChatView's own React.lazy notice must be ready before the missing-chat assertions, not only lazyPage's registry.
 await import("./NotFoundNotice");
-const { preloadQueuePanel } = await import("./QueueStrip");
+const { preloadQueuePanel } = await import("../shell/chat/QueueStrip");
 await preloadQueuePanel();
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -810,7 +810,7 @@ describe("a message that did not go, in an agent's chat (#1122)", () => {
     // The message menu is a lazy chunk since #8714: wait for it, as MessagePick.test.tsx does.
     await act(async () => {
       words.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
-      await import("./ReplyBar");
+      await import("../shell/chat/ReplyBar");
       await vi.dynamicImportSettled();
     });
     const last = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].at(-1)!;

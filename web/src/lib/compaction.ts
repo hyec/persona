@@ -8,6 +8,7 @@ import type { Compaction, Item } from "./types";
 // ── the actions ─────────────────────────────────────────
 
 export const COMPACT_FEATURE = "assistant_compact";
+export const ASSISTANT_SEGMENTS_FEATURE = "assistant_segments";
 export const NEW_MAIN_FEATURE = "assistant_main_new";
 export const COMPACT_REQUESTED_EVENT = "persona:compact-requested";
 

@@ -396,12 +396,49 @@ test('NewAgentStart, AgentLaunchChoices, AssistantModelSwitchLogic, SessionCompo
   });
   assert.deepEqual(refusedModes, []);
 
+  // prompt_optional is omitempty on the wire: an absent key is false, so a Codex
+  // launcher must opt in explicitly. The family descriptor's
+  // first_message_direct_start is a family default and never grants the start.
+  const codexDesc = dd.builtinDriverDescriptor('codex');
+  assert.equal(codexDesc.behaviors.first_message_direct_start, true);
   assert.equal(newAgentStart.supportsFirstMessageDirectStart({
     name: 'codex',
     agent: 'codex',
-    driver: dd.builtinDriverDescriptor('codex')
-  }), true);
+    driver: codexDesc
+  }), false);
   assert.equal(newAgentStart.supportsFirstMessageDirectStart({ name: 'codex', agent: 'codex' }), false);
+  // codex-app omits prompt_optional while its Codex descriptor advertises direct start:
+  // the empty first message must still be blocked (server rejects with codex_needs_prompt).
+  assert.equal(newAgentStart.supportsFirstMessageDirectStart({
+    name: 'codex-app', agent: 'codex', driver: codexDesc
+  }), false);
+  // An explicit false is the same wire truth as absent for a Codex launcher.
+  assert.equal(newAgentStart.supportsFirstMessageDirectStart({
+    name: 'codex-app', agent: 'codex', promptOptional: false, driver: codexDesc
+  }), false);
+  // Only an explicit prompt_optional=true lets Codex skip the first message.
+  assert.equal(newAgentStart.supportsFirstMessageDirectStart({
+    name: 'codex', agent: 'codex', promptOptional: true, driver: codexDesc
+  }), true);
+  assert.equal(newAgentStart.supportsFirstMessageDirectStart({
+    name: 'codex-app', agent: 'codex', promptOptional: true, driver: codexDesc
+  }), true);
+  assert.equal(newAgentStart.supportsFirstMessageDirectStart({
+    name: 'custom-codex-wrap', agent: 'custom-codex-wrap',
+    driver: { family: 'codex', behaviors: { first_message_direct_start: false } }
+  }), false);
+  // Non-Codex launchers keep their default: an ordinary Claude launcher is unaffected.
+  assert.equal(newAgentStart.supportsFirstMessageDirectStart({
+    name: 'claude', agent: 'claude'
+  }), true);
+  assert.equal(newAgentStart.supportsFirstMessageDirectStart({
+    name: 'claude-desktop', agent: 'claude',
+    driver: { family: 'claude', behaviors: { first_message_direct_start: false } }
+  }), true);
+  assert.equal(newAgentStart.supportsFirstMessageDirectStart({
+    name: 'custom-direct', agent: 'acme/bot',
+    driver: { family: 'acme/bot', behaviors: { first_message_direct_start: true } }
+  }), true);
 
   // AgentLaunchChoices title & efforts
   assert.equal(builtinLauncherTitle('agy', '', dd.builtinDriverDescriptor('agy')), 'Antigravity');

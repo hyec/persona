@@ -11,7 +11,7 @@ import { PageBoundary } from "./views/PageBoundary";
 import { PerAssistant } from "./views/PerAssistant";
 import { lazyDialog, OverlayBoundary, useOpened } from "./views/LazyOverlay";
 import type { RootOverlay } from "./views/shell/root-overlays";
-import { SidePanel } from "./views/side-panel-chunks";
+import { SidePanel } from "./views/shell/overlays/side-panel-chunks";
 import { navigationCrumb } from "./lib/error-hook";
 import { openFirstScreenGate, openFirstScreenGateForRoute, openRestCatalogGate } from "./lib/first-screen-gate";
 import { needInboxPage } from "./lib/inbox";
@@ -51,28 +51,28 @@ import { Empty } from "./ui/Empty";
 import { AgentsPage } from "./views/AgentsPage";
 import { ChatView } from "./views/chat/ChatView";
 import { preloadCloseout } from "./views/chat/closeout-chunks";
-import { PersonaAssistant } from "./views/PersonaAssistant";
-import { NewWorktreeHost } from "./views/NewWorktreeHost";
-import { CloseAgentLauncher } from "./views/CloseAgentLauncher";
-import { CloseSpaceHost } from "./views/CloseSpaceHost";
+import { PersonaAssistant } from "./views/shell/overlays/PersonaAssistant";
+import { NewWorktreeHost } from "./views/shell/overlays/NewWorktreeHost";
+import { CloseAgentLauncher } from "./views/shell/overlays/CloseAgentLauncher";
+import { CloseSpaceHost } from "./views/shell/overlays/CloseSpaceHost";
 import { WorktreeActionsHost } from "./views/WorktreeActions";
 import { openWorktreeActions } from "./lib/worktree-actions";
 import { selectWorkspace } from "./lib/workspace-selection";
 import { locateInSidebar, onSidebarLocate, setAgentGrouping, sidebarLocateTarget } from "./lib/sidebar-api";
 import type { WorkspaceTarget } from "./lib/workspace-target";
-import { ForwardHost } from "./views/chat/ForwardHost";
+import { ForwardHost } from "./views/shell/chat/ForwardHost";
 import { onOpenNewAgent, type NewAgentPreset } from "./lib/new-agent";
 import { closeHelp, useHelpOpen } from "./lib/shortcut-help";
 import { closePalette, openPalette, usePalette } from "./lib/palette";
 import { revealSidebar, sidebarRail, sidebarShown, useLayout } from "./lib/layout";
 import { useMacChromeMode } from "./lib/mac-chrome";
 import { useSidebarTransition, type MacContourDriver, type SidebarMode, preloadSidebarMotion } from "./lib/sidebar-transition";
-import { MacBayTools, MacMainContour } from "./views/MacChrome";
+import { MacBayTools, MacMainContour } from "./views/shell/overlays/MacChrome";
 import { SIDEBAR_LABEL, useShortcuts } from "./lib/use-shortcuts";
-import { Sidebar, SidebarRail } from "./views/Sidebar";
+import { Sidebar, SidebarRail } from "./views/shell/navigation/Sidebar";
 import { ShellLive } from "./core/ShellSlots";
-import { IncomingCallHost } from "./views/assistant/IncomingCallHost";
-import { NodePrompt } from "./views/NodePrompt";
+import { IncomingCallHost } from "./views/shell/overlays/IncomingCallHost";
+import { NodePrompt } from "./views/shell/overlays/NodePrompt";
 import { SidebarResize } from "./views/SidebarResize";
 import { SidebarRowHoverHost } from "./views/SidebarRowHover";
 import { closePanel, registerSidePanelPreloader, usePanel, useSidePanelHost } from "./lib/panel";
@@ -83,7 +83,7 @@ import { ExtensionNavPage } from "./views/extensions/ExtensionSlots";
 import { useExtensionPlace } from "./lib/extension-slots";
 import { AttentionSignals } from "./lib/attention-signals";
 import { clearDesktopIsland, DesktopIslandSignals } from "./lib/desktop-island";
-import { TextLookupHost } from "./text-lookup/host";
+import { TextLookupHost } from "./views/shell/overlays/TextLookupHost";
 import { openStartPage } from "./lib/start-page";
 import { conversationRoute, spacePage } from "./lib/conversation-page";
 import { useTrackTitle } from "./lib/tracks-store";
@@ -110,13 +110,13 @@ connectModuleHub(getState, subscribe, {
 // The sign-in page is only for a browser that isn't signed in yet (#4603): every load after that would carry it on the
 // first screen for nothing. Its chunk (and its words, the login namespace) loads when it is drawn.
 const Login = lazyPage(() => import("./views/Login").then((m) => m.Login));
-// the folded sidebar unfolding over the page while the pointer rests on the rail (views/SidebarPeek.tsx)
+// the folded sidebar unfolding over the page while the pointer rests on the rail (views/shell/overlays/SidebarPeek.tsx)
 // (fetched when a pointer first comes onto the rail, which a peek has to rest on anyway; the idle tier has no room)
-const SidebarPeek: RootOverlay<"SidebarPeek"> = lazyPage(() => import("./views/SidebarPeek").then((m) => m.default));
+const SidebarPeek: RootOverlay<"SidebarPeek"> = lazyPage(() => import("./views/shell/overlays/SidebarPeek").then((m) => m.default));
 const AgentsView = lazyPage(() => import("./views/agents/AgentsView").then((m) => m.AgentsView), { routes: ["agents"] });
 const AgentArchives = lazyPage(() => import("./views/agents/AgentArchives").then((m) => m.AgentArchives), { routes: ["agent-archives"] });
 const CompareRuns = lazyPage(() => import("./views/CompareRuns").then((m) => m.CompareRuns), { routes: ["compare"] });
-const SplitStage: RootOverlay<"core/shell.split-stage"> = lazyPage(() => import("./views/SplitStage").then((m) => m.SplitStage), { routes: ["split"] });
+const SplitStage: RootOverlay<"core/shell.split-stage"> = lazyPage(() => import("./views/shell/overlays/SplitStage").then((m) => m.SplitStage), { routes: ["split"] });
 const RequestPage = lazyPage(() => import("./views/RequestPage").then((m) => m.RequestPage), { routes: ["request"] });
 const WorkspaceBoard = lazyPage(() => import("./views/WorkspaceBoard").then((m) => m.WorkspaceBoard), { routes: ["workspace-board"] });
 const Machines = lazyPage(() => import("./views/Machines").then((m) => m.Machines), { routes: ["machines", "machine"] });
@@ -165,15 +165,15 @@ function SidePanelHost() {
   );
 }
 // Keep the shortcut palette warm. The new-agent dialog loads only when opened.
-const Palette: RootOverlay<"core/shell.search-and-command-palette"> = lazyPage(() => import("./views/Palette").then((m) => m.Palette), { idle: true });
+const Palette: RootOverlay<"core/shell.search-and-command-palette"> = lazyPage(() => import("./views/shell/overlays/Palette").then((m) => m.Palette), { idle: true });
 // Where the toasts sit on a narrow screen (ui/toast-lift.tsx): off the first screen and out of the idle tier, which a
 // wide screen loads too; Shell loads it once the screen is narrow. A load that fails leaves the toasts at the bottom of
 // the page until the next toast tries again.
 const ToastLift: RootOverlay<"ToastLift"> = lazyPage(() => import("./ui/toast-lift").then((m) => m.ToastLift));
 // the phone tab bar (lib/phone-nav.ts) loads only where it is drawn: a narrow screen that chose it
-const PhoneTabBar = lazyPage(() => import("./views/PhoneTabBar").then((m) => m.PhoneTabBar));
+const PhoneTabBar = lazyPage(() => import("./views/shell/navigation/PhoneTabBar").then((m) => m.PhoneTabBar));
 // The settings Interface Layout preview renders the pure view through the public contract; keep the host module lazy.
-const PhoneTabBarPreview = lazyPage(() => import("./views/PhoneTabBar").then((m) => m.PhoneTabBarView));
+const PhoneTabBarPreview = lazyPage(() => import("./views/shell/navigation/PhoneTabBar").then((m) => m.PhoneTabBarView));
 function PhoneTabBarPreviewBridge(props: PhoneTabBarPreviewProps) {
   const { onNavigate, ...rest } = props;
   return <PhoneTabBarPreview {...rest} onNavigate={onNavigate ? (event, to) => onNavigate(event, to) : undefined} />;
@@ -188,7 +188,7 @@ function PhoneToasts(props: ToastLiftProps) {
 }
 const NewAgent: RootOverlay<"NewAgent"> = lazyPage(() => import("./views/NewAgent").then((m) => m.NewAgent));
 const StartingAgent = lazyPage(() => import("./views/StartingAgent").then((m) => m.StartingAgent));
-const ShortcutHelpDialog: RootOverlay<"ShortcutHelpDialog"> = lazyDialog(() => import("./views/ShortcutHelp").then((m) => m.ShortcutHelp));
+const ShortcutHelpDialog: RootOverlay<"ShortcutHelpDialog"> = lazyDialog(() => import("./views/shell/overlays/ShortcutHelp").then((m) => m.ShortcutHelp));
 // The keyboard opener stays in the eager shell even before this dialog's first load.
 function ShortcutHelp() {
   return <ShortcutHelpDialog open={useHelpOpen()} onClose={closeHelp} />;

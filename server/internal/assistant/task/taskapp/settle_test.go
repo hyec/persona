@@ -501,7 +501,7 @@ func TestShippedRuntimesClassifiedAndUnheardPeerSettled(t *testing.T) {
 			"paseo":          {"paseo"},
 			"pi":             {"pi"},
 		}
-		notRuntimes := map[string]bool{"claude-code-plugin": true, "guacamole-rdp": true, "runtime-sdk": true}
+		notRuntimes := map[string]bool{"claude-code-plugin": true, "guacamole-rdp": true, "runtime-sdk": true, "runtime-sdk-go": true}
 		entries, err := os.ReadDir(root)
 		if err != nil {
 			t.Fatalf("read integrations dir %s: %v", root, err)

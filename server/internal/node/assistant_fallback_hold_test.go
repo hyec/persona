@@ -161,7 +161,7 @@ func TestAssistantHoldStartsOnlyWhenTheSwitchAnswered(t *testing.T) {
 func TestAssistantHandoverKeepsTheFallbackHold(t *testing.T) {
 	k := newAssistantKeeper()
 	a, b := assistantNode(t), assistantNode(t)
-	a.keeper, b.keeper = k, k
+	a.keeperState, b.keeperState = k, k
 	const id = "11111111-2222-3333-4444-555555555555"
 	keptProc(t, a, id, "claude")
 	a.mu.Lock()

@@ -283,6 +283,16 @@ A resident assistant can report its first failure between disconnect and adoptio
 before handing off the processes, even when the table is empty. Allocating it on the first failure can leave
 the next connection holding an empty copy and lose the only recovery record (#33387).
 
+The same handover window needs the owner rechecked under the keeper lock. A result handler can read the old
+owner, then block on `keeper.mu` while adoption binds the new owner and snapshots `pending == nil`; releasing
+and writing the failure afterwards parks it in a table no adoption will resume. Re-read the owner after taking
+the lock and forward to the new owner, unlocking before the cross-node call so the `n.mu -> keeper.mu ->
+registry.mu` order never inverts. When a kept process is discarded — `forget` before adoption or the
+`installAdoptedLocked` false branch — delete only the recovery row whose `proc` (or exact chain pointer) is
+that process. Leaving the row makes the next generation falsely report the session `recovering` and reject
+model restore/rewind until a later send cancels it; matching by identity, not session id, preserves a newer
+process's replacement chain (#33387 W5-5b).
+
 ## `IN (SELECT … LIMIT n)` over a range is quadratic once the statistics miss the rows (2026-12-01, #19453)
 
 `db.ConversationItems` picked a run of rows with an inlined `ORDER BY … LIMIT $6` CTE and returned

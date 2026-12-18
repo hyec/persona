@@ -290,6 +290,9 @@ func (s *Component) HealthRoundDelay(now time.Time, interval time.Duration) time
 	book := &s.health
 	book.Mu.Lock()
 	defer book.Mu.Unlock()
+	if len(book.reconnectPending) > 0 {
+		return 0
+	}
 	consider := func(at time.Time) {
 		if wait := at.Sub(now); wait > 0 {
 			delay = min(delay, max(time.Second, wait))

@@ -20,7 +20,7 @@ import { closePanel, getPanel, getPanelHistory, openPanel, SidePanelHeaderContex
 import { setStarredRows } from "../../lib/starred-rows";
 import { setStarredEnabled, setStarredSummary } from "../../lib/starred-summary";
 import { applyCompleteSessions } from "../../lib/store";
-import { SidePanel } from "../SidePanel";
+import { SidePanel } from "../shell/overlays/SidePanel";
 import {
   ChatActionsContext,
   registerChatActions,

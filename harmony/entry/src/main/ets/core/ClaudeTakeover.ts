@@ -25,6 +25,10 @@ import {
 } from './DriverDescriptor.ts';
 import type { DriverDescriptorWire, DriverTakeoverKind } from './DriverDescriptor.ts';
 
+// Re-exported so model layers that already import this takeover module can compare
+// against the wired Codex transport kind without a second core import edge.
+export { DRIVER_TAKEOVER_CODEX };
+
 export type ClaudeTakeoverReason = 'desktop' | 'writer_busy' | 'unavailable' | string;
 
 export type ClaudeTakeoverRefusalKind =

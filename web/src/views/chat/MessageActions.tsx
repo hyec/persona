@@ -40,8 +40,8 @@ import { MarkdownOverride } from "../../ui/markdown-context";
 import { lazyDialog, lazyOverlay } from "../LazyOverlay";
 
 // Keep the reply controls in a separate chunk, with a reserved row while they load under a finished reply.
-let replyControls: typeof import("./ReplyBar") | undefined;
-const replyBar = () => import("./ReplyBar").then((module) => (replyControls = module));
+let replyControls: typeof import("../shell/chat/ReplyBar") | undefined;
+const replyBar = () => import("../shell/chat/ReplyBar").then((module) => (replyControls = module));
 const StarAvailability = lazy(() => replyBar().then((m) => ({ default: m.StarAvailability })));
 const MessageMarks = lazy(() => replyBar().then((m) => ({ default: m.MessageMarks })));
 const ReplyBar = lazy(() => replyBar().then((m) => ({ default: m.ReplyBar })));

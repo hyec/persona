@@ -616,7 +616,7 @@ const NO_ASKS: Interaction[] = [];
 const NO_DECISIONS: readonly DecisionCard[] = [];
 const LazyDecisionDock = lazyPage(() => import("./DecisionPager").then((module) => module.DecisionDock));
 const LazyAssistantTray: RootOverlay<"core/shell.assistant-tray"> =
-  lazyPage(() => import("./AssistantTrayContents").then((module) => module.AssistantTrayContents));
+  lazyPage(() => import("../shell/overlays/AssistantTrayContents").then((module) => module.AssistantTrayContents));
 
 export const AssistantActionBar = memo(function AssistantActionBar({ conversation, ownAsks = NO_ASKS, turnAsks = NO_ASKS,
   taskDecisions = NO_DECISIONS, turnItems, focusDecision, inCall = false, openDecisionSource = () => {}, sourceOpen = false, decisionScroll, jump, replying, onDecisionCardShownChange, onTrayOpenChange }: {

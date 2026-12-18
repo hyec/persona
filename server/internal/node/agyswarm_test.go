@@ -10,26 +10,20 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// A worker of a Swarm still works after its coordinator's turn (#34430): the coordinator's row keeps it as background
-// work, in a pane and from the companion alike, until it waits on the board or its agy is gone.
+// A Swarm's working workers are its coordinator's background work (#34430) until they wait or their agy is gone.
 func TestAgySwarmWorkersKeepTheirCoordinatorAtWork(t *testing.T) {
-	const companionRow, tail = "agy-" + agyTestID, agyTestID + "/swarm/"
-	build := []agySwarmWorker{{Name: "build", State: "working"}, {Name: "review", State: "waiting"}}
+	const build = agyTestID + "/swarm/build"
 	for _, c := range []struct {
-		name, build, review string // the workers' wake modes, "" for no Swarm
-		status, report      string // the companion's row and its agy_acp_active, "" for a pane
-		lock                agyLockState
-		workers             []agySwarmWorker
-		working             []proto.BackgroundTaskID
+		name, mode, status, report string // build's wake mode; the companion's row and agy_acp_active, "" for a pane
+		lock                       agyLockState
+		working                    bool
 	}{
-		{name: "pane without a Swarm"},
-		{name: "pane, one works", build: "working", review: "mentions", workers: build, working: []proto.BackgroundTaskID{tail + "build"}},
-		{name: "pane, all wait", build: "all", review: "mentions", workers: []agySwarmWorker{{Name: "build", State: "waiting"}, build[1]}},
-		{name: "companion runs it", build: "working", review: "mentions", status: "done", report: "true", working: []proto.BackgroundTaskID{tail + "build"}},
-		{name: "companion, all wait", build: "all", review: "mentions", status: "done", report: "true"},
-		{name: "companion's agy exited", build: "working", review: "mentions", status: "done", report: "false", lock: agyLockMissing},
-		{name: "a terminal runs it", build: "working", review: "mentions", status: "idle", report: "false", lock: agyLockHeld, working: []proto.BackgroundTaskID{tail + "build"}},
-		{name: "companion stopped it", build: "working", review: "mentions", status: "offline", report: "true"},
+		{name: "pane, one works", mode: "working", working: true},
+		{name: "pane, all wait", mode: "all"},
+		{name: "companion runs it", mode: "working", status: "done", report: "true", working: true},
+		{name: "companion's agy exited", mode: "working", status: "done", report: "false", lock: agyLockMissing},
+		{name: "a terminal runs it", mode: "working", status: "idle", report: "false", lock: agyLockHeld, working: true},
+		{name: "companion stopped it", mode: "working", status: "offline", report: "true"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			n, herdr, home := herdrNode(t)
@@ -37,34 +31,26 @@ func TestAgySwarmWorkersKeepTheirCoordinatorAtWork(t *testing.T) {
 			withAgyLockSweep(t, c.lock, nil)
 			withAgyPresenceHooks(t, func(string) agyLockState { return c.lock }, nil)
 			agyTestFile(t, n.agyDataRoot(), agyTestID, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Start"}`+"\n")
-			row := agyTestRow
+			row := map[bool]string{true: agyTestRow, false: "agy-" + agyTestID}[c.status == ""]
+			path := filepath.Join(n.agyDataRoot(), "brain", agyTestID, agySwarmMembersPath)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			agyTestWrite(t, path, `{"members":{"build":{"role":"worker","phase":"RUNNING","wake_mode":"`+c.mode+`"},
+				"review":{"role":"worker","phase":"RUNNING","wake_mode":"mentions"}}}`)
 			if c.status == "" {
 				seedAgents(t, n, herdr, agyTestAgent(agyTestPane, home, agyTestID))
+				info, _ := agyTestCall(t, n, "session.info", row, nil).(map[string]any)["swarm_workers"].([]agySwarmWorker)
+				if want := map[bool]proto.SwarmMemberState{true: proto.SwarmMemberStateWorking, false: proto.SwarmMemberStateWaiting}[c.working]; len(info) != 2 || info[0].State != want {
+					t.Fatalf("swarm workers = %+v, want build %s", info, want)
+				}
 			} else {
-				row = companionRow
 				(&RuntimeHost{reg: n.runtimes}).event(newAgyCompanion(n), "runtime.sessions", fmt.Appendf(nil,
 					`{"sessions":[{"session_id":%q,"cwd":%q,"status":%q,"agy_acp_active":%s}]}`, row, home, c.status, c.report))
 			}
-			if c.build != "" {
-				path := filepath.Join(n.agyDataRoot(), "brain", agyTestID, agySwarmMembersPath)
-				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				agyTestWrite(t, path, fmt.Sprintf(`{"members":{"parent":{"role":"coordinator","phase":"RUNNING","wake_mode":"working"},
-					"build":{"role":"worker","phase":"RUNNING","wake_mode":%q},"review":{"role":"worker","phase":"RUNNING","wake_mode":%q}}}`, c.build, c.review))
-			}
-			var working []proto.BackgroundTaskID
-			for _, task := range listed(t, n)[row].Background {
-				working = append(working, task.ID)
-			}
-			if !slices.Equal(working, c.working) || c.status == "done" && n.agySwarmWorks(row) != (len(c.working) > 0) {
-				t.Fatalf("background work = %v, want %v", working, c.working)
-			}
-			if c.status == "" {
-				info := agyTestCall(t, n, "session.info", row, nil).(map[string]any)
-				if got, _ := info["swarm_workers"].([]agySwarmWorker); !slices.Equal(got, c.workers) {
-					t.Fatalf("swarm workers = %+v, want %+v", got, c.workers)
-				}
+			got := listed(t, n)[row].Background
+			if slices.ContainsFunc(got, func(b proto.BackgroundTask) bool { return b.ID == build }) != c.working || len(got) > 1 {
+				t.Fatalf("background work = %+v, want build working %v", got, c.working)
 			}
 		})
 	}

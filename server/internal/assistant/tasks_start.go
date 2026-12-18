@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
+	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
@@ -1164,14 +1165,7 @@ func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation stri
 
 // runtimeCanClose reports whether c is a non-terminal runtime session that explicitly advertises session.close.
 // Terminal-backed sessions (including pi/omp inside a terminal pane) and assistant conversations never match.
-func runtimeCanClose(c proto.Session) bool {
-	return c.SourceKind == proto.SourceRuntime &&
-		!c.Assistant &&
-		c.PaneID == "" &&
-		c.Capabilities != nil &&
-		!c.Capabilities.Terminal &&
-		c.Capabilities.Close != nil && *c.Capabilities.Close
-}
+func runtimeCanClose(c proto.Session) bool { return idleclose.RuntimeCanClose(c) }
 
 // runtimeCanInterruptOnly reports whether c is a non-terminal runtime session without session.close
 // (such as Antigravity Desktop, DSH, Managed Agents, or opencode TUI) whose execution is controlled by session.interrupt.

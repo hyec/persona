@@ -63,7 +63,7 @@ vi.mock("./useTranscript", () => ({
     streaming: "", history: "leader-history", reload: vi.fn(), loadEarlier: vi.fn(), expandFold: vi.fn(),
   }),
 }));
-vi.mock("./Composer", async (load) => ({ ...await load<typeof import("./Composer")>(), Composer: () => null }));
+vi.mock("../shell/chat/Composer", async (load) => ({ ...await load<typeof import("../shell/chat/Composer")>(), Composer: () => null }));
 vi.mock("../../lib/panel", async (load) => ({ ...await load<typeof import("../../lib/panel")>(), usePanel: () => null }));
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }) }));
 

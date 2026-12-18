@@ -12,7 +12,7 @@
 // (#5033): the same pill over what the assistant's computer can run Persona chats on, its panel saying whether the chat
 // follows the default.
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
-import { ComposerLayout } from "./composer-layout/host";
+import { ComposerLayout } from "../shell/chat/composer-layout/host";
 import { catalogSnapshot, subscribeCatalogs, t } from "../../i18n";
 import { agentName } from "../../lib/agent-kind";
 import { onModelPicker, requestModelPicker, sessionLauncher, type ModelPickerIntent } from "../../lib/model-switch";

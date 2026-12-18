@@ -21,8 +21,8 @@ import { setSidebarCollapsed } from "../lib/layout";
 import { resetSidebarPrefs, setPageShown } from "../lib/sidebar-pages";
 import { connect, reset } from "../lib/store";
 import type { Machine, Session } from "../lib/types";
-import { Sidebar } from "./Sidebar";
-import { SidebarFooterLink } from "./SidebarRows";
+import { Sidebar } from "./shell/navigation/Sidebar";
+import { SidebarFooterLink } from "./shell/navigation/SidebarRows";
 import { GroupCount } from "./SidebarSection";
 import { MachineSection, SessionTally } from "./SidebarTree";
 

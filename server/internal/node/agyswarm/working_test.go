@@ -15,7 +15,7 @@ const (
 	workingCoordinator = "11111111-2222-4333-8444-555555555555"
 	workingParser      = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 	workingDocs        = "99999999-8888-4777-8666-555555555555"
-	workingQuiet       = 20 * time.Minute
+	workingQuiet       = 20 * time.Minute // agysubagent.StaleRunningAfter
 )
 
 // workingSwarm is a Swarm on disk whose file times the test sets.
@@ -60,7 +60,7 @@ func (s *workingSwarm) roster(at time.Time, parser, docs string) {
 
 func (s *workingSwarm) want(now time.Time, names ...string) []proto.BackgroundTask {
 	s.t.Helper()
-	tasks := s.working.Tasks(s.root, workingCoordinator, now, workingQuiet)
+	tasks := s.working.Tasks(s.root, workingCoordinator, now, nil, nil)
 	var got []string
 	for _, task := range tasks {
 		got = append(got, task.Description)
@@ -131,7 +131,7 @@ func TestWorkingEndsWithoutASignOfLife(t *testing.T) {
 // The session list asks every second. A conversation with no Swarm, and one whose roster stays the same, read nothing.
 func TestWorkingReadsARosterOnce(t *testing.T) {
 	s, start := newWorkingSwarm(t), time.Now().Add(-time.Minute)
-	if got := testing.AllocsPerRun(20, func() { s.working.Tasks(s.root, workingCoordinator, start, workingQuiet) }); got > 12 {
+	if got := testing.AllocsPerRun(20, func() { s.working.Tasks(s.root, workingCoordinator, start, nil, nil) }); got > 12 {
 		t.Errorf("a conversation with no Swarm allocates %.0f times a look", got)
 	}
 	s.roster(start, "working", "mentions")
@@ -150,10 +150,93 @@ func TestWorkingRefusesWhatIsNotARoster(t *testing.T) {
 	s.want(start.Add(time.Minute)) // over the size agy's roster has
 	s.members(start, `{"members":`)
 	s.want(start.Add(time.Minute))
-	if got := s.working.Tasks(s.root, "../"+workingCoordinator, start, workingQuiet); got != nil {
+	if got := s.working.Tasks(s.root, "../"+workingCoordinator, start, nil, nil); got != nil {
 		t.Fatalf("an id that is a path: %v", got)
 	}
-	if got := s.working.Tasks("", workingCoordinator, start, workingQuiet); got != nil {
+	if got := s.working.Tasks("", workingCoordinator, start, nil, nil); got != nil {
 		t.Fatalf("no data directory: %v", got)
+	}
+}
+
+// agy is gone: its workers ended with it. That is asked only when a worker counts, the list asks every second.
+func TestWorkingEndsWithItsAgy(t *testing.T) {
+	s, start := newWorkingSwarm(t), time.Date(2026, 12, 18, 4, 0, 0, 0, time.UTC)
+	asked := 0
+	ended := func(gone bool) func() bool { return func() bool { asked++; return gone } }
+	s.roster(start, "mentions", "all")
+	if got := s.working.Tasks(s.root, workingCoordinator, start, ended(true), nil); got != nil || asked != 0 {
+		t.Fatalf("all wait: %v, asked %d times", got, asked)
+	}
+	s.roster(start.Add(time.Minute), "working", "all")
+	if got := s.working.Tasks(s.root, workingCoordinator, start.Add(time.Minute), ended(true), nil); got != nil || asked != 1 {
+		t.Fatalf("agy gone: %v, asked %d times", got, asked)
+	}
+	if got := s.working.Tasks(s.root, workingCoordinator, start.Add(time.Minute), ended(false), nil); len(got) != 1 {
+		t.Fatalf("agy runs: %v", got)
+	}
+}
+
+func TestAddWorkingKeepsTheRowsOwnWork(t *testing.T) {
+	shell := proto.BackgroundTask{ID: "c/task-1", Kind: "shell"}
+	worker := func(name string) proto.BackgroundTask {
+		return proto.BackgroundTask{ID: proto.BackgroundTaskID("c/swarm/" + name)}
+	}
+	own := []proto.BackgroundTask{shell}
+	list := []proto.Session{
+		{SessionID: "agy-a", Background: own[:1:1], BackgroundWaiting: true, BackgroundStalledSince: 5},
+		{SessionID: "agy-b", BackgroundWaiting: true},
+		{SessionID: "agy-c", Background: []proto.BackgroundTask{shell, shell}},
+	}
+	agyswarm.AddWorking(list, 2, func(s proto.Session) []proto.BackgroundTask {
+		if s.SessionID == "agy-b" {
+			return nil
+		}
+		return []proto.BackgroundTask{worker("x"), worker("y")}
+	})
+	if a := list[0]; !slices.Equal(a.Background, []proto.BackgroundTask{shell, worker("x")}) || a.BackgroundWaiting || a.BackgroundStalledSince != 0 {
+		t.Fatalf("a = %+v: up to two tasks, its waiting judged on its commands", a)
+	}
+	if !list[1].BackgroundWaiting || len(list[1].Background) != 0 || len(list[2].Background) != 2 || own[0] != shell || cap(own) != 1 {
+		t.Fatalf("rows without room or workers changed: %+v", list[1:])
+	}
+}
+
+// A managed Antigravity profile keeps its conversations to itself and shares the brain: a worker on it writes its
+// database there, while its transcript may stay quiet through a long step.
+func TestWorkingFindsAWorkerOnAProfile(t *testing.T) {
+	s, start := newWorkingSwarm(t), time.Date(2026, 12, 18, 4, 0, 0, 0, time.UTC)
+	profile, asked := t.TempDir(), 0
+	dataDirs := func() []string { asked++; return []string{"", s.root, t.TempDir(), profile} }
+	s.roster(start, "working", "mentions")
+	s.write(start, "{}\n", "brain", workingParser, ".system_generated", "logs", "transcript.jsonl")
+	at := start.Add(2 * workingQuiet)
+	database := filepath.Join(profile, "conversations", workingParser+".db")
+	for _, file := range []string{database, database + "-wal"} {
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, start, start); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(database+"-wal", at, at); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.working.Tasks(s.root, workingCoordinator, at, nil, nil); got != nil {
+		t.Fatalf("without the profile's directory: %v", got)
+	}
+	for range 3 {
+		if got := s.working.Tasks(s.root, workingCoordinator, at, nil, dataDirs); len(got) != 1 || got[0].Description != "parser" {
+			t.Fatalf("the profile's database was just written: %v", got)
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("data directories asked %d times, want once: where the database is is kept", asked)
+	}
+	if got := s.working.Tasks(s.root, workingCoordinator, at.Add(workingQuiet+time.Second), nil, dataDirs); got != nil || asked != 1 {
+		t.Fatalf("its database went quiet too: %v, asked %d times", got, asked)
 	}
 }

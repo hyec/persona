@@ -11,7 +11,7 @@ import { setRoster } from "../lib/managers";
 import { adoptConversation } from "../lib/outbox";
 import { getState, reset } from "../lib/store";
 import type { Session } from "../lib/types";
-import { PersonaAssistant, conversationHome } from "./PersonaAssistant";
+import { PersonaAssistant, conversationHome } from "./shell/overlays/PersonaAssistant";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.hoisted(() => {

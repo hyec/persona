@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -476,6 +477,5 @@ func (s *Service) toolSupervisionFinish(ctx context.Context, self string, args j
 		return "", err
 	}
 	b.mu.Unlock()
-	body, err := json.Marshal(map[string]string{"visibility": a.Visibility, "summary": a.Summary, "level": level})
-	return string(body), err
+	return supervisepure.FinishReceipt(a.Visibility, a.Summary, level)
 }

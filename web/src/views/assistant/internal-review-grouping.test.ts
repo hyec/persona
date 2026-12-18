@@ -3,7 +3,7 @@ import { displayLines, type DisplayLine } from "../../lib/feed";
 import { foldsLeaderChatBackground, foldsMainChatBackground } from "../../lib/main-chat-fold";
 import { chatLines } from "../../lib/turns";
 import type { Item } from "../../lib/types";
-import { groupAssistantLines } from "../assistant/Handoff";
+import { groupAssistantLines } from "./Handoff";
 
 const at = (iso: string) => iso;
 const reviewInput = (id: string, seq: number, ts: string, source: string): Item => ({

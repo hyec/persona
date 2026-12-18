@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/terminaldetectors"
 	"github.com/nwverse/persona/server/internal/clitext"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -264,6 +265,12 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 	// shared by every connection's Node; the adapters stay stateless and receive the
 	// per-connection Node on each request.
 	driverRegistry := modelrunreg.NewRegistry()
+	// The four built-in terminal family detectors share the same process-level
+	// registry. Registration is fixed and unique, so a failure is a programming
+	// error; the arbitrator reads this Detectors table at scan time.
+	if err := terminaldetectors.RegisterBuiltinTerminalDetectors(driverRegistry); err != nil {
+		return fmt.Errorf("register builtin terminal detectors: %w", err)
+	}
 	runtimeHost := node.NewRuntimeHost(b.Version, dataDir, local.RuntimePath)
 	configureResidentRuntimeHost(runtimeHost, handoverPipe)
 	runtimeHost.EnableAutoCompanions()

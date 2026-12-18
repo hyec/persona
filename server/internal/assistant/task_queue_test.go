@@ -129,8 +129,8 @@ func TestAdmissionQueueRetryStartsWhenGateOpens(t *testing.T) {
 	if got := taskStartMachines(f); len(got) != 0 {
 		t.Fatalf("a sweep while the gate is shut must not start anything: %v", got)
 	}
-	if q := loadedQueue(t, s, p.ID); q == nil || !q.NextAt.Equal(p.Tasks[0].Queue.NextAt) {
-		t.Fatalf("the wait must stay untouched while the line is shut: %+v", q)
+	if q := loadedQueue(t, s, p.ID); q == nil || q.Key != "assistant-tasks.admission_memory_reserve" || !q.NextAt.Equal(p.Tasks[0].Queue.NextAt) {
+		t.Fatalf("the wait must keep the memory-reserve reason and stay untouched while the line is shut: %+v", q)
 	}
 
 	// The machine is healthy now while NextAt is still in the future; the sweep pulls the retry forward and it passes

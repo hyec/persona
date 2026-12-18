@@ -39,7 +39,7 @@ import { LocateGeneration, useFolded } from "../lib/use-folded";
 import { stateCount, stateName, type WaitReason } from "../lib/state-labels";
 import { neverConnected } from "../lib/computer-reads";
 import { type GoFn, GroupCount, holdsRow, type NodeMenuFn, type RegFn, rowKey, type RowMenuFn, Section, SidebarGroup } from "./SidebarParts";
-import { InGroupFill, SessionRow, ShellRow, UnreadTally, unreadShown } from "./SidebarRows";
+import { InGroupFill, SessionRow, ShellRow, UnreadTally, unreadShown } from "./shell/navigation/SidebarRows";
 import { WindowedRows } from "./WindowedRows";
 import { workspacePin, type WorkspaceTarget } from "../lib/workspace-catalog";
 import { selectWorkspace, useWorkspaceSelection } from "../lib/workspace-selection";

@@ -12,7 +12,7 @@ import { getState, reset, upsertSession } from "../lib/store";
 import type { Session } from "../lib/types";
 import { registerModule, resetModulesForTest } from "../core/module-host";
 import { setModuleSwitchedOff } from "../core/module-switch";
-import { PersonaAssistant } from "./PersonaAssistant";
+import { PersonaAssistant } from "./shell/overlays/PersonaAssistant";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.hoisted(() => {

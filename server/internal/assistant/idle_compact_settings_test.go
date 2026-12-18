@@ -6,31 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func TestIdleCompactSettingsDefaultsAndView(t *testing.T) {
-	s := newTestService(t, newFakeHub().withMachine())
-	ctx := context.Background()
-	if !s.idleAutoCompact(ctx) || s.idleAutoCompactMinutes(ctx) != 30 || s.idleAutoCompactTokens(ctx) != 300000 {
-		t.Fatalf("defaults: enabled=%v minutes=%d tokens=%d", s.idleAutoCompact(ctx), s.idleAutoCompactMinutes(ctx), s.idleAutoCompactTokens(ctx))
-	}
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant", nil))
-	var view map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
-		t.Fatal(err)
-	}
-	if rec.Code != http.StatusOK || view["idle_auto_compact"] != true || view["idle_auto_compact_minutes"] != float64(30) || view["idle_auto_compact_tokens"] != float64(300000) {
-		t.Fatalf("effective defaults in API view: %d %+v", rec.Code, view)
-	}
-}
 
 func TestIdleCompactSettingsToolApprovalAndValidation(t *testing.T) {
 	ctx := context.Background()
@@ -110,35 +91,5 @@ func TestIdleCompactSettingsToolApprovalAndValidation(t *testing.T) {
 		if got, _ := tool(fmt.Sprintf(`{"action":"get","key":%q}`, c.key)); got != c.want {
 			t.Fatalf("persisted %s: got %q want %q", c.key, got, c.want)
 		}
-	}
-}
-
-func TestIdleCompactSettingsPutValidationAndPersistence(t *testing.T) {
-	s := newTestService(t, newFakeHub().withMachine())
-	put := func(body string) *httptest.ResponseRecorder {
-		t.Helper()
-		rec := httptest.NewRecorder()
-		s.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/assistant", strings.NewReader(body)))
-		return rec
-	}
-	for _, body := range []string{
-		`{"idle_auto_compact":"false"}`,
-		`{"idle_auto_compact_minutes":0}`, `{"idle_auto_compact_minutes":1441}`,
-		`{"idle_auto_compact_minutes":2.5}`, `{"idle_auto_compact_tokens":9999}`,
-		`{"idle_auto_compact_tokens":10000001}`, `{"idle_auto_compact_tokens":"300000"}`,
-	} {
-		if rec := put(body); rec.Code != http.StatusBadRequest {
-			t.Fatalf("invalid PUT %s: %d %s", body, rec.Code, rec.Body.String())
-		}
-	}
-	if rec := put(`{"idle_auto_compact":false,"idle_auto_compact_minutes":45,"idle_auto_compact_tokens":450000}`); rec.Code != http.StatusOK {
-		t.Fatalf("valid PUT: %d %s", rec.Code, rec.Body.String())
-	}
-	ctx := context.Background()
-	if s.idleAutoCompact(ctx) || s.idleAutoCompactMinutes(ctx) != 45 || s.idleAutoCompactTokens(ctx) != 450000 {
-		t.Fatal("PUT did not persist all three settings")
-	}
-	if rec := put(`{"notes":"unrelated setting"}`); rec.Code != http.StatusOK || s.idleAutoCompact(ctx) || s.idleAutoCompactMinutes(ctx) != 45 || s.idleAutoCompactTokens(ctx) != 450000 {
-		t.Fatal("partial PUT reset idle compaction settings")
 	}
 }

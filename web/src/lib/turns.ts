@@ -257,9 +257,9 @@ function foldMayHideReply(f: Item, hasOrphanResultAfter = false): boolean {
   const fo = f.fold;
   if (!fo || typeof fo.items !== "number") return false;
   const tools = fo.tools ?? 0;
-  const thoughts = fo.thoughts ?? 0;
-  if (fo.items > tools * 2 + thoughts) return true;
-  return hasOrphanResultAfter && fo.items > tools + thoughts;
+  const extra = (fo.thoughts ?? 0) + (fo.images?.filter((img) => img.item_id).length ?? 0);
+  if (fo.items > tools * 2 + extra) return true;
+  return hasOrphanResultAfter && fo.items > tools + extra;
 }
 
 /** Folds that either span across a real user follow-up boundary or sit right before one with no newer visible reply

@@ -57,6 +57,20 @@ func WithLogf(logf Logf) Option {
 	}
 }
 
+// WithProviderSource supplies the current providers on every prepare/observe
+// snapshot. It is for a host whose providers come and go (extension processes
+// restart on reconcile): the source re-resolves the live caller each call, so
+// a provider bound to a stopped process is never retained. Static Register
+// providers are kept alongside the sourced ones. The source is called without
+// the dispatcher lock; it must be cheap and safe for concurrent use.
+func WithProviderSource(source func() []outboundhookwire.Provider) Option {
+	return func(x *Dispatcher) {
+		if source != nil {
+			x.source = source
+		}
+	}
+}
+
 // registeredProvider pairs a provider with the identity captured once at
 // registration. The id is immutable and is the only identity the fault paths
 // use, so a provider whose ID blocks or panics can never be re-entered on a
@@ -80,6 +94,7 @@ type registeredProvider struct {
 type Dispatcher struct {
 	mu             sync.RWMutex
 	providers      []registeredProvider
+	source         func() []outboundhookwire.Provider
 	enforceTimeout time.Duration
 	shadowTimeout  time.Duration
 	observeTimeout time.Duration
@@ -128,12 +143,24 @@ func (d *Dispatcher) Providers() []outboundhookwire.Provider {
 	return out
 }
 
-// entries returns a snapshot of the registered providers with their cached ids.
+// entries returns a snapshot of the registered providers with their cached ids,
+// followed by the current providers from the optional source. The source runs
+// outside the lock so a slow or re-entrant source cannot block registration.
 func (d *Dispatcher) entries() []registeredProvider {
 	d.mu.RLock()
-	defer d.mu.RUnlock()
 	out := make([]registeredProvider, len(d.providers))
 	copy(out, d.providers)
+	source := d.source
+	d.mu.RUnlock()
+	if source == nil {
+		return out
+	}
+	for _, p := range source() {
+		if p == nil {
+			continue
+		}
+		out = append(out, registeredProvider{id: outboundhookwire.ProviderID(p.ID()), provider: p})
+	}
 	return out
 }
 

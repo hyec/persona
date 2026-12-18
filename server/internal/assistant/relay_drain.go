@@ -556,7 +556,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			held[id] = wait
 			continue
 		}
-		if msg := b.st.Queue[id][i]; supervisequeue.HoldForSession(&c, msg.Tool == superviseTool, msg.Continuation) {
+		if msg := b.st.Queue[id][i]; supervisequeue.HoldForSessionInto(held, id, &c, msg.Tool == superviseTool, msg.Continuation, now) {
 			continue
 		}
 		last, stuck := b.stuck[id]

@@ -909,10 +909,10 @@ printf '\n'
 		n, _ := runtimeNode(t)
 		n.home = home
 		const builtinInst = "builtin-agy-test-1"
-		n.runtimeHost.agy.mu.Lock()
-		n.runtimeHost.agy.instance = builtinInst
-		n.runtimeHost.agy.bin = fakeAgyBin
-		n.runtimeHost.agy.mu.Unlock()
+		n.runtimeHost.agy().mu.Lock()
+		n.runtimeHost.agy().instance = builtinInst
+		n.runtimeHost.agy().bin = fakeAgyBin
+		n.runtimeHost.agy().mu.Unlock()
 
 		dialRuntime(t, n, map[string]any{
 			"runtime":  "agy",
@@ -1180,9 +1180,9 @@ printf '\n'
 
 	n, _ := runtimeNode(t)
 	n.home = home
-	n.runtimeHost.agy.mu.Lock()
-	n.runtimeHost.agy.bin = fakeAgyBin
-	n.runtimeHost.agy.mu.Unlock()
+	n.runtimeHost.agy().mu.Lock()
+	n.runtimeHost.agy().bin = fakeAgyBin
+	n.runtimeHost.agy().mu.Unlock()
 
 	reset := func(mode string) {
 		_ = os.Remove(argvLog)

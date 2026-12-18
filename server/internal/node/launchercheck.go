@@ -132,7 +132,7 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 			h.mu.Lock()
 			runtime := h.hello.Runtime
 			h.mu.Unlock()
-			result.QuotaScope = runtimeQuotaScope(runtime, name)
+			result.QuotaScope = n.runtimeQuotaScope(runtime, name)
 			return result
 		}
 	}
@@ -502,7 +502,7 @@ func (n *Node) agyModelRunCheck(ctx context.Context, name, model, prompt string)
 		rt.mu.Lock()
 		runtimeName := rt.hello.Runtime
 		rt.mu.Unlock()
-		quotaScope = runtimeQuotaScope(runtimeName, name)
+		quotaScope = n.runtimeQuotaScope(runtimeName, name)
 	} else if !managed {
 		for _, l := range launcherQuotaScopes(n.cachedLaunchers()) {
 			if l.Name == name {

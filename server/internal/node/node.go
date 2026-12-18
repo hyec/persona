@@ -35,7 +35,6 @@ import (
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/actionbatchgate"
-	"github.com/nwverse/persona/server/internal/node/agyswarm"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/node/claudediscovery"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
@@ -44,6 +43,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/hubwatch"
 	"github.com/nwverse/persona/server/internal/node/machdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
 	"github.com/nwverse/persona/server/internal/node/tailcatnode"
@@ -272,7 +272,6 @@ type Node struct {
 	agyCleared      map[string]map[string]bool   // pane -> previous conversations excluded after session.clear
 	hostAgyRaw      map[string]map[string]string // host kind -> pane -> pre-enrichment host-reported agy conversation
 	agyRoots        agyRootsState                // agy data directories besides the default (agyroots.go)
-	agySwarms       agyswarm.Working             // the Swarm workers at work (agyswarm.go)
 	agyTitles       map[string]*agyTitleBook     // metadata path -> agy's own conversation titles, as last read (agytitle.go)
 	// pumping: the shared watch pump runs (session_watch.go watchPump); it stops when watches is empty.
 	pumping bool
@@ -473,8 +472,10 @@ type Node struct {
 	runtimes       *runtimeRegistry
 	runtimeHost    *RuntimeHost
 	autoCompanions bool
-	// keeper: a resident node's conversations between hub connections (assistant_keep.go); nil without one.
-	keeper *assistantKeeper
+	// resident is the process-long L1 kernel shared by every Node generation (nil on standalone/test Nodes).
+	resident *resident.Resident
+	// keeperState is the compat view of the process-long conversation state; read via keeper() (W6-2 moves it).
+	keeperState *assistantKeeper
 	// Resuming (attach_resume.go): a resident node keeps a connection whose transport ended resumeWindow for the
 	// manager to take back; onPeer is told the connection's peer once it is made.
 	resumeWindow time.Duration
@@ -809,7 +810,7 @@ func (n *Node) prepareAgentFiles() {
 func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *localServices) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if n.keeper != nil {
+	if n.keeper() != nil {
 		defer n.handOverAssistants() // last, once nothing of this connection runs (assistant_keep.go)
 	}
 	n.logical = n.execution().Connect(ctx)
@@ -895,9 +896,9 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	n.codices.report = func(cfg proto.CodexConfig) { _ = n.peer.Notify("codex.inventory", cfg) }
 	go n.runCodex(ctx)
 	var adopted []*assistantProc
-	if n.keeper != nil { // before the state loads: a conversation taken over has lost no background task
+	if n.keeper() != nil { // before the state loads: a conversation taken over has lost no background task
 		n.installRunnerAdoptions() // runners an earlier node process handed over (runner_handover.go)
-		adopted = n.keeper.adopt(n)
+		adopted = n.keeper().adopt(n)
 	}
 	var detachRuntime func()
 	startLocalSession := func() {
@@ -920,7 +921,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	go n.warmTranscripts(ctx)
 	reaped := make(chan struct{})
 	go func() { defer close(reaped); n.reapAssistants(ctx) }()
-	if n.keeper == nil {
+	if n.keeper() == nil {
 		// The end of this connection is the end of its conversations (stopAtConnectionEnd): returned only once they
 		// have exited, since the process exits right after (`node --stdio`) and they would go on without it (#4259).
 		defer func() {
@@ -1942,14 +1943,15 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if err != nil {
 			return nil, err
 		}
-		if n.runtimeHost != nil { // Paseo's agents come through its bridge, which the node runs (paseobridge.go)
-			n.runtimeHost.setPaseoBridge(n.hostEnabled(proto.EnginePaseo))
-			// Orca's chats come through a bridge the node runs too (orcabridge.go); its terminals, the Orca host.
-			n.runtimeHost.setOrcaBridge(n.hostEnabled(proto.EngineOrca))
-			// Cindy's agents come through its bridge (cindybridge.go).
-			n.runtimeHost.setCindyBridge(n.hostEnabled(proto.EngineCindy))
-			// T3 Code's threads come through its bridge (t3codebridge.go).
-			n.runtimeHost.setT3CodeBridge(n.hostEnabled(proto.EngineT3Code))
+		if n.runtimeHost != nil { // engine bridges the node runs (paseo/orca/cindy/t3code)
+			// Drive every engine row of the AdapterKey bridge table from the same
+			// engine-enable predicate; adding an engine is a table row, not a call here.
+			for _, d := range bridgeDrivers {
+				if d.engine == "" {
+					continue
+				}
+				d.enable(n.runtimeHost, n.hostEnabled(d.engine))
+			}
 		}
 		n.configured()
 		c := n.engineChoice()
@@ -2240,7 +2242,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			// Explicit shell launchers keep their names; a discovered CLI fallback yields to its connected runtime.
 			// Ordinary pickers keep independently usable overlays when shell discovery fails. Forced recovery reads
 			// retain the error: a partial catalog is not fresh evidence that an alias disappeared.
-			ls = n.runtimes.withShell(bl, ls)
+			ls = n.withRuntimeQuotaScopes(n.runtimes.withShell(bl, ls))
 			if !forced {
 				err = nil
 			}
@@ -4209,8 +4211,6 @@ func ok(err error) (any, error) {
 	return map[string]any{"ok": true}, nil
 }
 
-// withSpan says where a batch of items sits in the transcript (transcript.Span): history, to_seq, and from_seq for
-// batches that continue from a seq (catch-up, live pushes, after_seq) rather than pages counted back from the end.
 // sessionInfo is session.info for a session with a transcript here: what the transcript says (counts, model, version,
 // branch), its launcher, and the modes it runs with now.
 func (n *Node) sessionInfo(ctx context.Context, id string) (map[string]any, error) {
@@ -4285,14 +4285,9 @@ func (n *Node) assistantCwd(id, path, latest string) string {
 	return n.assistantHome(id, cwd)
 }
 
+// withSpan writes a transcript.Span's history, to_seq, next_before_seq and continuation-only from_seq.
 func withSpan(m map[string]any, sp transcript.Span, continues bool) map[string]any {
-	if sp.History != "" {
-		m["history"] = sp.History
-	}
-	m["to_seq"] = sp.To
-	if continues {
-		m["from_seq"] = sp.From
-	}
+	sp.WritePosition(m, continues)
 	return m
 }
 

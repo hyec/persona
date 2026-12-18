@@ -81,17 +81,13 @@ func NewSpan(history string, fromSeq, toSeq, clearFloorSeq *int) Span {
 // Page is a session.items response or the answer served from the cache. Its JSON fields match the hub's items
 // response, so an older client that does not know stale ignores it.
 type Page struct {
-	items          []proto.Item
-	tailBranches   []proto.BranchSummary
-	hasMore        bool
-	moreAfter      bool
-	more           bool
-	strictRead     bool
-	partial        bool
-	fallback       bool
-	stale          bool
-	committedToSeq *int
-	span           Span
+	items                                []proto.Item
+	tailBranches                         []proto.BranchSummary
+	hasMore, moreAfter, more             bool
+	strictRead, partial, fallback, stale bool
+	nextBeforeSeq                        int
+	committedToSeq                       *int
+	span                                 Span
 }
 
 // Items is the page's items.
@@ -102,6 +98,9 @@ func (p *Page) SetItems(items []proto.Item) { p.items = items }
 
 // HasMore reports whether older items exist before the page.
 func (p Page) HasMore() bool { return p.hasMore }
+
+// NextBeforeSeq is the exclusive before_seq for an empty bounded turn page, when present.
+func (p Page) NextBeforeSeq() int { return p.nextBeforeSeq }
 
 // MoreAfter reports whether after_seq has more items beyond this page.
 func (p Page) MoreAfter() bool { return p.moreAfter }
@@ -139,6 +138,7 @@ func (p *Page) UnmarshalJSON(raw []byte) error {
 		Items          []proto.Item          `json:"items"`
 		TailBranches   []proto.BranchSummary `json:"tail_branches,omitempty"`
 		HasMore        bool                  `json:"has_more"`
+		NextBeforeSeq  int                   `json:"next_before_seq,omitempty"`
 		MoreAfter      bool                  `json:"more_after,omitempty"`
 		More           bool                  `json:"more,omitempty"`
 		StrictRead     bool                  `json:"strict_read,omitempty"`
@@ -156,7 +156,7 @@ func (p *Page) UnmarshalJSON(raw []byte) error {
 	}
 	*p = Page{
 		items: w.Items, tailBranches: w.TailBranches, hasMore: w.HasMore, moreAfter: w.MoreAfter,
-		more: w.More, strictRead: w.StrictRead, partial: w.Partial, fallback: w.Fallback, stale: w.Stale,
+		more: w.More, strictRead: w.StrictRead, partial: w.Partial, fallback: w.Fallback, stale: w.Stale, nextBeforeSeq: w.NextBeforeSeq,
 		committedToSeq: w.CommittedToSeq,
 		span:           Span{history: w.History, fromSeq: w.FromSeq, toSeq: w.ToSeq, clearFloorSeq: w.ClearFloorSeq},
 	}
@@ -172,6 +172,7 @@ func (p Page) MarshalJSON() ([]byte, error) {
 		Items          []proto.Item          `json:"items"`
 		TailBranches   []proto.BranchSummary `json:"tail_branches,omitempty"`
 		HasMore        bool                  `json:"has_more"`
+		NextBeforeSeq  int                   `json:"next_before_seq,omitempty"`
 		MoreAfter      bool                  `json:"more_after,omitempty"`
 		More           bool                  `json:"more,omitempty"`
 		StrictRead     bool                  `json:"strict_read,omitempty"`
@@ -185,7 +186,7 @@ func (p Page) MarshalJSON() ([]byte, error) {
 		ClearFloorSeq  *int                  `json:"clear_floor_seq,omitempty"`
 	}{
 		Items: p.items, TailBranches: p.tailBranches, HasMore: p.hasMore, MoreAfter: p.moreAfter,
-		More: p.more, StrictRead: p.strictRead, Partial: p.partial, Fallback: p.fallback, Stale: p.stale,
+		More: p.more, StrictRead: p.strictRead, Partial: p.partial, Fallback: p.fallback, Stale: p.stale, NextBeforeSeq: p.nextBeforeSeq,
 		CommittedToSeq: p.committedToSeq, History: p.span.history, FromSeq: p.span.fromSeq, ToSeq: p.span.toSeq,
 		ClearFloorSeq: p.span.clearFloorSeq,
 	}); err != nil {

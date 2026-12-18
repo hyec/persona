@@ -2,7 +2,8 @@
 #
 # Stages: dev (still being built), beta (built, being tried), stable (shipped; the switch stays for at least one
 # stable release so people can turn it off), deprecated (going away), removed (the switch is gone; its id is never
-# reused). Nothing reads this file yet: registering a switch here changes no behavior.
+# reused). Nothing reads this file yet: registering a switch here changes no behavior. How channels turn stages on:
+# docs/architecture/feature-channels.md.
 #
 # Fields (scripts/ci/feature_registry.py checks them):
 #   id            stable id; existing switches keep their stored field name
@@ -15,7 +16,10 @@
 #   lock          a value that wins over every choice: {manager_json: <key>} or {env: <PERSONA_ variable>}
 #   file_default  a manager.json value used only while nobody has chosen: {manager_json: <key>}
 #   requires      {features: [ids], modules: [module ids]} that must be on
-#   kind          additive | replaces (changes a familiar screen or action)
+#   kind          replaces: changes a familiar workflow, gesture, navigation, page or default view (the list in
+#                 docs/design/PRINCIPLES.md, "Reversible rollout"); when it reaches stable, an existing manager that
+#                 never chose keeps the previous behavior and Labs offers the new one. additive: only adds something
+#                 whose entry points start hidden, so it turns on with the channel. Unset counts as replaces.
 #   cost          none | model (turning it on makes model calls)
 #   data_when_off keep_readonly | no_data
 #   beta_since    date the feature reached beta (trials still in beta when this file began: the day they were added)

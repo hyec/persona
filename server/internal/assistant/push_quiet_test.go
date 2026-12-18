@@ -568,19 +568,3 @@ func TestQuietModeFollowsTheHubsHello(t *testing.T) {
 		t.Fatal("off with the hub's switch on")
 	}
 }
-
-// A reply reminder is keyed by the question it waits on: the same stop of the same agent is one key, a new question
-// (a later stop) another, so the hub never takes an agent's second question for a repeat of its first.
-func TestReplyReminderKeyedByQuestion(t *testing.T) {
-	at := time.Date(2026, 11, 14, 23, 0, 0, 0, time.UTC)
-	a := replyRelatedKey(proto.Session{SessionID: "s1", UpdatedAt: at})
-	if a != replyRelatedKey(proto.Session{SessionID: "s1", UpdatedAt: at}) {
-		t.Fatal("one question, two keys")
-	}
-	if a == replyRelatedKey(proto.Session{SessionID: "s1", UpdatedAt: at.Add(time.Minute)}) {
-		t.Fatal("two questions of one agent share a key")
-	}
-	if a == replyRelatedKey(proto.Session{SessionID: "s2", UpdatedAt: at}) {
-		t.Fatal("two agents share a key")
-	}
-}

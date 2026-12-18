@@ -26,8 +26,8 @@ const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
 }));
 
-vi.mock("./Composer", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./Composer")>(),
+vi.mock("../shell/chat/Composer", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../shell/chat/Composer")>(),
   Composer: () => <div data-testid="composer" />,
 }));
 vi.mock("./useTranscript", () => ({

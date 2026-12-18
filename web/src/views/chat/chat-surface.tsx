@@ -6,7 +6,7 @@
 import { createContext, useContext } from "react";
 import { ChatHeaderActions, ChatHeaderContribution } from "./ChatHeaderActions";
 import { ChatView } from "./ChatView";
-import { Composer } from "./Composer";
+import { Composer } from "../shell/chat/Composer";
 
 export interface ChatSurface {
   ChatView: typeof ChatView;

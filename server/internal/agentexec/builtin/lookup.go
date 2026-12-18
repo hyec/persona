@@ -1,6 +1,8 @@
 package builtin
 
 import (
+	"cmp"
+
 	"github.com/nwverse/persona/server/internal/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -36,6 +38,25 @@ func WireForFamily(family string) *proto.DriverDescriptorWire {
 	}
 	w := d.ToWire()
 	return &w
+}
+
+// WireForLauncher projects the family descriptor for one launcher and refines
+// the family-level first-message affordance with that launcher's own fact. The
+// Codex family descriptor advertises FirstMessageDirectStart (the driver can
+// start with no first prompt), but a Codex launcher that does not declare
+// PromptOptional cannot necessarily do so: codex-app seeds a Codex App chat
+// only once it has a first message and newCodexAppChat rejects an empty prompt
+// with codex_needs_prompt. Clients trust this behavior bit when prompt_optional
+// is absent, so the projection must not contradict the node's start validation.
+// WireForFamily returns a fresh deep copy, so clearing the bit here never
+// reaches the shared read-only descriptor or another launcher's projection.
+func WireForLauncher(l proto.Launcher) *proto.DriverDescriptorWire {
+	w := WireForFamily(cmp.Or(l.Agent, l.Name))
+	if w == nil || w.Behaviors == nil || w.Family != proto.DriverFamilyCodex || l.PromptOptional {
+		return w
+	}
+	w.Behaviors.FirstMessageDirectStart = false
+	return w
 }
 
 // EffortSupported reports whether family accepts effort. The descriptor is the

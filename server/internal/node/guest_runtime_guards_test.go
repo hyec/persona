@@ -1825,9 +1825,9 @@ func TestGuestRuntimeGuardsRound11Regressions(t *testing.T) {
 	// ignores revokedGuests.
 	t.Run("P1-3 fresh attestation epoch/abort fences and revoked provisional room guard", func(t *testing.T) {
 		n, _ := runtimeNode(t)
-		n.runtimeHost.agy.mu.Lock()
-		n.runtimeHost.agy.instance = "inst-r13"
-		n.runtimeHost.agy.mu.Unlock()
+		n.runtimeHost.agy().mu.Lock()
+		n.runtimeHost.agy().instance = "inst-r13"
+		n.runtimeHost.agy().mu.Unlock()
 		h := &runtimeConn{
 			serial:     1,
 			ready:      true,
@@ -2300,9 +2300,9 @@ func TestGuestRuntimeGuardsRound13Regressions(t *testing.T) {
 		w1 := child.Process.Pid
 		w2 := os.Getpid()
 
-		n.runtimeHost.agy.mu.Lock()
-		n.runtimeHost.agy.instance = "inst-r13"
-		n.runtimeHost.agy.mu.Unlock()
+		n.runtimeHost.agy().mu.Lock()
+		n.runtimeHost.agy().instance = "inst-r13"
+		n.runtimeHost.agy().mu.Unlock()
 		h := &runtimeConn{
 			serial:     1,
 			ready:      true,
@@ -2529,9 +2529,9 @@ func TestGuestRuntimeGuardsRound14Regressions(t *testing.T) {
 			GuestKind:        guestMeeting,
 			GuestRoomID:      "room-r14-1",
 		})
-		n.runtimeHost.agy.mu.Lock()
-		n.runtimeHost.agy.instance = "inst-r14"
-		n.runtimeHost.agy.mu.Unlock()
+		n.runtimeHost.agy().mu.Lock()
+		n.runtimeHost.agy().instance = "inst-r14"
+		n.runtimeHost.agy().mu.Unlock()
 		h1 := &runtimeConn{
 			serial:     1,
 			ready:      true,
@@ -2717,9 +2717,9 @@ func TestGuestRuntimeGuardsRound15Regressions(t *testing.T) {
 			GuestRoomID:      "room-r15-1",
 		})
 
-		n.runtimeHost.agy.mu.Lock()
-		n.runtimeHost.agy.instance = "inst-r15-1"
-		n.runtimeHost.agy.mu.Unlock()
+		n.runtimeHost.agy().mu.Lock()
+		n.runtimeHost.agy().instance = "inst-r15-1"
+		n.runtimeHost.agy().mu.Unlock()
 		hBuiltin := &runtimeConn{
 			serial:     1,
 			ready:      true,
@@ -2835,9 +2835,9 @@ func TestGuestRuntimeGuardsRound15Regressions(t *testing.T) {
 			return nil, nil, false
 		}
 
-		n.runtimeHost.agy.mu.Lock()
-		n.runtimeHost.agy.instance = "inst-r15-2"
-		n.runtimeHost.agy.mu.Unlock()
+		n.runtimeHost.agy().mu.Lock()
+		n.runtimeHost.agy().instance = "inst-r15-2"
+		n.runtimeHost.agy().mu.Unlock()
 		rh := n.runtimeHost
 		hBuiltin := &runtimeConn{
 			serial:     1,
@@ -3001,9 +3001,9 @@ func TestGuestRuntimeGuardsRound16Regressions(t *testing.T) {
 		hBuiltin.hello.Caps.Assistant = true
 		hBuiltin.hello.Caps.AssistantEnvironment = true
 		hBuiltin.hello.Caps.GuestIsolation = true
-		rh.agy.mu.Lock()
-		rh.agy.instance = "inst-r16-p11"
-		rh.agy.mu.Unlock()
+		rh.agy().mu.Lock()
+		rh.agy().instance = "inst-r16-p11"
+		rh.agy().mu.Unlock()
 		n.runtimes.mu.Lock()
 		n.runtimes.conns[1] = hBuiltin
 		n.runtimes.mu.Unlock()
@@ -3169,9 +3169,9 @@ func TestGuestRuntimeGuardsRound16Regressions(t *testing.T) {
 			serial: 2, ready: true,
 			hello: runtimeHello{Runtime: "other-rt", Agent: "other"},
 		}
-		rh.agy.mu.Lock()
-		rh.agy.instance = "inst-r16-p12"
-		rh.agy.mu.Unlock()
+		rh.agy().mu.Lock()
+		rh.agy().instance = "inst-r16-p12"
+		rh.agy().mu.Unlock()
 		n.runtimes.mu.Lock()
 		n.runtimes.conns[1] = hBuiltin
 		n.runtimes.conns[2] = hOther
@@ -3193,11 +3193,11 @@ func TestGuestRuntimeGuardsRound16Regressions(t *testing.T) {
 			t.Fatalf("Trigger A (ownership lost) escalated to owner via runtimeMayName: got (%q, true)", id)
 		}
 
-		// Trigger B: restore ownership to hBuiltin, then rotate rh.agy.instance so runtimeSupportsGuest becomes false.
+		// Trigger B: restore ownership to hBuiltin, then rotate rh.agy().instance so runtimeSupportsGuest becomes false.
 		n.runtimes.setSessions(hOther, nil)
-		rh.agy.mu.Lock()
-		rh.agy.instance = "inst-r16-p12-rotated"
-		rh.agy.mu.Unlock()
+		rh.agy().mu.Lock()
+		rh.agy().instance = "inst-r16-p12-rotated"
+		rh.agy().mu.Unlock()
 		if id, _, ok := n.mcpAssistantOf(childPID, nil, parent, ownerID); ok {
 			t.Fatalf("Trigger B (instance rotated) escalated to owner via runtimeMayName: got (%q, true)", id)
 		}
@@ -3245,9 +3245,9 @@ func TestGuestRuntimeGuardsRound16Regressions(t *testing.T) {
 		hBuiltin.hello.Caps.Assistant = true
 		hBuiltin.hello.Caps.AssistantEnvironment = true
 		hBuiltin.hello.Caps.GuestIsolation = true
-		rh.agy.mu.Lock()
-		rh.agy.instance = "inst-r16-p13"
-		rh.agy.mu.Unlock()
+		rh.agy().mu.Lock()
+		rh.agy().instance = "inst-r16-p13"
+		rh.agy().mu.Unlock()
 		n.runtimes.mu.Lock()
 		n.runtimes.conns[1] = hBuiltin
 		n.runtimes.mu.Unlock()
@@ -3361,9 +3361,9 @@ func TestGuestRuntimeGuardsRound17Regressions(t *testing.T) {
 		hBuiltin.hello.Caps.AssistantEnvironment = true
 		hBuiltin.hello.Caps.GuestIsolation = true
 		hOther := &runtimeConn{serial: 2, ready: true, hello: runtimeHello{Runtime: "other-rt", Agent: "other"}}
-		rh.agy.mu.Lock()
-		rh.agy.instance = "inst-r17-p11"
-		rh.agy.mu.Unlock()
+		rh.agy().mu.Lock()
+		rh.agy().instance = "inst-r17-p11"
+		rh.agy().mu.Unlock()
 		n.runtimes.mu.Lock()
 		n.runtimes.conns[1] = hBuiltin
 		n.runtimes.conns[2] = hOther
@@ -3477,9 +3477,9 @@ func TestGuestRuntimeGuardsRound17Regressions(t *testing.T) {
 		hBuiltin.hello.Caps.Assistant = true
 		hBuiltin.hello.Caps.AssistantEnvironment = true
 		hBuiltin.hello.Caps.GuestIsolation = true
-		rh.agy.mu.Lock()
-		rh.agy.instance = "inst-r17-p13"
-		rh.agy.mu.Unlock()
+		rh.agy().mu.Lock()
+		rh.agy().instance = "inst-r17-p13"
+		rh.agy().mu.Unlock()
 		n.runtimes.mu.Lock()
 		n.runtimes.conns[1] = hBuiltin
 		n.runtimes.mu.Unlock()

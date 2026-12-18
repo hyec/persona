@@ -51,7 +51,7 @@ vi.mock("../chat/ReadOnlyChatView", () => ({ ReadOnlyChatView: ({ headerActions,
   hub.chatAt = landAt;
   return <><div data-testid="archive-chat" data-readonly>Stored transcript</div>{headerActions}</>;
 } }));
-vi.mock("../chat/Composer", () => ({ Composer: () => {
+vi.mock("../shell/chat/Composer", () => ({ Composer: () => {
   hub.composer++;
   return <div data-testid="composer" />;
 } }));

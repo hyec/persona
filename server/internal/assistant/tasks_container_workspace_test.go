@@ -518,11 +518,7 @@ func TestTaskPlanContainerLegacyModesUnchanged(t *testing.T) {
 }
 
 func TestTaskPlanContainerWorkspaceRealPostgres(t *testing.T) {
-	database, err := db.Open(t.Context(), newMigratedDatabase(t, db.ManagerSet), db.ManagerSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
+	database := managerDB(t)
 
 	f := newFakeHub()
 	f.sessions["box"] = nil

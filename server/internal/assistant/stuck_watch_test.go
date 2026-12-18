@@ -537,7 +537,7 @@ func TestUserCheckSuppressesQueuedAndFreshStuck(t *testing.T) {
 			}
 			setState(reviewUserCheck)
 			for _, g := range signals {
-				if _, ok := s.digestEntryRecheck(t.Context(), g, "", true); ok {
+				if _, ok, _ := s.digestEntryRecheck(t.Context(), g, "", true); ok {
 					t.Fatalf("%s survived user verification", g.Kind)
 				}
 			}

@@ -53,7 +53,7 @@ vi.mock("./chat/ChatView", async (orig) => ({
 
 import { clearMainContext, forgetMainCleared } from "../lib/main-clear";
 import { getState, refreshAssistant, reset } from "../lib/store";
-import { PersonaAssistant } from "./PersonaAssistant";
+import { PersonaAssistant } from "./shell/overlays/PersonaAssistant";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

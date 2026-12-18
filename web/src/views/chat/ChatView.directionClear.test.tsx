@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { ApiError } from "../../lib/api";
 import type { Session } from "../../lib/types";
-import type { Outgoing } from "./Composer";
+import type { Outgoing } from "../shell/chat/Composer";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
@@ -26,8 +26,8 @@ const captured = vi.hoisted(() => ({
   } as Session,
 }));
 
-vi.mock("./Composer", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./Composer")>(),
+vi.mock("../shell/chat/Composer", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../shell/chat/Composer")>(),
   Composer: ({ onSend }: { onSend: (out: Outgoing) => Promise<boolean> }) => {
     captured.onSend = onSend;
     return <textarea aria-label="composer" data-composer-input />;

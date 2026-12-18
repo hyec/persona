@@ -10,7 +10,7 @@ import { resetManagerChoice } from "../lib/manager-choice";
 import { initialRosterRead, loadRoster, resetRoster, rosterMain, type ManagerList } from "../lib/managers";
 import { getState, refreshAssistant, reset } from "../lib/store";
 import { useTranscript, type TranscriptCache } from "./chat/useTranscript";
-import { PersonaAssistant } from "./PersonaAssistant";
+import { PersonaAssistant } from "./shell/overlays/PersonaAssistant";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.hoisted(() => {

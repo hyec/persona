@@ -351,9 +351,13 @@ export function isCodexLauncher(launcher: NewAgentLauncherMeta | undefined): boo
 
 export function supportsFirstMessageDirectStart(launcher: NewAgentLauncherMeta | undefined): boolean {
   if (!launcher) return false;
+  // prompt_optional is an omitempty bool on the wire (server/internal/proto/launcher.go):
+  // an absent key is the zero value false, so only an explicit true lets a Codex
+  // launcher start without a first message. The family descriptor's
+  // behaviors.first_message_direct_start is a family default and must not supply the
+  // missing per-launcher value: codex-app omits the flag and the node rejects a blank
+  // start with codex_needs_prompt. Non-Codex launchers keep their existing default.
   if (launcher.promptOptional === true) return true;
-  const parsed = launcher.driver ? parseDriverDescriptor(launcher.driver as Object) : undefined;
-  if (parsed?.behaviors?.first_message_direct_start === true) return true;
   return !isCodexLauncher(launcher);
 }
 

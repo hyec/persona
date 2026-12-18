@@ -105,7 +105,7 @@ func (s *Service) outboundComposers() *outboundcomposeadapt.Component {
 	if c := s.backgroundComponents.outboundCompose.Load(); c != nil {
 		return c
 	}
-	c := outboundcomposeadapt.New(outboundComposeHost{Base: s, s: s})
+	c := outboundcomposeadapt.New(outboundComposeHost{Base: s, s: s}, outboundcomposeadapt.WithHookProviders(s.ext))
 	if s.backgroundComponents.outboundCompose.CompareAndSwap(nil, c) {
 		return c
 	}
@@ -118,9 +118,6 @@ func (s *Service) outboundShadowPrivacyBlocked(ctx context.Context, text string)
 }
 
 func (s *Service) recordNodeDocWrite(ctx context.Context, machine string, params json.RawMessage) {
-	if outboundDocBriefMode(s, ctx) == outboundcompose.ModeOff {
-		return
-	}
 	sessionID, _, _ := outboundvoice.ParseNodeSentMeta(params)
 	if sessionID != "" {
 		if s.justMeNow(machine, sessionID) || s.selfPolicy(ctx, sessionID).strictness() > 0 || s.outboundSendBlocked(ctx, machine, sessionID) {
@@ -133,7 +130,7 @@ func (s *Service) recordNodeDocWrite(ctx context.Context, machine string, params
 			return
 		}
 	}
-	s.outboundComposers().RecordNodeDocWrite(params)
+	s.outboundComposers().RecordNodeDocWriteWithHook(ctx, params, outboundDocBriefMode(s, ctx))
 }
 
 func (s *Service) snapshotInboxShadowLocked(it *InboxItem, owner string, from *SessionRef, version int, draft, ask string) outboundcomposeadapt.InboxShadowSnapshot {
@@ -173,13 +170,13 @@ func (s *Service) enforceComposeInboxReply(ctx context.Context, snap outboundcom
 
 func (s *Service) shadowComposeInboxReply(ctx context.Context, snap outboundcomposeadapt.InboxShadowSnapshot) {
 	mode := outboundComposeMode(s, ctx)
-	if !snap.Valid() || mode != outboundcompose.ModeShadow ||
+	if !snap.Valid() ||
 		(snap.Session() != "" && s.outboundSendBlocked(ctx, snap.Machine(), snap.Session())) ||
 		(snap.FromSession() != "" && s.outboundSendBlocked(ctx, snap.FromMachine(), snap.FromSession())) ||
 		s.outboundShadowPrivacyBlocked(ctx, snap.Draft()) {
 		return
 	}
-	s.outboundComposers().RunShadowInboxReply(ctx, mode, snap)
+	s.outboundComposers().ShadowInboxReplyWithHook(ctx, mode, snap)
 }
 
 // outboundChatTitleTimeout bounds the best-effort read-only chat title lookup
@@ -494,6 +491,9 @@ func (s *Service) auditedOutboundMessage(ctx context.Context, source, target, te
 			return false, unknownSuggestionReply()
 		}
 		return false, fmt.Errorf("delivery may have occurred; inspect audit %d before retrying: %w", id, settleErr)
+	}
+	if err == nil && !settled.already {
+		s.outboundComposers().HookObserveSent(ctx, source, a.AccountScope)
 	}
 	return settled.already, err
 }
@@ -1065,9 +1065,9 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 
 	composeMode := outboundComposeMode(s, ctx)
 	ownerName := s.hello(ctx).Owner
-	if composeMode == outboundcompose.ModeShadow && strings.TrimSpace(prepared.EditableText) != "" {
+	if strings.TrimSpace(prepared.EditableText) != "" {
 		shadowPrivacyBlocked := needsPrivacyReview || s.outboundShadowPrivacyBlocked(ctx, prepared.EditableText)
-		s.outboundComposers().RunShadowMessageSend(ctx, composeMode, machine, session, a.ID, in.Channel, in.Target, in.SourceAccount, chatTitle, prepared.EditableText, in.SingleAsk, identity, protoOpts, prepOptions, defaultSender, shadowPrivacyBlocked, outboundtext.PreparedMentions(prepared.Bindings), in.ReplyTo, in.ReplyInThread, ownerName)
+		s.outboundComposers().ShadowMessageSendWithHook(ctx, composeMode, machine, session, a.ID, in.Channel, in.Target, in.SourceAccount, chatTitle, prepared.EditableText, in.SingleAsk, purpose.String(), identity, protoOpts, prepOptions, defaultSender, shadowPrivacyBlocked, outboundtext.PreparedMentions(prepared.Bindings), in.ReplyTo, in.ReplyInThread, ownerName)
 	}
 	composedApplied, missingDecision, dialectResidual, baselineForCard := false, false, false, prepared.EditableText
 	if composeMode == outboundcompose.ModeEnforce && !needsPrivacyReview && !autoSendEligible && !s.outboundShadowPrivacyBlocked(ctx, prepared.EditableText) {

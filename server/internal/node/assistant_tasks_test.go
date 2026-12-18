@@ -471,8 +471,8 @@ func TestCodexTaskSyncFollowsKeeperOwner(t *testing.T) {
 	for _, timing := range []string{"during handover gap", "after adoption"} {
 		t.Run(timing, func(t *testing.T) {
 			first, next := assistantNode(t), assistantNode(t)
-			first.keeper = newAssistantKeeper()
-			next.keeper = first.keeper
+			first.keeperState = newAssistantKeeper()
+			next.keeperState = first.keeper()
 
 			p, conn, _, firstHub := installCodexTaskFixture(t, first)
 			nextHub := map[string]sessionState{}
@@ -494,7 +494,7 @@ func TestCodexTaskSyncFollowsKeeperOwner(t *testing.T) {
 					t.Fatalf("keeper did not accept the list: %v at revision %d (%v)", tasks, revision, err)
 				}
 			}
-			adopted := next.keeper.adopt(next)
+			adopted := next.keeper().adopt(next)
 			if len(adopted) != 1 || adopted[0] != p {
 				t.Fatalf("keeper adopted %v, want the original process", adopted)
 			}
@@ -545,8 +545,8 @@ func TestCodexFailedStopFollowsExactKeeperProcess(t *testing.T) {
 	for _, timing := range []string{"kept", "adopted", "replaced after adoption"} {
 		t.Run(timing, func(t *testing.T) {
 			old, next := codexTestNode(t), codexTestNode(t)
-			old.keeper = newAssistantKeeper()
-			next.keeper = old.keeper
+			old.keeperState = newAssistantKeeper()
+			next.keeperState = old.keeper()
 			p, conn, _, oldHub := installCodexTaskFixture(t, old)
 			oldState := oldHub[p.id]
 			nextHub := map[string]sessionState{}
@@ -559,7 +559,7 @@ func TestCodexFailedStopFollowsExactKeeperProcess(t *testing.T) {
 			var replacement *assistantProc
 			if timing != "kept" {
 				next.state.put(p.id, oldState)
-				if adopted := next.keeper.adopt(next); len(adopted) != 1 || adopted[0] != p {
+				if adopted := next.keeper().adopt(next); len(adopted) != 1 || adopted[0] != p {
 					t.Fatalf("adopted %v, want original process", adopted)
 				}
 				if timing == "replaced after adoption" {
@@ -575,7 +575,7 @@ func TestCodexFailedStopFollowsExactKeeperProcess(t *testing.T) {
 				t.Fatal(err)
 			}
 			if timing == "kept" {
-				if adopted := next.keeper.adopt(next); len(adopted) != 0 {
+				if adopted := next.keeper().adopt(next); len(adopted) != 0 {
 					t.Fatalf("failed Stop left the keeper able to adopt %v", adopted)
 				}
 				next.state.merge(map[string]sessionState{p.id: oldState})
@@ -612,14 +612,14 @@ func testCodexAdoptedTasksReload(t *testing.T, observe bool) {
 	hooks.ReplayRetryAfter = []time.Duration{time.Millisecond}
 	t.Cleanup(func() { hooks.ReplayRetryAfter = previousWait })
 	old, next := codexTestNode(t), codexTestNode(t)
-	old.keeper = newAssistantKeeper()
-	next.keeper = old.keeper
+	old.keeperState = newAssistantKeeper()
+	next.keeperState = old.keeper()
 	p, conn, _, oldHub := installCodexTaskFixture(t, old)
 	p.mu.Lock()
 	p.tasks, p.tasksObserved = nil, false
 	p.mu.Unlock()
 	old.handOverAssistants()
-	adopted := next.keeper.adopt(next)
+	adopted := next.keeper().adopt(next)
 	if len(adopted) != 1 || adopted[0] != p {
 		t.Fatalf("adopted %v, want original process", adopted)
 	}

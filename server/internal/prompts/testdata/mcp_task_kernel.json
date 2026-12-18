@@ -856,7 +856,7 @@
   },
   "task_list/en": {
     "Name": "task_list",
-    "Description": "List by latest update (open by default). query searches titles and notes; pass next_cursor as cursor for the next page. Counts cover all visible tasks.",
+    "Description": "List by latest update (open by default). query searches titles and notes case-insensitively; pass next_cursor as cursor for the next page.",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -888,7 +888,7 @@
   },
   "task_list/ja": {
     "Name": "task_list",
-    "Description": "更新順に一覧表示（既定は未完了）。query でタイトルとメモを検索し、next_cursor で次へ。件数は全表示タスクの集計。",
+    "Description": "更新順に一覧表示（既定は未完了）。query はタイトルとメモを大文字小文字を区別せず検索し、next_cursor を cursor に渡して次へ。",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -920,7 +920,7 @@
   },
   "task_list/zh-Hans": {
     "Name": "task_list",
-    "Description": "按更新排序，默认未完成；query 搜标题/备注，cursor 翻页。计数含全部可见任务。",
+    "Description": "按更新排序，默认未完成；query 忽略大小写搜标题/备注；next_cursor→cursor 翻页。",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,

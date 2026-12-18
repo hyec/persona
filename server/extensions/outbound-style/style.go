@@ -1,5 +1,5 @@
-// Package main implements outbound-style, the message-surface reference
-// consumer of the domain-neutral outbound contract.
+// Package outboundstyle implements outbound-style, the message-surface
+// reference consumer of the domain-neutral outbound contract.
 //
 // It is a deliberately small, real loop rather than a forwarding stub:
 //   - Prepare validates and normalizes conversational text and returns a
@@ -9,7 +9,7 @@
 // The extension depends only on the public SDK and the standard library. It
 // never sends, writes or mutates anything: candidates are suggestions the
 // hub validates and adopts through its own write airlock.
-package main
+package outboundstyle
 
 import (
 	"context"

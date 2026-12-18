@@ -1,7 +1,6 @@
 package node
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -90,7 +89,7 @@ func typedLaunchers(list []proto.Launcher) []agentLauncher {
 			if t == "" {
 				t = launcherAgentType(l.Name)
 			}
-			l.Driver = builtin.WireForFamily(cmp.Or(l.Agent, l.Name)) // strict family, not the Claude-defaulted t
+			l.Driver = builtin.WireForLauncher(l) // strict family, refined by this launcher's first-message fact
 			out = append(out, agentLauncher{Launcher: l, AgentType: t})
 			seen[l.Name] = true
 		}

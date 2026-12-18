@@ -49,9 +49,7 @@ func (h convswitchHost) ConfirmOutbound(ctx context.Context, machine string, sel
 }
 
 func (h convswitchHost) ConversationSwitchBlocked(machine string, id string, row proto.Session, fresh bool) (blocked, needsYou bool) {
-	pending := slices.ContainsFunc(h.s.pendingInteractions(), func(ix proto.Interaction) bool {
-		return ix.SessionID == id && ix.MachineID == machine
-	})
+	pending := slices.ContainsFunc(h.s.pendingInteractions(), func(ix proto.Interaction) bool { return ix.SessionID == id && h.s.sameMachine(ix.MachineID, machine) })
 	pendingCompact := fresh && h.s.autoCompact().HasPendingInteraction(machine, id)
 	needsYou = row.State == proto.StateNeedsYou || row.PendingInteractions > 0 || pending || pendingCompact
 	blocked = h.s.conversationSwitchBlocked(machine, id, row) || pendingCompact

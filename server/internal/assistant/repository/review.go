@@ -118,6 +118,24 @@ func LinkedDeliveryRefs(repos []TaskRepository, prKey func(string) string) (prs 
 	return prs, issues, referencePRs
 }
 
+// ExcludedPRKeys are the keys of the PRs a task does not deliver: those it saves as references, and those its link
+// receipts (seen) say it saved once and has since removed. A removed PR must not come back through an older record.
+func ExcludedPRKeys(repos []TaskRepository, seen []string, prKey func(string) string) map[string]bool {
+	_, _, excluded := LinkedDeliveryRefs(repos, prKey)
+	saved := map[string]bool{}
+	for _, row := range repos {
+		for _, link := range row.Links {
+			saved[prKey(link.CanonicalURL)] = true
+		}
+	}
+	for _, raw := range seen {
+		if key := prKey(raw); key != "" && !saved[key] {
+			excluded[key] = true
+		}
+	}
+	return excluded
+}
+
 // ReviewReader is the extensions' repo.pr_status (extmgr.Manager), for providers whose contribution declares the
 // pr_status capability. Errors are *ProviderError.
 type ReviewReader interface {

@@ -20,7 +20,7 @@ vi.mock("../lib/agent-groups", async (load) => {
 });
 import { refresh, reset } from "../lib/store";
 import type { Machine, Session } from "../lib/types";
-import { Sidebar } from "./Sidebar";
+import { Sidebar } from "./shell/navigation/Sidebar";
 import { SidebarRowHoverHost } from "./SidebarRowHover";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

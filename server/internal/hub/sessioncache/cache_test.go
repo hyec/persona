@@ -575,6 +575,17 @@ func TestPageMarshalJSONPreservesHTML(t *testing.T) {
 	}
 }
 
+func TestPageNextBeforeSeqRoundTrip(t *testing.T) {
+	raw, err := Page{nextBeforeSeq: 9}.MarshalJSON()
+	if err != nil || !strings.Contains(string(raw), `"next_before_seq":9`) {
+		t.Fatalf("encoded page = %s, err=%v", raw, err)
+	}
+	var p Page
+	if err := json.Unmarshal(raw, &p); err != nil || p.NextBeforeSeq() != 9 {
+		t.Fatalf("decoded cursor = %d, err=%v", p.nextBeforeSeq, err)
+	}
+}
+
 func TestFoldedCacheHitReappliesRequestedWindow(t *testing.T) {
 	var c Cache
 	k := keyOf("m", "s")

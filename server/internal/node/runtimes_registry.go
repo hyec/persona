@@ -2668,12 +2668,11 @@ func (b *runtimeRegistry) agyCompanionRows() map[string]agyCompanionRow {
 				if rows == nil {
 					rows = make(map[string]agyCompanionRow, len(h.sessions))
 				}
-				native := h.agyNative[s.SessionID]
-				active, known := h.agyACPActive[s.SessionID]
+				active, known := h.agyACPActive[s.SessionID] // judged on native rows only (agyCompanionRowDriving)
 				rows[s.SessionID] = agyCompanionRow{
-					native:         native,
-					acpActive:      native && active, // a row of Persona's own is judged by its status (agyCompanionRowDriving)
-					acpKnown:       native && known,
+					native:         h.agyNative[s.SessionID],
+					acpActive:      active && h.agyNative[s.SessionID],
+					acpKnown:       known && h.agyNative[s.SessionID],
 					paneBackground: h.agyPaneBackground[s.SessionID],
 				}
 			}

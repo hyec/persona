@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The session overview as the right-hand workspace's first tab (#30419, step 6, the owner's D3; Settings › Labs):
-// the side panel's Overview tab holds a place (views/SidePanel.tsx OverviewSlot) and the Agent's chat draws its overview
+// the side panel's Overview tab holds a place (views/shell/overlays/SidePanel.tsx OverviewSlot) and the Agent's chat draws its overview
 // there, keeping the transcript and its jumps; nothing is drawn beside the chat. Off, the overview opens beside it.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -25,7 +25,7 @@ import type { Session } from "../../lib/types";
 import { WORKSPACE_LAB_KEY } from "../../lib/labs";
 import { initI18n } from "../../i18n";
 import { ChatView } from "./ChatView";
-import { SidePanel } from "../SidePanel";
+import { SidePanel } from "../shell/overlays/SidePanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

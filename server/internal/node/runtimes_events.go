@@ -291,7 +291,7 @@ func (n *Node) normalizeRuntimeRowsWithForkDenied(h *runtimeConn, list []proto.S
 		if agy && strings.HasPrefix(s.Launcher, agyProfilePrefix) {
 			s.SetQuotaScope(proto.AgyAccountScope(s.Launcher, ""))
 		} else if s.TurnErrorKind == proto.TurnErrorUsageLimit && !daemon && s.Launcher != "" {
-			s.SetQuotaScope(runtimeQuotaScope(rt, s.Launcher))
+			s.SetQuotaScope(n.runtimeQuotaScope(rt, s.Launcher))
 		}
 		if rt == paseoRuntimeID || rt == cindyRuntimeID || rt == t3codeRuntimeID || rt == orcaRuntimeID && !daemon {
 			// An engine host, though no terminal (#2576). Orca's chats (orcabridge.go) are its engine's too: the apps ask

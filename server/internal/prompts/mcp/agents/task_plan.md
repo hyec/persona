@@ -1,6 +1,6 @@
 Main/lead, readonly, user_requested, preapproved start now. Others/owner steps need 开始. Queued≠started. Edits: readonly=false. Honor org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. See persona-work references/task-plan.md.{{if .CollaborationRoles}} Use a worker role in `tier` or omit for default. Persona tries its ordered fallbacks on the chosen computer. Set `model`, `effort` or `speed` only on explicit request. For a review or verify stage that needs independent checks, set stages[].parallel_roles to 2-4 unique @roles; every seat checks the same commit read-only, and one merged rework returns to the writer.{{end}}
 
-wait_seconds observes one immediate start ≤50s. Returns IDs and completed(reply), question(interaction_id), timeout/cancelled/unavailable/interrupted/failed. No answers, acceptance, resend or cancel. Keep task_review. Older nodes may time out.{{template "shared/mcp_language" .}}
+wait_seconds only observes one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit: normal receipt. Never answers questions, accepts tasks, resends/cancels. task_review still supervises. Older nodes time out, no wrong reply.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -15,11 +15,11 @@ wait_seconds observes one immediate start ≤50s. Returns IDs and completed(repl
     },
     "supervisor": {
       "type": "string",
-      "description": "leader id; omit: planner"
+      "description": "leader; omit=self"
     },
     "preview_parents": {
       "type": "boolean",
-      "description": "Parent candidates + evidence"
+      "description": "candidates+evidence"
     },
     "tasks": {
       "type": "array",
@@ -39,7 +39,7 @@ wait_seconds observes one immediate start ≤50s. Returns IDs and completed(repl
           "read_scopes": {{template "shared/read_scopes_schema" .}},
           "title": {
             "type": "string",
-            "description": "{{if eq .Lang "en"}}English card title, under 20 chars.{{else if eq .Lang "ja"}}カードに表示する日本語のタイトル（20文字未満）。{{else}}Chinese card title, <20 chars.{{end}}"
+            "description": "{{if eq .Lang "en"}}English ≤19 chars{{else if eq .Lang "ja"}}カードに表示する日本語のタイトル（20文字未満）。{{else}}Chinese ≤19 chars{{end}}"
           },
           "context": {"type": "string"},
           "prompt": {
@@ -56,12 +56,12 @@ wait_seconds observes one immediate start ≤50s. Returns IDs and completed(repl
           },
 {{end}}          "machine": {
             "type": "string",
-            "description": "omit for auto placement"
+            "description": "omit=auto"
           },
           "machine_policy": {
             "type": "string",
             "enum": ["fixed", "flexible"],
-            "description": "fixed (default) or flexible (overflow)"
+            "description": "default fixed; flexible=overflow"
           },
           "placement_constraints": {
             "type": "object",
@@ -76,7 +76,7 @@ wait_seconds observes one immediate start ≤50s. Returns IDs and completed(repl
           },
           "cwd": {
             "type": "string",
-            "description": "{{if eq .Lang "en"}}abs or ~/ dir; optional in Space{{else if eq .Lang "ja"}}絶対パスか ~/（Space は省略可）{{else}}绝对路径或 ~/；空间可省略{{end}}"
+            "description": "{{if eq .Lang "ja"}}絶対パスか ~/（Space は省略可）{{else}}abs/~/; Space opt.{{end}}"
           },
           "workspace": {
             "type": ["string", "object"],
@@ -148,7 +148,7 @@ wait_seconds observes one immediate start ≤50s. Returns IDs and completed(repl
           "owner_step": {"type": "string", "enum": ["money", "outward", "irreversible"]},
           "why": {
             "type": "string",
-            "description": "{{if eq .Lang "en"}}English reason: dir/model.{{else if eq .Lang "ja"}}ディレクトリ・モデルの理由（日本語）。{{else}}Chinese reason: dir/model.{{end}}"
+            "description": "{{if eq .Lang "en"}}English: dir/model{{else if eq .Lang "ja"}}ディレクトリ・モデルの理由（日本語）。{{else}}Chinese: dir/model{{end}}"
           },
           "done_when": {
             "type": "array",
@@ -156,11 +156,11 @@ wait_seconds observes one immediate start ≤50s. Returns IDs and completed(repl
             "items": {
               "type": "string"
             },
-            "description": "{{if eq .Lang "ja"}}検証可能な完了条件（日本語）。{{else}}Checkable results ({{if eq .Lang "en"}}English{{else}}Chinese{{end}}).{{end}} Guided writes require; model-led optional."
+            "description": "{{if eq .Lang "ja"}}検証可能な完了条件（日本語）。{{else}}Checkable ({{if eq .Lang "en"}}English{{else}}Chinese{{end}});{{end}} only guided writes require"
           },
           "goal": {
             "type": "string",
-            "description": "{{if eq .Lang "en"}}English outcome; readonly.{{else if eq .Lang "ja"}}得られる結果（日本語）。読み取り専用タスクは必須。{{else}}Chinese outcome; readonly.{{end}}"
+            "description": "{{if eq .Lang "en"}}English outcome; readonly{{else if eq .Lang "ja"}}得られる結果（日本語）。読み取り専用タスクは必須。{{else}}Chinese outcome; readonly{{end}}"
           },
           "out_of_bounds": {
             "type": "array",
@@ -168,16 +168,16 @@ wait_seconds observes one immediate start ≤50s. Returns IDs and completed(repl
             "items": {
               "type": "string"
             },
-            "description": "{{if eq .Lang "en"}}Forbidden bounds (English).{{else if eq .Lang "ja"}}禁止事項・対象外（日本語）。{{else}}Forbidden bounds (Chinese).{{end}}"
+            "description": "{{if eq .Lang "en"}}Forbidden (English){{else if eq .Lang "ja"}}禁止事項・対象外（日本語）。{{else}}Forbidden (Chinese){{end}}"
           },
-          "due": {"type": "string", "description": "RFC3339 or 2h/3d"},
+          "due": {"type": "string", "description": "RFC3339/2h/3d"},
           "continues": {
             "type": "string",
-            "description": "original todo id + continues_why"
+            "description": "prior todo+continues_why"
           },
           "scope_revision": {
             "type": "string",
-            "description": "task_scope revision"
+            "description": "scope rev"
           },
           "continues_why": {
             "type": "string"
@@ -201,11 +201,11 @@ wait_seconds observes one immediate start ≤50s. Returns IDs and completed(repl
                 }
               }
             },
-            "description": "why each open todo differs"
+            "description": "per open todo: why"
           },
           "started_why": {
             "type": "string",
-            "description": "why start unrequested"
+            "description": "why unrequested"
           },
           "attachments": {
             "type": "array",
@@ -235,14 +235,14 @@ wait_seconds observes one immediate start ≤50s. Returns IDs and completed(repl
           },
           "part_of": {
             "type": "string",
-            "description": "matter root; separate acceptance"
+            "description": "matter root; own acceptance"
           },
           "after": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "start prerequisites only"
+            "description": "start prereqs only"
           },
           "todo_id": {
             "type": "string",
@@ -250,7 +250,7 @@ wait_seconds observes one immediate start ≤50s. Returns IDs and completed(repl
           },
           "inbox_item": {
             "type": "string",
-            "description": "Inbox id or none"
+            "description": "Inbox id/none"
           },
           "tier": {
             "type": "string",
@@ -258,7 +258,8 @@ wait_seconds observes one immediate start ≤50s. Returns IDs and completed(repl
           },
           "speed": {
             "type": "string",
-            "enum": ["standard", "fast", "ultrafast"]
+            "enum": ["standard", "fast", "ultrafast"],
+            "description": "standard/fast/ultrafast speed"
           },
           "effort": {
             "type": "string"

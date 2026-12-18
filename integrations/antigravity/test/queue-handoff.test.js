@@ -3487,6 +3487,80 @@ test('cold queue preserves input for editing without serializing the original ex
   assert.deepEqual(history.prompts(), ['Opening turn'])
 })
 
+test('routine Assistant env and native channel still produce a resume key and Send Now recovers', async t => {
+  const { fx, history, call, queue, journal } = await heldQueue(t)
+  // The node injects a session-scoped Assistant environment and a native channel on every send.
+  // Neither is a secret/authority that may veto recovery for an ordinary Assistant conversation.
+  await queue('With runtime env', 'env-one', {
+    env: { PERSONA_SPACE: 'assistant-space', PERSONA_ASSISTANT_BIN: '/tmp/persona-bin', PATH: '/usr/bin' },
+    channel: { id: 'native', auth_mode: 'oauth' },
+  })
+  await queue('Second plain', 'env-two')
+  await until('both queued before shutdown', () => fx.row()?.queued?.length === 2)
+  const snapshot = () => JSON.parse(readFileSync(journal(), 'utf8'))
+  assert.ok(snapshot().inputs.every(i => typeof i.resumeKey === 'string' && i.resumeKey.length === 64))
+  assert.doesNotMatch(readFileSync(journal(), 'utf8'), /assistant-space|persona-bin/)
+  await fx.restart()
+  assert.deepEqual(fx.row().queued, ['With runtime env', 'Second plain'])
+  await call('session.queue.send_now')
+  await until('env-bearing head resumed', () => history.prompts().length === 2, SLOW)
+  history.input('With runtime env')
+  history.reply('Env ok')
+  history.respond(1)
+  await until('second head resumed', () => history.prompts().length === 3, SLOW)
+  history.input('Second plain')
+  history.reply('Plain ok')
+  history.respond(2)
+  await until('queue drained', () => fx.runtime.idle(), SLOW)
+  assert.deepEqual(history.prompts(), ['Opening turn', 'With runtime env', 'Second plain'])
+})
+
+test('legacy journal entries without resumeKey migrate on explicit Send Now instead of locking the queue', async t => {
+  const { fx, history, call, queue, journal } = await heldQueue(t)
+  await queue('Legacy one', 'legacy-one')
+  await queue('Legacy two', 'legacy-two')
+  await until('both queued before shutdown', () => fx.row()?.queued?.length === 2)
+  // Reproduce journals written before routine Assistant settings earned a resume key: strip every key.
+  await fx.runtime.stop()
+  const path = journal()
+  const legacy = JSON.parse(readFileSync(path, 'utf8'))
+  assert.ok(legacy.inputs.length === 2)
+  for (const input of legacy.inputs) delete input.resumeKey
+  writeFileSync(path, JSON.stringify(legacy))
+  await fx.restart()
+  assert.deepEqual(fx.row().queued, ['Legacy one', 'Legacy two'])
+  // The first explicit Send Now must migrate and dispatch the whole FIFO queue, not throw queue_changed.
+  await call('session.queue.send_now')
+  await until('legacy head sent after migration', () => history.prompts().length === 2, SLOW)
+  history.input('Legacy one')
+  history.reply('One')
+  history.respond(1)
+  await until('legacy second sent', () => history.prompts().length === 3, SLOW)
+  history.input('Legacy two')
+  history.reply('Two')
+  history.respond(2)
+  await until('legacy queue drained', () => fx.runtime.idle(), SLOW)
+  assert.deepEqual(history.prompts(), ['Opening turn', 'Legacy one', 'Legacy two'])
+  // Migration persists the current fingerprint for the surviving entries.
+  const migrated = JSON.parse(readFileSync(journal(), 'utf8'))
+  assert.ok(migrated.inputs.every(i => typeof i.resumeKey === 'string' && i.resumeKey.length === 64))
+})
+
+test('a stored resumeKey that no longer matches current settings still refuses Send Now for review', async t => {
+  const { fx, history, call, queue, journal } = await heldQueue(t)
+  await queue('Settings drifted', 'drift-one')
+  await until('queued before shutdown', () => fx.row()?.queued?.length === 1)
+  await fx.runtime.stop()
+  const path = journal()
+  const data = JSON.parse(readFileSync(path, 'utf8'))
+  assert.match(data.inputs[0].resumeKey, /^[0-9a-f]{64}$/)
+  data.inputs[0].resumeKey = '0'.repeat(64) // A different settings/authority fingerprint.
+  writeFileSync(path, JSON.stringify(data))
+  await fx.restart()
+  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none' } })
+  assert.deepEqual(history.prompts(), ['Opening turn'])
+})
+
 test('cold queue returns main Assistant inputs for a fresh node request in order', async t => {
   const { fx, history, call, queue } = await heldQueue(t)
   // The node includes its write policy even when the boundary is currently disabled.

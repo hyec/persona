@@ -167,11 +167,7 @@ func TestPreparedApprovalsRestartPostgres(t *testing.T) {
 		for _, scenario := range []string{"confirm", "deny", "applying", "executing", "expired", "stale"} {
 			t.Run(order+"/"+scenario, func(t *testing.T) {
 				ctx := context.Background()
-				database, err := db.Open(ctx, newMigratedDatabase(t, db.ManagerSet), db.ManagerSet)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(database.Close)
+				database := managerDB(t)
 
 				oldWait := approvalInitialWait
 				approvalInitialWait = 20 * time.Millisecond

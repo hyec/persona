@@ -189,3 +189,9 @@ export function nextDue(marks: SeenMarks, now: number): number | undefined {
 export function unansweredMarks(marks: SeenMarks, now: number): string[] {
   return Object.keys(marks).filter((key) => !marks[key].answered && marks[key].recordedAt === undefined && !expired(marks[key], now));
 }
+
+/** A finished reply can be marked as seen. Muting suppresses Just finished for legacy rows;
+ *  with a manager view the phase and reason already account for the user's preferences. */
+export function canMarkAgentSeen(s: Session, muted: boolean): boolean {
+  return unseen(s) && (Boolean(s.view) || !muted || activityOf(s) === "unread");
+}

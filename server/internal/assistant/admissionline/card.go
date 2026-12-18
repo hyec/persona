@@ -39,14 +39,19 @@ func resolveAdmissionLines(l i18n.Lang, cfg assistantwire.AdmissionSettings, hub
 	if DefaultDirectionCap > 0 {
 		directionDefault = builtIn(strconv.Itoa(DefaultDirectionCap))
 	}
+	sessionMemoryDefault := i18n.T(l, "assistant-settings_tool.admission_session_memory_default", i18n.Args{
+		"light":    HumanBytes(SessionMemoryLightBytes),
+		"standard": HumanBytes(SessionMemoryStandardBytes),
+		"heavy":    HumanBytes(SessionMemoryHeavyBytes),
+	})
 	v := admissionLines{
 		gate:      builtIn(i18n.T(l, "assistant-settings_tool.on")),
 		load:      CardLoadSide(cfg.LoadPerCore, builtIn(CardLoadText(DefaultLoadPerCore))),
 		swap:      CardSwapSide(cfg.MaxSwapPercent, builtIn(CardSwapText(DefaultMaxSwapPercent))),
 		direction: CardCountSide(cfg.DirectionCap, directionDefault),
 		memory:    CardBytesSide(cfg.MinMemoryBytes, CardBuiltInBytes(l, DefaultMinMemoryBytes)),
-		sessionMemory: CardBytesSide(cfg.SessionMemoryBytes, CardBuiltIn(l,
-			i18n.T(l, "assistant-settings_tool.admission_session_memory_default"))),
+		sessionMemory: sessionMemorySide(l, cfg.SessionMemoryBytes, CardBuiltIn(l,
+			sessionMemoryDefault)),
 		working:     CardCountSide(cfg.MaxClaudeProcs, builtIn(strconv.Itoa(DefaultMaxClaudeProcs))),
 		hubMemory:   CardBytesSide(cfg.HubMinMemoryBytes, CardBuiltInBytes(l, DefaultHubMinMemoryBytes)),
 		hubWorking:  CardCountSide(cfg.HubMaxClaudeProcs, builtIn(strconv.Itoa(DefaultHubMaxClaudeProcs))),
@@ -85,9 +90,21 @@ func (v admissionLines) machine(id string) (memory, working, load, swap CardSide
 		CardSwapSide(over.MaxSwapPercent, v.swap.AsGeneral(v.lang))
 }
 
+// sessionMemorySide keeps the stored byte count and adds the heavy-work floor to a lower explicit override.
+func sessionMemorySide(l i18n.Lang, override *int64, fallback CardSide) CardSide {
+	side := CardBytesSide(override, fallback)
+	if override != nil && *override > 0 && *override < SessionMemoryHeavyBytes {
+		side.value = i18n.T(l, "assistant-settings_tool.admission_session_memory_heavy_floor", i18n.Args{
+			"value": side.value,
+			"floor": HumanBytes(SessionMemoryHeavyBytes),
+		})
+	}
+	return side
+}
+
 // machineSessionMemory shows the computer's own session estimate, the global value it inherits, or the workload defaults.
 func (v admissionLines) machineSessionMemory(id string) CardSide {
-	return CardBytesSide(v.machines[id].SessionMemoryBytes, v.sessionMemory.AsGeneral(v.lang))
+	return sessionMemorySide(v.lang, v.machines[id].SessionMemoryBytes, v.sessionMemory.AsGeneral(v.lang))
 }
 
 // machineDisk is one computer's free-disk line: its own (including an explicit 0 opt-out), or the line for every computer.

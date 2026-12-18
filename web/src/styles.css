@@ -1451,6 +1451,22 @@ select:not([multiple], [size], .appearance-none) {
 .range::-moz-range-track { height: 4px; border-radius: 999px; background: var(--hover-2); }
 .range::-moz-range-progress { height: 4px; border-radius: 999px; background: var(--accent); }
 
+/* ── Overlays under the macOS unified titlebar ──────────────────────────────────────────────────────────────── */
+/* Electron decides drag regions without z-index, so a menu, popover or dialog stacked over the titlebar's drag strip
+   would take clicks as window drags; the traffic lights also draw over it. Overlays keep their top edge below
+   --mac-titlebar-inset (lib/mac-chrome.ts MAC_TITLEBAR_PX, the placement code reads the same value) and are no-drag
+   wherever they end up. */
+:root {
+  --mac-titlebar-inset: 0px;
+}
+:root:has(:is([data-app-shell], [data-admin-shell])[data-mac-chrome="windowed"]) {
+  --mac-titlebar-inset: 44px;
+}
+:root:has(:is([data-app-shell], [data-admin-shell])[data-mac-chrome="windowed"]) :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [aria-modal="true"], [data-menu], [data-usage-popover]) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
 /* ── macOS unified titlebar + 44 px co-linear Apple G2 control bay (#16607) ────────────────────────────────── */
 /* Hub Admin's sidebar under the same titlebar takes the expanded sidebar's inset and drag strip (#16992). */
 @media (width >= 64rem) {
@@ -1732,7 +1748,7 @@ select:not([multiple], [size], .appearance-none) {
 .range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(--accent), var(--shadow-btn); }
 .range:disabled { opacity: 0.5; cursor: default; }
 
-/* The phone's tab bar (views/PhoneTabBar.tsx) gives its room to the composer while the keyboard is up (lib/viewport.ts). */
+/* The phone's tab bar (views/shell/navigation/PhoneTabBar.tsx) gives its room to the composer while the keyboard is up (lib/viewport.ts). */
 :root[data-kb] [data-phone-tabs] { display: none; }
 /* The Terminal page's bar on a touch screen (views/terminal/ShellPage.tsx: computer, tabs, "+") does the same. On a
    phone on its side (lib/viewport.ts SHORT) the page draws no bar: the three are in its header. */

@@ -211,29 +211,29 @@ func agyChannelEnvHash(env map[string]string) string {
 }
 
 func (rh *RuntimeHost) builtinAgyInstance() string {
-	rh.agy.mu.Lock()
-	defer rh.agy.mu.Unlock()
-	return rh.agy.instance
+	rh.agy().mu.Lock()
+	defer rh.agy().mu.Unlock()
+	return rh.agy().instance
 }
 
 func (rh *RuntimeHost) noteAgyHello(instance string) {
-	rh.agy.mu.Lock()
-	defer rh.agy.mu.Unlock()
-	if rh.agy.instance == instance {
-		rh.agy.hello.receive()
+	rh.agy().mu.Lock()
+	defer rh.agy().mu.Unlock()
+	if rh.agy().instance == instance {
+		rh.agy().hello.receive()
 	}
 }
 
 func (rh *RuntimeHost) builtinAgyPID() int {
-	rh.agy.mu.Lock()
-	defer rh.agy.mu.Unlock()
-	return rh.agy.pid
+	rh.agy().mu.Lock()
+	defer rh.agy().mu.Unlock()
+	return rh.agy().pid
 }
 
 func (rh *RuntimeHost) builtinAgyExecutable() string {
-	rh.agy.mu.Lock()
-	bin := rh.agy.bin
-	rh.agy.mu.Unlock()
+	rh.agy().mu.Lock()
+	bin := rh.agy().bin
+	rh.agy().mu.Unlock()
 	if bin != "" {
 		return bin
 	}
@@ -241,9 +241,9 @@ func (rh *RuntimeHost) builtinAgyExecutable() string {
 }
 
 func (rh *RuntimeHost) wakeAgyBridge() {
-	rh.agy.mu.Lock()
-	wake := rh.agy.wakeCh
-	rh.agy.mu.Unlock()
+	rh.agy().mu.Lock()
+	wake := rh.agy().wakeCh
+	rh.agy().mu.Unlock()
 	select {
 	case wake <- struct{}{}:
 	default:
@@ -259,7 +259,7 @@ func (rh *RuntimeHost) EnableAutoCompanions() {
 }
 
 func (rh *RuntimeHost) setAgyBridge(on bool) {
-	b := &rh.agy
+	b := rh.agy()
 	b.lifecycleMu.Lock()
 	defer b.lifecycleMu.Unlock()
 	b.mu.Lock()
@@ -290,11 +290,7 @@ func (rh *RuntimeHost) setAgyBridge(on bool) {
 		b.adopted, b.expected = nil, ""
 		return
 	}
-	base := rh.ctx
-	if base == nil {
-		base = context.Background()
-	}
-	ctx, cancel := context.WithCancel(base)
+	ctx, cancel := rh.bridgeContext()
 	done := make(chan struct{})
 	wakeCh := make(chan struct{}, 1)
 	b.cancel, b.done = cancel, done
@@ -457,7 +453,7 @@ func (rh *RuntimeHost) agyBridgeLoop(ctx context.Context, done chan struct{}, wa
 		agyBin := findAgyExecutable()
 		if agyBin == "" || rh.agyConnected() {
 			if rh.agyConnected() {
-				rh.agy.setLastError(nil)
+				rh.agy().setLastError(nil)
 			}
 			select {
 			case <-ctx.Done():
@@ -473,7 +469,7 @@ func (rh *RuntimeHost) agyBridgeLoop(ctx context.Context, done chan struct{}, wa
 			return
 		}
 		if yielded {
-			rh.agy.setLastError(nil)
+			rh.agy().setLastError(nil)
 			wait = agyBridgeRestartMin
 			continue
 		}
@@ -481,7 +477,7 @@ func (rh *RuntimeHost) agyBridgeLoop(ctx context.Context, done chan struct{}, wa
 			wait = agyBridgeRestartMin
 		}
 		if err != nil {
-			rh.agy.setLastError(err)
+			rh.agy().setLastError(err)
 			if strings.Contains(err.Error(), "Node.js") {
 				if !loggedMissingJS {
 					loggedMissingJS = true
@@ -502,10 +498,10 @@ func (rh *RuntimeHost) agyBridgeLoop(ctx context.Context, done chan struct{}, wa
 
 func (rh *RuntimeHost) runAgyBridge(ctx context.Context, agyBin string, wake <-chan struct{}) (bool, error) {
 	instance := fmt.Sprintf("builtin-agy-%d-%d-%s", os.Getpid(), agyInstanceSeq.Add(1), randHex(8))
-	rh.agy.mu.Lock()
-	rh.agy.instance, rh.agy.pid, rh.agy.bin = instance, 0, agyBin
-	rh.agy.hello = companionHello{}
-	rh.agy.mu.Unlock()
+	rh.agy().mu.Lock()
+	rh.agy().instance, rh.agy().pid, rh.agy().bin = instance, 0, agyBin
+	rh.agy().hello = companionHello{}
+	rh.agy().mu.Unlock()
 	c, err := rh.launchAgyCompanion(ctx, agyBin, instance)
 	if err != nil {
 		rh.clearAgyCompanion(instance)
@@ -516,11 +512,11 @@ func (rh *RuntimeHost) runAgyBridge(ctx context.Context, agyBin string, wake <-c
 
 // clearAgyCompanion forgets instance as the node's own companion once it is no longer supervised.
 func (rh *RuntimeHost) clearAgyCompanion(instance string) {
-	rh.agy.mu.Lock()
-	defer rh.agy.mu.Unlock()
-	if rh.agy.instance == instance {
-		rh.agy.instance, rh.agy.pid, rh.agy.bin = "", 0, ""
-		rh.agy.hello = companionHello{}
+	rh.agy().mu.Lock()
+	defer rh.agy().mu.Unlock()
+	if rh.agy().instance == instance {
+		rh.agy().instance, rh.agy().pid, rh.agy().bin = "", 0, ""
+		rh.agy().hello = companionHello{}
 	}
 }
 
@@ -533,13 +529,13 @@ func (rh *RuntimeHost) clearAgyCompanion(instance string) {
 func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanion, wake <-chan struct{}) (bool, error) {
 	instance := c.instance
 	dataDir := rh.dataDir
-	rh.agy.mu.Lock()
-	if rh.agy.instance != instance {
-		rh.agy.hello = companionHello{}
+	rh.agy().mu.Lock()
+	if rh.agy().instance != instance {
+		rh.agy().hello = companionHello{}
 	}
-	rh.agy.instance, rh.agy.pid, rh.agy.bin, rh.agy.expected = instance, c.pid(), c.binPath(), ""
-	stopHelloWait := rh.agy.hello.watch(ctx, rh, c.runner.done)
-	rh.agy.mu.Unlock()
+	rh.agy().instance, rh.agy().pid, rh.agy().bin, rh.agy().expected = instance, c.pid(), c.binPath(), ""
+	stopHelloWait := rh.agy().hello.watch(ctx, rh, c.runner.done)
+	rh.agy().mu.Unlock()
 	defer rh.clearAgyCompanion(instance)
 	defer stopHelloWait()
 	c.supervise(dataDir, rh.dialPath())
@@ -619,11 +615,11 @@ func (rh *RuntimeHost) superviseAgyCompanion(ctx context.Context, c *agyCompanio
 							bin = now
 							change = agyChange{}
 							c.updateBin(now)
-							rh.agy.mu.Lock()
-							if rh.agy.instance == instance {
-								rh.agy.bin = now.path
+							rh.agy().mu.Lock()
+							if rh.agy().instance == instance {
+								rh.agy().bin = now.path
 							}
-							rh.agy.mu.Unlock()
+							rh.agy().mu.Unlock()
 							continue
 						}
 						rh.logger.Printf("agy runtime: live binary cutover failed (%v); restarting once idle", err)

@@ -255,6 +255,7 @@ type Page struct {
 	ToSeq          *int         `json:"to_seq,omitempty"`
 	CommittedToSeq *int         `json:"committed_to_seq,omitempty"`
 	HasMore        *bool        `json:"has_more,omitempty"`
+	NextBeforeSeq  int          `json:"next_before_seq,omitempty"`
 	MoreAfter      bool         `json:"more_after,omitempty"`
 	More           bool         `json:"more,omitempty"`
 	StrictRead     bool         `json:"strict_read,omitempty"`

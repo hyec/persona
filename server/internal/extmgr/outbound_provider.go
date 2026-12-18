@@ -66,6 +66,19 @@ func (p *outboundProvider) Observe(ctx context.Context, ev outboundhookwire.Obse
 	return p.caller.Call(ctx, "outbound.observe", params, &raw)
 }
 
+// OutboundProviders returns the live outbound hook providers for the running
+// extensions that declare an active contributes.outbound item. It is the
+// production source for the assistant's outboundhook.Dispatcher: the caller
+// re-invokes it per prepare/observe snapshot so a provider never pins a process
+// handle that a reconcile restarted. It returns nil before the manager starts
+// or when no outbound extension process is live.
+func (h *Manager) OutboundProviders() []outboundhookwire.Provider {
+	if h == nil || !h.startedNow() || h.extensions == nil {
+		return nil
+	}
+	return h.extensions.outboundProviders()
+}
+
 // outboundProviders returns one provider for each registered extension whose
 // effective manifest declares an active outbound contribution and whose process
 // is running. PR-3 registers these with the outboundhook.Dispatcher. The

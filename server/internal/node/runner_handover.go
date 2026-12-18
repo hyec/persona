@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -120,10 +121,9 @@ type runnerRecord struct {
 }
 
 // runnerRecords serializes record writes and removals in this process, and remembers what was last written.
-var runnerRecords = struct {
-	sync.Mutex
-	written map[string][]byte // conv -> bytes last written
-}{written: map[string][]byte{}}
+// It is the injectable default handle for the resident.RecordStore extracted in issue-33387 Wave6-1; the
+// process hot-upgrade container (processHotUpgrade) binds the same handle for assembly and tests.
+var runnerRecords = resident.NewHandle(resident.NewRecordStore())
 
 // writeRunnerRecord writes rec unless it is what was written last, or still (when given) says it no longer holds.
 func writeRunnerRecord(dataDir string, rec runnerRecord, still func() bool) error {
@@ -131,57 +131,15 @@ func writeRunnerRecord(dataDir string, rec runnerRecord, still func() bool) erro
 	if err != nil {
 		return err
 	}
-	runnerRecords.Lock()
-	defer runnerRecords.Unlock()
-	if still != nil && !still() {
-		return nil
-	}
-	if string(runnerRecords.written[rec.Conv]) == string(data) {
-		return nil
-	}
-	if err := writePrivateFile(runnerRecordPath(dataDir, rec.Conv), data); err != nil {
-		return err
-	}
-	runnerRecords.written[rec.Conv] = data
-	return nil
+	return runnerRecords.Get().Write(string(rec.Conv), runnerRecordPath(dataDir, rec.Conv), data, still)
 }
 
 // retireRunnerRecord removes conv's record, a conversation's or a companion's: its runner ended in this process.
 func retireRunnerRecord(dataDir, conv string) {
-	runnerRecords.Lock()
-	defer runnerRecords.Unlock()
-	delete(runnerRecords.written, conv)
-	delete(runnerRecords.written, companionRecordKey(conv))
-	_ = os.Remove(runnerRecordPath(dataDir, conv))
-	_ = os.Remove(companionRecordPath(dataDir, conv))
-}
-
-// writePrivateFile replaces path atomically with data, readable by this account only.
-func writePrivateFile(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	_ = os.Chmod(dir, 0o700)
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	_, err = tmp.Write(data)
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(name, path)
-	}
-	if err != nil {
-		_ = os.Remove(name)
-	}
-	return err
+	runnerRecords.Get().Retire([]string{conv, companionRecordKey(conv)}, func() {
+		_ = os.Remove(runnerRecordPath(dataDir, conv))
+		_ = os.Remove(companionRecordPath(dataDir, conv))
+	})
 }
 
 // handoverPlatformSupported says this platform hands sessions over at an update's exit: in place at the exec
@@ -205,7 +163,7 @@ func runnerHandoverPossible() bool {
 // The resident's handover state for this process: armed by the nodecmd worker right before a hot exit, the data
 // directory set at startup, the update transaction a starting image runs under, the generation waiting for the first
 // connection's Node and the report of the handover it took its sessions over from.
-var runnerHandover = struct {
+type runnerHandoverState struct {
 	sync.Mutex
 	dataDir  string
 	armed    bool
@@ -216,7 +174,35 @@ var runnerHandover = struct {
 	adopting bool           // a generation was found and the first Node has not taken it over yet
 	report   *sessionhost.Report
 	exitStop func() // ends the hot exit's state machine still waiting in its spawn stage (nil: none)
-}{}
+}
+
+var runnerHandover = runnerHandoverState{}
+
+// processHotUpgrade is the injectable transitional container for the eight process-long hot-upgrade tables
+// (issue-33387 Wave6-1): strongly typed resident.Handle slots bound to the package defaults existing call
+// sites still use, so no call site or behavior changes. Set isolates an instance; W6-5 routes through it.
+type processHotUpgrade struct {
+	slots      *resident.Handle[*runnerSlotTable]
+	inputs     *resident.Handle[*handover.InSeqTracker]
+	handover   *resident.Handle[*runnerHandoverState]
+	records    *resident.Handle[*resident.RecordStore]
+	herdr      *resident.Handle[*atomic.Pointer[herdrHost]]
+	assistants *resident.Handle[*sync.Map]
+	companions *resident.Handle[*sync.Map]
+	ledgers    *resident.Handle[*sync.Map]
+}
+
+// defaultHotUpgrade binds the container's handles to the package-level default instances.
+var defaultHotUpgrade = &processHotUpgrade{
+	slots:      resident.NewHandle(runnerSlots),
+	inputs:     resident.NewHandle(runnerInputs),
+	handover:   resident.NewHandle(&runnerHandover),
+	records:    runnerRecords,
+	herdr:      resident.NewHandle(&handoverHerdr),
+	assistants: resident.NewHandle(&liveAssistants),
+	companions: resident.NewHandle(&liveCompanions),
+	ledgers:    resident.NewHandle(&codexLedgers),
+}
 
 // stopRunnerExit ends the hot exit's handover state machine this process left waiting in its spawn stage, and waits
 // until it returned. A real exit never gets here (the process is replaced); a process that goes on as another node,
@@ -280,7 +266,7 @@ func writeRunnerTx(dataDir string, tx *runnerTx) error {
 	if err != nil {
 		return err
 	}
-	return writePrivateFile(runnerTxPath(dataDir), b)
+	return resident.WritePrivateFile(runnerTxPath(dataDir), b)
 }
 
 // recordHotCommit binds the committed update id (target version, from version) to the runner inventory at commit.

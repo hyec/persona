@@ -590,7 +590,7 @@ func (s *Service) sweepPendingPlacement(ctx context.Context) time.Duration {
 // must judge this launcher so a task without an explicit launcher never gets recommended a computer whose resolved
 // launcher is missing or unhealthy, which would reject the assignment every 30s until the 30m queue deadline.
 func (s *Service) fallbackTaskLauncher(ctx context.Context, pt PlanTask, machine string) (string, error) {
-	return s.models().TaskStartLauncher(ctx, s.planTaskLaunchReq(ctx, &pt), machine)
+	return s.models().TaskStartCompatibility(ctx, s.planTaskLaunchReq(ctx, &pt), machine)
 }
 
 func (s *Service) runPlacementFallback(ctx context.Context, p *TaskPlan, idx int, pt PlanTask, version int, now time.Time) {

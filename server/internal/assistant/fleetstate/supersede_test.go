@@ -153,7 +153,7 @@ func TestVisiblePendingCardsAtCutoff(t *testing.T) {
 		return machine
 	}
 	hidden := func(machine, session string) bool { return machine == "alias" && session == "private" }
-	got, visible := VisiblePendingCards(cards, told, cutoffs, canonical, hidden)
+	got, visible := VisiblePendingCards(cards, told, cutoffs, nil, canonical, hidden)
 	if len(got) != 2 || got[0].ID != "new" || got[1].ID != "other" || len(visible) != 1 || !visible["new"] {
 		t.Fatalf("visible cards %v and told IDs %v", got, visible)
 	}

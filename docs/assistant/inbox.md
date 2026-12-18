@@ -105,7 +105,17 @@ association and the external binding's controls to pause or remove ongoing follo
 ### Move existing forwarding rules
 
 The Inbox forwarding option is saved as `inbox.todo_forward.enabled` in Assistant settings. Persona first matches a
-connector's exact object link to a registered task link, then to a task's current wait. A comment on a pull request
+connector's exact object link to a registered task link, then to a task's current wait. A pull request counts only for
+the task delivering it: not one that links it as a reference or has removed its link (the link receipts say so even
+before the stage cleanup after the removal runs), nor one whose supervisor review merely linked it, and an earlier
+high-confidence judgement forwards a pull request's thread only to a task delivering it or made from that item. A wait
+on a pull request event is left to the PR status pass, which wakes it on that event alone; an Agent's own reported
+wait on a pull request has no event to wait for, so that pull request's comments still reach it, unless the task made
+it a reference or removed it, but never its merge conflict notices: those go only to the task delivering it, or to no
+task. An item about one pull request (its connector's
+address or tags, a pull request mail's Message-ID) matches by that pull request alone: a link in its text never sends
+it to another task, and a mail about no such object counts the pull and merge requests its subject and text link, a
+task delivering one of them before any task waiting on it, and never reaches a task through an issue its text links (`docs/assistant/todos.md`, "Parked tasks"). A comment on a pull request
 or a change from another connector reaches the supervisor for verification while the matched task is parked.
 It does not restart the worker or end parking. Active work may receive relevant updates directly; a stopped Agent
 or failed delivery falls back to the supervisor. If neither delivery can be arranged, the item stays in Needs you. Existing Lark topic links keep their verified topic routing.

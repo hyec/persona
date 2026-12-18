@@ -7,7 +7,7 @@ import { refreshAgentsDisplay, resetAgentsDisplay } from "../../lib/agents-displ
 import { sessionTitle } from "../../lib/format";
 import { reset } from "../../lib/store";
 import type { Session } from "../../lib/types";
-import { SessionRow } from "../SidebarRows";
+import { SessionRow } from "../shell/navigation/SidebarRows";
 import { Header } from "./ChatView";
 import { RenameDialog } from "./SessionMenuDialogs";
 

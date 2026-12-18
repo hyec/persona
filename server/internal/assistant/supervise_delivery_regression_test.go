@@ -199,7 +199,7 @@ func TestRuntimeAssociationRecheckedBeforeDelivery(t *testing.T) {
 			}
 			// Queue retry and fresh digest rendering must agree, including after a previous send attempt.
 			for _, tried := range []bool{false, true} {
-				if _, ok := s.digestEntryRecheck(t.Context(), report, "", tried); ok != (binding != "same") {
+				if _, ok, _ := s.digestEntryRecheck(t.Context(), report, "", tried); ok != (binding != "same") {
 					t.Fatalf("binding=%s tried=%v rendered=%v", binding, tried, ok)
 				}
 			}

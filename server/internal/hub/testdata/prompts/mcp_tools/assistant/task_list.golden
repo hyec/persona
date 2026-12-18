@@ -1,6 +1,6 @@
 {
   "name": "task_list",
-  "description": "按更新排序，默认未完成；query 搜标题/备注，cursor 翻页。计数含全部可见任务。",
+  "description": "按更新排序，默认未完成；query 忽略大小写搜标题/备注；next_cursor→cursor 翻页。",
   "input_schema": {
     "type": "object",
     "additionalProperties": false,

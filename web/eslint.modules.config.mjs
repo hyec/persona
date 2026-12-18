@@ -98,22 +98,14 @@ function verdict(place, target) {
 
 // Shell implementations may compose one another. Pages and modules consume core/ui-contracts.
 // Keep this boundary at the host level so ordinary view helpers and message body renderers remain reusable.
+// The navigation and overlay hosts now live under views/shell (SHELL_DIRS), so they are covered by the directory
+// rule and need no hardcoded entries. Only the app roots and the not-yet-relocated views/chat hosts remain listed.
 const HOSTS = new Set([
-  "main", "App", "views/MacChrome", "views/side-panel-chunks",
-  "views/assistant/AssistantTrayContents", "views/assistant/IncomingCallHost",
-  "views/NewWorktreeHost", "views/CloseAgentLauncher", "views/CloseSpaceHost", "views/chat/ForwardHost",
-  "views/NodePrompt", "text-lookup/host", "views/ShortcutHelp", "views/SidebarPeek",
-  "views/Sidebar", "views/SidebarDerived", "views/SidebarRail", "views/SidebarRows",
-  "views/ConversationRowDecorations", "views/assistant/AllChatsPopover",
-  "views/PersonaAssistant", "views/PhoneTabBar", "views/SplitStage", "views/SidePanel", "views/Palette",
+  "main", "App",
   "views/chat/ChatView", "views/chat/ConversationFrame", "views/chat/ChatHeaderActions", "views/chat/LeaderTimelineBar", "views/chat/Messages",
   "views/chat/MessageStream", "views/chat/message-action-model", "views/chat/message-display-mode", "views/chat/SelectionMenu", "views/chat/Picking",
   "views/chat/share-image", "views/chat/ExportDialog", "views/chat/ExportImage",
-  "views/chat/MessageActions", "views/chat/ReplyBar", "views/chat/Composer", "views/chat/ComposerPanel",
-  "views/chat/composer-layout/host", "views/chat/ComposerPinnedTool", "views/chat/CollapsibleComposer",
-  "views/chat/AgentStatusLine", "views/chat/RefinedAgentStatusLine", "views/chat/RunningStatusBar",
-  "views/chat/StoppedAgentLine", "views/chat/ReadOnlyAgentLine", "views/chat/ContextRestartNotice",
-  "views/chat/QueueStrip", "views/chat/QueuePanel",
+  "views/chat/MessageActions",
 ]);
 const CONTRACTS = "core/ui-contracts";
 const SHELL_DIRS = ["core/shell", "views/shell", "shell"];
@@ -195,16 +187,19 @@ function shellVerdict(file, abs, partial, audit, page) {
     return "Only the managed Settings hosts can mount module rows.";
   if (target === "core/ModuleCard" && from !== "views/chat/Interactions.tsx")
     return "Only the interaction host can mount module cards.";
-  if (!page && from === "views/assistant/Tasks.tsx" && target === "views/assistant/AssistantTrayContents") return null;
+  if (!page && from === "views/assistant/Tasks.tsx" && target === "views/shell/overlays/AssistantTrayContents") return null;
   if (target === "views/shell/root-overlays") {
-    if (!page && ["App.tsx", "views/side-panel-chunks.ts", "views/UsageBars.tsx", "views/assistant/Tasks.tsx"].includes(from)) return null;
+    if (!page && ["App.tsx", "views/shell/overlays/side-panel-chunks.ts", "views/UsageBars.tsx", "views/assistant/Tasks.tsx"].includes(from)) return null;
     return "Only the root overlay hosts may use the registry. Use core/ui-contracts for placement reads.";
   }
   if (!page) {
     if (from.startsWith("core/") || shellHost(stem(from))) return null;
-    // The existing conversation and sidebar implementations are split across sibling files.
-    if (from.startsWith("views/chat/") && target.startsWith("views/chat/")) return null;
-    if (/^views\/(Sidebar|sidebar-)/.test(from) && target.startsWith("views/Sidebar")) return null;
+    // The existing conversation and sidebar implementations are split across sibling files. The 6C-2B1
+    // composer/status hosts moved under views/shell/chat, so keep the chat sibling split transparent to the rule.
+    if (from.startsWith("views/chat/") &&
+        (target.startsWith("views/chat/") || target.startsWith("views/shell/chat/"))) return null;
+    if (/^views\/(Sidebar|sidebar-)/.test(from) &&
+        (target.startsWith("views/Sidebar") || target.startsWith("views/shell/navigation/"))) return null;
   }
   if (partial) {
     if (under(target, "core") || shellHost(target) || ["core", ...HOSTS, ...SHELL_DIRS].some((host) => host.startsWith(target))) {

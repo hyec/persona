@@ -2180,9 +2180,9 @@ func TestCursorACPRealLiveReadonlyPlanMode(t *testing.T) {
 	if startRes.Session.PermissionMode != proto.ModePlan {
 		t.Fatalf("live start permission_mode = %q, want plan", startRes.Session.PermissionMode)
 	}
-	rh.cursorACP.mu.Lock()
-	bridge := rh.cursorACP.active
-	rh.cursorACP.mu.Unlock()
+	rh.cursorACP().mu.Lock()
+	bridge := rh.cursorACP().active
+	rh.cursorACP().mu.Unlock()
 	if s, err := bridge.GetOrDiscoverSessionForTest(sid); err == nil {
 		s.MuLockForTest()
 		acpMode := s.ACPModeForTest()

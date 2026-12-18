@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/custody"
+	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -318,7 +319,7 @@ func (s *Service) closeDoneA2ASubagents(ctx context.Context, refused taskCloseRe
 		if w.running.After(since) {
 			since = w.running
 		}
-		if !retirable(c, since, now) {
+		if !idleclose.RetirableAfter(c, since, now, taskCloseIdle) {
 			continue
 		}
 		if s.sessionActivityReason(ctx, cand.machine, cand.session, now) != "" {

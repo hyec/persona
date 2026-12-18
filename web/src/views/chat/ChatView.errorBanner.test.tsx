@@ -26,8 +26,8 @@ const captured = vi.hoisted(() => ({
   ownerOffline: undefined as string | undefined,
 }));
 
-vi.mock("./Composer", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./Composer")>(),
+vi.mock("../shell/chat/Composer", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../shell/chat/Composer")>(),
   Composer: () => <textarea aria-label="composer" data-composer-input />,
 }));
 // one transcript for every render; a test swaps its items and draws again

@@ -19,7 +19,7 @@ import { resetRoster, setRoster, type ManagerList } from "../lib/managers";
 import { parse, routePath } from "../lib/router";
 import { getSession, getState, reset } from "../lib/store";
 import type { Session } from "../lib/types";
-import { PersonaAssistant } from "./PersonaAssistant";
+import { PersonaAssistant } from "./shell/overlays/PersonaAssistant";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.hoisted(() => {

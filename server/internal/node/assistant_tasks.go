@@ -88,7 +88,7 @@ func (c *codexConn) updateTaskInventory(change func(*Node, bool, bool) bool) {
 		n.state.persistMu.Lock()
 		n.mu.Lock()
 		current := n.processes.Session(p.id) == p
-		keeper := n.keeper
+		keeper := n.keeper()
 		if keeper != nil {
 			keeper.mu.Lock()
 		}

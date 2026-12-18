@@ -19,8 +19,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/remotedriver"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/bridgehub"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/runtimerelay"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -28,9 +31,7 @@ import (
 	"github.com/nwverse/persona/server/internal/sessionexec"
 )
 
-// RuntimeHost serves runtime connections and owns their registrations. A
-// resident starts it once and attaches each manager session to it in turn.
-// Runtimes can register without a manager and hear when the manager returns.
+// RuntimeHost serves runtime connections and owns their registrations; a resident starts it once and attaches each manager session, and runtimes can register without a manager.
 type RuntimeHost struct {
 	reg     *runtimeRegistry
 	dataDir string
@@ -63,30 +64,15 @@ type RuntimeHost struct {
 	// Companion and engine bridges run for the lifetime of the local services.
 	ctx         context.Context
 	socketCheck chan<- struct{}
-	// paseo runs the Paseo bridge while the machine's engine is Paseo (paseobridge.go).
-	paseo paseoBridge
-	// orca runs the bridge to Orca's structured sessions while the machine's engine is Orca (orcabridge.go).
-	orca orcaBridgeState
+	// bridges indexes every driver capability bridge by AdapterKey; adding a
+	// driver is one bridgeDrivers row, not a RuntimeHost field (bridgehub).
+	bridges bridgehub.Registry
 	// orcaBots is what the Orca bridge last learned of the computer's bots for the session list (orcabots.go); nil
 	// while it runs no bridge or knows of no bot with a listed Home Chat.
 	orcaBots atomic.Pointer[orcaBotHomes]
 	// orcaChats are the Orca chats the bridge lists, Orca session id → Persona session id, for the workers they dispatch
 	// (orcaworkers.go); nil while it runs no bridge.
-	orcaChats atomic.Pointer[map[string]string]
-	// cindy runs the Cindy bridge while the machine's engine is Cindy (cindybridge.go).
-	cindy cindyBridgeState
-	// t3code runs the T3 Code bridge while the machine's engine is T3 Code (t3codebridge.go).
-	t3code t3codeBridgeState
-	// agy runs the Antigravity CLI companion when agy is installed and autoCompanions is enabled (agybridge.go).
-	agy agyBridge
-	// agyDesktop runs the Antigravity Desktop companion on macOS while Antigravity Desktop is running and autoCompanions is enabled (agydesktopbridge.go).
-	agyDesktop agyDesktopBridge
-	// opencode runs the opencode ACP companion when opencode is installed and autoCompanions is enabled (opencodebridge.go).
-	opencode opencodeBridge
-	// kiro runs the Kiro CLI companion when kiro-cli is installed and autoCompanions is enabled (kirobridge.go).
-	kiro kiroBridge
-	// cursorACP runs the in-process Cursor ACP runtime bridge when autoCompanions is enabled (cursoracp_bridge.go).
-	cursorACP      cursorACPBridgeState
+	orcaChats      atomic.Pointer[map[string]string]
 	autoCompanions bool
 	bgWG           sync.WaitGroup
 }
@@ -102,7 +88,101 @@ func NewRuntimeHost(version, dataDir, path string) *RuntimeHost {
 	rh := &RuntimeHost{reg: newRuntimeRegistry(), dataDir: dataDir, path: path, version: version,
 		logger: log.New(os.Stderr, "node: ", log.LstdFlags|log.Lmsgprefix)}
 	rh.reg.logf = rh.logger.Printf
+	rh.registerBridges()
 	return rh
+}
+
+// bridgeDriver is one assembly row: family is the stable engine/runtime id on the wire, engine the proto engine id for engine drivers ("" for companions); method expressions keep bespoke lifecycle impls unchanged.
+type bridgeDriver struct {
+	family   string
+	engine   string
+	newState func() any
+	enable   func(*RuntimeHost, bool)
+	stop     func(*RuntimeHost, string)
+}
+
+// bridgeDrivers is the single catalog in preserved shutdown order: companions
+// (reverse of bridgeCompanionStart), then engines in engine order.
+var bridgeDrivers = []bridgeDriver{
+	{family: cursorACPRuntimeID, newState: func() any { return &cursorACPBridgeState{} }, enable: (*RuntimeHost).setCursorACPBridge, stop: (*RuntimeHost).stopCursorACPBridge},
+	{family: agyDesktopRuntimeID, newState: func() any { return &agyDesktopBridge{} }, enable: (*RuntimeHost).setAgyDesktopBridge, stop: func(rh *RuntimeHost, _ string) { rh.setAgyDesktopBridge(false) }},
+	{family: kiroRuntimeID, newState: func() any { return &kiroBridge{} }, enable: (*RuntimeHost).setKiroBridge, stop: func(rh *RuntimeHost, _ string) { rh.setKiroBridge(false) }},
+	{family: opencodeRuntimeID, newState: func() any { return &opencodeBridge{} }, enable: (*RuntimeHost).setOpencodeBridge, stop: func(rh *RuntimeHost, _ string) { rh.setOpencodeBridge(false) }},
+	{family: agyRuntimeID, newState: func() any { return &agyBridge{} }, enable: (*RuntimeHost).setAgyBridge, stop: func(rh *RuntimeHost, _ string) { rh.setAgyBridge(false) }},
+	{family: proto.EnginePaseo, engine: proto.EnginePaseo, newState: func() any { return &paseoBridge{} }, enable: (*RuntimeHost).setPaseoBridge, stop: (*RuntimeHost).stopPaseoBridge},
+	{family: proto.EngineOrca, engine: proto.EngineOrca, newState: func() any { return &orcaBridgeState{} }, enable: (*RuntimeHost).setOrcaBridge, stop: (*RuntimeHost).stopOrcaBridge},
+	{family: proto.EngineCindy, engine: proto.EngineCindy, newState: func() any { return &cindyBridgeState{} }, enable: (*RuntimeHost).setCindyBridge, stop: (*RuntimeHost).stopCindyBridge},
+	{family: proto.EngineT3Code, engine: proto.EngineT3Code, newState: func() any { return &t3codeBridgeState{} }, enable: (*RuntimeHost).setT3CodeBridge, stop: (*RuntimeHost).stopT3CodeBridge},
+}
+
+// bridgeCompanionStart is the preserved auto-companion startup order.
+var bridgeCompanionStart = []string{agyRuntimeID, opencodeRuntimeID, kiroRuntimeID, agyDesktopRuntimeID, cursorACPRuntimeID}
+
+func (rh *RuntimeHost) registerBridges() {
+	for _, d := range bridgeDrivers {
+		rh.bridges.MustRegister(bridgehub.NewEntry(bridgehub.LocalKey(d.family), d.family, d.newState(),
+			func(on bool) { d.enable(rh, on) }, func(reason string) { d.stop(rh, reason) }))
+	}
+}
+
+// Typed accessors return the registry-owned stable state pointer, so callers
+// keep their existing lock/state usage. White-box hosts lazily get a zero state.
+func (rh *RuntimeHost) paseo() *paseoBridge {
+	return bridgehub.StateAs[paseoBridge](&rh.bridges, bridgehub.LocalKey(proto.EnginePaseo))
+}
+func (rh *RuntimeHost) orca() *orcaBridgeState {
+	return bridgehub.StateAs[orcaBridgeState](&rh.bridges, bridgehub.LocalKey(proto.EngineOrca))
+}
+func (rh *RuntimeHost) cindy() *cindyBridgeState {
+	return bridgehub.StateAs[cindyBridgeState](&rh.bridges, bridgehub.LocalKey(proto.EngineCindy))
+}
+func (rh *RuntimeHost) t3code() *t3codeBridgeState {
+	return bridgehub.StateAs[t3codeBridgeState](&rh.bridges, bridgehub.LocalKey(proto.EngineT3Code))
+}
+func (rh *RuntimeHost) agy() *agyBridge {
+	return bridgehub.StateAs[agyBridge](&rh.bridges, bridgehub.LocalKey(agyRuntimeID))
+}
+func (rh *RuntimeHost) agyDesktop() *agyDesktopBridge {
+	return bridgehub.StateAs[agyDesktopBridge](&rh.bridges, bridgehub.LocalKey(agyDesktopRuntimeID))
+}
+func (rh *RuntimeHost) opencode() *opencodeBridge {
+	return bridgehub.StateAs[opencodeBridge](&rh.bridges, bridgehub.LocalKey(opencodeRuntimeID))
+}
+func (rh *RuntimeHost) kiro() *kiroBridge {
+	return bridgehub.StateAs[kiroBridge](&rh.bridges, bridgehub.LocalKey(kiroRuntimeID))
+}
+func (rh *RuntimeHost) cursorACP() *cursorACPBridgeState {
+	return bridgehub.StateAs[cursorACPBridgeState](&rh.bridges, bridgehub.LocalKey(cursorACPRuntimeID))
+}
+
+// bridgeContext returns the cancellable context a bridge loop runs under,
+// defaulting to background for a white-box host without a host context.
+func (rh *RuntimeHost) bridgeContext() (context.Context, context.CancelFunc) {
+	base := rh.ctx
+	if base == nil {
+		base = context.Background()
+	}
+	return context.WithCancel(base)
+}
+
+// stopEngineBridge runs the shared ordered shutdown; the unlock/relock around <-done is deliberate so a loop exit taking mu finishes without the stopper holding mu.
+func (rh *RuntimeHost) stopEngineBridge(name string, lifecycleMu, mu *sync.Mutex, cancel *context.CancelFunc, done *chan struct{}, reason string) {
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
+	mu.Lock()
+	defer mu.Unlock()
+	if *cancel == nil {
+		return
+	}
+	(*cancel)()
+	*cancel = nil
+	wait := *done
+	mu.Unlock()
+	<-wait
+	mu.Lock()
+	if reason != "" && rh.logger != nil {
+		rh.logger.Printf("%s bridge: stopped (%s)", name, reason)
+	}
 }
 
 func (rh *RuntimeHost) current() runtimeEndpoint {
@@ -460,10 +540,7 @@ func (h *runtimeConn) enqueueHub(seq, epoch uint64, connected bool) {
 	}
 }
 
-// nextHubNotificationLocked returns the next runtime.hub boolean to write on h.
-// If h was last told connected=true for an earlier hub epoch and the latest target is
-// connected=true for a newer hub epoch, it emits connected=false first so edge-triggered
-// runtime SDKs observe the disconnect edge and re-report assistant PIDs. Caller holds h.mu.
+// nextHubNotificationLocked returns the next runtime.hub boolean; a newer epoch with connected=true after an earlier true emits false first so edge-triggered SDKs see the disconnect edge. Caller holds h.mu.
 func (h *runtimeConn) nextHubNotificationLocked() (connected bool, send bool) {
 	if !h.ready || h.hubHolders > 0 || h.hubClosed || h.peer == nil {
 		return false, false
@@ -597,13 +674,12 @@ func (rh *RuntimeHost) start(ctx context.Context, socketCheck chan<- struct{}) {
 }
 
 func (rh *RuntimeHost) startAutoCompanions() {
-	if rh.autoCompanions {
-		// Record any agy runner expected from a hot upgrade before accepting its hello.
-		rh.setAgyBridge(true)
-		rh.setOpencodeBridge(true)
-		rh.setKiroBridge(true)
-		rh.setAgyDesktopBridge(true)
-		rh.setCursorACPBridge(true)
+	if !rh.autoCompanions {
+		return
+	}
+	// Record any agy runner expected from a hot upgrade before accepting its hello.
+	for _, family := range bridgeCompanionStart {
+		rh.bridges.MustResolve(bridgehub.LocalKey(family)).Enable(true)
 	}
 }
 
@@ -614,15 +690,11 @@ func (rh *RuntimeHost) stop() {
 
 // stopBridges stops every companion and engine bridge supervised by rh and waits for each loop to exit.
 func (rh *RuntimeHost) stopBridges() {
-	rh.stopCursorACPBridge("runtime host shutting down")
-	rh.setAgyDesktopBridge(false)
-	rh.setKiroBridge(false)
-	rh.setOpencodeBridge(false)
-	rh.setAgyBridge(false)
-	rh.stopPaseoBridge("runtime host shutting down")
-	rh.stopOrcaBridge("runtime host shutting down")
-	rh.stopCindyBridge("runtime host shutting down")
-	rh.stopT3CodeBridge("runtime host shutting down")
+	// bridgeDrivers is in the preserved shutdown order; dispatch through the same
+	// lifecycle methods the per-driver fields used.
+	for _, d := range bridgeDrivers {
+		d.stop(rh, "runtime host shutting down")
+	}
 }
 
 // dialPath is where a runtime the node starts connects: the named pipe on Windows, whose Node.js cannot reach a Unix
@@ -634,17 +706,45 @@ func (rh *RuntimeHost) dialPath() string {
 	return rh.path
 }
 
+// remoteDriverConn adapts one hello'd runtimeConn to remotedriver.Conn; W7-2c builds the Driver and registers its tables.
+type remoteDriverConn struct{ h *runtimeConn }
+
+var _ remotedriver.Conn = remoteDriverConn{}
+
+func (c remoteDriverConn) Call(ctx context.Context, method string, params, out any) error {
+	if c.h == nil || c.h.peer == nil {
+		return remotedriver.ErrRuntimeAway
+	}
+	return c.h.peer.Call(ctx, method, params, out)
+}
+
+func (c remoteDriverConn) Done() <-chan struct{} {
+	if c.h == nil || c.h.peer == nil {
+		return closedDriverDone
+	}
+	return c.h.peer.Done()
+}
+
+func (c remoteDriverConn) Info() remotedriver.Info {
+	if c.h == nil {
+		return remotedriver.Info{}
+	}
+	return remotedriver.NewInfo(c.h.hello.Runtime, "", c.h.hello.Agent)
+}
+
+var closedDriverDone = func() <-chan struct{} { ch := make(chan struct{}); close(ch); return ch }()
+
 func (rh *RuntimeHost) mcpConfig() string {
 	return filepath.Join(rh.dataDir, "mcp.json")
 }
 
 // serve runs one runtime's connection until it ends; its sessions leave the list with it.
 func (rh *RuntimeHost) serve(ctx context.Context, c net.Conn) {
-	rh.serveConn(ctx, c, "")
+	rh.serveConn(ctx, c, "", "")
 }
 
 // serveConn is serve for any stream: a socket connection, or a daemon's link (daemon: its id in daemons.json).
-func (rh *RuntimeHost) serveConn(ctx context.Context, c io.ReadWriteCloser, daemon string) {
+func (rh *RuntimeHost) serveConn(ctx context.Context, c io.ReadWriteCloser, daemon, relayExt string) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
@@ -673,6 +773,7 @@ func (rh *RuntimeHost) serveConn(ctx context.Context, c io.ReadWriteCloser, daem
 	h.mu.Lock()
 	h.drop = cancel
 	h.daemon = daemon
+	h.relayExt = relayExt
 	h.pid = pid
 	h.procID = procID
 	h.sameUser = sameUser
@@ -759,14 +860,14 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 		}
 
 		if instance != "" && hello.Instance != instance {
-			if !rh.agy.takeover.TryLock() {
+			if !rh.agy().takeover.TryLock() {
 				return false, &rpc.Error{Code: "runtime_conflict", Message: "another agy runtime is taking over"}
 			}
-			defer rh.agy.takeover.Unlock()
+			defer rh.agy().takeover.Unlock()
 			if builtin, external := rh.agyPeers(instance); builtin != nil && !external {
 				builtin.peer.SuspendCalls()
 				defer builtin.peer.ResumeCalls()
-				grace := rh.agy.yieldGrace
+				grace := rh.agy().yieldGrace
 				if grace == 0 {
 					grace = agyYieldGrace
 				}
@@ -798,14 +899,14 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 			}
 		}
 		if instance != "" && !isBuiltinAgyDesktop {
-			if !rh.agyDesktop.takeover.TryLock() {
+			if !rh.agyDesktop().takeover.TryLock() {
 				return false, &rpc.Error{Code: "runtime_conflict", Message: "another antigravity-desktop runtime is taking over"}
 			}
-			defer rh.agyDesktop.takeover.Unlock()
+			defer rh.agyDesktop().takeover.Unlock()
 			if builtin, external := rh.agyDesktopPeers(instance); builtin != nil && !external {
 				builtin.peer.SuspendCalls()
 				defer builtin.peer.ResumeCalls()
-				grace := rh.agyDesktop.yieldGrace
+				grace := rh.agyDesktop().yieldGrace
 				if grace == 0 {
 					grace = agyDesktopYieldGrace
 				}
@@ -831,14 +932,14 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 		instance := rh.builtinOpencodeInstance()
 		isBuiltinOpencode := hello.Runtime == opencodeRuntimeID && instance != "" && hello.Instance == instance
 		if instance != "" && !isBuiltinOpencode {
-			if !rh.opencode.takeover.TryLock() {
+			if !rh.opencode().takeover.TryLock() {
 				return false, &rpc.Error{Code: "runtime_conflict", Message: "another opencode runtime is taking over"}
 			}
-			defer rh.opencode.takeover.Unlock()
+			defer rh.opencode().takeover.Unlock()
 			if builtin, external := rh.opencodePeers(instance); builtin != nil && !external {
 				builtin.peer.SuspendCalls()
 				defer builtin.peer.ResumeCalls()
-				grace := rh.opencode.yieldGrace
+				grace := rh.opencode().yieldGrace
 				if grace == 0 {
 					grace = opencodeYieldGrace
 				}
@@ -864,14 +965,14 @@ func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hell
 		instance := rh.builtinKiroInstance()
 		if instance != "" && hello.Instance != instance {
 			// An external Kiro companion takes over from the built-in one: drain its calls, then replace it.
-			if !rh.kiro.takeover.TryLock() {
+			if !rh.kiro().takeover.TryLock() {
 				return false, &rpc.Error{Code: "runtime_conflict", Message: "another Kiro runtime is taking over"}
 			}
-			defer rh.kiro.takeover.Unlock()
+			defer rh.kiro().takeover.Unlock()
 			if builtin, external := rh.kiroPeers(instance); builtin != nil && !external {
 				builtin.peer.SuspendCalls()
 				defer builtin.peer.ResumeCalls()
-				grace := rh.kiro.yieldGrace
+				grace := rh.kiro().yieldGrace
 				if grace == 0 {
 					grace = kiroYieldGrace
 				}
@@ -973,6 +1074,12 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 		if hello.Runtime == "" || !runtimeIDRe.MatchString(hello.Runtime) {
 			return nil, errors.New("runtime.hello needs a runtime id ([A-Za-z0-9][A-Za-z0-9_.-]*)")
 		}
+		// W7-2b (w7-f3): verify the relay ticket against the active grant and resolve identity. Bad ticket fails closed; a ticket-less relay conn is forced into ext:<id>/ (never a built-in family); direct/daemon conns keep their id.
+		resolved, rerr := runtimerelay.ResolveHello(h.relayExt, hello.Runtime, hello.RelayTicket)
+		if rerr != nil {
+			return nil, &rpc.Error{Code: "relay_ticket_invalid", Message: rerr.Error()}
+		}
+		hello.Runtime = resolved
 		hello.Name = strings.TrimSpace(hello.Name)
 		if hello.Agent = strings.TrimSpace(hello.Agent); hello.Agent != "" && !runtimeIDRe.MatchString(hello.Agent) {
 			return nil, fmt.Errorf("runtime.hello: bad agent %q", hello.Agent)
@@ -988,26 +1095,10 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 			rh.logger.Printf("runtime %s #%d refused: %v", hello.Runtime, h.serial, err)
 			return nil, err
 		}
-		// features: what this node does beyond the first protocol. prefer_running: when two runtimes list a session, the
-		// one running it answers for it (runtimes_registry.go recomputeOwners), so a runtime may list sessions it only
-		// has on disk.
-		// resume_argv: a session listed offline with resume_argv is resumed in the terminal engine (pi.go).
-		// handover: a send refused with the handover code goes to the runtime that takes the session over (handOver).
-		// transcript: a session listed with a Claude transcript has its content read from it here (runtimetranscript.go).
-		// codex_thread: a session listed with the Codex thread it is has that thread listed once (runtimecodex.go).
-		// agy_conversation: a session listed with the local Antigravity conversation it is has that conversation listed
-		// once instead of beside the Antigravity companion's agy-<conversation> row (runtimeagy.go), a local socket's only.
-		// unlisted_transcripts: the transcripts a list names as the runtime's own sessions it no longer lists stay among
-		// the sessions not running (runtimeunlisted.go).
-		// launchers: hello's launchers and runtime.launchers are offered; start_params: session.start carries the
-		// launcher picked and the form's model, permission mode, effort and space; modes: session.modes reaches a
-		// runtime with caps.modes; resume: a runtime with caps.resume that is the machine's engine is asked to take
-		// sessions over (runtimecontrol.go). workspaces: runtime.workspaces is kept and, for a runtime with
-		// caps.workspaces that is the machine's engine, listed as its catalog and asked to make worktrees
-		// (runtimeworkspaces.go). runtime_pools: a runtime on the socket's runtime.pools is kept and sent with the metrics
-		// (runtime_pools.go); a daemon's pools are another computer's.
-		// codex_claims: hello's codex_claims name Codex app-server instances the node leaves
-		// to the runtime (codex_instance_claims.go), a runtime on the socket's only.
+		// Features this node speaks beyond the first protocol; each maps to its handler file:
+		// prefer_running/resume_argv (runtimes_registry.go, pi.go), handover, transcript (runtimetranscript.go),
+		// codex_thread (runtimecodex.go), agy_conversation (runtimeagy.go, socket only), unlisted_transcripts,
+		// launchers/start_params/modes, resume (runtimecontrol.go), workspaces (runtimeworkspaces.go), runtime_pools (socket only), codex_claims.
 		features := []string{"prefer_running", "resume_argv", "handover", "transcript", "launchers", "start_params", "modes", "resume", "codex_thread", "unlisted_transcripts", "workspaces", "usage", "session_live"}
 		if !h.isDaemon() {
 			features = append(features, "usage_windows", "leader_tools", "supervision_policy", "a2a_mcp", "remote_agent", "memory_tools", "codex_claims", "input", "runtime_pools", "keep_sessions", "agy_conversation")
@@ -1284,11 +1375,8 @@ type rowExtras struct {
 	held map[string][]string
 }
 
-// runtimeRowExtras is resumeArgvs, runtimeTranscripts, earlierTranscripts, runtimeCodexThreads, runtimeAgyConversations
-// and unlistedTranscripts of a runtime.sessions push, read in one pass rather than one each, its rows into a slice of
-// rows rows (the size the push's sessions were decoded into, so it is not grown row by row). A push one of them cannot
-// read (a field of the wrong type) has each read on its own, as before: the others may still read (background_held then
-// reads as said by no row: the transcripts say alone, as before).
+// runtimeRowExtras reads resumeArgvs, transcripts, codex/agy threads and unlistedTranscripts from one sessions push in
+// one pass sized to the decoded rows; an unreadable field falls back to per-field reads as before.
 func runtimeRowExtras(params json.RawMessage, rows int) rowExtras {
 	type extras struct {
 		SessionID       string   `json:"session_id"`

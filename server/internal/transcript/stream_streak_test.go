@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -104,5 +105,57 @@ func TestSuccessfulWorkClearsStreamCutoffStreak(t *testing.T) {
 	ParseLine(2, []byte(replyLine), &m)
 	if m.UpstreamErrorStreak != 0 || m.ContextStats.WorkTurns == 0 {
 		t.Fatalf("successful reply did not clear the streak: %+v", m.ContextStats)
+	}
+}
+
+func TestIncidentThinkingCutoffContinueThinkingCutoff(t *testing.T) {
+	var m Meta
+	lines := []string{
+		prompt("u1", "start the task"),
+		strings.Replace(thinkingLine, `"uuid":"k"`, `"uuid":"k1"`, 1),
+		apiErrorLine(t, "e1", "API Error: Connection closed before the response finished", nil),
+		prompt("u2", "继续"),
+		strings.Replace(thinkingLine, `"uuid":"k"`, `"uuid":"k2"`, 1),
+		apiErrorLine(t, "e2", "API Error: cut off mid-stream while waiting for the model", nil),
+	}
+	for i, line := range lines {
+		ParseLine(i+1, []byte(line), &m)
+	}
+	if m.UpstreamErrorStreak != 2 {
+		t.Fatalf("UpstreamErrorStreak = %d, want 2", m.UpstreamErrorStreak)
+	}
+	if m.TurnErrorCode != proto.TurnErrorUpstreamUnavailable {
+		t.Fatalf("TurnErrorCode = %q, want %q", m.TurnErrorCode, proto.TurnErrorUpstreamUnavailable)
+	}
+	if m.TurnErrorAfterWork {
+		t.Fatal("thinking-only stream cutoff must not count as completed work")
+	}
+}
+
+func TestLargePromptAutoContinueRequiresLeadingProvenance(t *testing.T) {
+	auto := prompts.MessageSourceText("继续", &proto.MessageSource{Kind: proto.SourceAutoContinue})
+	pad := strings.Repeat("pasted text ", 800)
+	for _, tc := range []struct {
+		name, text string
+		wantStreak int
+	}{
+		{"human mention far into the prompt", pad + " auto-continue", 0},
+		{"pasted source after prose", pad + auto, 0},
+		{"user-wrapped pasted source", prompts.ProtectUserMessage(auto + "\n" + pad), 0},
+		{"real leading source", auto + "\n" + pad, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			line := []byte(claudeLine(t, map[string]any{"type": "user", "uuid": "u-large",
+				"message": map[string]any{"role": "user", "content": tc.text}}))
+			if len(line) <= 8<<10 {
+				t.Fatalf("test line is %d bytes, want a large prompt over 8 KiB", len(line))
+			}
+			var m Meta
+			m.UpstreamErrorStreak = 1
+			m.ClaudeTurnStartedFromLine(false, line)
+			if m.UpstreamErrorStreak != tc.wantStreak {
+				t.Fatalf("streak = %d, want %d", m.UpstreamErrorStreak, tc.wantStreak)
+			}
+		})
 	}
 }

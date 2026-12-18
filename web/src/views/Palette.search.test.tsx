@@ -33,7 +33,7 @@ vi.mock("../lib/assistant-search", async (importOriginal) => ({
   },
 }));
 const { closePalette, openPalette, setPaletteQuery } = await import("../lib/palette");
-const { Palette } = await import("./Palette");
+const { Palette } = await import("./shell/overlays/Palette");
 const { resetInboxForTests } = await import("../lib/inbox");
 await import("../lib/assistant-search");
 await import("../lib/agent-search");

@@ -12,7 +12,7 @@ import { getQuotes, onDraftEvent, setQuotes, withQuoteBlock, type DraftEvent } f
 import type { Session } from "../../lib/types";
 import { resetSignedURLCache } from "../../lib/url-sign";
 import { mockUrlSignResponse } from "../../test/url-sign-fixture";
-import { QueuePanel } from "./QueuePanel";
+import { QueuePanel } from "../shell/chat/QueuePanel";
 
 vi.mock("../../lib/api", async (orig) => ({ ...(await orig<typeof import("../../lib/api")>()), api: vi.fn() }));
 const calls = () => vi.mocked(api).mock.calls.map(([path, init]) => [path, (init as { json?: unknown } | undefined)?.json]);

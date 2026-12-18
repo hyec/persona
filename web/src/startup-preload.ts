@@ -247,7 +247,7 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
  * worktree action words, and shared sticky group controls (PR #3222: 3,605 B over its main baseline), and 1,536 B for
  * when each session was last active (#4236 added 1,081 B to ja: the sidebar row's age at its end, the paged list's
  * Active within menu and its folded Earlier group, their words), and 512 B for a Persona chat's queue actions (#4342
- * added 312 B: views/chat/QueueStrip.tsx's own and relayed rows, the photos a take-back brings back, the Persona Send now
+ * added 312 B: views/shell/chat/QueueStrip.tsx's own and relayed rows, the photos a take-back brings back, the Persona Send now
  * words and the relayed line), and 1,536 B for the refusal fallback (#2528 added 1,115 B to ja: the refusal notice
  * line, the fallback card above the composer with its way back to the configured model, lib/model-fallback.ts and
  * lib/refusal-public.ts, their words), and 640 B for holding earlier feed cards off the newest page until their page
@@ -511,7 +511,7 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // when that page is not there (lib/start-page.ts). Its setting is in the Settings chunk. Main's room is kept on top.
 // #9071 groups add 590 B in each language, measured in one environment against main 2b81cbc72, which has the start page
 // (ja 481,286 B to 481,876 B; en 478,168 B to 478,758 B, zh-Hans 478,981 B to 479,571 B): the sidebar draws each group of
-// pages as its own folding section (lib/sidebar-pages.ts arrangeSections, views/Sidebar.tsx PageGroup), and the
+// pages as its own folding section (lib/sidebar-pages.ts arrangeSections, views/shell/navigation/Sidebar.tsx PageGroup), and the
 // arrangement goes to and from the hub with the start page (lib/start-page.ts). The editor is in the Settings chunk.
 // Main's room is kept on top.
 // #9132: a finished reply's Sources row is a chunk of its own (views/chat/TurnSources.tsx with lib/turn-sources.ts and
@@ -634,7 +634,7 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // #11511: phone fixes add 272 B in ja, measured in one environment against main bb39eb7e10 (ja 482,369 B to 482,641 B;
 // en 479,515 B to 479,787 B, zh-Hans 480,246 B to 480,518 B): Conversation tasks in ⋯ on a phone and the chat's pills'
 // touch targets, with the Loading earlier row drawn over the top padding (views/chat/ChatView.tsx), and the Agents
-// page's scroll kept on Back with its title row's and By to-do rows' touch boxes (views/Sidebar.tsx,
+// page's scroll kept on Back with its title row's and By to-do rows' touch boxes (views/shell/navigation/Sidebar.tsx,
 // views/SidebarTree.tsx). Main had 157 B of room, so the budget is this ja size plus those 157 B (482,798 B).
 // #10822: Colored sidebar icons, an Appearance choice off by default: the choice's store and the built-in pages' colors
 // (lib/sidebar-icons.ts), read where the sidebar draws its pages, and the style a colored icon takes. 172 B in each
@@ -673,7 +673,7 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // #11801: stable structural sidebar ordering adds 343 B in ja against main 0009fe34d6 (ja 483,664 B to 484,007 B;
 // en 480,757 B to 481,104 B, zh-Hans 481,491 B to 481,816 B). Keep main's 199 B of room above the new ja size.
 // #8236: a conversationless direction stays visible and opens only its actual outside Agent, while a targetless one is
-// a non-link (lib/direction-names.ts, lib/direction-tree.ts, views/Sidebar.tsx and views/SidebarRows.tsx). This adds
+// a non-link (lib/direction-names.ts, lib/direction-tree.ts, views/shell/navigation/Sidebar.tsx and views/shell/navigation/SidebarRows.tsx). This adds
 // 285 B in each language, measured in one environment against main c04291e493 after merging it (ja 484,098 B to
 // 484,383 B; en 481,251 B to 481,536 B, zh-Hans 481,974 B to 482,259 B). Main had 108 B of room, so the budget is
 // main's 484,206 B ceiling plus those 285 B.
@@ -760,7 +760,17 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // zh-Hans 488,344 B. Move the ceiling to the branch's measured ja plus the
 // standard 10 B room: 488,583 -> 489,670 (+1,087). Accounting only; the
 // counting rule/generator are unchanged and #18108 still owns reclamation.
-export const FIRST_SCREEN_BUDGET = 489_670;
+// 2026-12-18 Wave7-1b driver descriptor consumption layer (Refs #33387, Node
+// 24.20.0): BUILTIN_DRIVER_DESCRIPTORS, resolveDriver and resolveTakeover stay
+// off the first screen in lazy driver-descriptor.ts, while the slim first-screen
+// runtime store (driver-store.ts, ~423 B br) and B-cluster / brand descriptor
+// hooks bring the rebased branch to en 488,501 B, ja 490,599 B, zh-Hans 489,253 B.
+// Move the ceiling to measured ja + standard 10 B room: 489,670 -> 490,609 (+939).
+// Accounting only; #18108 still owns reclamation.
+// The 6C-2A shell relocation is import/path-only and carries no budget change;
+// resolving this conflict keeps main's 490_609. The merged tree (Node 24.20.0)
+// measures en 486,944 / ja 489,042 / zh-Hans 487,696, under this ceiling.
+export const FIRST_SCREEN_BUDGET = 490_609;
 // The hash in a built file's name: the 8 characters of Rollup's [hash] (url-safe base64) between "-" and the
 // extension, as vite.config.ts names every chunk and asset ("assets/[name]-[hash].js", "[name]-[hash][extname]").
 const NAME_HASH = /-([A-Za-z0-9_-]{8})\.[^./]+$/;

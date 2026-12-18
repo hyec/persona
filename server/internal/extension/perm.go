@@ -651,6 +651,9 @@ func nodeLines(l i18n.Lang, r, old *NodeRuntime) []PermissionLine {
 	if r.Permissions.MacOSPrivacy && (old == nil || !old.Permissions.MacOSPrivacy) {
 		out = append(out, permissionLine(l, "node_macos_privacy"))
 	}
+	if r.Permissions.AgentRuntimes && (old == nil || !old.Permissions.AgentRuntimes) {
+		out = append(out, permissionLine(l, "node_agent_runtimes"))
+	}
 	return out
 }
 

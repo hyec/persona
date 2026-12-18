@@ -4917,6 +4917,7 @@ struct Index {
       agentType: Wire.text(chosen, 'agent_type'),
       source: Wire.text(chosen, 'source'),
       permissionModes: Wire.strings(chosen, 'permission_modes'),
+      // omitempty bool: an absent key is false, so Wire.bool already carries the wire truth.
       promptOptional: Wire.bool(chosen, 'prompt_optional'),
       driver: Object.keys(Wire.object(chosen, 'driver')).length > 0 ? Wire.object(chosen, 'driver') : undefined
     };
@@ -4936,8 +4937,12 @@ struct Index {
   }
   private promptOptional(): boolean {
     const choice = this.chosenLauncher();
-    if (Wire.bool(choice,'prompt_optional')) return true;
-    // Only known Codex launchers without the optional-prompt capability need a first message.
+    // prompt_optional is an omitempty bool: an absent key is false. An explicit
+    // value is authoritative; when absent we must not inherit the Codex family
+    // descriptor's direct-start default (codex-app omits the flag and the node
+    // rejects a blank start with codex_needs_prompt).
+    if (Wire.has(choice, 'prompt_optional')) return Wire.bool(choice, 'prompt_optional');
+    // Only non-Codex launchers may start with an empty draft; Codex needs a first message.
     const agent = Wire.text(choice,'agent') || Wire.text(choice,'agent_type') || Wire.text(choice,'name');
     return !!agent && agent !== 'codex';
   }

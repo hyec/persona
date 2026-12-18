@@ -295,7 +295,7 @@ func TestLegacyHotUpdateUpgradeAdoptsClaudeAndReplacesUnrecordedCompanion(t *tes
 		bf.n.runtimeHost = nextHost
 
 		bf.n.installRunnerAdoptions()
-		adopted := bf.n.keeper.adopt(bf.n)
+		adopted := bf.n.keeper().adopt(bf.n)
 		bf.n.resumeAssistants(adopted)
 		if len(adopted) != 1 || adopted[0].id != convID {
 			t.Fatalf("adopted Claude conversations = %v, want [%s]", adopted, convID)

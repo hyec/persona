@@ -799,7 +799,8 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			Title: "Close an Agent's terminal when it ends",
 			About: "off (the default): an Agent's terminal tab stays open after it stops, with the shell it ran in, until the user " +
 				"closes it. on: when an Agent Persona started ends, Persona closes the tab it opened for it, the way Archive and " +
-				"close does: when its task is done or cancelled (an idle Agent), when it is stopped for being idle (idle_close_hours), " +
+				"close does: when its task is done or cancelled (an idle Agent), when it is stopped for being idle or completed " +
+				"(idle_close_hours / done_close_minutes), " +
 				"and when it quits by itself or is told to (/exit). " +
 				"Never closed: a busy Agent (working, waiting for an answer, background work, subagents or workflows running, a " +
 				"/loop, queued messages, a server it runs), one the user stopped with Stop, and " +

@@ -577,6 +577,7 @@ type Component struct {
 	asyncSem        chan struct{}
 	inFlightMu      sync.Mutex
 	inFlightPublish map[string]*inFlightPublishEntry
+	hook            *HookShadow
 }
 
 // New constructs a Component wired to Host's model_config.outbound.compose slot and anonymous

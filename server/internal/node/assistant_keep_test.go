@@ -37,18 +37,16 @@ func keptProc(t *testing.T, n *Node, id, agent string) *assistantProc {
 	return p
 }
 
-// A resident node's connection ends (the hub restarted): its conversations go on, and the Node serving the
-// next connection takes them over — what they say from then on is its own.
+// A resident node's connection ends (hub restarted): its conversations go on and the Node serving the next connection takes them over, so their later output belongs to it.
 func TestResidentNodeKeepsConversations(t *testing.T) {
 	const id, codexID = "11111111-2222-3333-4444-000000000011", "11111111-2222-3333-4444-000000000012"
 	k := newAssistantKeeper()
 	a, b := assistantNode(t), assistantNode(t)
-	a.keeper, b.keeper = k, k
+	a.keeperState, b.keeperState = k, k
 	p := keptProc(t, a, id, "claude")
 	cx := keptProc(t, a, codexID, "codex")
 	cx.cx = &codexConn{n: a, p: cx, key: "codex-key"}
 	a.processes.Register("", "codex-key", cx)
-
 	a.handOverAssistants()
 	if a.processes.Count() != 0 {
 		t.Fatal("the ended connection's Node still has conversations")
@@ -85,7 +83,6 @@ func TestResidentNodeKeepsConversations(t *testing.T) {
 	if !AssistantsBusy() {
 		t.Fatal("a conversation waiting on a background task is busy: a restart of the node waits for it")
 	}
-
 	b.handOverAssistants()
 	k.stopAll() // the resident node itself ends
 	select {
@@ -98,9 +95,7 @@ func TestResidentNodeKeepsConversations(t *testing.T) {
 	}
 }
 
-// A relay finds a resident node that is restarting (its socket refuses) once it is back, instead of serving the
-// connection itself, also while the new node has removed the stale socket and is not listening yet; with no
-// resident node at all it does not wait.
+// A relay waits for a restarting resident node (socket refused) once it is back, even while the stale socket is removed and the new one not yet listening; with no resident node at all it does not wait.
 func TestRelayWaitsForARestartingResidentNode(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "attach") // unix socket paths are short
 	if err != nil {

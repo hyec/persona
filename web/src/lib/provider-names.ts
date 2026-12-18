@@ -8,13 +8,16 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { isTraeCli, normalizeTraeCliName } from "./agent-kind";
 import { api } from "./api";
+import { lookupDriver, normalizeDriverKey } from "./driver-store";
 import { MANAGER_HEADER } from "./manager-choice";
+import type { DriverDescriptorWire } from "./types";
 
 /** Anything with a startup ID and maybe a display name: a `Launcher` (GET /machines/{mid}/launchers), a `ProviderView`
  *  (GET /launchers), a preset's add result. */
 export interface Named {
   name: string;
   display_name?: string;
+  driver?: DriverDescriptorWire;
 }
 
 const BUILTIN_TITLES: Record<string, string> = {
@@ -30,16 +33,34 @@ const BUILTIN_TITLES: Record<string, string> = {
 
 const shown = (l: Named) => l.display_name?.trim() ?? "";
 
-/** The name to show first: the display name, else a built-in product name, else the startup ID. */
+/** Whether the descriptor is this launcher's own family identity (canonical family, runtime id or a declared alias),
+ *  after case/separator folding like the native `matchesIdentity`. A wrapper that merely runs a family (cc_glm wraps
+ *  Claude, codex-work wraps Codex) carries that family's descriptor but is not itself the family's id, so it must keep
+ *  its own startup ID instead of being titled with the family product name. */
+function descriptorMatchesName(desc: DriverDescriptorWire | undefined, name: string): boolean {
+  const want = normalizeDriverKey(name);
+  if (!want || !desc) return false;
+  const ids = [desc.family, desc.runtime_id, ...(desc.aliases ?? [])];
+  return ids.some((id) => normalizeDriverKey(id) === want);
+}
+
+function canonicalTitle(l: Named): string | undefined {
+  const builtin = Object.hasOwn(BUILTIN_TITLES, l.name) ? BUILTIN_TITLES[l.name] : undefined;
+  const desc = l.driver ?? lookupDriver(l.name);
+  const descName = descriptorMatchesName(desc, l.name) ? desc?.display_name?.trim() || undefined : undefined;
+  return l.driver ? (descName ?? builtin) : (builtin ?? descName);
+}
+
+/** The name to show first: the display name, else a live descriptor / built-in product name, else the startup ID. */
 export function providerTitle(l: Named): string {
   const d = shown(l);
   if (isTraeCli(l.name)) return normalizeTraeCliName(d || l.name);
-  const builtin = Object.hasOwn(BUILTIN_TITLES, l.name) ? BUILTIN_TITLES[l.name] : undefined;
+  const canonical = canonicalTitle(l);
   if (d) {
     const lower = d.toLowerCase();
-    if (lower !== l.name.toLowerCase() && (!builtin || lower !== builtin.toLowerCase())) return d;
+    if (lower !== l.name.toLowerCase() && (!canonical || lower !== canonical.toLowerCase())) return d;
   }
-  return builtin ?? (d || l.name);
+  return canonical ?? (d || l.name);
 }
 
 /** The startup ID to show as secondary text (small monospace or a tooltip), or "" when the title already is the ID or a built-in title. */
@@ -49,7 +70,8 @@ export function providerIdNote(l: Named): string {
   if (!d) return "";
   const lower = d.toLowerCase();
   if (lower === l.name.toLowerCase()) return "";
-  if (Object.hasOwn(BUILTIN_TITLES, l.name) && lower === BUILTIN_TITLES[l.name].toLowerCase()) return "";
+  const canonical = canonicalTitle(l);
+  if (canonical && lower === canonical.toLowerCase()) return "";
   return l.name;
 }
 

@@ -897,11 +897,13 @@ func ResolveCachedOrStored[T any](
 	return nil
 }
 
-// MatchJudgedTask validates the model's chosen task ID against tasks, evidence, PR delivery, and routing confidence.
+// MatchJudgedTask validates the model's chosen task ID against tasks, evidence, PR delivery, and routing confidence:
+// an item about pull requests prs goes only to a task delivering one of them.
 func MatchJudgedTask[T any](
 	tasks []T,
 	idOf func(T) string,
-	chosenID, evidence, confidence, eventQuote, eventText, pr string,
+	chosenID, evidence, confidence, eventQuote, eventText string,
+	prs []string,
 	routing bool,
 	minQuoteRunes int,
 	evidenceOK func(T, string) bool,
@@ -918,7 +920,7 @@ func MatchJudgedTask[T any](
 			onNoEvidence(id)
 			return "", "", false, nil
 		}
-		if pr != "" && !prDelivers(id, pr) {
+		if len(prs) > 0 && !slices.ContainsFunc(prs, func(pr string) bool { return prDelivers(id, pr) }) {
 			return "", "", false, nil
 		}
 		high = routing && confidence == "high" && len([]rune(eventQuote)) >= minQuoteRunes && strings.Contains(eventText, eventQuote)

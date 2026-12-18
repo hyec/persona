@@ -29,7 +29,7 @@ const handoffTestValue = "synthetic-handoff-value-5b1e9d"
 func handoffTestNode() *Node {
 	n := launchKeyTestNode()
 	n.secrets = newSecretStage()
-	n.keeper = newAssistantKeeper() // resident: only such a node takes hand-offs
+	n.keeperState = newAssistantKeeper() // resident: only such a node takes hand-offs
 	return n
 }
 
@@ -595,7 +595,7 @@ func TestSecretEnvOnlyFromAResidentNode(t *testing.T) {
 	if caps := (&Node{}).capabilities(); slices.Contains(caps, nodeproto.SecretEnv) || !slices.Contains(caps, nodeproto.SecretRun) {
 		t.Fatalf("one connection's node: %v", caps)
 	}
-	if caps := (&Node{keeper: newAssistantKeeper()}).capabilities(); !slices.Contains(caps, nodeproto.SecretEnv) {
+	if caps := (&Node{keeperState: newAssistantKeeper()}).capabilities(); !slices.Contains(caps, nodeproto.SecretEnv) {
 		t.Fatalf("a resident node: %v", caps)
 	}
 }
@@ -617,7 +617,7 @@ func BenchmarkSecretScrubberLine(b *testing.B) {
 // A node that serves one connection takes no hand-off: it would forget what it hides with that connection.
 func TestSecretStageNeedsAResidentNode(t *testing.T) {
 	n := handoffTestNode()
-	n.keeper = nil
+	n.keeperState = nil
 	if _, err := n.secretStageCall(json.RawMessage(`{"check":true}`)); err == nil || !strings.Contains(err.Error(), "resident") {
 		t.Fatalf("one connection's node: %v", err)
 	}

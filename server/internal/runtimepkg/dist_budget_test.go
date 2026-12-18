@@ -712,7 +712,12 @@ func TestDistBudget(t *testing.T) {
 	// Passing a per-process ANTIGRAVITY_SERVER_CSRF_TOKEN and X-Codeium-Csrf-Token header for agy 1.6.0 native RPCs
 	// (`integrations/antigravity/lib/acp.js`, #34579) adds 89 B packed on top of main after #34557
 	// (525,888 B -> 525,977 B, exact measured size).
-	const budget = 525_977
+	// Letting ordinary Assistant/direction Antigravity queues keep a recoverable resume fingerprint
+	// across companion restarts (safe env/channel fingerprint plus legacy missing-key migration),
+	// while inbox/guest and real authority/content drift still require Edit. Merged normally onto
+	// the latest main (which already carries #34579); the merged tree with this fix measures
+	// 526,290 B packed, the exact ceiling below (Go 1.27.1).
+	const budget = 526_290
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

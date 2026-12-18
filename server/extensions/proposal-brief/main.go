@@ -1,8 +1,7 @@
-// Command proposal-brief runs the document-surface outbound reference
-// extension over the Persona extension protocol.
+// Package proposalbrief's program wiring and built-in entry point.
 //
 //persona:layer application
-package main
+package proposalbrief
 
 import (
 	"context"
@@ -15,16 +14,26 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
+// Manifest is the embedded extension manifest, shared by the standalone
+// binary (cmd/proposal-brief), the built-in subcommand (personad proposal-brief)
+// and the composition root's builtinext.RegisterStandard descriptor.
+//
 //go:embed manifest.json
-var manifestBytes []byte
+var Manifest []byte
 
-// program wires the real brief handler into the outbound namespace.
-func program() ext.Program {
-	h := &briefHandler{ledger: newLedger()}
+// Program wires the real brief handler into the outbound namespace. The hub is
+// delivered during initialize and satisfies the engine's model-completer seam;
+// before initialization the engine runs with no model and fails open.
+func Program() ext.Program {
+	h := newBriefHandler()
 	return ext.Program{
 		ID:       extensionID,
 		Version:  extensionVersion,
-		Manifest: manifestBytes,
+		Manifest: Manifest,
+		Init: func(_ context.Context, _ *ext.Init, hub *ext.Hub) (map[string]any, error) {
+			h.engine.complete = hub
+			return nil, nil
+		},
 		Namespaces: map[string]ext.Handler{
 			ext.OutboundNamespace: ext.Methods{
 				"prepare": ext.Method(h.Prepare),
@@ -37,13 +46,16 @@ func program() ext.Program {
 	}
 }
 
-func main() {
+// Run is the built-in subcommand entry (personad proposal-brief). It serves the
+// same program as the standalone binary; ext.Main also answers the manifest
+// probe the host sends before spawning the process.
+func Run(ctx context.Context, _ string) error {
 	if len(os.Args) > 1 && os.Args[1] == "manifest" {
-		_, _ = os.Stdout.Write(manifestBytes)
-		return
+		_, err := os.Stdout.Write(Manifest)
+		return err
 	}
-	if err := ext.Serve(context.Background(), os.Stdin, os.Stdout, program()); err != nil &&
-		!errors.Is(err, io.EOF) {
-		os.Exit(1)
+	if err := ext.Serve(ctx, os.Stdin, os.Stdout, Program()); err != nil && !errors.Is(err, io.EOF) {
+		return err
 	}
+	return nil
 }

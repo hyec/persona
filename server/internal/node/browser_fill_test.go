@@ -127,7 +127,7 @@ func TestFillTicketsAndStartTicketsDoNotMix(t *testing.T) {
 }
 
 func TestOnlyAResidentNodeAnnouncesSecretFills(t *testing.T) {
-	if caps := (&Node{keeper: newAssistantKeeper()}).capabilities(); !slices.Contains(caps, nodeproto.BrowserSecretFill) {
+	if caps := (&Node{keeperState: newAssistantKeeper()}).capabilities(); !slices.Contains(caps, nodeproto.BrowserSecretFill) {
 		t.Fatal("a resident node does not announce secret fills")
 	}
 	if caps := (&Node{}).capabilities(); slices.Contains(caps, nodeproto.BrowserSecretFill) {

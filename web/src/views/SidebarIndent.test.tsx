@@ -78,8 +78,8 @@ vi.mock("../lib/store", async (original) => {
 
 import { initI18n } from "../i18n";
 import { normalizeTree, type DirectionTree } from "../lib/direction-tree";
-import { Sidebar } from "./Sidebar";
-import { SidebarDerived } from "./SidebarDerived";
+import { Sidebar } from "./shell/navigation/Sidebar";
+import { SidebarDerived } from "./shell/navigation/SidebarDerived";
 import {
   DEFAULT_SIDEBAR_CONVERSATION_INDENT,
   NAV_CONVERSATION_DIRECTION_TODOS,

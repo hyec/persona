@@ -15,8 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// A transient failure is published to the manager's durable retry scheduler.
-// The node must not replay the original request or start an immediate retry.
+// A transient failure goes to the manager's durable retry scheduler: the node must not replay the request or retry immediately.
 func TestAssistantTransientErrorWaitsForManager(t *testing.T) {
 	f := cliTest(t)
 	script := `printf '%s\n' "$*" >> "$CLI_FAKE_DIR/cli-argv"
@@ -49,8 +48,7 @@ done
 	}
 }
 
-// The user's model is not automatically a bad configuration: a gateway can call a model that answered moments ago
-// missing. The real process/stream-json seam retries it once, without repeating the owner's message (#5234).
+// A model that answered moments ago can be transiently missing at the gateway; the real stream-json seam retries it once without repeating the owner's message (#5234).
 func TestAssistantTransientErrorRetriesAModelThatJustAnswered(t *testing.T) {
 	f := cliTest(t)
 	script := `printf '%s\n' "$*" >> "$CLI_FAKE_DIR/cli-argv"
@@ -169,11 +167,7 @@ done
 	}
 }
 
-// A recovery resend is the node continuing the failed turn, not a message the user sent while it answered. The recovery
-// holds the failed turn busy, but neither its same-model retry to the running process nor the resend to the next
-// model's new process carries the mid-turn note, and neither moves foreground work to the background, even when the
-// conversation's messages carry interject_background (the setting on) and its Claude Code takes background_tasks
-// (#10178). The fake CLI is the real node process/stream-json seam, not a model call.
+// A recovery resend continues the failed turn, not a user interjection: neither the same-model retry nor the next-model resend carries the mid-turn note or moves foreground work to background even with interject_background and background_tasks (#10178); the fake CLI is the real process/stream-json seam, not a model call.
 func TestAssistantRecoveryResendIsNoInterjection(t *testing.T) {
 	f := cliTest(t)
 	script := `printf '%s\n' "$*" >> "$CLI_FAKE_DIR/cli-argv"
@@ -380,9 +374,7 @@ done
 	}
 }
 
-// The model switch registers its replacement before it marks it busy and sends it the retry. The fixture's wait for
-// the end of a turn must not take that gap for it, as the node does not (#3815): waiting on busy alone counted the
-// requests while the fallback model had not been asked yet.
+// The switch registers the replacement before marking it busy and sending the retry; the fixture's turn-end wait must not mistake that gap for an idle turn (#3815): busy-only waiting counted requests before the fallback was asked.
 func TestCLIFixtureIdleWaitsOutTheModelSwitch(t *testing.T) {
 	n := assistantNode(t)
 	f := &cliFixture{n: n}
@@ -647,7 +639,7 @@ func TestCodexBackgroundInventoryRequiresAnExplicitDataList(t *testing.T) {
 func TestAssistantHandoverKeepsTheDeliveredRecoveryTurnWorking(t *testing.T) {
 	k := newAssistantKeeper()
 	a, b := assistantNode(t), assistantNode(t)
-	a.keeper, b.keeper = k, k
+	a.keeperState, b.keeperState = k, k
 	const id = "11111111-2222-3333-4444-555555555555"
 	p := keptProc(t, a, id, "claude")
 	p.busy = true
@@ -671,7 +663,7 @@ func TestAssistantHandoverKeepsTheDeliveredRecoveryTurnWorking(t *testing.T) {
 func TestAssistantHandoverResumesPendingFailureWithTheSameBudget(t *testing.T) {
 	k := newAssistantKeeper()
 	a, b := assistantNode(t), assistantNode(t)
-	a.keeper, b.keeper = k, k
+	a.keeperState, b.keeperState = k, k
 	const id = "11111111-2222-3333-4444-555555555555"
 	p := keptProc(t, a, id, "claude")
 	p.launcher, p.model, p.busy = "claude", modelExecution{Model: "primary-model"}, true
@@ -717,7 +709,7 @@ func TestAssistantHandoverResumesPendingFailureWithTheSameBudget(t *testing.T) {
 func TestAssistantSuccessBeforeAdoptionDoesNotMigrateRecovery(t *testing.T) {
 	k := newAssistantKeeper()
 	a, b := assistantNode(t), assistantNode(t)
-	a.keeper, b.keeper = k, k
+	a.keeperState, b.keeperState = k, k
 	const id = "11111111-2222-3333-4444-555555555555"
 	p := keptProc(t, a, id, "claude")
 	p.busy = true
@@ -739,7 +731,7 @@ func TestAssistantSuccessBeforeAdoptionDoesNotMigrateRecovery(t *testing.T) {
 func TestAssistantSuccessOnTheOldNodeClearsTheAdoptedRecovery(t *testing.T) {
 	k := newAssistantKeeper()
 	a, b := assistantNode(t), assistantNode(t)
-	a.keeper, b.keeper = k, k
+	a.keeperState, b.keeperState = k, k
 	const id = "11111111-2222-3333-4444-555555555555"
 	p := keptProc(t, a, id, "claude")
 	p.busy = true
@@ -761,7 +753,7 @@ func TestAssistantSuccessOnTheOldNodeClearsTheAdoptedRecovery(t *testing.T) {
 func TestAssistantResultOnTheOldNodeForwardsAfterAdoption(t *testing.T) {
 	k := newAssistantKeeper()
 	a, b := assistantNode(t), assistantNode(t)
-	a.keeper, b.keeper = k, k
+	a.keeperState, b.keeperState = k, k
 	const id = "11111111-2222-3333-4444-555555555555"
 	p := keptProc(t, a, id, "claude")
 	p.launcher, p.model, p.busy = "claude", modelExecution{Model: "primary-model"}, true
@@ -798,7 +790,7 @@ func TestAssistantResultOnTheOldNodeForwardsAfterAdoption(t *testing.T) {
 func TestAssistantRecoveryCannotRestartOnTheOldNodeAfterHandover(t *testing.T) {
 	k := newAssistantKeeper()
 	a, b := assistantNode(t), assistantNode(t)
-	a.keeper, b.keeper = k, k
+	a.keeperState, b.keeperState = k, k
 	const id = "11111111-2222-3333-4444-555555555555"
 	p := keptProc(t, a, id, "claude")
 	p.launcher, p.model = "claude", modelExecution{Model: "primary-model"}
@@ -985,9 +977,7 @@ func TestTaskExecutionEachTurnCanRetryWithoutModelFallback(t *testing.T) {
 	}
 }
 
-// claudeLikeCLI behaves as Claude Code 2.1.311 does on the seams recovery uses: no background_tasks_changed at start,
-// a control response with the request's own id, and the current task set (empty) only behind a repeated initialize.
-// The launcher's model list is a separate process asked with request_id persona-models.
+// claudeLikeCLI mirrors Claude Code 2.1.311 on recovery seams: no background_tasks_changed at start, a control response with the request id, the empty task set only after a repeated initialize, and the model list via a separate persona-models request.
 const claudeLikeCLI = `printf '%s\n' "$*" >> "$CLI_FAKE_DIR/cli-argv"
 echo '{"type":"system","subtype":"init"}'
 model=primary-model
@@ -1027,8 +1017,7 @@ while IFS= read -r line; do
 done
 `
 
-// A Claude conversation that never ran a background task still moves to the next model: Claude Code reports its task
-// set only when it changes, so the node asks for it before the restart (#3495).
+// A Claude conversation that never ran a background task still moves to the next model: Claude Code reports its task set only on change, so the node asks before restart (#3495).
 func TestAssistantFallbackAsksClaudeForItsTasks(t *testing.T) {
 	f := cliTest(t)
 	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), "bin", "claude"), []byte("#!/bin/sh\n"+claudeLikeCLI), 0o700); err != nil {
@@ -1050,8 +1039,7 @@ func TestAssistantFallbackAsksClaudeForItsTasks(t *testing.T) {
 	}
 }
 
-// A user's message while a delivered recovery turn answers must not find the process idle: it would restart it
-// mid-answer. Only a recovery that still holds the failed turn gives its busy back (#3495).
+// A user message while a delivered recovery turn answers must not find the process idle (it would restart mid-answer); only a recovery still holding the failed turn gives its busy back (#3495).
 func TestAssistantRecoveryCancelKeepsADeliveredTurnBusy(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	for _, tc := range []struct {
@@ -1080,8 +1068,7 @@ func TestAssistantRecoveryCancelKeepsADeliveredTurnBusy(t *testing.T) {
 	}
 }
 
-// A failure a handover carried goes on only once the session state is in, and one that cannot go on, or comes to a
-// connection whose state did not load, ends with its idle state instead of keeping the conversation Working (#3495).
+// A handover-carried failure goes on only once session state is in; one that cannot go on, or lands on a connection whose state did not load, ends idle instead of keeping the conversation Working (#3495).
 func TestAssistantAdoptedFailureEndsWhenItCannotResume(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	for _, tc := range []struct {
@@ -1109,8 +1096,7 @@ func TestAssistantAdoptedFailureEndsWhenItCannotResume(t *testing.T) {
 	}
 }
 
-// A model switch whose new start is refused leaves the conversation its live process: it stops only once the new start
-// is checked (#3495).
+// A model switch whose new start is refused leaves the conversation its live process: it stops only once the new start is checked (#3495).
 func TestAssistantFallbackRefusedKeepsTheProcess(t *testing.T) {
 	n := codexTestNode(t)
 	withFakeHub(t, n)
@@ -1133,8 +1119,7 @@ func TestAssistantFallbackRefusedKeepsTheProcess(t *testing.T) {
 	}
 }
 
-// The structured kind wins over the words, and a 4xx other than 429 is never replayed (#3495).
-// A Claude usage limit is told by the transcript, not the result's words (#3495).
+// The structured kind wins over the words and a non-429 4xx is never replayed; a Claude usage limit is read from the transcript, not the result's words (#3495).
 func TestClaudeResultKindsReadTheTranscript(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	line := func(extra string) string {
@@ -1216,7 +1201,7 @@ func TestAssistantInterruptCancelsBeforeWaiting(t *testing.T) {
 func TestAssistantFirstFailureInTheHandoverGapIsCarried(t *testing.T) {
 	k := newAssistantKeeper()
 	a, b := assistantNode(t), assistantNode(t)
-	a.keeper, b.keeper = k, k
+	a.keeperState, b.keeperState = k, k
 	const id = "11111111-2222-3333-4444-555555555555"
 	p := keptProc(t, a, id, "claude")
 	p.launcher, p.model, p.busy = "claude", modelExecution{Model: "primary-model"}, true
@@ -1244,8 +1229,7 @@ func TestAssistantFirstFailureInTheHandoverGapIsCarried(t *testing.T) {
 	}
 }
 
-// A Claude safeguards refusal goes straight to the next model: Claude Code has already continued once on the same
-// one. A Codex refusal still gets its same-model retry (#4283).
+// A Claude safeguards refusal goes straight to the next model because Claude Code already continued once on the same one; a Codex refusal still gets its same-model retry (#4283).
 func TestAssistantClaudeRefusalSwitchesAtOnce(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	models, send := assistantRecoveryModels, assistantRecoverySend
@@ -1281,8 +1265,7 @@ func TestAssistantClaudeRefusalSwitchesAtOnce(t *testing.T) {
 	}
 }
 
-// A fallback the gateway does not have is the recovery's own pick: it is spent and the next model takes the turn. The
-// same failure on the model the user asked for stays theirs (#4283).
+// A fallback the gateway does not have is the recovery's own pick: spent, the next model takes the turn; the same failure on the model the user asked for stays theirs (#4283).
 func TestAssistantUnavailableFallbackMovesOn(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	const missing = "There's an issue with the selected model (ccone/claude-fable-5-2). It may not exist or you may not have access to it."
@@ -1321,8 +1304,7 @@ func TestAssistantUnavailableFallbackMovesOn(t *testing.T) {
 	}
 }
 
-// A fallback the gateway does not serve is remembered for its launcher: the next chain, in this conversation or
-// another, does not pick it again until it expires (#5234).
+// A fallback the gateway does not serve is remembered for its launcher, so no chain in this or another conversation picks it again until it expires (#5234).
 func TestAssistantUnavailableFallbackIsRemembered(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	const missing = "There's an issue with the selected model (ccone/claude-fable-5-2). It may not exist or you may not have access to it."
@@ -1372,8 +1354,7 @@ func TestAssistantUnavailableFallbackIsRemembered(t *testing.T) {
 	}
 }
 
-// A model that answered here within the hour and now "does not exist" is the gateway's passing failure: the turn is
-// recovered. One that never answered here stays the user's to fix (#5234).
+// A model that answered here within the hour and now "does not exist" is the gateway's passing failure and is recovered; one that never answered here stays the user's to fix (#5234).
 func TestAssistantTransient404OnAModelThatJustAnswered(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	const gone = "There's an issue with the selected model (claude-opus-5-5). It may not exist or you may not have access to it."

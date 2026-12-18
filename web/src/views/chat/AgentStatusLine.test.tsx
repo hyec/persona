@@ -7,11 +7,11 @@ import { t } from "../../i18n";
 import * as api from "../../lib/api";
 import { openFirstScreenGate } from "../../lib/first-screen-gate";
 import { clearRateHistories, emptyRateHistory, saveRateHistory } from "../../lib/token-rate";
-import { StandaloneLayout } from "./composer-layout/host";
-import { RefinedAgentStatusLine } from "./RefinedAgentStatusLine";
+import { StandaloneLayout } from "../shell/chat/composer-layout/host";
+import { RefinedAgentStatusLine } from "../shell/chat/RefinedAgentStatusLine";
 import type { Session } from "../../lib/types";
 import type { UsageAccount } from "../../lib/usage-windows";
-import { AgentStatusLine, gitPanelCwd, sessionQuota, workingLocation } from "./AgentStatusLine";
+import { AgentStatusLine, gitPanelCwd, sessionQuota, workingLocation } from "../shell/chat/AgentStatusLine";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

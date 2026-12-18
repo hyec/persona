@@ -5,6 +5,7 @@
 # error. Add a line only for a boundary that must outlive a panic of code it does not own, and say which in the reason.
 # Paths are relative to server/; the reason follows the path on the same line.
 cmd/password-wasm/main.go the browser's password worker answers a failed OPAQUE step with its JSON error instead of ending the WASM program
+internal/agentexec/terminal_arbitrator.go the terminal scan runs read-only family and plugin detectors as untrusted code in its own goroutines; a panic in one detector is recorded as that detector's diagnostic so one family cannot fail the scan or the sibling detectors
 internal/agents/avatar.go the SVG rasterizer panics on some malformed images, and an avatar that cannot be drawn is an error
 internal/assistant/fleet.go guard answers a store that does not keep a fleet table, which panics on it, as errNoTable
 internal/assistant/knowledge/kb.go Component.guarded logs a panic with its stack, so one malformed message does not stop the knowledge-base loop

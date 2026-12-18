@@ -62,7 +62,7 @@ func TestAssistantCarriedFailureWithoutFallbackEndsTurn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			k := newAssistantKeeper()
 			a, b := assistantNode(t), assistantNode(t)
-			a.keeper, b.keeper = k, k
+			a.keeperState, b.keeperState = k, k
 			const id = "11111111-2222-3333-4444-555555555555"
 			p := keptProc(t, a, id, "claude")
 			stubHandoverRecovery(t, a, b)
@@ -107,7 +107,7 @@ func TestAssistantCarriedFailureWithoutFallbackEndsTurn(t *testing.T) {
 func TestAssistantRecoveryCrossGenerationRace(t *testing.T) {
 	k := newAssistantKeeper()
 	a, b := assistantNode(t), assistantNode(t)
-	a.keeper, b.keeper = k, k
+	a.keeperState, b.keeperState = k, k
 	id := "11111111-2222-3333-4444-555555555555"
 	p := keptProc(t, a, id, "claude")
 	p.launcher, p.model, p.busy = "claude", modelExecution{Model: "primary-model"}, true
@@ -144,4 +144,97 @@ func TestAssistantRecoveryCrossGenerationRace(t *testing.T) {
 	}
 	close(release)
 	waitHandoverRecovery(t, b)
+}
+
+// P1 (#33387 W5-5b): adopt binds the new owner in the owner-read/adoption-lock gap; the locked recheck forwards the gap
+// failure to that owner instead of parking one adopt's snapshot passed.
+func TestAssistantRecoveryForwardsGapFailureAfterAdoptionOwnerChange(t *testing.T) {
+	k := newAssistantKeeper()
+	a, b := assistantNode(t), assistantNode(t)
+	a.keeperState, b.keeperState = k, k
+	const id = "11111111-2222-3333-4444-555555555555"
+	p := keptProc(t, a, id, "claude")
+	p.launcher, p.model, p.busy = "claude", modelExecution{Model: "primary-model"}, true
+	stubHandoverRecovery(t, a, b)
+	owner := make(chan *Node, 1)
+	assistantRecoverySend = func(_ context.Context, n *Node, _ *assistantProc, _, _ string, _ modelExecution) error {
+		owner <- n
+		return errors.New("synthetic") // exhausts the chain: finish clears busy and the row
+	}
+	a.handOverAssistants()
+	assistantRecoveryGapGate = func() { _ = k.adopt(b) }
+	t.Cleanup(func() { assistantRecoveryGapGate = nil })
+	_ = a.recoverAssistantResult(p, true, "API Error: safeguards flagged")
+	select {
+	case got := <-owner:
+		if got != b {
+			t.Fatalf("gap failure ran on %p, want new owner %p", got, b)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the gap failure was not forwarded to the new owner")
+	}
+	waitFor(t, "recovery clears its row and busy", func() bool {
+		b.mu.Lock()
+		gone := b.recoveryReg().Lookup(id) == nil
+		b.mu.Unlock()
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return gone && !p.busy
+	})
+}
+
+// P2 (#33387 W5-5b): discarding a kept process takes its recovery row too, else the next generation falsely reports the
+// session recovering and rejects restore/rewind; a replacement's newer row survives a late forget.
+func TestAssistantKeepDiscardsRecoveryWithTheProcess(t *testing.T) {
+	const id = "22222222-3333-4444-5555-666666666666"
+	env := func(pid int) (*assistantKeeper, *Node, *Node, *assistantProc) {
+		k := newAssistantKeeper()
+		a, b := assistantNode(t), assistantNode(t)
+		a.keeperState, b.keeperState = k, k
+		p := fakeAssistantProc(id, pid, "", false, false)
+		p.busy = true
+		a.processes.Register(id, "", p)
+		k.recovery.Set(id, &assistantTurnRecovery{proc: p})
+		a.handOverAssistants()
+		return k, a, b, p
+	}
+	t.Run("forget before adoption", func(t *testing.T) {
+		_, a, b, p := env(5101)
+		a.detachReaped(p, id, "", nil) // the exit the moment Wait returns
+		if b.recoveryReg().Lookup(id) != nil {
+			t.Fatal("forget left the dead process's recovery row for the next generation")
+		}
+	})
+	t.Run("adopt cannot install an exited process", func(t *testing.T) {
+		k, _, b, _ := env(5102)
+		assistantAdoptBeforeInstallGate = func(q *assistantProc) { q.reaped.Store(true); close(q.exited) }
+		t.Cleanup(func() { assistantAdoptBeforeInstallGate = nil })
+		if kept := k.adopt(b); len(kept) != 0 {
+			t.Fatalf("an exited process was adopted: %d", len(kept))
+		}
+		if b.recoveryReg().Lookup(id) != nil || b.processes.Session(id) != nil || k.procs[id] != nil {
+			t.Fatal("the !installed discard left the recovery row or the process in a table")
+		}
+	})
+	t.Run("adopt skips a process reaped before the loop", func(t *testing.T) {
+		k, _, b, p := env(5105)
+		p.reaped.Store(true)
+		if kept := k.adopt(b); len(kept) != 0 {
+			t.Fatalf("a reaped process was adopted: %d", len(kept))
+		}
+		if b.recoveryReg().Lookup(id) != nil || k.procs[id] != nil {
+			t.Fatal("the pre-install discard left the recovery row or keeper entry")
+		}
+	})
+	t.Run("replacement chain survives a late old-process forget", func(t *testing.T) {
+		k := newAssistantKeeper()
+		old, next := fakeAssistantProc(id, 5103, "", false, false), fakeAssistantProc(id, 5104, "", false, false)
+		k.procs[id] = old
+		row := &assistantTurnRecovery{proc: next}
+		k.recovery.Set(id, row)
+		k.forget(old)
+		if k.recovery.Lookup(id) != row {
+			t.Fatal("forget removed the replacement's recovery row")
+		}
+	})
 }

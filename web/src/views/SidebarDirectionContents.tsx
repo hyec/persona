@@ -17,7 +17,7 @@ import { cx } from "../ui/atoms";
 import { useRpgRoleIcons } from "../ui/RpgRoleIcon";
 import { StatusMark } from "../ui/StatusMark";
 import type { GoFn, RegFn } from "./SidebarParts";
-import { SidebarFooterLink } from "./SidebarRows";
+import { SidebarFooterLink } from "./shell/navigation/SidebarRows";
 import { NAV_CONVERSATION_DIRECTION_DETAILS } from "./sidebar-placements";
 import { ConversationAgentRow, TreeTodoRows } from "./SidebarTree";
 

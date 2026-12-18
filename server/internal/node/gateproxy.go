@@ -139,7 +139,7 @@ func (n *Node) existingGates() *gateProxy {
 	if n == nil {
 		return nil
 	}
-	if k := n.keeper; k != nil {
+	if k := n.keeper(); k != nil {
 		k.mu.Lock()
 		p := k.gp
 		k.mu.Unlock()
@@ -156,7 +156,7 @@ func (n *Node) existingGates() *gateProxy {
 // addresses, and a call the next connection's Node lets through is the one they send. Otherwise it is the Node's.
 func (n *Node) gates() *gateProxy {
 	var p *gateProxy
-	if k := n.keeper; k != nil {
+	if k := n.keeper(); k != nil {
 		k.mu.Lock()
 		if k.gp == nil {
 			k.gp = newGateProxy()
@@ -183,7 +183,7 @@ func (n *Node) gateProxyIfInit() *gateProxy {
 	if n == nil {
 		return nil
 	}
-	if k := n.keeper; k != nil {
+	if k := n.keeper(); k != nil {
 		k.mu.Lock()
 		gp := k.gp
 		k.mu.Unlock()

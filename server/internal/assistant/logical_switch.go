@@ -179,7 +179,7 @@ func (s *Service) conversationSwitchBlocked(machine, id string, row proto.Sessio
 	return row.Starting || row.Status == proto.StatusBlocked || row.PendingInteractions > 0 ||
 		backgroundRunning(row) || len(row.Queued) > 0 || row.Compaction.Running() ||
 		slices.ContainsFunc(s.pendingInteractions(), func(ix proto.Interaction) bool {
-			return ix.SessionID == id && ix.MachineID == machine
+			return ix.SessionID == id && s.sameMachine(ix.MachineID, machine)
 		})
 }
 

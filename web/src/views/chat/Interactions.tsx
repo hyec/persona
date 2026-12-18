@@ -26,7 +26,7 @@ import { isSessionReview } from "../../lib/types";
 import type { Interaction } from "../../lib/types";
 import type { TurnAsk } from "../../lib/turn-asks";
 import { answerLines } from "../../lib/answered";
-import { answerBlock, safeWebURL, sessionCan } from "../../lib/format";
+import { answerBlock, isNativeAsyncQuestion, safeWebURL, sessionCan } from "../../lib/format";
 import { modeTitle, PERMISSION_MODE_IDS } from "../../lib/session-actions";
 import { interactionAskLine } from "../../lib/inbox";
 import { plainMarkdown } from "../../lib/plain-markdown";
@@ -1728,7 +1728,7 @@ export function InteractionCard({ ix }: { ix: Interaction }) {
   const screenClose = !held && !renderer && !["question", "plan", "permission", "elicitation"].includes(ix.kind) && !ix.dialog?.held && !ix.dialog?.multi;
   const closeBelow = blockedReason !== null && screenClose;
   const decision = useContext(DecisionCardContext);
-  const submittedQuestion = ix.kind === "question" && ix.agent === "codex" && ix.tool_name === "request_user_input_async" &&
+  const submittedQuestion = isNativeAsyncQuestion(ix, child ?? getSession(ix.machine_id, ix.session_id)) &&
     (ix.answer_delivery === "queued" || ix.answer_delivery === "unconfirmed");
   const card = submittedQuestion ? (
     <div className="rounded-control border border-line bg-surface px-3 py-2">

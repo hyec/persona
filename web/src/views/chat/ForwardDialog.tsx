@@ -156,7 +156,7 @@ function deliver(target: Target, refs: ContextRef[], images: DraftImage[], lost:
   }
   if (target.kind === "persona") {
     const a = getState().assistant;
-    // no main conversation yet: the new one's box (views/PersonaAssistant.tsx Starter)
+    // no main conversation yet: the new one's box (views/shell/overlays/PersonaAssistant.tsx Starter)
     place(a?.main ? `${a.machine_id}/${a.main}` : "persona-new", routed(forwardRoute(from)), images, lost);
     navigate({ name: "persona" });
     return;

@@ -367,6 +367,32 @@ func (d *Store) TodoRepositoryLinkReceipts(ctx context.Context, id string) ([]st
 	return urls, err
 }
 
+// ListTodoRepositoryLinkReceipts is TodoRepositoryLinkReceipts for the named to-dos in one query. A to-do without a
+// receipt row has no entry.
+func (d *Store) ListTodoRepositoryLinkReceipts(ctx context.Context, ids []string) (map[string][]string, error) {
+	out := make(map[string][]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := d.Transaction(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT todo_id, seen_urls FROM todo_repository_link_receipts WHERE todo_id = ANY($1)`, ids)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var urls []string
+			if err := rows.Scan(&id, &urls); err != nil {
+				return err
+			}
+			out[id] = urls
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 func rememberTodoRepositoryLinksTx(ctx context.Context, tx pgx.Tx, id string, urls []string, legacy bool) error {
 	if urls == nil {
 		urls = []string{}

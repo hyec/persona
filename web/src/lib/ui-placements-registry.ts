@@ -179,9 +179,9 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/composer.reference-file", "core/composer.reference-session", "core/composer.reference-skill",
         "core/composer.permission-mode", "core/composer.follow-up-mode"),
       migratedHosts: [
-        "web/src/views/chat/Composer.tsx",
-        "web/src/views/chat/ComposerPanel.tsx",
-        "web/src/views/chat/ComposerPinnedTool.tsx",
+        "web/src/views/shell/chat/Composer.tsx",
+        "web/src/views/shell/chat/ComposerPanel.tsx",
+        "web/src/views/shell/chat/ComposerPinnedTool.tsx",
         "web/src/views/chat/ContextMeter.tsx",
       ],
     },
@@ -267,7 +267,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/message.rewind-fork", "core/message.delete"),
       migratedHosts: [
         "web/src/views/chat/MessageActions.tsx",
-        "web/src/views/chat/ReplyBar.tsx",
+        "web/src/views/shell/chat/ReplyBar.tsx",
         "web/src/views/chat/ReplyTranslationButton.tsx",
       ],
     },
@@ -394,7 +394,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "web/src/views/session/ChangesPanel.tsx",
         "web/src/views/session/ReviewPanel.tsx",
         "web/src/views/session/FilesPanel.tsx",
-        "web/src/views/SidePanel.tsx",
+        "web/src/views/shell/overlays/SidePanel.tsx",
         "web/src/views/WorktreeActions.tsx",
       ],
     },
@@ -469,7 +469,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
   "navigation.mobile-tab-bar": [
     {
       ...items("core/navigation.mobile-tab-bar", "core/navigation.phone-messages", "core/navigation.phone-external-chats"),
-      migratedHosts: ["web/src/views/PhoneTabBar.tsx"],
+      migratedHosts: ["web/src/views/shell/navigation/PhoneTabBar.tsx"],
     },
   ],
   "navigation.sidebar-conversation-content": [
@@ -495,12 +495,12 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/navigation.conversation-row-direction-badge",
       ],
       migratedHosts: [
-        "web/src/views/Sidebar.tsx",
-        "web/src/views/SidebarDerived.tsx",
+        "web/src/views/shell/navigation/Sidebar.tsx",
+        "web/src/views/shell/navigation/SidebarDerived.tsx",
         "web/src/views/SidebarDisplayControls.tsx",
-        "web/src/views/SidebarRail.tsx",
-        "web/src/views/SidebarRows.tsx",
-        "web/src/views/assistant/AllChatsPopover.tsx",
+        "web/src/views/shell/navigation/SidebarRail.tsx",
+        "web/src/views/shell/navigation/SidebarRows.tsx",
+        "web/src/views/shell/navigation/AllChatsPopover.tsx",
       ],
     },
     items(
@@ -560,10 +560,10 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/navigation.theme", "core/navigation.fullscreen"),
       migratedHosts: [
         "web/src/views/AssistantSwitcherMenu.tsx",
-        "web/src/views/Sidebar.tsx",
-        "web/src/views/SidebarDerived.tsx",
+        "web/src/views/shell/navigation/Sidebar.tsx",
+        "web/src/views/shell/navigation/SidebarDerived.tsx",
         "web/src/views/SidebarFullscreenButton.tsx",
-        "web/src/views/SidebarRail.tsx",
+        "web/src/views/shell/navigation/SidebarRail.tsx",
       ],
     },
     {

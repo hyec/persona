@@ -727,6 +727,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
         run = record["run"]
         self.assertIn("ios_upload_evidence", run)
         self.assertIn("merge_into_evidence", run)
+        # The checkout is inputs.source_ref, which may predate the new helper;
+        # enrichment must degrade to the raw log instead of failing an
+        # already-uploaded build's evidence step (ma-review P2 on #34606).
+        self.assertIn("except ImportError", run)
+        self.assertIn("asc-upload.log", run)
         # GITHUB_SHA is the dispatch-ref head and can be newer than the pinned
         # source_ref; record the actual checkout HEAD as authoritative.
         self.assertIn("git', 'rev-parse', 'HEAD'", run)

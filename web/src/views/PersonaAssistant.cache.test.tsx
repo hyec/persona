@@ -10,7 +10,7 @@ import {
 import { chooseManager, resetManagerChoice } from "../lib/manager-choice";
 import { getState, refreshAssistant, reset } from "../lib/store";
 import { warmMarkdown } from "../ui/MarkdownOnDemand";
-import { PersonaAssistant } from "./PersonaAssistant";
+import { PersonaAssistant } from "./shell/overlays/PersonaAssistant";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.hoisted(() => {

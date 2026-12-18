@@ -217,6 +217,7 @@ type healthBook struct {
 	rev               uint64                                        // the latest LauncherHealth.rev given
 	Repairs           map[string]*machineRepair                     `json:"-"` // by broken machine
 	online            map[string]bool                               // reachable at the last look
+	reconnectPending  map[string]bool                               // reconnected since last round (< HealthTick restarts)
 	checking          map[string]bool                               // machines being checked now
 	wake              chan struct{}                                 // new recovery deadlines to consider before the next round
 
@@ -984,6 +985,7 @@ func (c *Component) pruneRemovedMachinesLocked(ctx context.Context, inv healthDe
 		delete(b.RecheckAt, key)
 		delete(b.RecheckAt, HealthKey(r.Machine, r.Launcher))
 		delete(b.online, r.Machine)
+		delete(b.reconnectPending, r.Machine)
 		removed++
 	}
 	for machine := range b.Repairs {
@@ -1400,6 +1402,13 @@ func (c *Component) launcherHealthWithSessionLimits(ctx context.Context, machine
 // as KindString so the neutral turnerr leaf shares the exact vocabulary; the ErrKind* constants are its values.
 func launcherErrorKind(f startfailure.Fact) string {
 	return startfailure.KindString(f)
+}
+
+func isIncompatibleRuntimeError(text string) bool {
+	low := strings.ToLower(text)
+	return strings.Contains(low, "is not compatible with this persona") ||
+		(strings.Contains(low, "no longer serves") && strings.Contains(low, "on its language server")) ||
+		strings.Contains(low, "agy_incompatible")
 }
 
 // ClassifyLauncherError retains the launcher-only vocabulary for checks,

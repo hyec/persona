@@ -450,9 +450,9 @@ func TestCursorACPResumeReloadAndLegacyRecovery(t *testing.T) {
 		ModelEffort: "high",
 	})
 	// Refresh bridge discovery so it sees the legacy disk session (with s.model == "").
-	rh.cursorACP.mu.Lock()
-	bridge := rh.cursorACP.active
-	rh.cursorACP.mu.Unlock()
+	rh.cursorACP().mu.Lock()
+	bridge := rh.cursorACP().active
+	rh.cursorACP().mu.Unlock()
 	if bridge == nil {
 		t.Fatal("cursorACPBridge not active")
 	}
@@ -537,9 +537,9 @@ func TestCursorACPTwoSessionsUseSeparateSubprocesses(t *testing.T) {
 		t.Fatalf("expected 2 distinct subprocess PIDs, got %v", pids)
 	}
 
-	rh.cursorACP.mu.Lock()
-	bridge := rh.cursorACP.active
-	rh.cursorACP.mu.Unlock()
+	rh.cursorACP().mu.Lock()
+	bridge := rh.cursorACP().active
+	rh.cursorACP().mu.Unlock()
 	if bridge == nil {
 		t.Fatal("cursorACPBridge not active")
 	}

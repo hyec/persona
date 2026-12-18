@@ -139,6 +139,15 @@ func (o DBOverride) ConversationItems(ctx context.Context, machine string, sessi
 	return o.DB.ConversationItems(ctx, machine, session, history, after, through, limit, newest)
 }
 
+func (o DBOverride) ConversationNavigationIndex(ctx context.Context, machine string, session string, history string, through int, metaOnly bool, highlights bool, pendingToolUseIDs []string, starredItemIDs []string) (db.NavigationIndexResult, error) {
+	if f, ok := o.over.(interface {
+		ConversationNavigationIndex(context.Context, string, string, string, int, bool, bool, []string, []string) (db.NavigationIndexResult, error)
+	}); ok {
+		return f.ConversationNavigationIndex(ctx, machine, session, history, through, metaOnly, highlights, pendingToolUseIDs, starredItemIDs)
+	}
+	return o.DB.ConversationNavigationIndex(ctx, machine, session, history, through, metaOnly, highlights, pendingToolUseIDs, starredItemIDs)
+}
+
 func (o DBOverride) CreateTodo(ctx context.Context, t db.TodoRow) error {
 	if f, ok := o.over.(interface {
 		CreateTodo(context.Context, db.TodoRow) error

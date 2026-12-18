@@ -9218,7 +9218,7 @@ struct LoopDraftNote: View {
     }
 }
 
-/// A row of the list typing "/" opens over the composer, as the web's (`AGENT_COMMANDS` in web/src/views/chat/Composer.tsx):
+/// A row of the list typing "/" opens over the composer, as the web's (`AGENT_COMMANDS` in web/src/views/shell/chat/Composer.tsx):
 /// the word, what it does and, for a quick message, the words it puts in the box. The BeautifulUI prompt bar has its own.
 struct SlashMenuRow: Identifiable, Equatable {
     var word: String

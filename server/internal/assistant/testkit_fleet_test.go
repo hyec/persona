@@ -109,6 +109,18 @@ type fleetCall struct {
 
 func newFleetDevs() *fleetDevs { return &fleetDevs{machines: map[string]*fleetNode{}} }
 
+// boxInventory is a service on one computer, box (home /home/u), with an in-memory fleet store.
+func boxInventory() (*Service, *fakeHub, *fleetDevs) {
+	f := newFakeHub()
+	f.hello.Assistant.MachineID = "box"
+	f.hello.Assistant.Machines = []string{"box"}
+	f.devices = []Device{{ID: "box", Home: "/home/u"}}
+	d := newFleetDevs()
+	d.add("box", "Computer")
+	st := newFleetMem()
+	return New(Options{Hub: f, Devices: d, Store: func() Store { return st }}), f, d
+}
+
 // add puts a machine on the devices.
 func (d *fleetDevs) add(id, name string) *fleetNode {
 	d.mu.Lock()

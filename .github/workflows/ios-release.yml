@@ -349,12 +349,21 @@ jobs:
           # size and checkout prefix captured at upload time. Missing fields
           # stay absent rather than rendering placeholders; the parser is pure
           # and covered by scripts/release/test_ios_upload_evidence.py (#34601).
+          # The checked-out tree is inputs.source_ref, which may predate this
+          # helper when the workflow is dispatched from a newer workflow ref;
+          # a missing helper must never fail an already-uploaded build's
+          # evidence step — asc-upload.log is uploaded as the raw evidence.
           upload_log = Path('release-evidence/asc-upload.log')
           if upload_log.exists():
-              import ios_upload_evidence as ie
-              merged = ie.merge_into_evidence('release-evidence/ios-testflight.json', upload_log.read_text(errors='replace'))
-              print('upload evidence:', {k: merged.get(k) for k in (
-                  'asc_upload_id', 'asc_file_id', 'ipa_bytes', 'checkout_head')})
+              try:
+                  import ios_upload_evidence as ie
+              except ImportError:
+                  print('WARNING: scripts/release/ios_upload_evidence.py is absent from the pinned '
+                        'source_ref; keeping raw asc-upload.log as evidence and skipping enrichment')
+              else:
+                  merged = ie.merge_into_evidence('release-evidence/ios-testflight.json', upload_log.read_text(errors='replace'))
+                  print('upload evidence:', {k: merged.get(k) for k in (
+                      'asc_upload_id', 'asc_file_id', 'ipa_bytes', 'checkout_head')})
           print(Path('release-evidence/ios-testflight.json').read_text())
           PY
 

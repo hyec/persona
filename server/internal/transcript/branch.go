@@ -837,7 +837,7 @@ func (f *File) rewoundAt(uuid string) (Span, bool) {
 		f.tree.marked[u] = true
 	}
 	f.items = withoutLines(f.items, setOf(f.tree.hideFrom(uuid)))
-	return Span{f.history(), f.lines, f.lines}, true
+	return Span{History: f.history(), From: f.lines, To: f.lines}, true
 }
 
 // userMessage says an item is one of the user's own messages (isMessage).

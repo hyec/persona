@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComposerCommand } from "../../lib/extension-prompts";
 import type { Machine, Session } from "../../lib/types";
-import type { Outgoing } from "./Composer";
+import type { Outgoing } from "../shell/chat/Composer";
 
 const captured = vi.hoisted(() => ({
   onSend: undefined as ((out: Outgoing) => Promise<boolean>) | undefined,
@@ -15,8 +15,8 @@ const captured = vi.hoisted(() => ({
   machines: [] as Machine[],
 }));
 
-vi.mock("./Composer", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./Composer")>(),
+vi.mock("../shell/chat/Composer", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../shell/chat/Composer")>(),
   Composer: ({ onSend, commands }: { onSend: (out: Outgoing) => Promise<boolean>; commands?: ComposerCommand[] }) => {
     captured.onSend = onSend;
     captured.commands = commands;

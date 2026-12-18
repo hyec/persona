@@ -17,6 +17,19 @@ from ui_governance import slots, web_host_guard as guard
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAT = "web/src/views/chat/"
+SHELL_CHAT = "web/src/views/shell/chat/"
+# 6C-2B1 relocated these composer/status hosts under views/shell/chat; the rest of CHAT stays for 6C-2B2.
+SHELL_CHAT_FILES = frozenset({
+    "ForwardHost.tsx", "ReplyBar.tsx", "Composer.tsx", "ComposerPanel.tsx", "ComposerPinnedTool.tsx",
+    "CollapsibleComposer.tsx", "AgentStatusLine.tsx", "RefinedAgentStatusLine.tsx", "RunningStatusBar.tsx",
+    "StoppedAgentLine.tsx", "ReadOnlyAgentLine.tsx", "ContextRestartNotice.tsx", "QueueStrip.tsx", "QueuePanel.tsx",
+})
+
+
+def chat_path(file):
+    return (SHELL_CHAT if file in SHELL_CHAT_FILES else CHAT) + file
+
+
 HOST = CHAT + "ChatView.tsx"
 WEB = slots.local().web
 BINDING = WEB["bindings"]["placements"]
@@ -196,7 +209,7 @@ class WebHostTests(unittest.TestCase):
             self.assertIn(name, "\n".join(failures))
 
     def test_unregistered_core_surfaces_and_action_changes(self):
-        path = CHAT + "Composer.tsx"
+        path = SHELL_CHAT + "Composer.tsx"
         for before, after in [
             ("", (ROOT / (CHAT + "FollowUpModeToggle.tsx")).read_text(encoding="utf-8")),
             ("", "const view = <FeatureToggle />"),
@@ -321,7 +334,7 @@ class WebHostTests(unittest.TestCase):
         for path, old, new in (
             ("App.tsx", 'narrow && <ShellLive place="top" />', "false"),
             ("App.tsx", "{ idle: true }", "{ idle: false }"),
-            ("views/side-panel-chunks.ts", 'import("./SidePanel")', 'import("./OtherPanel")'),
+            ("views/shell/overlays/side-panel-chunks.ts", 'import("./SidePanel")', 'import("./OtherPanel")'),
             ("views/UsageBars.tsx", "lazyDialog<", "eagerDialog<"),
             ("views/assistant/Tasks.tsx", "activeTray && (", "true && ("),
         ):
@@ -337,7 +350,7 @@ class WebHostTests(unittest.TestCase):
             'export * from "/src/views/./shell/root-overlays.ts";',
             'const load = () => import("../../views/shell/root-overlays");',
             'import { registerContextCommands as add } from "../../lib/palette"; add(commands);',
-            'import { IncomingCallHost as Call } from "../../views/assistant/IncomingCallHost"; const view = <Call />;',
+            'import { IncomingCallHost as Call } from "../../views/shell/overlays/IncomingCallHost"; const view = <Call />;',
             'const entry = { role: "root-overlay", region: "core/shell.side-panel" };',
             'ReactDOM.createPortal(<Reminder />, document.body)',
             'createRoot(document.body).render(<Reminder />)',
@@ -369,7 +382,7 @@ class WebHostTests(unittest.TestCase):
             ("ContextRestartNotice.tsx", "disabled={starting}", "disabled={hidden || starting}"),
         ):
             with self.subTest(file=file, old=old):
-                path = CHAT + file
+                path = chat_path(file)
                 source = (ROOT / path).read_text(encoding="utf-8")
                 self.assertIn(old, source)
                 self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new, 1)}))
@@ -381,7 +394,7 @@ class WebHostTests(unittest.TestCase):
             (CHAT + "ChatView.tsx", "main: isMain, leaderTimelineMode,", 'main: isMain, leaderTimelineMode: "full",'),
             (CHAT + "SegmentView.tsx", "useMessageProcessBlocks()", "DEFAULT_MESSAGE_PROCESS_BLOCKS"),
             (CHAT + "MessageActions.tsx", "showsTurnUsage(footerPlacements)", "true"),
-            (CHAT + "ReplyBar.tsx", "showsTurnUsage(placements)", "override || showsTurnUsage(placements)"),
+            (SHELL_CHAT + "ReplyBar.tsx", "showsTurnUsage(placements)", "override || showsTurnUsage(placements)"),
             (CHAT + "LeaderTimelineBar.tsx", "</Button>", "</Button><Button onClick={expand}>Extra</Button>"),
             ("web/src/lib/turns.ts", "mainFullFold || leaderFold", "true"),
         ):
@@ -419,7 +432,7 @@ class WebHostTests(unittest.TestCase):
             ("share-image.ts", "mountShareImage(source);", "mountShareImage(source); mountShareImage(source);"),
         ):
             with self.subTest(file=file):
-                path = CHAT + file
+                path = chat_path(file)
                 source = (ROOT / path).read_text(encoding="utf-8")
                 self.assertIn(old, source)
                 self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new, 1)}))
@@ -937,7 +950,7 @@ export function TypeSelect({ types, value, onChange }) {
             self.assertFalse(self.page_diff(before, {path: 'const Note = () => <em className="prose">New text</em>'}))
 
     def test_conversation_marks_keep_their_projection_and_multiplicity(self):
-        path = "web/src/views/ConversationRowDecorations.tsx"
+        path = "web/src/views/shell/navigation/ConversationRowDecorations.tsx"
         source = (ROOT / path).read_text(encoding="utf-8")
         icon = '<Icon name="target" size={11} stroke={1.9} />'
         self.assertEqual(source.count(icon), 1)
@@ -952,7 +965,7 @@ export function TypeSelect({ types, value, onChange }) {
         self.assertFalse(self.page_diff({path: source}, {path: restyled}))
 
     def test_conversation_row_callers_still_reject_bare_marks(self):
-        for path in ("web/src/views/SidebarRows.tsx", "web/src/views/assistant/AllChatsPopover.tsx"):
+        for path in ("web/src/views/shell/navigation/SidebarRows.tsx", "web/src/views/shell/navigation/AllChatsPopover.tsx"):
             source = (ROOT / path).read_text(encoding="utf-8")
             anchor = "{renderConversationRowDecorations("
             self.assertEqual(source.count(anchor), 1)
@@ -964,13 +977,13 @@ export function TypeSelect({ types, value, onChange }) {
             self.assertFalse(self.page_diff({path: source}, {path: restyled}))
 
     def test_search_and_button_artwork_are_outside_the_conversation_row(self):
-        path = "web/src/views/assistant/AllChatsPopover.tsx"
+        path = "web/src/views/shell/navigation/AllChatsPopover.tsx"
         source = (ROOT / path).read_text(encoding="utf-8")
         edited = source.replace('<Icon name="search"', '<Icon name="hint" /><Icon name="search"')
         edited = edited.replace('<Icon name="list"', '<Icon name="other" /><Icon name="list"')
         self.assertNotEqual(source, edited)
         self.assertFalse(self.page_diff({path: source}, {path: edited}))
-        path = "web/src/views/SidebarRows.tsx"
+        path = "web/src/views/shell/navigation/SidebarRows.tsx"
         row = '''function SessionRow() { return <a>{title}%s<button onClick={open}>%s</button></a> }
                  function NavRow() { const link = <a>%s{title}</a>; return link }'''
         icon = '<Icon name="sparkle" />'
@@ -978,7 +991,7 @@ export function TypeSelect({ types, value, onChange }) {
                                         {path: row % ("<span aria-hidden>" + icon + "</span>", icon, icon)}))
 
     def test_busy_follow_up_beside_stop_32579(self):
-        path = CHAT + "Composer.tsx"
+        path = SHELL_CHAT + "Composer.tsx"
         source = (ROOT / path).read_text(encoding="utf-8")
         stop = "{showStop && <StopButton stopping={stopping} onStop={onStop!} />}"
         self.assertEqual(source.count(stop), 1)
@@ -997,11 +1010,11 @@ export function TypeSelect({ types, value, onChange }) {
              "id === MESSAGE_ANSWER_BODY || id === MESSAGE_THINKING_BLOCK", "fullOrder.filter"),
             ("web/src/views/inbox/InboxBar.tsx", "onClick={menu.open}", "onClick={exportAll}", "page-toolbar"),
             ("web/src/views/inbox/InboxList.tsx", "markFromRow(it, !done)", "exportItem(it)", "row-actions"),
-            ("web/src/views/ConversationRowDecorations.tsx", "data-direction-indicator",
+            ("web/src/views/shell/navigation/ConversationRowDecorations.tsx", "data-direction-indicator",
              "onClick={openDirection} data-direction-indicator", "conversation-row/react/bindings/renderConversationRowDecorations"),
-            ("web/src/views/SidebarRows.tsx", "{renderConversationRowDecorations(",
+            ("web/src/views/shell/navigation/SidebarRows.tsx", "{renderConversationRowDecorations(",
              "<span onClick={openDirection} />{renderConversationRowDecorations(", "row-actions/react/bindings/link"),
-            ("web/src/views/assistant/AllChatsPopover.tsx", "{renderConversationRowDecorations(",
+            ("web/src/views/shell/navigation/AllChatsPopover.tsx", "{renderConversationRowDecorations(",
              "<span onClick={openDirection} />{renderConversationRowDecorations(", "row-actions/react/bindings/AllChatsPopover"),
             ("web/src/views/AgentRowMenu.tsx", "onSelect: () => onRename(s)", "onSelect: null", "context-menu"),
             ("web/src/views/extensions/ExtensionPlaces.tsx", "onLinkClick(e, to)", "exportCard(e, to)", "bindings/head"),
@@ -1110,7 +1123,7 @@ export function TypeSelect({ types, value, onChange }) {
             ("web/src/views/agent-menu-layout.ts", "const top = ["),
             (CHAT + "SessionReviewMenuItem.tsx", "const items: ReviewItem[] = ["),
             (CHAT + "TimelineHighlightsMenuItem.tsx", "const items: HighlightsItem[] = ["),
-            (CHAT + "ComposerPanel.tsx", 'const actions: Extract<Entry, { kind: "action" }>[] = ['),
+            (SHELL_CHAT + "ComposerPanel.tsx", 'const actions: Extract<Entry, { kind: "action" }>[] = ['),
         ]:
             with self.subTest(path=path, marker=marker):
                 source = (ROOT / path).read_text(encoding="utf-8")
@@ -1120,7 +1133,7 @@ export function TypeSelect({ types, value, onChange }) {
                 self.check({HOST: header(), path: added}, {path: added.replace('label: "Old"', 'label: "New"')})
 
     def test_real_composer_toolbar_rejects_an_extra_control(self):
-        path = CHAT + "Composer.tsx"
+        path = SHELL_CHAT + "Composer.tsx"
         source = (ROOT / path).read_text(encoding="utf-8")
         marker = "{composerPlacements.leadingPermission && leading}"
         self.assertEqual(source.count(marker), 1)
@@ -1464,7 +1477,7 @@ export function TypeSelect({ types, value, onChange }) {
         self.assertEqual(merged["hookAliases"]["ChatView"], "web/src/views/chat/SeamMergedHost.tsx")
 
     def test_real_callers_remain_roots_when_only_the_supplied_child_changes(self):
-        caller = 'web/src/views/PersonaAssistant.tsx'
+        caller = 'web/src/views/shell/overlays/PersonaAssistant.tsx'
         child = 'web/src/views/StartSessionButton.tsx'
         before = {HOST: header(), caller: (ROOT / caller).read_text(encoding='utf-8'),
                   child: (ROOT / child).read_text(encoding='utf-8')}

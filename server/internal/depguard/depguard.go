@@ -24,8 +24,8 @@ var Platforms = []string{"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/a
 // rewind holds the session-rewind route's body validation and handler, split out of internal/hub (#32176); only the
 // hub binding imports it, so persona-manager links none of it.
 // artifactcsp, extterminal, hubttft, machinecards, machineid, peercount, pushburst, routeowner, sessioncache, startplan,
-// todocreate, todoids and updateprogram are hub-owned helpers extracted from internal/hub.
-var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hub/artifactcsp", "internal/hub/clientop", "internal/hub/extterminal", "internal/hub/federation", "internal/hub/httpauth", "internal/hub/hubttft", "internal/hub/keptentry", "internal/hub/machinecards", "internal/hub/machineid", "internal/hub/machineremove", "internal/hub/peercount", "internal/hub/publicshare", "internal/hub/pushburst", "internal/hub/reviewshares", "internal/hub/rewind", "internal/hub/routeowner", "internal/hub/sessioncache", "internal/hub/startplan", "internal/hub/todocreate", "internal/hub/todoids", "internal/hub/transcripttext", "internal/hub/updateprogram", "internal/hubcli", "internal/hubedge", "internal/apns",
+// swarmhttp, todocreate, todoids and updateprogram are hub-owned helpers extracted from internal/hub.
+var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hub/artifactcsp", "internal/hub/clientop", "internal/hub/extterminal", "internal/hub/federation", "internal/hub/httpauth", "internal/hub/hubttft", "internal/hub/keptentry", "internal/hub/machinecards", "internal/hub/machineid", "internal/hub/machineremove", "internal/hub/peercount", "internal/hub/publicshare", "internal/hub/pushburst", "internal/hub/reviewshares", "internal/hub/rewind", "internal/hub/routeowner", "internal/hub/sessioncache", "internal/hub/startplan", "internal/hub/swarmhttp", "internal/hub/todocreate", "internal/hub/todoids", "internal/hub/transcripttext", "internal/hub/updateprogram", "internal/hubcli", "internal/hubedge", "internal/apns",
 	"internal/lookmedia", "internal/mdns", "internal/operations/recovery", "internal/pageruntime", "internal/passwordpake", "internal/proxyproto", "internal/pushcrypto", "internal/relay",
 	"internal/relayproto", "internal/publicpage", "internal/shareproof", "internal/updatelayers", "internal/webasset", "internal/webpush"}
 
@@ -66,14 +66,14 @@ var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hub/artifactc
 // bgjobwire is the contract for read-only background job observations and supervision records (importing sdk/go/wire and
 // internal/wireids), shared by internal/db (which persona-hub links) and the manager.
 // extension/negotiation is the stdlib-only wire capability negotiation contract linked via internal/extension.
-// larkmeetingwire is the recording/Lark meeting wire contract shared by hub and managers.
+// larkmeetingwire and meetingwire are the provider-neutral/Lark meeting wire contracts shared by hub and managers.
 // usagemeter is the pure stdlib agent-usage classifier library; hubclient is the shared HTTP client used by CLI/config helpers.
 // sessionhandoff prepares non-task handoff context shared by internal/hub and internal/assistant/startops (importing only shared wire/prompt packages).
 var Shared = []string{"internal/acceptloop", "internal/agentviewwire", "internal/aiwire", "internal/apierr", "internal/approval", "internal/assistantwire",
 	"internal/bgjobwire", "internal/bus", "internal/buswire", "internal/changelogwire", "internal/channel", "internal/clitext", "internal/compat", "internal/connectorwire", "internal/conversationlog",
 	"internal/conversationlog/logread", "internal/conversationlog/logwire", "internal/cronrule", "internal/db",
 	"internal/devicewire", "internal/dialogwire", "internal/errreport", "internal/extension/negotiation", "internal/extwire", "internal/hubclient", "internal/i18n",
-	"internal/identity", "internal/kbwire", "internal/larkmeetingwire", "internal/larksyncwire", "internal/lazyre", "internal/link", "internal/linkwire", "internal/mailwire", "internal/managerconf", "internal/memtrim", "internal/modapi", "internal/modelretry", "internal/netaddr",
+	"internal/identity", "internal/kbwire", "internal/larkmeetingwire", "internal/larksyncwire", "internal/lazyre", "internal/link", "internal/linkwire", "internal/mailwire", "internal/managerconf", "internal/meetingwire", "internal/memtrim", "internal/modapi", "internal/modelretry", "internal/netaddr",
 	"internal/netproxy", "internal/nodegraphwire", "internal/nodeproto", "internal/operations/backup", "internal/osproc", "internal/pgdocker", "internal/preview", "internal/procinfo", "internal/procs", "internal/prompts",
 	"internal/proto", "internal/recordingwire", "internal/repositorywire", "internal/rpc", "internal/screen", "internal/secretkey", "internal/sessionhandoff", "internal/sessionhistory",
 	"internal/sessionhistory/historyread", "internal/sessionhistory/historywire", "internal/sessionhost", "internal/sessionlist", "internal/sessionorigin", "internal/sessionsearch", "internal/streams",

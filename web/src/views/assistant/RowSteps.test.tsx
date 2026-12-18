@@ -12,7 +12,7 @@ import { trayTaskRoots } from "../../lib/parked-task-roots";
 import { putTodo, refreshTodos, reset, upsertSession } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
-import { AssistantTrayContents } from "./AssistantTrayContents";
+import { AssistantTrayContents } from "../shell/overlays/AssistantTrayContents";
 import { taskMeterLabel } from "./TaskRows";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

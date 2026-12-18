@@ -2067,7 +2067,7 @@ func (s *Service) todoRoutes() {
 			if hiddenCard != "" {
 				s.recordEnd(hiddenCard, "cancelled", nil)
 			}
-			s.bindRetiredTurn(key, now)
+			s.bindRetiredTurn(key, now, false)
 		}
 		s.linksChanged(r.Context())
 		s.todosChanged(r.Context())
@@ -2305,7 +2305,7 @@ func (s *Service) todoRowSet(ctx context.Context, doneKeys [][2]string) {
 	s.linksChanged(ctx)
 	s.todosChanged(ctx)
 	if len(doneKeys) > 0 {
-		s.retireTodoWork(doneKeys...)
+		s.retireTodoWork(true, doneKeys...)
 	}
 }
 
@@ -2797,7 +2797,7 @@ func (s *Service) failTodoIf(ctx context.Context, id, reason string, keep func(T
 		s.sourceReportSoon(id, threadPostSettle) // no outcome is coming for a start that failed
 	}
 	if len(failKeys) > 0 {
-		s.retireTodoWork(failKeys...)
+		s.retireTodoWork(false, failKeys...)
 	}
 	s.linksChanged(ctx)
 	s.todosChanged(ctx)

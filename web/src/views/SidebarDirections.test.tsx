@@ -22,9 +22,9 @@ import { SIDEBAR_KEEP_PLACE_KEY } from "../lib/labs-sidebar-keep-place";
 import { holdSidebarScroll, sidebarScrollHeld } from "../lib/sidebar-api";
 import { refresh, reset } from "../lib/store";
 import type { Session } from "../lib/types";
-import { Sidebar } from "./Sidebar";
+import { Sidebar } from "./shell/navigation/Sidebar";
 import { SidebarDirectionsSection } from "./SidebarDirections";
-import { SessionRow } from "./SidebarRows";
+import { SessionRow } from "./shell/navigation/SidebarRows";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

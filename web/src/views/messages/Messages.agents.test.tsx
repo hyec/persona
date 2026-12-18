@@ -48,7 +48,7 @@ const load = async () => {
   return {
     ...(await import("./Messages")),
     ...(await import("../../lib/messages-prefs")),
-    ...(await import("../../views/settings/MessagesSettings")),
+    ...(await import("../settings/MessagesSettings")),
     ...(await import("../../lib/agents")),
     ...(await import("../../ui/CodingAgentAvatar")),
     store: await import("../../lib/store"),

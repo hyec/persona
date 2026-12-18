@@ -39,6 +39,7 @@ internal/larkmeetingwire
 internal/larksyncwire
 internal/linkwire
 internal/mailwire
+internal/meetingsessionwire
 internal/meetingwire
 internal/modapi
 internal/nodegraphwire
@@ -55,5 +56,6 @@ internal/sessionhistory/historywire
 internal/sessionhost
 internal/wireids
 github.com/nwverse/persona/sdk/go/history
+github.com/nwverse/persona/sdk/go/kbdoc
 github.com/nwverse/persona/sdk/go/mailwire
 github.com/nwverse/persona/sdk/go/wire

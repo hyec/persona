@@ -25,7 +25,7 @@ import { resetDirectionTree, type DirectionTree } from "../lib/direction-tree";
 import { getState, refresh, reset } from "../lib/store";
 import type { Session } from "../lib/types";
 import { ConversationRowMenu, type ConversationRowMenuViewProps } from "./ConversationRowMenu";
-import { Sidebar } from "./Sidebar";
+import { Sidebar } from "./shell/navigation/Sidebar";
 import { SidebarDirectionRow, SidebarDirectionsSection } from "./SidebarDirections";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

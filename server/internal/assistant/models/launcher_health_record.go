@@ -198,6 +198,20 @@ func aggregateEndpoints(rec *LauncherHealth, fallbackLauncher string) {
 	}
 }
 
+func deterministicNonQuotaBlocker(r HealthResult, kind, cleanErr string, nativeNotLoggedIn bool) bool {
+	if r.NotLoggedIn || nativeNotLoggedIn {
+		return true
+	}
+	if r.Source != HealthSourceCheck {
+		return false
+	}
+	switch kind {
+	case ErrKindAuth, ErrKindCLIOutdated, ErrKindOnboarding, ErrKindModelRoute:
+		return true
+	}
+	return isIncompatibleRuntimeError(cleanErr)
+}
+
 // RecordHealth keeps r as launcher's (and its canonical channel's) latest on machine; the apps are told when its state changes.
 //
 // A usage limit in force changes only by the design table in docs/server/launcher-health.md ("Usage-limit record
@@ -257,6 +271,11 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 			kind = ErrKindNotLoggedIn
 		}
 	}
+	var prev LauncherHealth
+	if rec != nil {
+		prev = *rec
+		prev.LimitModels = slices.Clone(rec.LimitModels)
+	}
 	keep := func(changed bool) LauncherHealth {
 		var out LauncherHealth
 		if rec != nil {
@@ -269,8 +288,8 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 			b.wakeForRecovery()
 		}
 		b.Mu.Unlock()
-		if changed && out.AgyQuota() {
-			c.healthChanged(ctx, out, out.State)
+		if changed && healthChangeDue(prev.State, prev, out) {
+			c.healthChanged(ctx, out, prev.State)
 		}
 		return out
 	}
@@ -310,7 +329,10 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 			return keep(changed)
 		}
 	}
-	if limited && !r.Ok && kind != ErrKindUsageLimit {
+	// Keep active usage limits across transient check errors (e.g. timeouts) and passive errors,
+	// but surface deterministic check/auth/incompatibility blockers instead of hiding them behind
+	// an old quota reset.
+	if limited && !r.Ok && kind != ErrKindUsageLimit && !deterministicNonQuotaBlocker(r, kind, cleanErr, nativeNotLoggedIn) {
 		return keep(false)
 	}
 	if !r.Ok && !nativeNotLoggedIn && r.failure.Is(startfailure.KindRateLimited()) {
@@ -516,10 +538,17 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		b.wakeForRecovery()
 	}
 	b.Mu.Unlock()
-	if before != out.State || out.AgyQuota() {
+	if healthChangeDue(before, old, out) {
 		c.healthChanged(ctx, out, before)
 	}
 	return out
+}
+
+func healthChangeDue(before string, old, out LauncherHealth) bool {
+	if before != out.State {
+		return true
+	}
+	return out.AgyQuota() && (!old.AgyQuota() || old.Kind != out.Kind || !slices.Equal(old.LimitModels, out.LimitModels))
 }
 
 // wakeForRecovery signals a changed deadline without blocking the health book (b.mu held).
@@ -852,6 +881,7 @@ func (c *Component) RecordLauncherSessionLimit(ctx context.Context, machine stri
 	// reset known is new while the record's evidence is stale (another family's known reset holds it,
 	// familyResetAhead): the turn's families hold on that evidence alone.
 	if r, found := c.LauncherHealth(ctx, machine, sess.Launcher); found && r.Kind == ErrKindUsageLimit && r.Unusable() &&
+		(res.Scope == "" || r.QuotaScope == "" || r.QuotaScope == res.Scope) &&
 		!FoldLimit(&r, sessionLimitModels(sess, lim.TurnError), res.ResetsAt) && (res.ResetsAt != nil || time.Since(r.CheckedAt) < HealthStale) {
 		return
 	}

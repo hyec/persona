@@ -12,7 +12,7 @@ import { resetManagerChoice } from "../lib/manager-choice";
 import { getState, reset } from "../lib/store";
 import { toast } from "../ui/atoms";
 import { storedValue } from "../lib/compatibility";
-import { PersonaAssistant } from "./PersonaAssistant";
+import { PersonaAssistant } from "./shell/overlays/PersonaAssistant";
 
 vi.mock("../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../ui/atoms")>()), toast: vi.fn() }));
 

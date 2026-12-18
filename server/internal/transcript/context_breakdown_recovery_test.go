@@ -22,8 +22,14 @@ func TestFailedOnlyWindowDoesNotFillSystemGap(t *testing.T) {
 	if got.Conversation == nil || got.ToolOutputs == nil {
 		t.Fatalf("observed categories missing: %+v", got)
 	}
+	if got.ToolsAndMCP != nil {
+		t.Fatalf("unobserved tools category should stay nil, got %d", *got.ToolsAndMCP)
+	}
 	if sum := *got.Conversation + *got.ToolOutputs; sum != 51000 {
 		t.Fatalf("observed categories sum = %d, want the measured 51000 without scaling", sum)
+	}
+	if unattributed := contextTokens - *got.Conversation - *got.ToolOutputs; unattributed != 69000 {
+		t.Fatalf("unattributed gap = %d, want 69000; missing categories must not be filled by inference", unattributed)
 	}
 
 	// Once a real reply or tool call shows progress, the complete-window prefix gap is meaningful again.

@@ -24,11 +24,7 @@ func TestDetachedWaitingRestartPostgres(t *testing.T) {
 		for _, decision := range []string{"allow", "deny", "applying", "legacy", "clarification", "expired"} {
 			t.Run(order+"/"+decision, func(t *testing.T) {
 				ctx := context.Background()
-				database, err := db.Open(ctx, newMigratedDatabase(t, db.ManagerSet), db.ManagerSet)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(database.Close)
+				database := managerDB(t)
 				ft := newFleetTestOn(t, database)
 				preparedTestConversation(ft)
 				ix := detachedTestCard("ix_detached_restart")
@@ -337,11 +333,7 @@ func TestLegacyDismissBeforeApprovalRecoveryPostgres(t *testing.T) {
 	for _, status := range []string{"applying", "approved"} {
 		t.Run(status, func(t *testing.T) {
 			ctx := t.Context()
-			database, err := db.Open(ctx, newMigratedDatabase(t, db.ManagerSet), db.ManagerSet)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(database.Close)
+			database := managerDB(t)
 			ft := newFleetTestOn(t, database)
 			preparedTestConversation(ft)
 			ix := detachedTestCard("ix_legacy_dismiss")

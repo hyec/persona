@@ -56,7 +56,7 @@ type assistantCachePool struct {
 type cacheWarmRoute struct{ launcher, upstream string }
 
 func (n *Node) cacheWarmPool() *assistantCachePool {
-	if k := n.keeper; k != nil {
+	if k := n.keeper(); k != nil {
 		k.mu.Lock()
 		defer k.mu.Unlock()
 		if k.cacheWarm == nil {

@@ -327,8 +327,8 @@ func assistantPIDStart(cmd *exec.Cmd) string {
 // the current recovery is this exit's; nil: none).
 func (n *Node) detachReaped(p *assistantProc, id, key string, ownsRecovery func() bool) (owner *Node, wasSpare bool, recovery *assistantTurnRecovery) {
 	p.reaped.Store(true)
-	if n.keeper != nil {
-		n.keeper.forget(p) // exited between two connections
+	if n.keeper() != nil {
+		n.keeper().forget(p) // exited between two connections
 	}
 	owner = p.ownerOr(n)
 	owner.mu.Lock()
@@ -338,10 +338,10 @@ func (n *Node) detachReaped(p *assistantProc, id, key string, ownsRecovery func(
 		owner.spare = nil
 	}
 	if current {
-		if owner.recoveryClosed && owner.keeper != nil {
-			owner.keeper.mu.Lock()
-			owner.keeper.rememberPendingTaskStopLocked(p)
-			owner.keeper.mu.Unlock()
+		if owner.recoveryClosed && owner.keeper() != nil {
+			owner.keeper().mu.Lock()
+			owner.keeper().rememberPendingTaskStopLocked(p)
+			owner.keeper().mu.Unlock()
 		}
 
 		keepLaunch(&owner.policy, p) // a crash keeps it too (launchWritePolicy)

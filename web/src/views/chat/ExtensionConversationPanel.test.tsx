@@ -10,7 +10,7 @@ import {
   type ConversationBinding,
 } from "../../lib/extension-conversation";
 import { closePanel, openPanel, useSidePanelHost } from "../../lib/panel";
-import { SidePanel } from "../SidePanel";
+import { SidePanel } from "../shell/overlays/SidePanel";
 import ExtensionConversationPanel from "./ExtensionConversationPanel";
 
 const chatSpies = vi.hoisted(() => ({

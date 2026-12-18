@@ -24,7 +24,7 @@ import { sidebarDerivedNav, writeSidebarDerivedNav } from "../lib/labs";
 import { t } from "../i18n";
 import type { Session } from "../lib/types";
 import { POPOVER_POINTER_LEAVE_MS } from "./assistant/usePopoverPointerLeave";
-import { Sidebar } from "./Sidebar";
+import { Sidebar } from "./shell/navigation/Sidebar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

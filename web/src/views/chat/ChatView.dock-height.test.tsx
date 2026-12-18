@@ -144,6 +144,22 @@ describe("owner decisions in Assistant conversations", () => {
     expect(cards()[0].getAttribute("data-needs-row")).toBe("task:launch");
     expect(dockMax()).toBe(DOCK_MAX);
   });
+  it.each(["main", "other"])("keeps a quiet handoff to %s out of the origin's dock", async (supervisor) => {
+    const handedOff: Todo = { ...task, origin: "c1", quiet: true, supervision: { supervisor, state: "needs_user" } };
+    const count = () => host.querySelector('[data-tray-entry="needs"] [data-tray-entry-count]')?.textContent;
+    await show([handedOff]);
+    expect(count()).toBeUndefined();
+    expect(cards()).toHaveLength(0);
+    expect(dockMax()).toBe(DOCK_MAX);
+
+    await show([{ ...task, quiet: true }]);
+    expect(count()).toBe("1");
+    expect(cards()).toHaveLength(1);
+
+    await show([{ ...handedOff, quiet: false }]);
+    expect(count()).toBe("1");
+    expect(cards()).toHaveLength(1);
+  });
   it("leaves a watched decision in Main's folded Needs you tray", async () => {
     await show([task], "c1");
     expect(cards()).toHaveLength(0);

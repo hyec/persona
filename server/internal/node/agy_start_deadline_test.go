@@ -30,7 +30,7 @@ func TestWaitWorkAgentAgyRegisterDeadlineRefusesStartTimeout(t *testing.T) {
 	// The pane shows an ordinary idle shell: no trust dialog and no startup error line.
 	f.setScreen(pane, agyIdleScreen) // The supervised bridge recorded the deterministic root cause: the embedded runtime package was not built.
 	n.runtimeHost = &RuntimeHost{}
-	n.runtimeHost.agy.setLastError(errors.New("this personad carries no Antigravity runtime package (built without go generate ./internal/runtimepkg)"))
+	n.runtimeHost.agy().setLastError(errors.New("this personad carries no Antigravity runtime package (built without go generate ./internal/runtimepkg)"))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -116,7 +116,7 @@ func TestSessionStartAgyNeverRegistersReturnsCodedStartTimeout(t *testing.T) {
 	// No pane.send_input hook answers with a registered agy agent: the start types the command but discovery never
 	// reports the agent, reproducing the missing-runtime-package hang.
 	n.runtimeHost = &RuntimeHost{}
-	n.runtimeHost.agy.setLastError(errors.New("this personad carries no Antigravity runtime package"))
+	n.runtimeHost.agy().setLastError(errors.New("this personad carries no Antigravity runtime package"))
 
 	raw, err := nodeCall(t, n, "session.start", map[string]any{
 		"cwd": home, "launcher": agyAgent, "workspace_id": "w1", "async": true,

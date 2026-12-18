@@ -182,7 +182,9 @@ func (f *File) openNavigationFile() (*os.File, error) {
 	return fh, nil
 }
 
-// readNavigationLines seeks directly to the first complete line. Memory is bounded by the largest line read.
+// readNavigationLines seeks directly to the first complete line. This is the explicit from_seq/through_seq path:
+// unlike PageTurns it has no paging byte budget, and ReadBytes allocates the largest requested line (the caller's
+// range limit bounds how many lines are read, not how large one line may be).
 func readNavigationLines(ctx context.Context, fh *os.File, w *window, first, last int, visit func(int, []byte)) error {
 	start, end := w.starts[first-1], w.lineStart(last+1, w.end)
 	reader := bufio.NewReader(io.NewSectionReader(fh, start, end-start))

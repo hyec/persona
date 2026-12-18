@@ -36,6 +36,7 @@ import {
 } from "../lib/usage-popover-model";
 import { isWindowPaused, unifiedTimeline, type TimelineLane, type UnifiedTimelineRow } from "../lib/usage-timeline";
 import { canAliasUsageAccount, canonicalUsageProvider, isBalanceAccount, isPinnableUsageAccount, liveAccounts, protectReserve, remainingPercent, remainingTone, resetPinnedUsageAccounts, sampleAge, selectSidebarUsageItems, setUsagePercentScale, sourceNames, togglePinnedUsageAccount, usageCanRefresh, usageWindowPinId, usedPercent, usePinnedUsageAccounts, useUsagePercentScale, useUsageWindows, windowKey, type UnconnectedProvider, type UsageAccount, type UsagePercentScale, type UsageWindow } from "../lib/usage-windows";
+import { useMacTitlebarInset } from "../lib/mac-chrome";
 import { mediaMatches, NARROW } from "../lib/viewport";
 import { AgentMark } from "../ui/AgentMark";
 import { Collapse, cx, IconButton } from "../ui/atoms";
@@ -197,6 +198,8 @@ export interface UsagePopoverLayoutInput {
   viewMode?: UsageViewMode;
   /** Number of data columns in table view (window columns + optional Other). */
   tableColCount?: number;
+  /** Band at the window's top the popover never enters (the macOS titlebar, lib/mac-chrome.ts); taller content scrolls. */
+  topInset?: number;
 }
 
 export interface UsagePopoverLayout {
@@ -221,12 +224,14 @@ export function computeUsagePopoverLayout(input: UsagePopoverLayoutInput): Usage
   const anchor = input.anchorRect;
   const rawLeft = anchor ? Math.max(8, anchor.left) : POPOVER_EDGE_PX;
   const availW = Math.max(200, vw - POPOVER_EDGE_PX - rawLeft);
-  const viewportAvailH = Math.max(120, vh - POPOVER_EDGE_PX * 2);
+  // the top edge stays below the macOS titlebar: there the traffic lights cover the header and clicks drag the window
+  const topEdge = Math.max(POPOVER_EDGE_PX, (input.topInset ?? 0) + POPOVER_GAP_PX);
+  const viewportAvailH = Math.max(120, vh - topEdge - POPOVER_EDGE_PX);
 
   let availH = viewportAvailH;
   let bottom = POPOVER_EDGE_PX;
   if (anchor) {
-    const spaceAbove = anchor.top - POPOVER_GAP_PX - POPOVER_EDGE_PX;
+    const spaceAbove = anchor.top - POPOVER_GAP_PX - topEdge;
     if (spaceAbove >= 120) {
       availH = Math.min(viewportAvailH, spaceAbove);
       bottom = Math.max(POPOVER_EDGE_PX, vh - anchor.top + POPOVER_GAP_PX);
@@ -865,6 +870,7 @@ export function UsagePopover({
   const [ready, setReady] = useState(false);
   const [reflow, setReflow] = useState<"none" | "a" | "b">("none");
   const [scrollState, setScrollState] = useState({ scrollable: false, fadeTop: false, fadeBottom: false });
+  const topInset = useMacTitlebarInset();
   const [layout, setLayout] = useState<UsagePopoverLayout>(() => {
     const vp = readViewport();
     const rect = anchor?.getBoundingClientRect();
@@ -878,6 +884,7 @@ export function UsagePopover({
       providerCount: groups.length || 1,
       viewMode: effectiveViewMode,
       tableColCount,
+      topInset,
     });
   });
 
@@ -905,6 +912,7 @@ export function UsagePopover({
       providerCount: groups.length || 1,
       viewMode: effectiveViewMode,
       tableColCount,
+      topInset,
     });
     if (prevColsRef.current !== null && next.cols !== prevColsRef.current) {
       setReflow((r) => (r === "a" ? "b" : "a"));
@@ -912,7 +920,7 @@ export function UsagePopover({
     prevColsRef.current = next.cols;
     setLayout((cur) => (sameLayout(cur, next) ? cur : next));
     updateScrollEdges(next.availH);
-  }, [anchor, fitAnchor, groups.length, effectiveViewMode, tableColCount, updateScrollEdges]);
+  }, [anchor, fitAnchor, groups.length, effectiveViewMode, tableColCount, topInset, updateScrollEdges]);
 
   useLayoutEffect(() => {
     if (phase !== "open") {

@@ -76,31 +76,31 @@ type agyDesktopHub struct {
 }
 
 func (rh *RuntimeHost) builtinAgyDesktopInstance() string {
-	rh.agyDesktop.mu.Lock()
-	defer rh.agyDesktop.mu.Unlock()
-	return rh.agyDesktop.instance
+	rh.agyDesktop().mu.Lock()
+	defer rh.agyDesktop().mu.Unlock()
+	return rh.agyDesktop().instance
 }
 
 func (rh *RuntimeHost) builtinAgyDesktopPID() int {
-	rh.agyDesktop.mu.Lock()
-	defer rh.agyDesktop.mu.Unlock()
-	return rh.agyDesktop.pid
+	rh.agyDesktop().mu.Lock()
+	defer rh.agyDesktop().mu.Unlock()
+	return rh.agyDesktop().pid
 }
 
 // noteAgyDesktopHello records that the built-in desktop companion's current instance reached runtime.sock,
 // so its exit is not mistaken for one that never started up.
 func (rh *RuntimeHost) noteAgyDesktopHello(instance string) {
-	rh.agyDesktop.mu.Lock()
-	if rh.agyDesktop.instance == instance {
-		rh.agyDesktop.hello.receive()
+	rh.agyDesktop().mu.Lock()
+	if rh.agyDesktop().instance == instance {
+		rh.agyDesktop().hello.receive()
 	}
-	rh.agyDesktop.mu.Unlock()
+	rh.agyDesktop().mu.Unlock()
 }
 
 func (rh *RuntimeHost) wakeAgyDesktopBridge() {
-	rh.agyDesktop.mu.Lock()
-	wake := rh.agyDesktop.wakeCh
-	rh.agyDesktop.mu.Unlock()
+	rh.agyDesktop().mu.Lock()
+	wake := rh.agyDesktop().wakeCh
+	rh.agyDesktop().mu.Unlock()
 	if wake == nil {
 		return
 	}
@@ -111,7 +111,7 @@ func (rh *RuntimeHost) wakeAgyDesktopBridge() {
 }
 
 func (rh *RuntimeHost) setAgyDesktopBridge(on bool) {
-	b := &rh.agyDesktop
+	b := rh.agyDesktop()
 	b.lifecycleMu.Lock()
 	defer b.lifecycleMu.Unlock()
 	b.mu.Lock()
@@ -132,11 +132,7 @@ func (rh *RuntimeHost) setAgyDesktopBridge(on bool) {
 		b.mu.Lock()
 		return
 	}
-	base := rh.ctx
-	if base == nil {
-		base = context.Background()
-	}
-	ctx, cancel := context.WithCancel(base)
+	ctx, cancel := rh.bridgeContext()
 	done := make(chan struct{})
 	wakeCh := make(chan struct{}, 1)
 	b.cancel, b.done = cancel, done
@@ -424,24 +420,24 @@ func evictRuntimeConn(conn *runtimeConn, reason string) {
 
 func (rh *RuntimeHost) runAgyDesktopBridge(ctx context.Context, hub agyDesktopHub, wake <-chan struct{}) (agyDesktopRun, error) {
 	instance := fmt.Sprintf("builtin-agydesktop-%d-%d-%s", os.Getpid(), agyDesktopInstanceSeq.Add(1), randHex(8))
-	rh.agyDesktop.mu.Lock()
-	rh.agyDesktop.instance = instance
-	rh.agyDesktop.pid = 0
-	rh.agyDesktop.hello = companionHello{}
-	rh.agyDesktop.mu.Unlock()
+	rh.agyDesktop().mu.Lock()
+	rh.agyDesktop().instance = instance
+	rh.agyDesktop().pid = 0
+	rh.agyDesktop().hello = companionHello{}
+	rh.agyDesktop().mu.Unlock()
 	defer func() {
-		rh.agyDesktop.mu.Lock()
-		if rh.agyDesktop.instance == instance {
-			rh.agyDesktop.instance = ""
-			rh.agyDesktop.pid = 0
-			rh.agyDesktop.hello = companionHello{}
+		rh.agyDesktop().mu.Lock()
+		if rh.agyDesktop().instance == instance {
+			rh.agyDesktop().instance = ""
+			rh.agyDesktop().pid = 0
+			rh.agyDesktop().hello = companionHello{}
 		}
-		rh.agyDesktop.mu.Unlock()
+		rh.agyDesktop().mu.Unlock()
 	}()
 	connected := func() bool {
-		rh.agyDesktop.mu.Lock()
-		defer rh.agyDesktop.mu.Unlock()
-		return rh.agyDesktop.instance == instance && rh.agyDesktop.hello.received
+		rh.agyDesktop().mu.Lock()
+		defer rh.agyDesktop().mu.Unlock()
+		return rh.agyDesktop().instance == instance && rh.agyDesktop().hello.received
 	}
 
 	cmd, err := agyDesktopBridgeCommand(ctx, rh, hub, instance)
@@ -462,12 +458,12 @@ func (rh *RuntimeHost) runAgyDesktopBridge(ctx context.Context, hub agyDesktopHu
 	if err := cmd.Start(); err != nil {
 		return agyDesktopRun{}, fmt.Errorf("start: %w", err)
 	}
-	rh.agyDesktop.mu.Lock()
-	if rh.agyDesktop.instance == instance {
-		rh.agyDesktop.pid = cmd.Process.Pid
+	rh.agyDesktop().mu.Lock()
+	if rh.agyDesktop().instance == instance {
+		rh.agyDesktop().pid = cmd.Process.Pid
 	}
-	stopHelloWait := rh.agyDesktop.hello.watch(ctx, rh, nil)
-	rh.agyDesktop.mu.Unlock()
+	stopHelloWait := rh.agyDesktop().hello.watch(ctx, rh, nil)
+	rh.agyDesktop().mu.Unlock()
 	defer stopHelloWait()
 	rh.logger.Printf("antigravity-desktop runtime: running (pid %d)", cmd.Process.Pid)
 	logged := make(chan struct{})

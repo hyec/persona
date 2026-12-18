@@ -394,25 +394,13 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 			}
 		}
 		var e prompts.SuperviseEntry
-		var ok bool
+		var ok, retry bool
 		if g.Kind == sigAdmissionWait {
-			var retry bool
 			e, ok, retry = s.admissionWaitDigestEntry(ctx, g, web)
-			if retry {
-				return msg, false, true, false
-			}
 		} else if g.matterWake() || g.BgJob != nil {
-			var retry bool
 			e, ok, retry = s.digestEntryForCurrentSignal(ctx, g, web)
-			if retry {
-				return msg, false, true, false
-			}
 		} else if g.todoV2Wake() {
-			var retry bool
 			e, ok, retry = s.todoV2WakeDigestEntry(ctx, g, web)
-			if retry {
-				return msg, false, true, false
-			}
 		} else {
 			if g.Kind == sigCardlessWait && s.cardlessDigestShouldRetry(g) {
 				return msg, false, true, false
@@ -422,12 +410,12 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 					clearSignalDriftCheck(&g)
 				}
 			}
-			e, ok = s.digestEntryRecheck(ctx, g, web, tried)
-			if !ok && g.Kind == sigAsk && s.hasInFlightWakeAsk(g.Todo, g.To) {
-				return msg, false, true, false
-			}
+			e, ok, retry = s.digestEntryRecheck(ctx, g, web, tried) // retry: an Inbox item or wake whose task's PR roles are unread now
+			retry = retry || !ok && g.Kind == sigAsk && s.hasInFlightWakeAsk(g.Todo, g.To)
 		}
-		if ok {
+		if retry {
+			return msg, false, true, false
+		} else if ok {
 			if g.Kind == sigAsk {
 				g.Cards = e.Asks
 			}
@@ -438,7 +426,9 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 			if change != nil {
 				if changed, replace := change(g); replace {
 					g = changed
-					if e, ok = s.digestEntryRecheck(ctx, g, web, tried); !ok {
+					if e, ok, retry = s.digestEntryRecheck(ctx, g, web, tried); retry {
+						return msg, false, true, false
+					} else if !ok {
 						continue
 					}
 				}

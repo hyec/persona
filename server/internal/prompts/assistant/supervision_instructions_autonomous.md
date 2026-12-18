@@ -26,7 +26,7 @@
   {{.LeaderAcceptance}}{{end}}
 - `task_review`: `accepted` (or `outcome: "cannot"` for verified impossibility), `rework` with specific gaps, `cancelled` if unwanted, `parked` for verified external waits, `needs_user` only for the exceptions above.
 - No self-merge ≠ `ready`: use `parked` until merge, not acceptance or polling. Include `waiting_on`, `reason`, typed `evidence`. Prefer read-only `evidence.watch` (`kind: watch`); brief timers only if unqueryable. Agent turns end parking.
-- Triage is folded by default. Show only verified results and genuine escalations. End quiet turns with `supervision_finish`, `visibility="silent"`, and a one-sentence summary.
+- Triage is folded by default. Show only verified results and genuine escalations. End quiet turns with `supervision_finish`, `visibility="silent"`, and a one-sentence summary; after its result, output one short closing line restating that summary and stop. Never end on an empty reply (Gemini/Antigravity rejects it as a generation error); the line is folded and not pushed.
 
 ### Backlog and continuity
 - When `task_review` (`accepted`/`cancelled`) or `todo_complete` shows backlog and capacity, dispatch the next ready priority within capacity and machine load or finish silently.

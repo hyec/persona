@@ -445,8 +445,8 @@ func (s *Component) planItem(ctx context.Context, state ConversationSwitchState,
 
 // An explicit fresh segment can wait for the current turn, but cannot outlive
 // a pending decision. Recheck the same constraints when the queue wakes. The second return is the precise refusal
-// reason (also the item's code), empty for ready and queued outcomes. An offline source is fine: the new segment does
-// not resume or depend on its old process, just like the non-fresh path.
+// reason (also the item's code), empty for ready and queued outcomes. With no pending decision, switch or blockage an
+// offline source is fine: the new segment does not resume or depend on its old process, just like the non-fresh path.
 func (s *Component) readiness(item *ConversationSwitchItem, row proto.Session) (outcome, reason string) {
 	blocked, needsYou := s.host.ConversationSwitchBlocked(item.Machine, item.ConversationID, row, item.FreshSegment)
 	if item.FreshSegment {
@@ -461,8 +461,8 @@ func (s *Component) readiness(item *ConversationSwitchItem, row proto.Session) (
 			return Refused, ReasonBlocked
 		}
 		if row.State == proto.StateOffline && row.Status == proto.StatusWorking {
-			// Unified offline state is authoritative over a stale working status; waiting on it could queue the
-			// fresh handoff forever.
+			// StateOffline is the unified connection/session state; the last working status can be stale after the
+			// link drops. It must not queue a fresh handoff forever, and a new segment does not resume that process.
 			return Ready, ""
 		}
 		if row.Status == proto.StatusWorking || row.State == proto.StateWorking {

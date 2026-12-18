@@ -31,7 +31,8 @@ import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../lib
 import { sidebarRail, sidebarShown, useLayout } from "../../lib/layout";
 import { hasModes, isMuted, listedModesOf, toggleMute } from "../../lib/session-actions";
 import { detectAutoClassifierFailure } from "../../lib/auto-classifier-failure";
-import { canMarkAgentSeen, flipPin, interruptAgent } from "../../lib/agent-actions";
+import { canMarkAgentSeen } from "../../lib/seen-outbox";
+import { interruptAgent } from "../../lib/interrupt-agent";
 import { isPinned } from "../../lib/pins";
 import { acknowledgeLaunch } from "../../lib/new-agent";
 import { useRuntimeSession } from "../../lib/runtime-session";
@@ -96,14 +97,13 @@ import { scrollBehavior } from "../../ui/stream/motion";
 import { segmentChanges, shiftAbove, type SizeChange } from "./offscreen";
 import { workHeadCover } from "./work-head";
 import type { GlideOptions } from "./glide";
-import { AGENT_COMMANDS, Composer, StopButton, type Outgoing } from "./Composer";
-import { CollapsibleComposer } from "./CollapsibleComposer";
+import { AGENT_COMMANDS, Composer, StopButton, type Outgoing } from "../shell/chat/Composer";
+import { CollapsibleComposer } from "../shell/chat/CollapsibleComposer";
 import { CollapsedComposerModel } from "./CollapsedComposerModel";
-import { agentCommands, canClearTerminalSession, canRequestTerminalClear, openPickerCommand } from "../../lib/composer-commands";
-import { CONTEXT_STALLED_CODE, MEDIA_BUDGET_CODE, compactResendKind, inlineMediaBudgetError } from "../../lib/api-errors";
-import { COMPACT_FEATURE, compactBody, compactPath } from "../../lib/compaction";
-import { ASSISTANT_SEGMENTS_FEATURE, startFreshSegmentRecovery } from "../../lib/conversation-switch";
-import { canResendFailedTurn, compactResendSupport, failedTurnHasCompletedWork, failedTurnToResend, isCompactResendError, resolveFailedTurnPayload, type OutgoingPayload } from "../../lib/compact-resend";
+import { agentCommands, canClearTerminalSession, canRequestTerminalClear } from "../../lib/composer-commands";
+import { compactResendKind } from "../../lib/api-errors";
+import { ASSISTANT_SEGMENTS_FEATURE, COMPACT_FEATURE } from "../../lib/compaction";
+import { canResendFailedTurn, compactResendSupport, failedTurnToResend, resolveFailedTurnPayload, type OutgoingPayload } from "../../lib/compact-resend";
 import { CLEAR_MAIN_FEATURE, clearMainContext, isClearCommand, mainCommands } from "../../lib/main-clear";
 import { splitTurnAsks } from "../../lib/turn-asks";
 import { focusedCardKey, focusedFirst } from "../../lib/card-focus";
@@ -154,7 +154,7 @@ import {
 } from "./conversation-header-placements";
 import { isPanelMenuItem } from "./fixed-chat-placements";
 import { projectConversationChrome } from "./conversation-chrome-placements";
-import { ComposerLayout, ComposerStatus } from "./composer-layout/host";
+import { ComposerLayout, ComposerStatus } from "../shell/chat/composer-layout/host";
 import { resolveComposerLayout } from "./composer-layout/resolve";
 import { HEADER_SLOT, HEADER_SLOT_END, HEADER_SLOT_START } from "./header";
 import { AgentModelPill, AssistantModelPill, useAssistantTurnFix } from "./ModelPill";
@@ -204,7 +204,7 @@ import { ChatSidebarButton } from "../ShellSwitch";
 import { appArchiveDeps, archiveAgent, archiveOffers, offerSessionDelete, useArchived } from "../../lib/agent-archives";
 import { isUltracodeQueued, lostShown, ultracodeQueueDone } from "../../lib/ultracode-reads";
 import { ChatActionsContext, liveValue, registerChatActions, type ChatActions } from "./chat-actions";
-import { preloadQueuePanel, QueueStrip } from "./QueueStrip";
+import { preloadQueuePanel, QueueStrip } from "../shell/chat/QueueStrip";
 import {
   agentQueuesFollowUp,
   canSteerFollowUp,
@@ -296,7 +296,7 @@ const TerminalPanel = lazy(() => loadTerminal().then((m) => ({ default: m.Termin
 const GoalBar = lazy(() => import("./GoalBar").then((m) => ({ default: m.GoalBar })));
 const SessionOverview = lazy(() => import("./SessionOverview").then((m) => ({ default: m.SessionOverview })));
 // Full pages opened from a conversation's hand-off card or belonging to an Inbox item load their way-back strip on demand.
-const AgentStatusLine = lazy(() => import("./AgentStatusLine").then((m) => ({ default: m.AgentStatusLine })));
+const AgentStatusLine = lazy(() => import("../shell/chat/AgentStatusLine").then((m) => ({ default: m.AgentStatusLine })));
 const HandoffBack = lazy(() => import("./HandoffBack").then((m) => ({ default: m.HandoffBack })));
 const InboxBack = lazy(() => import("./InboxBack").then((m) => ({ default: m.InboxBack })));
 // the plan's pill and its flyout load once a plan wants it shown, off the first screen
@@ -305,7 +305,7 @@ const PlanPill = lazy(() => import("./PlanCard").then((m) => ({ default: m.PlanP
 const TaskDecision = lazy(() => import("../assistant/TaskDecision"));
 // a chat that is nowhere (a stale or mistyped link): rare, so its notice and words are a chunk of their own
 const LazyNotFoundNotice = lazy(() => import("./NotFoundNotice").then((m) => ({ default: m.NotFoundNotice })));
-const ContextRestartNotice = lazyPage(() => import("./ContextRestartNotice").then((m) => m.ContextRestartNotice));
+const ContextRestartNotice = lazyPage(() => import("../shell/chat/ContextRestartNotice").then((m) => m.ContextRestartNotice));
 const AutoFreshSegmentNotice = lazyPage(() => import("./AutoFreshSegmentNotice").then((m) => m.AutoFreshSegmentNotice));
 const PromptCacheNotice = lazyPage(() => import("./PromptCacheNotice").then((m) => m.PromptCacheNotice));
 const CommandWaitingNotice = lazyPage(() => import("./CommandWaitingNotice").then((m) => m.CommandWaitingNotice));
@@ -314,10 +314,10 @@ const ShellQuestion = lazy(() => import("../ShellQuestionCard"));
 // only in a conversation that moved between Claude Code and Codex (#5054): its earlier sessions, read above the live one
 const EarlierStretches = lazy(() => import("./EarlierStretches"));
 const BotmuxComposerNotes = lazy(() => import("./BotmuxMessages").then((m) => ({ default: m.BotmuxComposerNotes })));
-const StoppedAgentLine = lazy(() => import("./StoppedAgentLine").then((m) => ({ default: m.StoppedAgentLine })));
+const StoppedAgentLine = lazy(() => import("../shell/chat/StoppedAgentLine").then((m) => ({ default: m.StoppedAgentLine })));
 const CodexReadOnlyLine = lazy(() => import("./CodexReadOnlyLine").then((m) => ({ default: m.CodexReadOnlyLine })));
-const ReadOnlyAgentLine = lazy(() => import("./ReadOnlyAgentLine"));
-const RunningStatusBar = lazy(() => import("./RunningStatusBar").then((m) => ({ default: m.RunningStatusBar })));
+const ReadOnlyAgentLine = lazy(() => import("../shell/chat/ReadOnlyAgentLine"));
+const RunningStatusBar = lazy(() => import("../shell/chat/RunningStatusBar").then((m) => ({ default: m.RunningStatusBar })));
 const UltracodeLostNote = lazy(() => import("./UltracodeLostNote").then((m) => ({ default: m.UltracodeLostNote })));
 const ChatNavRail = lazy(() => import("./ChatNavRail").then((m) => ({ default: m.ChatNavRail })));
 const CommentMarks = lazy(() => import("./CommentMarks").then((m) => ({ default: m.CommentMarks })));
@@ -976,7 +976,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const sessionSteps = useMemo(() => segs.flatMap((seg) => exchangeSteps(seg)), [segs]);
   const endedThrough = live.streamEndedThrough;
   const inputAfterPreview = endedThrough !== undefined && endedThrough > 0 &&
-    live.items.some((item) => item.seq > endedThrough && !item.queued && !item.withdrawn && isUserInput(item));
+    live.items.some((item) => item.seq > endedThrough && !item.withdrawn && isUserInput(item));
   const replyPreview = inputAfterPreview ? "" : live.streaming;
   const streamEnded = !inputAfterPreview && (live.streamEnded || state === "needs_you" && Boolean(replyPreview));
   const [awaitNow, setAwaitNow] = useState(() => Date.now());
@@ -3030,15 +3030,16 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const askedModel = liveModelState ? effectiveRequestedModel(session) : undefined;
   const replyModelAgent = liveModelState ? session?.agent : undefined;
   const activeModelFallback = liveModelState ? session?.model_fallback : undefined;
+  const liveStreamingOwner = Boolean(live.streamingInput && streaming);
   const { allLines, inlineBackgroundFold } = useMemo(() => {
     const { lines, inlineBackgroundFold } = projectChatLines(displayItems, {
-      live: !viewingHistory && lastLive && !outgoing, background: foldBackground, main: isMain, leaderTimelineMode,
+      live: !viewingHistory && lastLive && (!outgoing || liveStreamingOwner), background: foldBackground, main: isMain, leaderTimelineMode,
       collaborationRoles, foldRoutineRelayReplies, pushGrading, latestReplyNeedsAttention, stale,
       needsYou: waitingOnUser, statusUnknown: stateUnknown, confirmingEmpty: compactingTail,
       asked: askedModel, replyModelAgent, activeModelFallback,
     });
     return { allLines: stabilizeLines(lastLines.current, lines), inlineBackgroundFold };
-  }, [displayItems, viewingHistory, lastLive, outgoing, foldBackground, isMain, leaderTimelineMode, collaborationRoles,
+  }, [displayItems, viewingHistory, lastLive, outgoing, liveStreamingOwner, foldBackground, isMain, leaderTimelineMode, collaborationRoles,
     foldRoutineRelayReplies, pushGrading, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown,
     compactingTail, askedModel, replyModelAgent, activeModelFallback]);
   lastLines.current = allLines;
@@ -3092,7 +3093,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   if (emptyVerifyRef.current.chat !== chatScope) {
     emptyVerifyRef.current = { chat: chatScope, activeAtEpoch: -1, wasWorking: false, wasActiveOrDegraded: false, episodeWorked: false, episode: 0, attempts: new Map() };
   }
-  const hasReplyPreview = !detached && !viewingHistory && !outgoing && Boolean(replyPreview) && streamEnded && canShowPreview;
+  const hasReplyPreview = !detached && !viewingHistory && (!outgoing || Boolean(live.streamingInput)) && Boolean(replyPreview) && streamEnded && canShowPreview;
   const activeOrDegraded = !detached && !viewingHistory && (working || lastLive || hasReplyPreview || waitingOnUser || stateUnknown || Boolean(live.partial) || Boolean(live.replacing));
   if (working && !emptyVerifyRef.current.wasWorking) {
     emptyVerifyRef.current.attempts.clear();
@@ -3161,16 +3162,21 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }
   const [, setOpenTurnsChecked] = useState(0);
   const rawLastKey = rawLast ? emptyResponseKey(rawLast) : undefined;
+  const activeOutgoingLastKey = !detached && !viewingHistory && !reCtl?.items && outgoing > 0 && rawLastUser &&
+    openTurns.open.has(rawLastUser) && ((state === "working" && !session?.background_working) || liveStreamingOwner || hasReplyPreview)
+    ? rawLastKey : undefined;
   const unconfirmedEmpty = detached || viewingHistory || reCtl?.items
     ? ""
     : unconfirmedEmptyResponses(rawTimeline, (user) => openTurns.open.has(user))
       // the last line is the check above's, unless a message of this page's is on its way after it
-      .filter((key) => (outgoing > 0 || key !== rawLastKey) && key !== emptyCandidateKey && !openTurns.done.has(key))
+      .filter((key) => (outgoing > 0 || key !== rawLastKey) && key !== activeOutgoingLastKey && key !== emptyCandidateKey && !openTurns.done.has(key))
       .join("\n");
   const lines = useMemo(() => {
-    const unconfirmed = withoutEmptyResponses(rawTimeline, new Set(unconfirmedEmpty ? unconfirmedEmpty.split("\n") : []));
+    const hidden = new Set(unconfirmedEmpty ? unconfirmedEmpty.split("\n") : []);
+    if (activeOutgoingLastKey) hidden.add(activeOutgoingLastKey);
+    const unconfirmed = withoutEmptyResponses(rawTimeline, hidden);
     return confirmingEmpty ? withoutTrailingEmptyResponse(unconfirmed) : unconfirmed;
-  }, [confirmingEmpty, rawTimeline, unconfirmedEmpty]);
+  }, [confirmingEmpty, rawTimeline, unconfirmedEmpty, activeOutgoingLastKey]);
 
   // --- Derivations shared by grouping and the render-time failed-bubble placement -----------------------------
   // Moved above groupAssistantLines so grouping breaks at the exact same `placed.before` anchors the render uses
@@ -3660,7 +3666,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   });
   const [overviewOpen, setOverviewOpen] = useState(false);
   // the right-hand workspace's Overview tab (#30419, D3, Settings › Labs): the overview drawn into the side panel's place
-  // for it (views/SidePanel.tsx OverviewSlot) instead of beside the chat
+  // for it (views/shell/overlays/SidePanel.tsx OverviewSlot) instead of beside the chat
   const overviewTab = panel?.kind === "overview" && panel.mid === mid && panel.sid === sid;
   const overviewSlot = useOverviewSlot(overviewTab, mid, sid);
   const [focusSubagents, setFocusSubagents] = useState(0);
@@ -3983,11 +3989,23 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // Before the prompt's echo arrives, its reply follows the local bubble instead of replacing the last saved answer.
   const timelinePreview = backgroundTail ? undefined : replyPreview || undefined;
   const endedPreview = streamEnded && canShowPreview;
-  const previewLine = endedPreview ? lines.findLast((line) => line.kind === "segment" || line.kind === "supervision") : undefined;
-  const pendingReply = !detached && !viewingHistory && timelinePreview &&
+  const streamingOwnerLine = timelinePreview && live.streamingInput
+    ? lines.findLast((line) => lineOwnsInput(line, live.streamingInput!))
+    : undefined;
+  const previewLine = endedPreview
+    ? (streamingOwnerLine ?? lines.findLast((line) => line.kind === "segment" || line.kind === "supervision"))
+    : undefined;
+  const pendingReply = !detached && !viewingHistory && timelinePreview && !streamingOwnerLine &&
     (outgoing > 0 ? streaming || endedPreview : endedPreview && !previewLine);
-  const wordsFor = (line: ChatLine) => !detached && !outgoing && (line.kind === "segment" || line.kind === "supervision") &&
-    (line.live && streaming || line === previewLine) ? timelinePreview : undefined;
+  const wordsFor = (line: ChatLine) => {
+    if (detached || (line.kind !== "segment" && line.kind !== "supervision")) return undefined;
+    if (streamingOwnerLine ? line === streamingOwnerLine && (streaming || endedPreview) : !outgoing && (line.live && streaming || line === previewLine)) {
+      return timelinePreview;
+    }
+    if (viewingHistory || state === "offline" || !live.retiredPreviews || line.kind !== "segment" || !line.seg.user) return undefined;
+    const { user } = line.seg;
+    return live.retiredPreviews[user.id.split("#")[0]] ?? user.rawInput?.map((i) => live.retiredPreviews?.[i.id.split("#")[0]]).find(Boolean);
+  };
   // "Retry" on the error banner and the failure note: sends "continue" alone, not what is in the box. Whether it went:
   // deliver can refuse without leaving a bubble (the setup gate, a row that cannot send, a refused launcher switch)
   const retry = useCallback(() => deliver({ text: t("chat-chatview.continue_text"), images: [] }, uuid()), [deliver]);
@@ -4497,6 +4515,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     let oldest: typeof agentDecision;
     for (const todo of ownedTasks) {
       if (!sameManager(todo.manager, skillManager) || !taskInConversation(todo, sid)) continue;
+      // A quiet decision follows its current supervisor, just as it does in the Needs you tray.
+      if (todo.quiet && todo.supervision?.supervisor !== sid) continue;
       const ask = openAsk(todo);
       if (ask?.outcome !== "decide" || ask.questions?.length || !waitsForOwner(todo) || later[decisionLaterKey(todo)]) continue;
       if (!oldest || byTime(ask.asked_at, oldest.ask?.asked_at) < 0) oldest = todo;
@@ -4745,7 +4765,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     outgoing: outgoing > 0,
     stopped: Boolean(stoppedLine),
   });
-  const isBannerCompactResend = Boolean(bannerError && isCompactResendError(bannerError.info.code, session?.turn_error_code));
+  const isBannerCompactResend = bannerCompactKind !== null;
   const failedTurnCandidate = useMemo(
     () =>
       isBannerCompactResend && bannerError
@@ -4759,105 +4779,29 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const canOfferCompactResend = Boolean(
     isBannerCompactResend && compactResend.supported && (compactResend.mode === "assistant-fresh-segment" || canResendFailedTurn(failedTurnCandidate)),
   );
+  const bannerKeyNow = useRef("");
+  bannerKeyNow.current = bannerError ? tailKey : "";
   const compactAndResend = useCallback(async () => {
-    if (!bannerError || !session || !compactResend.supported || !compactResend.mode || compactResendCtl.current) return;
-    const candidate = failedTurnToResend(linesNow.current, bannerError.id, {
-      internalCompactIds: internalCompactIds.current,
-      captured: deliveredPayloads.current,
-    });
-    const isFreshSegmentMode = compactResend.mode === "assistant-fresh-segment";
-    const hasCompletedWork = failedTurnHasCompletedWork(linesNow.current, bannerError.id, session);
-    if (!isFreshSegmentMode && !canResendFailedTurn(candidate)) return;
-    const key = tailKey;
+    const mode = compactResend.mode;
+    if (!canOfferCompactResend || !bannerError || !session || !mode || compactResendCtl.current) return;
+    const snapLines = linesNow.current;
+    const guard = () => `${chatNow.current}\0${trNow.current.replaceEpoch}\0${trNow.current.history}\0${bannerKeyNow.current}\0${linesNow.current.at(-1)?.id}\0${items.current.at(-1)?.id}`;
+    const snap = guard();
     const ctl = new AbortController();
     compactResendCtl.current = ctl;
     setCompactingToResend(true);
     try {
-      // Capture/recover full original payload (raw text + contexts/files + image bytes) BEFORE compaction/rotation starts.
-      // When the failed turn already completed tool calls, do NOT resend the prompt so completed actions are never repeated.
-      let resendPayload: OutgoingPayload | null = null;
-      // A timeout leaves delivery unknown even if no tool output was exported.
-      if (bannerCompactKind !== CONTEXT_STALLED_CODE && !hasCompletedWork && canResendFailedTurn(candidate)) {
-        const resolved = await resolveFailedTurnPayload(candidate, mid, sid, undefined, ctl.signal);
-        if (ctl.signal.aborted) return;
-        if (!resolved.ok) {
-          if (!isFreshSegmentMode) {
-            toast(t("chat-lines.compact_resend_unrecoverable"), "error");
-            return;
-          }
-        } else {
-          resendPayload = resolved.payload;
-        }
-      }
-      if (isFreshSegmentMode) {
-        await startFreshSegmentRecovery(session, ctl.signal);
-        if (ctl.signal.aborted) return;
-        if (hasCompletedWork || !resendPayload) {
-          if (key) setErrorRetried(key);
-          backToComposer();
-          toast(t("chat-lines.clean_context_ready"), "ok");
-          return;
-        }
-      } else {
-        const { waitForAssistantCompaction, snapshotTerminalCompaction, watchTerminalCompaction } = await import("../../lib/wait-for-compaction");
-        if (ctl.signal.aborted) return;
-        if (compactResend.mode === "assistant") {
-          const before = getSession(mid, sid)?.compaction;
-          await api(compactPath(sid), { method: "POST", json: compactBody(mid) });
-          window.dispatchEvent(new CustomEvent("persona:compact-requested", { detail: { mid, sid } }));
-          const outcome = await waitForAssistantCompaction(mid, sid, before, ctl.signal);
-          if (ctl.signal.aborted) return;
-          if (outcome !== "done") {
-            const cur = getSession(mid, sid);
-            const compactHitMediaBudget =
-              inlineMediaBudgetError(cur?.compaction?.error) ||
-              inlineMediaBudgetError(cur?.turn_error) ||
-              cur?.turn_error_code === MEDIA_BUDGET_CODE;
-            if (!compactHitMediaBudget || !hubSupportsAssistantSegments) return;
-            await startFreshSegmentRecovery(cur ?? session, ctl.signal);
-            if (ctl.signal.aborted) return;
-            if (hasCompletedWork || !resendPayload) {
-              if (key) setErrorRetried(key);
-              backToComposer();
-              toast(t("chat-lines.clean_context_ready"), "ok");
-              return;
-            }
-          }
-        } else {
-          const compactId = uuid();
-          internalCompactIds.current.add(compactId);
-          const snapshot = snapshotTerminalCompaction(items.current, compactId);
-          const watcher = watchTerminalCompaction(
-            mid,
-            sid,
-            snapshot,
-            () => items.current,
-            (fn) => {
-              itemsListeners.current.add(fn);
-              return () => itemsListeners.current.delete(fn);
-            },
-            ctl.signal,
-          );
-          const sent = await deliver({ text: "/compact", images: [] }, compactId);
-          if (!sent || ctl.signal.aborted) {
-            watcher.cancel();
-            return;
-          }
-          watcher.markDelivered();
-          const outcome = await watcher.promise;
-          if (ctl.signal.aborted || outcome !== "done") return;
-        }
-      }
-      if (!resendPayload) return;
-      // Local composer picker commands (/model, /permissions) open their picker without marking errorRetried or posting.
-      if (openPickerCommand(draftKey, resendPayload.text, resendPayload.images.length)) {
-        backToComposer();
-        return;
-      }
-      if (key) setErrorRetried(key);
-      backToComposer();
-      const went = await sendMessageNow.current(resendPayload);
-      if (!went && key) setErrorRetried((k) => (k === key ? undefined : k));
+      const { runCompactAndResend } = await import("../../lib/wait-for-compaction");
+      if (ctl.signal.aborted || guard() !== snap) return;
+      await runCompactAndResend({
+        mid, sid, draftKey, bannerErrorId: bannerError.id, bannerCompactKind, mode,
+        session, hubSupportsAssistantSegments, tailKey, signal: ctl.signal, lines: snapLines, candidate: failedTurnCandidate,
+        internalCompactIds: internalCompactIds.current, deliveredPayloads: deliveredPayloads.current,
+        getItems: () => items.current,
+        subscribeItems: (fn) => { itemsListeners.current.add(fn); return () => itemsListeners.current.delete(fn); },
+        deliver, sendMessageNow: (payload) => sendMessageNow.current(payload), backToComposer,
+        setErrorRetried, notify: toast,
+      });
     } catch (error) {
       if (!ctl.signal.aborted) toast(t("assistant-assistantchat.compact_start_failed", { error: errorText(error) }), "error");
     } finally {
@@ -4867,7 +4811,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- backToComposer reads stable refs and fine media state
-  }, [bannerError, bannerCompactKind, session, compactResend.supported, compactResend.mode, hubSupportsAssistantSegments, tailKey, mid, sid, draftKey, deliver]);
+  }, [canOfferCompactResend, bannerError, bannerCompactKind, session, compactResend.mode, failedTurnCandidate, hubSupportsAssistantSegments, tailKey, mid, sid, draftKey, deliver]);
 
   const locateTarget = useMemo<SidebarLocateTarget | undefined>(() => {
     if (chrome) return undefined;
@@ -5950,6 +5894,7 @@ export const Header = memo(function Header({
   // Resume in terminal (#5521): a stopped Agent comes back in a terminal on its computer. The same action as its stopped
   // line's Resume: the terminal shown as that line's Terminal shows it, then the Resume both share.
   const resumeOffer = useStore((s) => onTerminal ? terminalResume(session, s.machines.find((m) => m.id === session?.machine_id)) : "hidden");
+  const flipPin = (target: Session) => import("../../lib/agent-actions").then((m) => m.flipPin(target), (e) => toast(errorText(e), "error"));
   const resumeHere = () => {
     if (session && onTerminal) void resumeInTerminal(session.machine_id, session.session_id, onTerminal);
   };
@@ -6112,7 +6057,7 @@ export const Header = memo(function Header({
       label: locateLabel,
       title: null,
       testId: "chat-locate-in-sidebar",
-      className: "peer/locate focus-visible:bg-hover focus-visible:text-ink",
+      className: "focus-visible:bg-hover focus-visible:text-ink",
       tooltip: { text: locateLabel, testId: "chat-locate-in-sidebar-tip" },
       onSelect: () => locateInSidebar(resolvedLocateTarget),
     });
@@ -6790,7 +6735,7 @@ function LoopMark({ session, now, onOpen }: { session: Session; now: number; onO
 }
 
 /** The side panel's place for the session overview while the workspace's Overview tab shows it (#30419): OverviewSlot in
- *  views/SidePanel.tsx tells the window when it comes and goes. */
+ *  views/shell/overlays/SidePanel.tsx tells the window when it comes and goes. */
 function useOverviewSlot(on: boolean, mid: string, sid: string): HTMLElement | null {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
@@ -6866,4 +6811,12 @@ function EyebrowStack({ eyebrow, children }: { eyebrow?: React.ReactNode; childr
 function headerSlot(centered: boolean, side: "start" | "end"): string {
   if (!centered) return "contents";
   return cx(HEADER_SLOT, side === "start" ? HEADER_SLOT_START : HEADER_SLOT_END, "max-sm:contents lg:contents");
+}
+
+/** True when a timeline line owns the echoed user entry id that a live streaming preview is bound to. */
+function lineOwnsInput(line: ChatLine, entry: string): boolean {
+  if (line.kind === "supervision") return line.lines.some((child) => lineOwnsInput(child, entry));
+  if (line.kind !== "segment" || !line.seg.user) return false;
+  const { user } = line.seg;
+  return user.id.split("#")[0] === entry || Boolean(user.rawInput?.some((item) => item.id.split("#")[0] === entry));
 }

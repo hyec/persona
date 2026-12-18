@@ -111,7 +111,7 @@ func (n *Node) secretStageCall(params json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n.keeper == nil { // capabilities: only a resident node keeps hiding them after a reconnect
+	if n.keeper() == nil { // capabilities: only a resident node keeps hiding them after a reconnect
 		return nil, errors.New("secret.stage: only a resident node (Persona Link, personad node --attach) takes hand-offs")
 	}
 	if runtime.GOOS == "windows" {
@@ -730,7 +730,7 @@ func (n *Node) withSecretTicket(line, launcher, ticket string, q func(string) st
 // one connection (--stdio) would forget them while its Agents still run.
 func (n *Node) capabilities() []string {
 	capabilities := slices.Clone(nodeproto.Announced)
-	if n.keeper == nil {
+	if n.keeper() == nil {
 		capabilities = slices.DeleteFunc(capabilities, func(c string) bool {
 			return c == nodeproto.SecretEnv || c == nodeproto.BrowserSecretFill || c == nodeproto.SecretEnvLaunchers ||
 				c == nodeproto.ComputerSecretFill

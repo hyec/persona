@@ -26,7 +26,7 @@
   "placeholder_reply_unresumable": "タスクはまだ終わっていませんが、Agent は「No response requested.」のような定型文だけで {turns} 回ターンを終え、Persona が自動で再開または送信できませんでした。どこで止まったかを確認し、再開するか、引き継ぐか、何が必要かを決めてください。",
   "investigation_findings_open": "次の調査項目には、フォローアップ、確認できる利用者の判断、または完了の証拠が必要です。{findings}",
   "investigation_findings_open_by_supervisor": "「{supervisor}」で、次の調査項目にフォローアップ、利用者の判断、または完了の証拠を記録してください：{findings}",
-  "investigation_closeout_acceptance_prefix": "親タスクを完了するときに受け入れ基準を追加してください：",
+  "investigation_closeout_acceptance_prefix": "クローズ時に追加された受け入れ基準：",
   "handoff_wait": "「{task}」から「{check}」の確認結果を待っています",
   "decision_review_changed": "この判断は更新されたか、対応済みです。更新してから再試行してください。",
   "decision_review_fields": "有効なレビュー日時または取り消し用の情報がありません。",

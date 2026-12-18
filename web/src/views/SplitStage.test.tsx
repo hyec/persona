@@ -6,7 +6,7 @@ import { initI18n, t } from "../i18n";
 import { assignSplitPane, collectPanes, getSplitStageState, resetSplitStageForTests } from "../lib/split-stage";
 import { getState } from "../lib/store";
 import type { Session } from "../lib/types";
-import { SplitStage } from "./SplitStage";
+import { SplitStage } from "./shell/overlays/SplitStage";
 
 vi.mock("./chat/ChatView", () => ({
   ChatView: ({ sid, assistant }: { sid: string; assistant?: boolean }) => <div data-chat={sid} data-assistant={assistant} />,

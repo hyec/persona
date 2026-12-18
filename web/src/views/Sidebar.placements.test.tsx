@@ -86,13 +86,13 @@ import { DEFAULT_ROW_DISPLAY, resetSidebarRowDisplay, setSidebarRowDisplayOption
 import { setRecentCount } from "../lib/sidebar-recent";
 import { HOME_FEATURE, setShellEntry } from "../lib/shell-entry";
 import * as store from "../lib/store";
-import { AllChatsPopover } from "./assistant/AllChatsPopover";
+import { AllChatsPopover } from "./shell/navigation/AllChatsPopover";
 import { AssistantSwitcherMenu } from "./AssistantSwitcherMenu";
-import { Sidebar, SidebarRail } from "./Sidebar";
+import { Sidebar, SidebarRail } from "./shell/navigation/Sidebar";
 import { SidebarRowDisplayMenu } from "./SidebarDisplayMenus";
 import { SidebarDirectionsSection } from "./SidebarDirections";
 import { SidebarRowHoverHost } from "./SidebarRowHover";
-import { SessionRow, SidebarConversationsPlacementContext } from "./SidebarRows";
+import { SessionRow, SidebarConversationsPlacementContext } from "./shell/navigation/SidebarRows";
 import { personaChatOrder } from "./sidebar-persona-order";
 import { sidebarOrderNow } from "./chat/ForwardDialog";
 import { UsageBars } from "./UsageBars";

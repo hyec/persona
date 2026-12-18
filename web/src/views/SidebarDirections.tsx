@@ -23,7 +23,7 @@ import { Collapse, cx, SidebarFoldChevron } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { StateTally } from "../ui/StatusMark";
 import type { GoFn, RegFn } from "./SidebarParts";
-import { SubHeading, unreadShown, useSidebarConversationsPlacement } from "./SidebarRows";
+import { SubHeading, unreadShown, useSidebarConversationsPlacement } from "./shell/navigation/SidebarRows";
 import { NAV_CONVERSATION_DIRECTION_TODOS } from "./sidebar-placements";
 
 // Loaded only when a row expands, keeping the cold first screen lean.

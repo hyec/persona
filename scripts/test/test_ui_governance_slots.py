@@ -223,15 +223,17 @@ class MigrationTests(CommandCase):
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_shell_header_and_caller_move_once_and_keep_distinct_surfaces(self):
-        old, new = "web/src/views/PersonaAssistant.tsx", "web/src/views/AssistantShell.tsx"
-        source = '''import {ChatView} from "./chat/ChatView";
+        old, new = "web/src/views/shell/overlays/PersonaAssistant.tsx", "web/src/views/AssistantShell.tsx"
+        old_source = '''import {ChatView} from "../../chat/ChatView";
             function Starter() { return <header><ShellHeaderSlots end={<button onClick={share} />} /></header> }
             function Pane() { return <ChatView headerActions={<button onClick={publish} />} /> }'''
+        # The move returns the host to views/, so its ChatView import loses two directory levels.
+        new_source = old_source.replace("../../chat/ChatView", "./chat/ChatView")
         self.on_main(lambda: self.write(HEADER_PATH, HEADER))
-        self.seed(old, source)
-        self.move_host(old, new, source)
+        self.seed(old, old_source)
+        self.move_host(old, new, new_source)
         for action in ("share", "publish"):
-            self.write(new, source.replace(action, "other"))
+            self.write(new, new_source.replace(action, "other"))
             self.commit("Change a supplied action during the move")
             self.assertIn("migration loses", self.ui()[2])
 

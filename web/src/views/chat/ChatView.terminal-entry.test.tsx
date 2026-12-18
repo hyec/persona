@@ -30,7 +30,7 @@ import { closePanel, getPanel, openPanel, popPanel, subscribePanel } from "../..
 import type { Session } from "../../lib/types";
 import { initI18n, t } from "../../i18n";
 import { ChatView } from "./ChatView";
-import { SidePanel } from "../SidePanel";
+import { SidePanel } from "../shell/overlays/SidePanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

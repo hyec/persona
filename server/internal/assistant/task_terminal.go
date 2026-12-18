@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -342,7 +343,7 @@ func (s *Service) runtimeTaskQuiet(ctx context.Context, machine, session string)
 	if !ok || !runtimeCanClose(row) || !row.StartedByPersona || row.Assistant || row.Archived ||
 		row.Starting || row.Attached || row.PendingSwitch != nil ||
 		(row.Undelivered != nil && len(*row.Undelivered) > 0) ||
-		time.Since(row.SeenAt) < time.Minute || agentCloseBusy(row) || taskAgentHasUnfinishedWork(row) {
+		time.Since(row.SeenAt) < time.Minute || agentCloseBusy(row) || idleclose.HasUnfinishedWork(row) {
 		return false
 	}
 	return row.Status == proto.StatusIdle || row.Status == proto.StatusDone

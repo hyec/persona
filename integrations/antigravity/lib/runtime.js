@@ -1548,17 +1548,43 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
     rt.sessionsChanged(0);
   }
 
+  // Marker persisted for entries whose content or authority cannot be restored from the
+  // queue snapshot: Send Now must keep asking for an explicit Edit/resend. Distinct from a
+  // missing key, which only older journals carry and which the owner's explicit Send Now
+  // migrates onto the current persistent settings.
+  const RESUME_REVIEW_KEY = "persona-resume-review:v1";
+  // Node-injected, session-scoped runtime keys that are rebuilt from the current session at
+  // dispatch time (or re-derived from persistent state). They never carry message content and
+  // must not make an ordinary Assistant/direction queue unrecoverable after a restart.
+  const RESUME_RESTORABLE_PARAM_KEYS = new Set(["session_id", "text", "images", "client_msg_id", "assistant",
+    "steer", "supervision_instructions", "mode", "model", "effort", "env", "channel", "native_channel",
+    "permission_mode", "memory_dir", "orchestrator", "restart_worker", "assistant_write_boundary"]);
+  // Content the snapshot does not store, or versioned authority the node must refresh explicitly.
+  const RESUME_REVIEW_PARAM_KEYS = new Set(["context", "assistant_write_generation", "assistant_sandbox",
+    "assistant_write_blocked"]);
+  function resumeSettingsFingerprint(rawId, entry) {
+    const { params, cwd, isAsst, nextPolicy } = entry;
+    // Only settings that survive a companion restart and can be recomputed from persistent
+    // session state. The managed-profile channel id is a non-secret identity; its runtime env
+    // is rebuilt by the ACP layer and is intentionally not part of the comparison.
+    return policyHash(JSON.stringify([cwd, isAsst, nextPolicy,
+      params.mode || effectiveModeOf(rawId), params.model || readStoredModel(rawId),
+      params.effort || readStoredMode(rawId)?.effort, profileChannelOf(rawId) || ""]));
+  }
   function resumeKey(rawId, entry) {
     // Never serialize credentials, environments, authority, policy text or launch arguments.
     // A queue edit can always return the original text and pictures to the composer.
-    const { params, isAsst, cwd, nextPolicy } = entry;
-    if (isInboxSession(rawId) || isGuestSession(rawId) || profileChannelOf(rawId) ||
-        assistantWriteProfiles.get(rawId)?.profile || envKey(assistantAcps.get(rawId)?.assistantEnv) ||
-        envKey(assistantAcps.get(rawId)?.pendingAssistantEnv) ||
-        Object.keys(params).some(k => !["session_id", "text", "images", "client_msg_id", "assistant",
-          "steer", "supervision_instructions", "mode", "model", "effort"].includes(k))) return;
-    return policyHash(JSON.stringify([cwd, isAsst, nextPolicy, params.mode || effectiveModeOf(rawId),
-      params.model || readStoredModel(rawId), params.effort || readStoredMode(rawId)?.effort]));
+    const { params } = entry;
+    // Inbox/guest workers need fresh attestation tokens the snapshot never stores: never auto-resume.
+    if (isInboxSession(rawId) || isGuestSession(rawId)) return;
+    if (params.assistant_write_boundary === true || assistantWriteProfiles.get(rawId)?.profile) {
+      // An enabled write sandbox/blocked profile is authority the node must re-supply.
+      return RESUME_REVIEW_KEY;
+    }
+    if (Object.keys(params).some(k => RESUME_REVIEW_PARAM_KEYS.has(k))) return RESUME_REVIEW_KEY;
+    // Fail closed on any param key this runtime does not know how to restore.
+    if (Object.keys(params).some(k => !RESUME_RESTORABLE_PARAM_KEYS.has(k))) return RESUME_REVIEW_KEY;
+    return resumeSettingsFingerprint(rawId, entry);
   }
   function acceptedInput(rawId, entry) {
     return {
@@ -5733,6 +5759,11 @@ function editQueue({ session_id, keep, expected_queue, expected_unconfirmed }) {
 async function sendNow({ session_id, stop_background }) {
   const rawId = ownedId(session_id), pid = toPersonaId(rawId), runner = activeTurns.get(pid);
   if (stop_background) return runner?.waiting && cancelPrompt(rawId, runner.turn); // Stop them and send: head goes next
+  // On the idle/recovery path a direct Send Now may arrive before the session list restored this
+  // conversation. Reload persisted identity first so inbox/guest/channel/cwd checks and the resume
+  // fingerprint are authoritative and getQueue reads the restored queue. Never on a live runner:
+  // restoreQueue must not replace an active queue.
+  if (!runner) restorePersonaSession(rawId);
   const queue = getQueue(pid), head = queue.find(sendable);
   if (!head) throw unconfirmedQueue();
   if (!runner) {
@@ -5741,9 +5772,23 @@ async function sendNow({ session_id, stop_background }) {
     const resumed = queue.map(entry => {
       if (!entry.recovered || !sendable(entry)) return entry;
       const changed = () => new RpcError(queueNotice("review"), "queue_changed", { delivered: "none" });
-      if (!entry.input.resumeKey) throw changed();
+      // Isolated sessions need fresh attestation tokens the journal never stores: never auto-resume.
+      if (isInboxSession(rawId) || isGuestSession(rawId)) throw changed();
       const next = prepareEntry(rawId, pid, entry.params);
-      if (resumeKey(rawId, next) !== entry.input.resumeKey) throw changed();
+      const currentKey = resumeKey(rawId, next);
+      const storedKey = entry.input.resumeKey;
+      if (storedKey === RESUME_REVIEW_KEY || currentKey === RESUME_REVIEW_KEY) throw changed();
+      if (typeof storedKey === "string" && storedKey) {
+        // A stored fingerprint is a real settings/authority comparison; a drift forces Edit/resend.
+        if (storedKey !== currentKey) throw changed();
+      } else if (currentKey) {
+        // Journals written before ordinary Assistant/direction settings got a resume key carry
+        // no key at all. The owner's explicit Send Now migrates that legacy entry onto the
+        // current persistent settings instead of locking the whole queue forever.
+        entry.input.resumeKey = currentKey;
+      } else {
+        throw changed();
+      }
       return { ...next, input: entry.input };
     });
     queuedTurns.set(pid, resumed);

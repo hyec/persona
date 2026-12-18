@@ -2466,11 +2466,7 @@ func readonlyEngineLaunchers() []proto.Launcher {
 
 func taskRecoveryDatabase(t *testing.T) *db.DB {
 	t.Helper()
-	database, err := db.Open(context.Background(), newMigratedDatabase(t, db.ManagerSet), db.ManagerSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(database.Close)
+	database := managerDB(t)
 	return database
 }
 

@@ -1,4 +1,4 @@
-package main
+package outboundstyle
 
 import (
 	"testing"
@@ -9,11 +9,11 @@ import (
 // TestConformance holds the program to the extension protocol in process:
 // handshake, contribution echo, ping and unknown-method handling.
 func TestConformance(t *testing.T) {
-	exttest.Check(t, manifestBytes, exttest.Serve(t, program()))
+	exttest.Check(t, Manifest, exttest.Serve(t, Program()))
 }
 
 func TestProgramIdentityAndContribution(t *testing.T) {
-	p := program()
+	p := Program()
 	if p.ID != extensionID {
 		t.Fatalf("program id = %q, want %q", p.ID, extensionID)
 	}

@@ -118,7 +118,6 @@ func inboxLinkRef(raw string) (string, string) { return taskapp.InboxLinkRef(raw
 func taskText(t Todo) string {
 	return t.PRURL + "\n" + strings.Join(t.PRs, "\n") + "\n" + t.Title + "\n" + t.Notes
 }
-func inboxItemPR(it *InboxItem) string { return taskapp.InboxItemPR(connectorURL(it)) }
 func matchTaskOf(t Todo) taskapp.MatchTask {
 	return taskapp.NewMatchTask(t.ID, t.PRURL, t.PRs, t.Title, t.Notes, func(repo string) bool { return taskOfRepo(t, repo) })
 }
@@ -147,20 +146,58 @@ func inboxItemNumber(it *InboxItem) uint64 {
 	}
 	return taskapp.InboxItemNumber(it.Source, it.Connector.Thread)
 }
+
+// inboxTaskLinkInputsOf is what links item it to a task; an item about PRs (inboxItemPRs) links by those PRs alone.
 func inboxTaskLinkInputsOf(it *InboxItem) taskapp.InboxTaskLinkInputs {
-	if c := it.Connector; c != nil {
-		return taskapp.NewInboxTaskLinkInputs(it.Source, it.Title, it.Preview, it.Context, c.URL, c.Thread, c.Tags)
-	}
-	return taskapp.NewInboxTaskLinkInputs(it.Source, it.Title, it.Preview, it.Context, "", "", nil)
+	c := cmp.Or(it.Connector, &InboxConnector{})
+	prs, _ := inboxItemPRs(it)
+	return taskapp.NewInboxTaskLinkInputs(it.Source, it.Title, it.Preview, it.Context, c.URL, c.Thread, c.Tags).About(prs)
 }
 
-func (s *Service) inboxTaskDeliversPR(ctx context.Context, id, ref string) bool {
+// inboxItemPRs is which PRs item it is about (taskapp.InboxItemPRs): a mail's by its text (inboxItemTexts), any other's by its links.
+func inboxItemPRs(it *InboxItem) (prs []string, own bool) {
+	if it.Connector != nil || it.Mail == nil {
+		return taskapp.InboxItemPRs(inboxConnectorLinks(it.Connector), "", nil)
+	}
+	return taskapp.InboxItemPRs(nil, it.Mail.MessageID, inboxItemTexts(it))
+}
+
+// inboxForeignPR says Inbox item `item`, about pull requests prs (inboxItemLinksNow), is a PR task t neither delivers (none
+// of them) nor came from, or t's PR roles are unread (inboxForeignPRChecked tells which): another task's business.
+func (s *Service) inboxForeignPR(ctx context.Context, t Todo, item string, prs []string) bool {
+	foreign, err := s.inboxForeignPRChecked(ctx, t, item, prs)
+	return foreign || err != nil
+}
+func (s *Service) inboxForeignPRChecked(ctx context.Context, t Todo, item string, prs []string) (bool, error) {
+	if prs = taskapp.PRKeys(prs); t.InboxItem == item || len(prs) == 0 {
+		return false, nil
+	} else if cur, ok := s.todoNow(t.ID); ok {
+		delivery, err := s.todoDeliveryPRs(ctx, cur)
+		return !slices.ContainsFunc(delivery, func(raw string) bool { return slices.Contains(prs, normalizePRKey(raw)) }), err
+	}
+	return true, nil
+}
+
+// inboxItemLinksNow is the PRs Inbox item `item` is about now or, once it left the Inbox, the ones carried (else its url).
+func (s *Service) inboxItemLinksNow(item, url string, carried ...string) []string {
+	s.inbox.mu.Lock()
+	defer s.inbox.mu.Unlock()
+	if it := s.inbox.items[item]; it != nil {
+		prs, _ := inboxItemPRs(it)
+		return prs
+	} else if carried != nil {
+		return carried
+	}
+	return []string{url}
+}
+
+func (s *Service) inboxTaskDeliversPR(ctx context.Context, id, pr string) bool {
 	todo, ok := s.todoNow(id)
 	if !ok {
 		return false
 	}
 	delivery, err := s.todoDeliveryPRs(ctx, todo)
-	return err == nil && slices.ContainsFunc(delivery, func(raw string) bool { link, _ := inboxLinkRef(raw); return link == ref })
+	return err == nil && slices.ContainsFunc(delivery, func(raw string) bool { return normalizePRKey(raw) == pr })
 }
 
 func (b *inboxBook) inboxClosesIndexLocked(excluded func(*InboxItem) bool) map[string][]uint64 {
@@ -231,18 +268,18 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 			}
 		}
 	}
-	var repositories map[string][]repository.TaskRepository
-	if st, ok := s.store().(todoRepositoryBatchStore); ok {
-		if repositories, err = st.ListTodoRepositories(ctx, ids); err != nil {
-			s.logf("inbox: task repository bindings could not be read: %v", err)
-			return
-		}
-	} else {
-		repositories = s.loadOpenTodoRepositories(ctx, ids)
+	repositories, err := s.openTodoRepositories(ctx, ids)
+	seen, seenErr := taskapp.LinkReceipts(ctx, s.store(), ids)
+	if err = errors.Join(err, seenErr); err != nil {
+		s.logf("inbox: task repository links could not be read: %v", err)
+		return
 	}
+	excludedOf := map[string]map[string]bool{}
 	acceptedPRs := idx.IndexLinkTasks(len(tasks), func(i int) (string, *time.Time, []string, taskapp.MatchTask) {
-		t := tasks[i]
-		return t.ID, t.DoneAt, append(slices.Clone(t.PRs), t.PRURL), matchTaskOf(t)
+		t, excluded := tasks[i], repository.ExcludedPRKeys(repositories[tasks[i].ID], seen[tasks[i].ID], normalizePRKey)
+		excludedOf[t.ID] = excluded
+		t.PRURL, t.PRs = "", slices.DeleteFunc(append(slices.Clone(t.PRs), t.PRURL), func(u string) bool { return excluded[normalizePRKey(u)] })
+		return t.ID, t.DoneAt, t.PRs, matchTaskOf(t) // without the PRs it references or removed: the delivering task's
 	}, repositories, triageNormalizePRURL)
 	b, linked, candItems := &s.inbox, map[*InboxItem]bool{}, map[string]*InboxItem{}
 	var (
@@ -267,10 +304,13 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 			}
 			continue
 		}
-		if a := it.Agent; a != nil && a.TodoID != "" {
-			if t, ok := indexed[a.TodoID]; ok && t.InboxItem != it.ID && (it.TodoForward == nil || it.TodoForward.TodoID != a.TodoID) {
+		if a := it.Agent; a != nil && a.TodoID != "" { // what was forwarded to the task stays, a PR's while it still waits on it
+			prs, _ := inboxItemPRs(it)
+			t, ok := indexed[a.TodoID]
+			if wait, _ := inboxForwardWait(t); ok && t.InboxItem != it.ID && (it.TodoForward == nil || it.TodoForward.TodoID != a.TodoID ||
+				len(prs) > 0 && !taskapp.WaitsOnPR(wait, it.Kind, prs, excludedOf[t.ID])) {
 				repo := inboxScopeOf(it).repo
-				if idx.OutsideTaskScope(t.ID, connectorURL(it), repo, inboxItemNumber(it), t.DoneAt != nil, repo != "" && taskOfRepo(t, repo), repositories[t.ID]) {
+				if idx.OutsideTaskScope(t.ID, connectorURL(it), prs, repo, inboxItemNumber(it), t.DoneAt != nil, repo != "" && taskOfRepo(t, repo), repositories[t.ID]) {
 					w := beginWrite(it)
 					unlinked, a.TodoID = append(unlinked, it.ID+" from "+a.TodoID), ""
 					b.settle(w)

@@ -872,8 +872,8 @@ func (n *Node) watchClaudeExit(p *assistantProc, cmd *exec.Cmd, cacheProxy assis
 	releaseGates()
 	liveAssistants.Delete(p)
 	close(p.exited)
-	if n.keeper != nil {
-		n.keeper.forget(p) // kept by a handover while its group was being swept
+	if n.keeper() != nil {
+		n.keeper().forget(p) // kept by a handover while its group was being swept
 	}
 	if wasSpare {
 		return

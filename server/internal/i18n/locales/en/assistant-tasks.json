@@ -26,7 +26,7 @@
   "placeholder_reply_unresumable": "Its Agent ended {turns} turn(s) with only a placeholder reply (such as \"No response requested.\") while the task is still open, and Persona could not resume or reach it automatically. Read where it stopped, then resume it, hand the task over or decide what it needs.",
   "investigation_findings_open": "Give these investigation findings a follow-up, owner decision, or completion evidence first: {findings}",
   "investigation_findings_open_by_supervisor": "In “{supervisor}”, give these investigation findings a follow-up, an owner decision, or evidence of completion: {findings}",
-  "investigation_closeout_acceptance_prefix": "Add the acceptance criteria when closing the parent task: ",
+  "investigation_closeout_acceptance_prefix": "Acceptance criteria added at closeout: ",
   "handoff_wait": "Waiting for {task} to check {check}",
   "decision_review_changed": "This decision has changed or was already handled. Refresh before trying again.",
   "decision_review_fields": "This request is missing a valid review time or Undo receipt.",

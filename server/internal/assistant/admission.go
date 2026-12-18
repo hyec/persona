@@ -29,10 +29,6 @@ import (
 // them. Other pinned starts record the same readings without claiming a slot.
 // A retained machine needs fresh metrics. An absent optional reading skips its line.
 
-// admissionMessage builds a typed message; i18n.Err always returns one, so the gate keeps its typed reasons and can
-// render them in the request's language without re-looking the key up. It is an alias for the pure subpackage helper.
-var admissionMessage = admissionline.Message
-
 const admissionSettingsKey = "assistant.admission"
 
 // Default thresholds. The hub's own computer (the one the assistant's settings route the main conversation to) gets
@@ -255,10 +251,10 @@ func (s *Service) machineFacts(machineID string) (facts loadadmit.ResourceFacts,
 		return loadadmit.ResourceFacts{}, false, nil // not retained by the resource layer: nothing to decide on
 	}
 	if sample == nil {
-		return loadadmit.ResourceFacts{}, true, admissionMessage("assistant-tasks.admission_no_metrics")
+		return loadadmit.ResourceFacts{}, true, admissionline.Message("assistant-tasks.admission_no_metrics")
 	}
 	if time.Since(time.Unix(sample.T, 0)) > admissionSampleFresh {
-		return loadadmit.ResourceFacts{}, true, admissionMessage("assistant-tasks.admission_stale")
+		return loadadmit.ResourceFacts{}, true, admissionline.Message("assistant-tasks.admission_stale")
 	}
 	cores := 0
 	if m.System != nil {
@@ -267,7 +263,7 @@ func (s *Service) machineFacts(machineID string) (facts loadadmit.ResourceFacts,
 	diskFree, diskTotal, diskMount := placementrank.EffectiveDiskFree(sample.Disks, sample.DiskUsed, sample.DiskTotal)
 	facts, reason := loadadmit.AssembleResourceFacts(machinePlatformOS(m), cores, sample, diskFree, diskTotal, diskMount)
 	if reason != "" {
-		return loadadmit.ResourceFacts{}, true, admissionMessage("assistant-tasks.admission_" + reason)
+		return loadadmit.ResourceFacts{}, true, admissionline.Message("assistant-tasks.admission_" + reason)
 	}
 	return facts, true, nil
 }
@@ -343,27 +339,27 @@ func (s *Service) machineViolationWith(p *placement, machineID string, lim admis
 		s.admission.reservations.Memory(machineID, time.Now()), claims)
 	for _, v := range loadadmit.CoreViolations(facts, lim.MinMemory(), lim.MaxProcs(), lim.LoadPerCore(), lim.MaxSwap(),
 		claims, working, hasWorking, memory) {
-		hit(admissionMessage(v.Key(), v.Args()))
+		hit(admissionline.Message(v.Key(), v.Args()))
 	}
 	// The health line (#20496): a problem the node would refuse every start for (a full disk holding Persona's data or
 	// the home directory, processes or open files at their limit) waits or moves the task here instead.
 	for _, pr := range facts.Problems() {
 		if key := admissionline.ProblemKeys[pr.Kind]; key != "" && pr.RefusesStarts() { // a newer node's kind: its own refusal
-			hit(admissionMessage(key, apierr.MachineProblemArgs(pr)))
+			hit(admissionline.Message(key, apierr.MachineProblemArgs(pr)))
 		}
 	}
 	for _, v := range loadadmit.DiskViolations(facts, lim.MinFreeDisk()) {
-		hit(admissionMessage(v.Key(), v.Args()))
+		hit(admissionline.Message(v.Key(), v.Args()))
 	}
 	// A full runtime pool makes the start wait at the gateway instead of queueing behind a busy runtime; a flexible
 	// task may move to another eligible machine.
 	for _, v := range loadadmit.PoolViolations(facts.Pools(), lim.Launcher) {
-		hit(admissionMessage(v.Key(), v.Args()))
+		hit(admissionline.Message(v.Key(), v.Args()))
 	}
 	if lim.Dynamic == admissionline.DynamicSlotsOn {
 		slots := s.dynamicSlots(machineID, facts, lim, claims).Total()
 		if slots < 1 {
-			hit(admissionMessage("assistant-tasks.admission_slots", i18n.Args{
+			hit(admissionline.Message("assistant-tasks.admission_slots", i18n.Args{
 				"workload": firstNonEmpty(lim.Workload, loadadmit.WorkloadStandard)}))
 		}
 	}
@@ -532,7 +528,7 @@ func (s *Service) admissionRefused(ctx context.Context, task *PlanTask, directio
 	}
 	recommend, recommended := "", ""
 	// Another computer frees no slot in a shared limit (launcher group or direction cap), so name none.
-	if reason == nil || !sharedAdmissionLimit(reason) && (task == nil || !task.noRecommendation) {
+	if reason == nil || !admissionline.SharedLimit(reason) && (task == nil || !task.noRecommendation) {
 		var suitable func(Device) bool
 		if task != nil {
 			from, _ := s.machineByName(ctx, machineID)
@@ -558,7 +554,7 @@ func (s *Service) admissionRefused(ctx context.Context, task *PlanTask, directio
 		}
 	}
 	return &admissionDeniedError{
-		msg: admissionMessage("assistant-tasks.admission_refused", i18n.Args{
+		msg: admissionline.Message("assistant-tasks.admission_refused", i18n.Args{
 			"machine": machine, "reason": reason.Text(s.lang(ctx)), "recommend": recommend}),
 		reason: reason, recommended: recommended,
 	}
@@ -657,7 +653,7 @@ func (s *Service) placementViolationLocked(p *placement, machine, direction stri
 	if direction != "" && lim.DirectionCap > 0 {
 		running := s.directionCountLocked(direction) + s.admission.directionClaims[direction]
 		if running >= lim.DirectionCap {
-			why := admissionMessage("assistant-tasks.admission_direction_full", i18n.Args{"running": running, "limit": lim.DirectionCap})
+			why := admissionline.Message("assistant-tasks.admission_direction_full", i18n.Args{"running": running, "limit": lim.DirectionCap})
 			p.violation(machine, why)
 			if first == nil {
 				first = why
@@ -688,7 +684,7 @@ func (s *Service) groupViolationLocked(lim admissionLimits) *i18n.Message {
 			continue
 		}
 		if running := s.groupCountLocked(g) + s.admission.groupClaims[g.Name()]; running >= g.Cap() {
-			return admissionMessage(admissionGroupFullKey, i18n.Args{"group": g.Name(), "running": running, "limit": g.Cap()})
+			return admissionline.Message(admissionGroupFullKey, i18n.Args{"group": g.Name(), "running": running, "limit": g.Cap()})
 		}
 	}
 	return nil

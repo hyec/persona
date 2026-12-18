@@ -517,7 +517,7 @@ export const SegmentView = memo(function SegmentView({
   live,
   mid,
   sid,
-  streaming,
+  streaming: incomingStreaming,
   batchedWords,
   expandFold,
   beforeWords,
@@ -590,7 +590,10 @@ export const SegmentView = memo(function SegmentView({
   if (live) wasLive.current = true;
   const workAnswer = useRef<HTMLDivElement>(null);
   const replyAnswer = useRef<HTMLDivElement>(null);
-  const last = steps.at(-1);
+  const last = steps.findLast((s) => s.kind !== "thinking" || Boolean(s.item.text?.trim()));
+  // A finished segment that already holds its persisted non-narration final reply must never let a
+  // stale streaming/ended preview retire that final answer into the collapsed work group.
+  const streaming = !live && last?.kind === "text" && !last.item.narration ? undefined : incomingStreaming;
   const newWords = streaming !== undefined && (last?.kind !== "text" || last.item.text?.trimEnd() !== streaming.trimEnd());
   const nodes = useMemo(
     () => workBlocks(steps, { live, turnStart, streaming: newWords, identity, interrupted: seg.cut, collaborationRoles, isOpen: (g) => workOpen ?? inOpenedFold(scope, g.seq) }),

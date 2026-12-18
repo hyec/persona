@@ -1,6 +1,14 @@
 # One RegisterStandard ID per server/extensions/<id>/manifest.json.
 # Additions require a documented reason to bundle, Core review and maintainer
 # approval under docs/extensions/extensions.md "Extension admission".
+#
+# Transitional outbound-hook reference extensions (Tracking #34534, PR-3):
+# outbound-style (message surface) and proposal-brief (document surface) are
+# bundled to run the real two-domain production shadow parity migration before
+# the same-ID hand-off to the official extension repository nwverse/persona-
+# extensions. They are off by default, only answer outbound.prepare/observe,
+# and the host runs them strictly fail-open in shadow mode, so they never alter
+# the authoritative send or document paths.
 briefing
 cache-monitor
 deepseek-speech
@@ -9,6 +17,8 @@ imessage
 knowledge-history
 mail
 openai-speech
+outbound-style
+proposal-brief
 second-opinion
 volc
 web-publishing

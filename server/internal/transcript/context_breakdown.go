@@ -648,7 +648,10 @@ func BuildContextBreakdown(stats ContextStats, contextTokens, contextWindow, aut
 	if stats.NoWorkErrorTail() && observed <= contextTokens {
 		// Failed replay lines are sparse evidence about a much larger request. Report only the categories actually
 		// measured and leave the remainder unattributed: scaling observed bytes up to contextTokens would amplify a
-		// heuristic by a large factor, and assigning the gap to system prompt fabricates the biggest category.
+		// heuristic by a large factor, and assigning the gap to system prompt fabricates the biggest category. The
+		// report is deliberately partial: nil category pointers mean unobserved, and contextTokens minus the reported
+		// categories is the unattributed gap. Clients infer partiality from the missing categories, so no new field is
+		// needed.
 		if estSys > 0 {
 			out.SystemAndRules = proto.Int(estSys)
 		}
@@ -661,11 +664,11 @@ func BuildContextBreakdown(stats ContextStats, contextTokens, contextWindow, aut
 		if estToolOut > 0 {
 			out.ToolOutputs = proto.Int(estToolOut)
 		}
-	} else if fullWindow && observed <= contextTokens && !stats.NoWorkErrorTail() {
-		// All transcript turns since session start or last compaction were observed and at least one turn did real
-		// work. The unrecorded prefix (system prompt, rules, and engine-injected context) makes up the gap. A window
-		// containing only failed replays is not trustworthy evidence about that prefix: it takes the proportional
-		// branch instead, leaving system_and_rules unobserved rather than assigning every missing token to it.
+	} else if fullWindow && observed <= contextTokens {
+		// The whole window since session start or last compaction was observed and the first branch already handled a
+		// failed-only tail. The unrecorded prefix (system prompt, rules, and engine-injected context) makes up the gap.
+		// Observed categories keep their measured size; proportional apportionment belongs only to the else branch,
+		// when the heuristic exceeds contextTokens or the scan covered a bounded tail instead of the full window.
 		sysTotal := estSys + (contextTokens - observed)
 		if sysTotal > 0 || estSys > 0 {
 			out.SystemAndRules = proto.Int(sysTotal)

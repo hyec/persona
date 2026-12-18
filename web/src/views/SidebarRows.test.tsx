@@ -11,8 +11,8 @@ import { setAgentDetails } from "../lib/context-usage";
 import { when } from "../lib/format";
 import { stateCount, stateName } from "../lib/state-labels";
 import type { RowHoverDetail } from "./SidebarRowHover";
-import { AgentRow, PersonaRow, SessionRow } from "./Sidebar";
-import { InSidebarRoot, isSplitStagePath, unreadShown } from "./SidebarRows";
+import { AgentRow, PersonaRow, SessionRow } from "./shell/navigation/Sidebar";
+import { InSidebarRoot, isSplitStagePath, unreadShown } from "./shell/navigation/SidebarRows";
 import { conversationMenuItems } from "./ConversationMenuItems";
 
 // the sidebar's modules read the colour scheme and this browser's settings when they load

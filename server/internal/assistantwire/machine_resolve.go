@@ -2,6 +2,7 @@
 // An id wins, then display names, then ssh aliases (case-insensitive). Ambiguous names are refused rather than
 // resolved to the first row in inventory. Keeping this small rule outside the assistant root lets every entrypoint
 // accept the same names without growing the root package.
+
 package assistantwire
 
 import (
@@ -53,6 +54,16 @@ func ResolveMachine(devices []Device, query string) (match Device, matches []Dev
 func FindMachine(devices []Device, query string) (Device, bool) {
 	d, _, err := ResolveMachine(devices, query)
 	return d, err == nil
+}
+
+// MachineIDs joins stable ids for the unknown-machine hints. Names are left to MachineCandidates, which can show
+// both forms without changing the id-only list used by task errors.
+func MachineIDs(devices []Device) string {
+	ids := make([]string, 0, len(devices))
+	for _, d := range devices {
+		ids = append(ids, d.ID)
+	}
+	return strings.Join(ids, ", ")
 }
 
 // MachineCandidates describes the listed machines as "name (id)", or just the id when there is no separate name. The

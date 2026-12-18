@@ -87,7 +87,7 @@ func (n *Node) agyBridgeLastError() string {
 	if n.runtimeHost.agyConnected() {
 		return ""
 	}
-	return n.runtimeHost.agy.lastError()
+	return n.runtimeHost.agy().lastError()
 }
 
 // startRuntimeIn is startRuntime for a start in ctx: the start host's exclusive engine runtime for a name it offers,

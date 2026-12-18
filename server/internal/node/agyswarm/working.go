@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -19,6 +20,8 @@ const (
 	// rosterSettled: a roster written less than this ago may be written again within the same file time.
 	rosterSettled    = time.Second
 	workerNameMaxLen = 200
+	// workerQuiet is how long a worker counts without a sign of life: as long as a native subagent.
+	workerQuiet = agysubagent.StaleRunningAfter
 )
 
 // Working is the Swarm workers in a turn, as background work of their coordinator (#34430). The coordinator ends its
@@ -26,6 +29,9 @@ const (
 type Working struct {
 	mu      sync.Mutex
 	rosters map[string]workingRoster // by the path of members.json
+	// homes is the data directory a worker's conversation database was found in, by its conversation, when that is
+	// not its coordinator's: a managed profile keeps its conversations to itself beside the shared brain.
+	homes map[string]string
 }
 
 // workingRoster is what one read of members.json said.
@@ -40,18 +46,33 @@ type workingWorker struct {
 	since              time.Time
 }
 
+// AddWorking adds the working workers of each row's Swarm to the row as background work, up to most tasks a row. tasks
+// are a row's workers. The tasks go into a new slice: a runtime's row shares its own.
+func AddWorking(list []proto.Session, most int, tasks func(proto.Session) []proto.BackgroundTask) {
+	for i := range list {
+		s := &list[i]
+		add := tasks(*s)
+		add = add[:min(len(add), max(most-len(s.Background), 0))]
+		if len(add) > 0 {
+			s.Background = slices.Concat(s.Background, add)
+			s.BackgroundWaiting, s.BackgroundStalledSince = false, 0 // judged on its commands alone
+		}
+	}
+}
+
 // Tasks are the workers of conversation's Swarm that work at now, as tasks in their names' order. agy writes
 // members.json only when a member changes state, so a worker stays listed as working there when its agy was killed or
-// its turn failed. Such a worker counts until it showed no sign of life for quiet: neither the roster that put it to
-// work nor a write to its own conversation. A conversation with no Swarm costs one lstat, an unchanged roster is not
-// read again.
-func (w *Working) Tasks(root, conversation string, now time.Time, quiet time.Duration) []proto.BackgroundTask {
+// its turn failed. Such a worker counts until it showed no sign of life for workerQuiet: neither the roster that put it
+// to work nor a write to its own conversation. ended, when given, says the workers' agy is gone; it is asked only when
+// one counts. dataDirs, when given, are the other data directories a worker's database can be in (wroteSince). A
+// conversation with no Swarm costs one lstat, an unchanged roster is not read again.
+func (w *Working) Tasks(root, conversation string, now time.Time, ended func() bool, dataDirs func() []string) []proto.BackgroundTask {
 	if root == "" || !ValidConversationID(conversation) {
 		return nil
 	}
 	var tasks []proto.BackgroundTask
 	for _, worker := range w.roster(root, conversation, now) {
-		if alive := now.Add(-quiet); worker.since.Before(alive) && !wroteSince(root, worker.conversation, alive) {
+		if alive := now.Add(-workerQuiet); worker.since.Before(alive) && !w.wroteSince(root, worker.conversation, alive, dataDirs) {
 			continue
 		}
 		tasks = append(tasks, proto.BackgroundTask{
@@ -60,6 +81,9 @@ func (w *Working) Tasks(root, conversation string, now time.Time, quiet time.Dur
 			Description: worker.name,
 			StartedAt:   worker.since,
 		})
+	}
+	if ended != nil && len(tasks) > 0 && ended() {
+		return nil
 	}
 	return tasks
 }
@@ -105,7 +129,7 @@ func (w *Working) roster(root, conversation string, now time.Time) []workingWork
 		next.workers = append(next.workers, worker)
 	}
 	if w.rosters == nil || !known && len(w.rosters) >= workingRostersMax {
-		w.rosters = make(map[string]workingRoster)
+		w.rosters, w.homes = make(map[string]workingRoster), nil
 	}
 	w.rosters[path] = next
 	return next.workers
@@ -128,18 +152,55 @@ func readMembers(root, conversation string) ([]byte, bool) {
 }
 
 // wroteSince: a worker's conversation was written at or after since. These are the files the Antigravity companion
-// takes for a worker's progress too (integrations/antigravity/src/work-progress.ts writtenAt).
-func wroteSince(root, conversation string, since time.Time) bool {
+// takes for a worker's progress too (integrations/antigravity/src/work-progress.ts writtenAt). Its brain is shared,
+// its database is in root, or in another data directory that dataDirs name: they are asked only when neither root
+// nor the directory it was last found in keeps it.
+func (w *Working) wroteSince(root, conversation string, since time.Time, dataDirs func() []string) bool {
 	if !ValidConversationID(conversation) {
 		return false
 	}
 	logs := filepath.Join(root, "brain", conversation, systemGeneratedDir, "logs")
-	database := filepath.Join(root, "conversations", conversation+".db")
-	for _, path := range []string{database + "-wal", database,
-		filepath.Join(logs, "transcript.jsonl"), filepath.Join(logs, "transcript_full.jsonl")} {
+	for _, path := range []string{filepath.Join(logs, "transcript.jsonl"), filepath.Join(logs, "transcript_full.jsonl")} {
 		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && !info.ModTime().Before(since) {
 			return true
 		}
 	}
+	if kept, written := databaseWritten(root, conversation, since); kept {
+		return written
+	}
+	w.mu.Lock()
+	home := w.homes[conversation]
+	w.mu.Unlock()
+	if kept, written := databaseWritten(home, conversation, since); kept {
+		return written
+	}
+	if dataDirs == nil {
+		return false
+	}
+	for _, dir := range dataDirs() {
+		if kept, written := databaseWritten(dir, conversation, since); kept && dir != root && dir != home {
+			w.mu.Lock()
+			if w.homes == nil || len(w.homes) >= workingRostersMax {
+				w.homes = make(map[string]string)
+			}
+			w.homes[conversation] = dir
+			w.mu.Unlock()
+			return written
+		}
+	}
 	return false
+}
+
+// databaseWritten says whether dir keeps conversation's database, and whether that was written at or after since.
+func databaseWritten(dir, conversation string, since time.Time) (kept, written bool) {
+	if dir == "" {
+		return false, false
+	}
+	database := filepath.Join(dir, "conversations", conversation+".db")
+	for _, path := range []string{database + "-wal", database} {
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+			kept, written = true, written || !info.ModTime().Before(since)
+		}
+	}
+	return kept, written
 }
