@@ -35,7 +35,9 @@ type RoundBases struct {
 	saving, mu    sync.Mutex
 	loaded, dirty bool
 	tasks         map[string]roundTask
-	linked        map[string]map[[2]string]roundLinked // links written since the task's last Mark
+	linked        map[string]map[[2]string]roundLinked // links written that no Mark has seen yet
+	written       uint64                               // how many writes of links Linked has recorded
+	closing       map[string]time.Time                 // rounds judgments closed before the store could be read
 	marking       map[string]*sync.Mutex
 }
 
@@ -53,17 +55,19 @@ type roundBase struct {
 	At      time.Time `json:"at"`
 }
 
-// roundLinked is how a link was written: linked without a break since since, and started for the task then.
+// roundLinked is how a link was last written, at at (the n-th write Linked recorded): linked without a break since
+// since, and started for the task then.
 type roundLinked struct {
-	since   time.Time
-	started bool
+	since, at time.Time
+	n         uint64
+	started   bool
 }
 
 // Linked records a write at at of a link of task todo, as the writer found it: was, since when it was linked already
 // (zero: it was not, or was released); started, the session was started for the task by this write, so it has no turn
 // before it. A link that stayed linked keeps where its round starts; one linked anew starts with no end when it was
 // started for the task, or is read by the next Mark. It is in memory only and reads nothing: writers call it under
-// their locks.
+// the lock under which they write the link where Mark's caller reads the task, so a task read after it has the write.
 func (b *RoundBases) Linked(todo string, c proto.Session, at, was time.Time, started bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -74,10 +78,13 @@ func (b *RoundBases) Linked(todo string, c proto.Session, at, was time.Time, sta
 	if b.linked[todo] == nil {
 		b.linked[todo] = map[[2]string]roundLinked{}
 	}
-	if _, kept := b.linked[todo][key]; kept && !was.IsZero() {
-		return // linked without a break since the earlier write
-	}
-	b.linked[todo][key] = roundLinked{since: cmp.Or(was, at), started: was.IsZero() && started}
+	b.written++
+	w, kept := b.linked[todo][key]
+	if !kept || was.IsZero() {
+		w = roundLinked{since: cmp.Or(was, at), started: was.IsZero() && started}
+	} // else linked without a break since the earlier write
+	w.at, w.n = at, b.written
+	b.linked[todo][key] = w
 }
 
 // Load reads the starts from st once, and reports whether they are in memory.
@@ -109,14 +116,18 @@ func (b *RoundBases) Of(ctx context.Context, st RoundStore, todo string) (closed
 	}
 }
 
-// Mark records, in one write, where task todo's round starts on each of its active links (linked: each one, linked
-// since when) that has no start in it. The round opened at opened, or when a judgment of it closed the last one
-// (closed: now; zero: none). A link starts where its last start, read in the round, stood when it stayed linked since
-// (Linked); with no end when it was started for the task since; or else at the end read of it now on its computer's
-// current connection (fresh says whether a computer is on one; read, ok false: it cannot be read now, and none of its
-// ends counts for the round until a later Mark reads it). The starts of sessions no longer linked, and those read before
-// the round or their link, go; one another Mark recorded meanwhile stands when it is the later one.
-func (b *RoundBases) Mark(ctx context.Context, st RoundStore, todo string, closed, opened time.Time, linked map[[2]string]time.Time,
+// Mark records, in one write, where task todo's round starts on each of its active links that has no start in it. task
+// reads the task as it is now, once no other Mark of it is going (ok false: it is no longer open, and nothing is
+// recorded): when its round opened, and its active links, each linked since when. The round opened then, or when a
+// judgment of it closed the last one (closed: now; zero: none; one closed before the store could be read is kept until
+// it can be). A link starts where its last start, read in the round, stood when it stayed linked since (Linked); with
+// no end when it was started for the task since; or else at the end read of it now on its computer's current connection
+// (fresh says whether a computer is on one; read, ok false: it cannot be read now, and none of its ends counts for the
+// round until a later Mark reads it). The starts of sessions no longer linked, and those read before the round or their
+// link, go. Each write of a link is taken once the task as read has it, or no longer has it; a write after that read
+// is left for the Mark that follows it.
+func (b *RoundBases) Mark(ctx context.Context, st RoundStore, todo string, closed time.Time,
+	task func() (opened time.Time, linked map[[2]string]time.Time, ok bool),
 	fresh func(machine string) bool, read func(proto.Session) (end string, ok bool)) {
 	b.mu.Lock()
 	if b.marking == nil {
@@ -129,22 +140,37 @@ func (b *RoundBases) Mark(ctx context.Context, st RoundStore, todo string, close
 	b.mu.Unlock()
 	one.Lock()
 	defer one.Unlock()
+	b.mu.Lock()
+	written := b.written // the writes of links the task read next has, at least
+	b.mu.Unlock()
+	opened, linked, ok := task()
+	if !ok {
+		return
+	}
 	b.saving.Lock()
+	b.mu.Lock()
+	if closed.After(b.closing[todo]) {
+		if b.closing == nil {
+			b.closing = map[string]time.Time{}
+		}
+		b.closing[todo] = closed
+	}
+	b.mu.Unlock()
 	if !b.loadLocked(ctx, st) {
 		b.saving.Unlock()
 		return
 	}
 	b.mu.Lock()
-	task := b.tasks[todo]
-	if closed.After(task.Closed) {
-		task.Closed, b.dirty = closed, true
-		b.tasks[todo] = task
+	t := b.tasks[todo]
+	if t.Closed.After(opened) {
+		opened = t.Closed
 	}
-	if task.Closed.After(opened) {
-		opened = task.Closed
+	seen, writes := slices.Clone(t.Links), maps.Clone(b.linked[todo])
+	for key, w := range b.linked[todo] {
+		if w.n <= written {
+			delete(b.linked[todo], key) // as the task was read: taken now, or undone or released since
+		}
 	}
-	written, seen := b.linked[todo], slices.Clone(task.Links)
-	delete(b.linked, todo)
 	b.mu.Unlock()
 	b.saving.Unlock()
 
@@ -157,7 +183,8 @@ func (b *RoundBases) Mark(ctx context.Context, st RoundStore, todo string, close
 	}
 	for _, key := range slices.SortedFunc(maps.Keys(linked), func(x, y [2]string) int { return cmp.Compare(x[0]+"/"+x[1], y[0]+"/"+y[1]) }) {
 		at := linked[key]
-		w, ok := written[key]
+		w, ok := writes[key]
+		ok = ok && !w.since.After(at) // the link as read is one this write kept linked, or made
 		i := slices.IndexFunc(seen, func(r roundBase) bool { return r.Machine == key[0] && r.Session == key[1] })
 		switch {
 		case i >= 0 && stands(seen[i], at):
@@ -176,9 +203,9 @@ func (b *RoundBases) Mark(ctx context.Context, st RoundStore, todo string, close
 	b.saving.Lock()
 	defer b.saving.Unlock()
 	b.mu.Lock()
-	task = b.tasks[todo]
-	bases := slices.DeleteFunc(slices.Clone(task.Links), func(r roundBase) bool { return slices.Contains(gone, r) })
-	changed := len(bases) != len(task.Links)
+	t = b.tasks[todo]
+	bases := slices.DeleteFunc(slices.Clone(t.Links), func(r roundBase) bool { return slices.Contains(gone, r) })
+	changed := len(bases) != len(t.Links)
 	for _, m := range marks {
 		if i := slices.IndexFunc(bases, func(r roundBase) bool { return r.Machine == m.Machine && r.Session == m.Session }); i < 0 {
 			bases, changed = append(bases, m), true
@@ -186,10 +213,13 @@ func (b *RoundBases) Mark(ctx context.Context, st RoundStore, todo string, close
 			bases[i], changed = m, true
 		}
 	}
-	if task.Links = bases; len(bases) == 0 && task.Closed.IsZero() {
+	if t.Links = bases; len(bases) == 0 && t.Closed.IsZero() {
 		delete(b.tasks, todo)
 	} else {
-		b.tasks[todo] = task
+		b.tasks[todo] = t
+	}
+	if len(b.linked[todo]) == 0 {
+		delete(b.linked, todo)
 	}
 	b.dirty = b.dirty || changed
 	dirty := b.dirty
@@ -226,23 +256,31 @@ func (b *RoundBases) Keep(ctx context.Context, st RoundStore, open func(todo str
 	}
 }
 
-// loadLocked reads the starts once; b.saving is held.
+// loadLocked reads the starts once, and then takes in the rounds judgments closed meanwhile; b.saving is held.
 func (b *RoundBases) loadLocked(ctx context.Context, st RoundStore) bool {
 	b.mu.Lock()
 	loaded := b.loaded
 	b.mu.Unlock()
-	if loaded {
-		return true
-	}
-	tasks := map[string]roundTask{}
-	if st != nil {
-		if _, err := st.Setting(ctx, RoundBasesKey, &tasks); err != nil {
-			return false
+	if !loaded {
+		tasks := map[string]roundTask{}
+		if st != nil {
+			if _, err := st.Setting(ctx, RoundBasesKey, &tasks); err != nil {
+				return false
+			}
 		}
+		b.mu.Lock()
+		b.tasks, b.loaded = tasks, true
+		b.mu.Unlock()
 	}
 	b.mu.Lock()
-	b.tasks, b.loaded = tasks, true
-	b.mu.Unlock()
+	defer b.mu.Unlock()
+	for todo, closed := range b.closing {
+		if t := b.tasks[todo]; closed.After(t.Closed) {
+			t.Closed, b.dirty = closed, true
+			b.tasks[todo] = t
+		}
+	}
+	clear(b.closing)
 	return true
 }
 

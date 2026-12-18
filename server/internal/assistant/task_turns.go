@@ -713,17 +713,22 @@ func (s *Service) turnStartHeard(id string) (heard, settling bool) {
 }
 
 // turnJudged keeps on the ledger the judgment written for todo's turn: c, the error when the judge could not say,
-// or skip when the hub does not judge the task. A judgment being put back (turnAgain) is on it already.
-func (s *Service) turnJudged(ctx context.Context, todo string, c taskDoneCheck, err error, skip string) {
+// or skip when the hub does not judge the task. A judgment being put back (turnAgain) is on it already. It reports
+// whether the ledger has it as it is stored, or has no turn of todo for it: false when the ledger could not be read
+// or written (a later write of the ledger may store it yet).
+func (s *Service) turnJudged(ctx context.Context, todo string, c taskDoneCheck, err error, skip string) bool {
 	b := &s.tasks.turns
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !s.turnsLocked(ctx) || b.again[todo] {
-		return
+	if !s.turnsLocked(ctx) {
+		return false
+	}
+	if b.again[todo] {
+		return true
 	}
 	e, ok := b.doc.Turns[todo]
 	if !ok || e.State != turnDone {
-		return
+		return true
 	}
 	j := &turnJudged{Check: c, Run: c.run, ReasonKey: c.reasonKey, Unlinked: c.unlinked, Skip: skip, At: time.Now().UTC()}
 	if err != nil {
@@ -734,7 +739,7 @@ func (s *Service) turnJudged(ctx context.Context, todo string, c taskDoneCheck, 
 	}
 	e.Judged, e.restoreUnlinked = j, false
 	b.doc.Turns[todo] = e
-	s.saveTurnsLocked(ctx)
+	return s.saveTurnsLocked(ctx) == nil
 }
 
 // discardTurnJudgment invalidates a verdict of work superseded by new work or a
@@ -1094,15 +1099,16 @@ func (s *Service) roundProofs(ctx context.Context, t Todo, agents []proto.Sessio
 	})
 }
 
-// roundOpens are the times a round of t opened at: its creation, reopening, reviews, owner wait and pending review.
-// A judgment's own (its check) is not one: a judgment closes a round once it is written (markRound).
+// roundOpens are the times a round of t opened at: its creation, reopening, reviews and owner wait. A judgment's own
+// (its check, the review it asks for) is not one: a judgment closes a round once it is written (markRound). Nor is a
+// review asked for again without one, as when a park's wait ends: no work of the task's agents began then.
 func roundOpens(t Todo) []*time.Time {
 	opens := []*time.Time{&t.CreatedAt, t.ReopenedAt}
 	if v := t.Supervision; v != nil {
 		for _, r := range v.Reviews {
 			opens = append(opens, &r.At)
 		}
-		if opens = append(opens, v.PendingSince); v.Waits != nil {
+		if v.Waits != nil {
 			opens = append(opens, &v.Waits.At)
 		}
 	}
@@ -1141,17 +1147,19 @@ func (s *Service) roundLink(ctx context.Context, t Todo) taskapp.RoundLink {
 // written (RoundBases.Linked), its round opens (a review, a wait, a reopening) or is closed by a judgment written at
 // closed (zero: none), and for a held child.
 func (s *Service) markRound(ctx context.Context, id string, closed time.Time) {
-	t, ok := s.todoNow(id)
-	if !ok || t.DoneAt != nil {
-		return
-	}
-	linked := map[[2]string]time.Time{}
-	for _, a := range t.Agents {
-		if a.active() {
-			linked[[2]string{a.MachineID, a.SessionID}] = a.LinkedAt
+	s.tasks.rounds.Mark(ctx, s.store(), id, closed, func() (time.Time, map[[2]string]time.Time, bool) {
+		t, ok := s.todoNow(id) // read by Mark once no other Mark of it is going: the task as it is then
+		if !ok || t.DoneAt != nil {
+			return time.Time{}, nil, false
 		}
-	}
-	s.tasks.rounds.Mark(ctx, s.store(), id, closed, taskapp.RoundOpened(roundOpens(t)), linked, s.machineFresh, func(c proto.Session) (string, bool) {
+		linked := map[[2]string]time.Time{}
+		for _, a := range t.Agents {
+			if a.active() {
+				linked[[2]string{a.MachineID, a.SessionID}] = a.LinkedAt
+			}
+		}
+		return taskapp.RoundOpened(roundOpens(t)), linked, true
+	}, s.machineFresh, func(c proto.Session) (string, bool) {
 		items, ok := s.lastTurnItems(ctx, c.MachineID, c.SessionID)
 		return taskapp.RoundEnd(items), ok
 	})

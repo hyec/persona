@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -75,7 +76,7 @@ func markOn(b *RoundBases, st RoundStore, todo string, closed, opened, linked ti
 	for _, l := range links {
 		m[[2]string{"box", l}] = linked
 	}
-	b.Mark(context.Background(), st, todo, closed, opened, m, fresh, read)
+	b.Mark(context.Background(), st, todo, closed, func() (time.Time, map[[2]string]time.Time, bool) { return opened, m, true }, fresh, read)
 }
 
 func session(id string) proto.Session { return proto.Session{MachineID: "box", SessionID: id} }
@@ -401,6 +402,192 @@ func TestRoundBasesConcurrencyWriteFailureAndGrowth(t *testing.T) {
 			if _, r := roundOf(&after, st, "todo", opened, opened, "parent")(session("parent"), "k2"); !r.Counts() {
 				t.Errorf("%s: a failed write was not written again: the start is lost after a restart", name)
 			}
+		}
+	})
+}
+
+// roundTaskState is a task as Mark's caller reads it, written to as the service writes its links: Linked under the same
+// lock as the link itself.
+type roundTaskState struct {
+	mu     sync.Mutex
+	opened time.Time
+	links  map[[2]string]time.Time
+}
+
+func (r *roundTaskState) link(b *RoundBases, todo, id string, at, was time.Time, started bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.links == nil {
+		r.links = map[[2]string]time.Time{}
+	}
+	r.links[[2]string{"box", id}] = at
+	b.Linked(todo, session(id), at, was, started)
+}
+
+func (r *roundTaskState) read() (time.Time, map[[2]string]time.Time, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.opened, maps.Clone(r.links), true
+}
+
+// TestRoundBasesMarkReadsTheTaskItself: a Mark reads the task once no other Mark of it is going, so one that waited
+// keeps the start another just wrote, and the writes of links it read the task without wait for the Mark after them;
+// a write that was undone goes; a judgment that closes a round while the store cannot be read closes it once it can be;
+// and an unproven stopped row ranks below every proven clean one.
+func TestRoundBasesMarkReadsTheTaskItself(t *testing.T) {
+	ctx := context.Background()
+	t.Run("a_waiting_mark_keeps_a_link_written_meanwhile", func(t *testing.T) {
+		st := &memoryRoundStore{}
+		opened := time.Now().UTC().Add(-time.Minute)
+		tA, tB := opened.Add(time.Second), opened.Add(2*time.Second)
+		var b RoundBases
+		var task roundTaskState
+		task.opened = opened
+		task.link(&b, "todo", "A", tA, time.Time{}, false)
+		reading, release := make(chan struct{}), make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() { // A's Mark, reading A's end while another Mark waits for it
+			b.Mark(ctx, st, "todo", time.Time{}, task.read, online, func(proto.Session) (string, bool) {
+				close(reading)
+				<-release
+				return "a1", true
+			})
+		})
+		<-reading
+		var reads atomic.Int32
+		wg.Go(func() { // a Mark its caller asked for when only A was linked
+			b.Mark(ctx, st, "todo", time.Time{}, task.read, online, func(proto.Session) (string, bool) { reads.Add(1); return "unexpected", true })
+		})
+		task.link(&b, "todo", "B", tB, time.Time{}, true) // B, started for the task, linked meanwhile
+		wg.Go(func() {
+			b.Mark(ctx, st, "todo", time.Time{}, task.read, online, func(proto.Session) (string, bool) { reads.Add(1); return "unexpected", true })
+		})
+		close(release)
+		wg.Wait()
+		if n := reads.Load(); n != 0 {
+			t.Fatalf("reads = %d, want none: B was started for the task and A was read", n)
+		}
+		for _, b := range []*RoundBases{&b, {}} { // and after a restart
+			link := roundOf(b, st, "todo", opened, tB, "A", "B")
+			if _, r := link(session("B"), "b1"); !r.Counts() {
+				t.Fatalf("B's start was lost: known=%v base=%q", r.known, r.base)
+			}
+			if _, r := link(session("A"), "a1"); !r.Earlier() {
+				t.Fatalf("A's start was lost: known=%v base=%q", r.known, r.base)
+			}
+		}
+	})
+	t.Run("writes_after_the_task_was_read_wait_for_the_next_mark", func(t *testing.T) {
+		st := &memoryRoundStore{}
+		opened := time.Now().UTC().Add(-time.Hour)
+		t0, t1 := opened.Add(time.Minute), time.Now().UTC()
+		var b RoundBases
+		var task roundTaskState
+		task.opened = opened
+		task.link(&b, "todo", "P", t0, time.Time{}, false)
+		b.Mark(ctx, st, "todo", time.Time{}, task.read, online, func(proto.Session) (string, bool) { return "k1", true })
+
+		// A Mark reads the task as P was at t0; right after, P is linked again (it stayed linked: its start is
+		// carried) and S is started for the task. The Mark must leave both writes to the Mark that sees them.
+		reads := 0
+		b.Mark(ctx, st, "todo", time.Time{}, func() (time.Time, map[[2]string]time.Time, bool) {
+			opened, links, ok := task.read()
+			task.link(&b, "todo", "P", t1, t0, false)
+			task.link(&b, "todo", "S", t1, time.Time{}, true)
+			return opened, links, ok
+		}, online, func(proto.Session) (string, bool) { reads++; return "k2", true })
+		b.Mark(ctx, st, "todo", time.Time{}, task.read, online, func(c proto.Session) (string, bool) {
+			reads++
+			if c.SessionID == "P" {
+				return "k2", true // P's round 2 turn, already over
+			}
+			return "s1", true
+		})
+		if reads != 0 {
+			t.Fatalf("reads = %d, want none: P's start is carried and S was started for the task", reads)
+		}
+		link := roundOf(&b, st, "todo", opened, t1, "P", "S")
+		if _, r := link(session("P"), "k2"); !r.Counts() {
+			t.Errorf("P's carried start was lost: known=%v base=%q", r.known, r.base)
+		}
+		if _, r := link(session("S"), "s1"); !r.Counts() {
+			t.Errorf("S's start was lost: known=%v base=%q", r.known, r.base)
+		}
+		if n := len(b.linked["todo"]); n != 0 {
+			t.Errorf("writes left after the Mark that saw them: %d", n)
+		}
+	})
+	t.Run("an_undone_link_write_goes", func(t *testing.T) {
+		st := &memoryRoundStore{}
+		opened := time.Now().UTC().Add(-time.Hour)
+		var b RoundBases
+		var task roundTaskState
+		task.opened = opened
+		task.link(&b, "todo", "P", opened.Add(time.Minute), time.Time{}, false)
+		b.Linked("todo", session("S"), time.Now().UTC(), time.Time{}, true) // its store write failed: undone, never in the task
+		reads := 0
+		b.Mark(ctx, st, "todo", time.Time{}, task.read, online, func(proto.Session) (string, bool) { reads++; return "k1", true })
+		if reads != 1 || len(b.linked["todo"]) != 0 {
+			t.Fatalf("reads = %d, writes left = %d: want P read once and S's undone write gone", reads, len(b.linked["todo"]))
+		}
+	})
+	t.Run("a_judgment_closes_its_round_once_the_store_can_be_read", func(t *testing.T) {
+		st := &memoryRoundStore{}
+		opened := time.Now().UTC().Add(-time.Hour)
+		var b RoundBases
+		mark(&b, st, "todo", time.Time{}, opened, opened, func(proto.Session) (string, bool) { return "", true }, "parent")
+
+		var after RoundBases // a restart, with the store down as a judgment closes the round
+		st.mu.Lock()
+		st.down = true
+		st.mu.Unlock()
+		judged := time.Now().UTC()
+		mark(&after, st, "todo", judged, opened, opened, func(proto.Session) (string, bool) { return "k1", true }, "parent")
+		st.mu.Lock()
+		st.down = false
+		st.mu.Unlock()
+		after.Keep(ctx, st, func(string) bool { return true })
+		for _, b := range []*RoundBases{&after, {}} {
+			if closed, _ := b.Of(ctx, st, "todo"); !closed.Equal(judged) {
+				t.Fatalf("closed = %v, want the judgment's %v", closed, judged)
+			}
+			if _, r := roundOf(b, st, "todo", opened, opened, "parent")(session("parent"), "k1"); r.Counts() {
+				t.Fatal("the judged end k1 still counts for the next round")
+			}
+		}
+	})
+	t.Run("rank_order_live_clean_earlier_unproven_aborted", func(t *testing.T) {
+		now := time.Now().UTC()
+		history := func(id string, sub bool, at time.Time) proto.Session {
+			return proto.Session{MachineID: "box", SessionID: id, Status: proto.StatusOffline, SourceKind: "codex_history", IsSubagent: sub,
+				Capabilities: &proto.SessionCapabilities{Read: true}, UpdatedAt: at}
+		}
+		live := proto.Session{MachineID: "box", SessionID: "live", Status: proto.StatusIdle, UpdatedAt: now}
+		clean, earlier := history("clean", false, now), history("earlier", false, now)
+		unproven, aborted := history("unproven", false, now.Add(time.Minute)), history("aborted", true, now.Add(2*time.Minute))
+		link := NewRoundLink([]*time.Time{&now},
+			func(c proto.Session) (bool, time.Time, bool) { return true, now, c.IsSubagent },
+			func(proto.Session) (string, time.Time, bool) { return "k0", now, true })
+		p := NewRoundProofs([]proto.Session{live, clean, earlier, unproven, aborted}, link, func(c proto.Session) (bool, bool, string) {
+			switch c.SessionID {
+			case "clean":
+				return true, false, "k1"
+			case "earlier":
+				return true, false, "k0"
+			case "aborted":
+				return false, true, ""
+			}
+			return false, false, ""
+		})
+		if p.Rank(live) != 0 || p.Rank(clean) != 1 || p.Rank(earlier) != 2 || p.Rank(unproven) != 3 || p.Rank(aborted) != 4 {
+			t.Fatalf("ranks: live=%d clean=%d earlier=%d unproven=%d aborted=%d",
+				p.Rank(live), p.Rank(clean), p.Rank(earlier), p.Rank(unproven), p.Rank(aborted))
+		}
+		if pick, ok := SelectRankedSession([]proto.Session{aborted, unproven, earlier, clean, live}, p.Rank); !ok || pick.SessionID != "live" {
+			t.Fatalf("picked %q, want live", pick.SessionID)
+		}
+		if pick, ok := SelectRankedSession([]proto.Session{aborted, unproven, earlier, clean}, p.Rank); !ok || pick.SessionID != "clean" {
+			t.Fatalf("picked %q, want clean over an unproven stopped row", pick.SessionID)
 		}
 	})
 }

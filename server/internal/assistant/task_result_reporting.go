@@ -213,6 +213,12 @@ func (s *Service) replaceDeferredTaskAction(ctx context.Context, id string, expe
 // come here, after checking that the Agent is stopped. Both use the same ledger
 // receipt and normal supervisor routing, under the lock used for new work.
 func (s *Service) resumeDeferredTaskAction(ctx context.Context, t Todo, expected taskTurn) bool {
+	var closed time.Time // once the review is asked for: the round the judgment closes (markRound), past the lock
+	defer func(id string) {
+		if !closed.IsZero() {
+			s.markRound(ctx, id, closed)
+		}
+	}(t.ID)
 	s.tasks.completionMu.Lock()
 	defer s.tasks.completionMu.Unlock()
 	e, ok := s.turnOf(ctx, t.ID)
@@ -260,7 +266,9 @@ func (s *Service) resumeDeferredTaskAction(ctx context.Context, t Todo, expected
 		}
 		return err == nil
 	}
-	s.superviseJudged(ctx, t, e.Work, c, nil)
+	if s.superviseJudged(ctx, t, e.Work, c, nil) {
+		closed = time.Now().UTC()
+	}
 	s.todosChanged(ctx)
 	now, _ := s.turnOf(ctx, t.ID)
 	if now.Signal != nil {
