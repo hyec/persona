@@ -999,9 +999,9 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 	// With the reservation, under the task lock: no look sees the one without the other (turnStartHeard), and the
 	// sweep leaves this turn alone while its end is handled here. The mark is in memory: nothing here waits for the
 	// ledger, whose mutex is held across its database writes (turnsState's lock order, task_turns.go).
-	s.taskJudging(t.ID, 1)
+	s.tasks.turns.judging.Add(t.ID, 1)
 	s.tasks.mu.Unlock()
-	defer s.taskJudging(t.ID, -1)
+	defer s.tasks.turns.judging.Add(t.ID, -1)
 	// Reserve first: resumed-work idle retraction may wait on the turn ledger, and a look must be able to observe this
 	// receipt while that ledger is held. The task's other work still happens before its receipt is written.
 	if missedStart {

@@ -320,12 +320,13 @@ type turnsState struct {
 	recovering map[string]bool
 	tries      map[string]int
 	retry      map[turnRecoveryKey]turnRetry
-	// judging: the end of a turn of the task is being handled (taskJudging). Under jmu, not mu: it is set with the
-	// receipt's reservation and read with it under the task lock (settleTurn, turnStartHeard), which must not wait
+	// judging: the end of a turn of the task is being handled, from its receipt's reservation to its judgment
+	// (settleTurn, autoFinishTask); a service that stops waits for it (drainInflight). Its lock is a leaf: it is set with
+	// the receipt's reservation and read with it under the task lock (settleTurn, turnStartHeard), which must not wait
 	// for the ledger. The ledger's own looks read it with mu held (settling), so what they read of the ledger and of
 	// the marks is still one moment's.
+	judging taskapp.Judging
 	jmu     sync.Mutex
-	judging map[string]int
 	// out: a done judgment of the task is being made (autoFinishTask), under jmu. A look that takes the same turn up
 	// again does not ask the model alongside it: it leaves a follow-up that judges the turn when that judgment ends
 	// without landing (turnAgain, #13711). The mark is gone once the judgment lands, fails or times out, so a turn is
@@ -422,12 +423,10 @@ func (s *Service) startBeforeTakenTurn(todo, machine, session string, row startR
 		row.Rev < e.Rev && !row.At.After(e.Seen)
 }
 
-// settling: the end of a turn of todo is being handled right now (taskJudging). Callable with the task lock or the
-// ledger's mutex held, or neither (jmu is a leaf).
+// settling: the end of a turn of todo is being handled right now (judging). Callable with the task lock or the
+// ledger's mutex held, or neither (its lock is a leaf).
 func (b *turnsState) settling(todo string) bool {
-	b.jmu.Lock()
-	defer b.jmu.Unlock()
-	return b.judging[todo] > 0
+	return b.judging.Has(todo)
 }
 
 // turnRetry: n looks at row look, over the node's connection that began at conn, could not finish; the next is due
@@ -492,8 +491,11 @@ func (s *Service) turnsLoadLocked(ctx context.Context, persistFresh bool) bool {
 	return true
 }
 
-// saveTurnsLocked writes the ledger; b.mu is held.
+// saveTurnsLocked writes the ledger, unless it was not read again since a write of it failed (storeTurnsLocked); b.mu is held.
 func (s *Service) saveTurnsLocked(ctx context.Context) error {
+	if !s.tasks.turns.loaded {
+		return errors.New("task turns: not read again since a write failed")
+	}
 	if st := s.store(); st != nil {
 		if err := st.PutSetting(ctx, taskTurnsKey, s.tasks.turns.doc); err != nil {
 			s.logf("task turns: %v", err)
@@ -529,6 +531,7 @@ func (s *Service) pruneTurns(ctx context.Context) {
 	b.mu.Unlock()
 	var gone []string
 	var activeRefs map[SessionRef]bool
+	asked := time.Now() // a close after this is of the task opened again: it stays
 	s.todos.mu.RLock()
 	if s.todos.loaded {
 		for _, id := range ids {
@@ -572,7 +575,7 @@ func (s *Service) pruneTurns(ctx context.Context) {
 		delete(b.doc.Turns, id)
 		delete(b.doc.CloseDeclines, id)
 		delete(b.doc.ResumedRecovered, id)
-		delete(b.doc.RoundsClosed, id)
+		taskapp.DeleteMatching(b.doc.RoundsClosed, func(k string, at time.Time) bool { return k == id && !at.After(asked) })
 		delete(b.resumedLooked, id)
 		delete(b.tries, id)
 		taskapp.DeleteMatching(b.placeholderFails, func(k placeholderFailKey, _ int) bool { return k.Todo == id })
@@ -719,19 +722,17 @@ func (s *Service) turnStartHeard(id string) (heard, settling bool) {
 // turnJudged keeps on the ledger the judgment written for todo's turn: c, the error when the judge could not say,
 // or skip when the hub does not judge the task. A judgment being put back (turnAgain) is on it already. One the judge
 // gave that does not close the task itself (WouldClose: the task closes, or its close waits) closes the turn's round
-// at its time, in the same write (RoundsClosed; with no turn of todo on the ledger, as for a Re-check, the close goes
-// alone): that time is answered once the write is stored (zero: none). A write that is not stored leaves the ledger
-// as it was: the turn is judged again, its round open for that.
-func (s *Service) turnJudged(ctx context.Context, todo string, c taskDoneCheck, err error, skip string) (closed time.Time) {
+// at its time, in the same write (RoundsClosed, closed; with no turn on the ledger, as for a Re-check, the close goes
+// alone). stored: the store has it (storeTurnsLocked), so what it causes may follow (applyTaskDone); not, it is judged again.
+func (s *Service) turnJudged(ctx context.Context, todo string, c taskDoneCheck, err error, skip string) (closed time.Time, stored bool) {
 	b := &s.tasks.turns
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !s.turnsLocked(ctx) || b.again[todo] {
-		return closed
+	if b.again[todo] || !s.turnsLocked(ctx) {
+		return closed, b.again[todo]
 	}
 	at, closes := time.Now().UTC(), err == nil && skip == "" && !c.WouldClose
-	e, ok := b.doc.Turns[todo]
-	if ok && e.State == turnDone {
+	if e, ok := b.doc.Turns[todo]; ok && e.State == turnDone {
 		j := &turnJudged{Check: c, Run: c.run, ReasonKey: c.reasonKey, Unlinked: c.unlinked, Skip: skip, At: at}
 		if err != nil {
 			j.Err = clip(oneLine(err.Error()), 300) // only that it failed is used again; a model service's error can be a page
@@ -739,45 +740,48 @@ func (s *Service) turnJudged(ctx context.Context, todo string, c taskDoneCheck, 
 				j.RetryAt = j.At.Add(taskDoneRecoveryInterval)
 			}
 		}
-		judged := e
-		judged.Judged, judged.restoreUnlinked = j, false
-		b.doc.Turns[todo] = judged
+		e.Judged, e.restoreUnlinked = j, false
+		b.doc.Turns[todo] = e
 	} else if !closes {
-		return closed
+		return closed, true
 	}
-	undo := func() {}
 	if closes {
-		closed, undo = at, taskapp.CloseRound(&b.doc.RoundsClosed, todo, at)
+		closed = at
+		taskapp.CloseRound(&b.doc.RoundsClosed, todo, at)
 	}
-	if s.saveTurnsLocked(ctx) != nil && !judgmentStored(ctx, s.store(), todo, at) {
-		if ok {
-			b.doc.Turns[todo] = e
-		}
-		undo()
-		return time.Time{}
+	if !storeTurnsLocked(ctx, s, func(doc taskTurnsDoc) bool {
+		j := doc.Turns[todo].Judged
+		return j != nil && j.At.Equal(at) || doc.RoundsClosed[todo].Equal(at)
+	}) {
+		return time.Time{}, false
 	}
-	return closed
+	return closed, true
 }
 
-// judgmentStored reports whether the ledger as stored has todo's judgment, or round close, of at: a write that failed
-// may have been stored all the same (an error after its commit).
-func judgmentStored(ctx context.Context, st Store, todo string, at time.Time) bool {
-	var doc taskTurnsDoc
-	found, err := st.Setting(ctx, taskTurnsKey, &doc)
-	j := doc.Turns[todo].Judged
-	return found && err == nil && (j != nil && j.At.Equal(at) || doc.RoundsClosed[todo].Equal(at))
+// storeTurnsLocked writes the ledger, a write that fails tried twice more, and says whether the store has it, as kept
+// finds in what it reads: one that still fails may be stored all the same (an error after its commit), so the ledger
+// is read again from the store, and nothing is written over what it kept. A ledger that cannot be read is read when
+// it is next used; b.mu is held.
+func storeTurnsLocked(ctx context.Context, s *Service, kept func(taskTurnsDoc) bool) bool {
+	for range 3 {
+		if s.saveTurnsLocked(ctx) == nil {
+			return true
+		}
+	}
+	s.tasks.turns.loaded = false
+	return s.turnsReadLocked(ctx) && kept(s.tasks.turns.doc)
 }
 
 // roundClosed is when a judgment of task todo last closed its round, as the ledger keeps it (ok false: it cannot be
-// read). A judgment that closed it at at is kept first: a deferred review's, once the review is asked for
-// (resumeDeferredTaskAction); a write of it that fails goes with the ledger's next.
+// read). A close at at is stored first, a deferred review's once it is released (resumeDeferredTaskAction): ok false
+// as well when the store does not have it.
 func roundClosed(ctx context.Context, s *Service, todo string, at time.Time) (closed time.Time, ok bool) {
 	b := &s.tasks.turns
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if ok = s.turnsReadLocked(ctx); ok && at.After(b.doc.RoundsClosed[todo]) {
 		taskapp.CloseRound(&b.doc.RoundsClosed, todo, at)
-		s.saveTurnsLocked(ctx)
+		ok = storeTurnsLocked(ctx, s, func(doc taskTurnsDoc) bool { return !doc.RoundsClosed[todo].Before(at) })
 	}
 	return b.doc.RoundsClosed[todo], ok
 }
@@ -1279,18 +1283,6 @@ func (s *Service) proveStoppedRound(ctx context.Context, t Todo, listed []proto.
 		p = p.Relink(s.roundLink(ctx, t))
 	}
 	return p.SettledRows(listed), p
-}
-
-// taskJudging marks the end of a turn of todo as being handled, from its receipt's reservation to its judgment
-// (taskTurnSettled, autoFinishTask; n: +1 when one starts, -1 when it ends): the sweep leaves the task alone meanwhile.
-// It is in memory only and never waits for the ledger: settleTurn calls it with the task lock held.
-func (s *Service) taskJudging(todo string, n int) {
-	b := &s.tasks.turns
-	b.jmu.Lock()
-	defer b.jmu.Unlock()
-	if b.judging[todo] += n; b.judging[todo] <= 0 {
-		delete(b.judging, todo)
-	}
 }
 
 // watchTurn looks for a supervised task's unheard turn, or retries an unsupervised task's pending judgment. It

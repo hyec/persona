@@ -489,8 +489,8 @@ func (s *Service) autoFinishTaskMode(t Todo, work time.Time, worked bool, immedi
 		s.turnJudged(ctx, t.ID, taskDoneCheck{}, nil, skip) // nothing to judge: the sweep does not ask again (task_turns.go)
 		return
 	}
-	s.taskJudging(t.ID, 1) // the sweep leaves a turn alone while it is judged (resumeTurn)
-	defer s.taskJudging(t.ID, -1)
+	s.tasks.turns.judging.Add(t.ID, 1) // the sweep leaves a turn alone while it is judged (resumeTurn)
+	defer s.tasks.turns.judging.Add(t.ID, -1)
 	defer s.judgingTurn(t.ID)() // another look at the same turn waits for this judgment (turnAgain)
 	if !worked {
 		work = t.CreatedAt
@@ -551,17 +551,20 @@ func (s *Service) autoFinishTaskMode(t Todo, work time.Time, worked bool, immedi
 	} else {
 		err = judgedErr
 	}
-	s.applyTaskDone(stateCtx, t, work, worked, c, err)
+	if !s.tasks.turns.judging.Stopped() { // a service closed applies none: the next one judges the turn (Close)
+		s.applyTaskDone(stateCtx, t, work, worked, c, err)
+	}
 }
 
 // applyTaskDone writes judgment c (err: the judge could not say) of task t, whose agents last started a turn at work
-// (worked false: not known): the verdict on the todo, where its delivery is held, and then what follows a finished
-// stretch of work. Every task waits for the main conversation's review or explicit user completion; none is closed
-// here. autoFinishTask and Re-check with apply (doneCheckRoute) end here. A task closed since that stretch began
+// (worked false: not known): the verdict on the todo, where its delivery is held, and then, once the turn ledger has
+// stored the judgment (turnJudged; unstored: it has not, and none of it follows), what follows a finished stretch of
+// work. Every task waits for the main conversation's review or explicit user completion; none is closed here.
+// autoFinishTask and Re-check with apply (doneCheckRoute) end here. A task closed since that stretch began
 // (accepted, cancelled, closed by hand, or a review that has written its acceptance and not closed the to-do yet)
 // gets none of it: the judgment is of work that is over (#7539).
-func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, worked bool, c taskDoneCheck, err error) {
-	var closed time.Time // the round the judgment closes, once the ledger stores it (turnJudged): marked past the lock
+func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, worked bool, c taskDoneCheck, err error) (unstored bool) {
+	var closed, stored = time.Time{}, false // the round the judgment closes, once the ledger stores it: marked past the lock
 	defer func() {
 		if !closed.IsZero() {
 			s.markRound(ctx, t.ID, closed)
@@ -599,7 +602,9 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 			// quiet completion instead of attaching main here. Other legacy unsupervised tasks join main below (#5732).
 			// judgeTaskDoneWith suppresses WouldClose for universal review; this legacy route alone restores main's verdict.
 			c.WouldClose = c.Verdict == verdictDone
-			closed = s.turnJudged(ctx, t.ID, c, err, "") // none when it would close the task: it closes, or its close waits
+			if closed, stored = s.turnJudged(ctx, t.ID, c, err, ""); !stored { // no close where it closes the task
+				return true
+			}
 			if err != nil {
 				if !ai.IsPaused(err) {
 					s.logf("task %s: done judge: %v (left open)", t.ID, err)
@@ -693,8 +698,10 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 	if c.DeliveryVerification != nil {
 		keepTaskCheckLocked(ctx, s, t, checkWork, c)
 	}
-	closed = s.turnJudged(ctx, t.ID, c, err, "") // on the turn's ledger before its signal: judged once, told once (task_turns.go)
-	s.superviseJudged(ctx, t, work, c, err)      // never closed here: its supervisor reviews it (supervise.go)
+	if closed, stored = s.turnJudged(ctx, t.ID, c, err, ""); stored { // on its ledger before its signal: judged once, told once
+		s.superviseJudged(ctx, t, work, c, err) // never closed here: its supervisor reviews it (supervise.go)
+	}
+	return !stored
 }
 
 // doneCheckRoute: POST /api/v1/todos/{id}/done-check runs the judgment on a todo as it is and answers it. Without
@@ -771,8 +778,7 @@ func (s *Service) doneCheckRoute() {
 				since = t.CreatedAt
 			}
 			if s.taskCompletionCurrent(ctx, t, since) { // nothing started or changed while it was judged
-				s.applyTaskDone(context.WithoutCancel(ctx), t, since, worked, c, nil)
-				applied = true
+				applied = !s.applyTaskDone(context.WithoutCancel(ctx), t, since, worked, c, nil)
 			}
 		}
 		if c.reasonKey == checkReasonAgyUnlinked {

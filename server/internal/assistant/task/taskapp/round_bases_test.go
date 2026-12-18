@@ -433,8 +433,9 @@ func (r *roundTaskState) read() (time.Time, map[[2]string]time.Time, bool) {
 // TestRoundBasesMarkReadsTheTaskItself: a Mark reads the task once no other Mark of it is going, so one that waited
 // keeps the start another just wrote, and the writes of links it read the task without wait for the Mark after them;
 // a write that was undone goes; a judgment that closes a round while the store cannot be read closes it once it can be;
-// a Mark of a task closed meanwhile records nothing; a close is kept only when it is the latest, and can be put back;
-// and an unproven stopped row ranks below every proven clean one.
+// a Mark of a task closed meanwhile records nothing; a close is kept only when it is the latest; a task opened again
+// while Keep asks whether it is open keeps what its round's Mark records; and an unproven stopped row ranks below every
+// proven clean one.
 func TestRoundBasesMarkReadsTheTaskItself(t *testing.T) {
 	ctx := context.Background()
 	t.Run("a_waiting_mark_keeps_a_link_written_meanwhile", func(t *testing.T) {
@@ -595,19 +596,57 @@ func TestRoundBasesMarkReadsTheTaskItself(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a_close_is_kept_once_and_can_be_put_back", func(t *testing.T) {
+	t.Run("a_close_is_kept_only_when_later", func(t *testing.T) {
 		var closed map[string]time.Time
 		first := time.Now().UTC()
-		undo := CloseRound(&closed, "todo", first)
-		if CloseRound(&closed, "todo", first.Add(-time.Second))(); !closed["todo"].Equal(first) {
+		CloseRound(&closed, "todo", first)
+		if CloseRound(&closed, "todo", first.Add(-time.Second)); !closed["todo"].Equal(first) {
 			t.Fatalf("an earlier close replaced a later one: %v", closed)
 		}
-		later := CloseRound(&closed, "todo", first.Add(time.Second))
-		if later(); !closed["todo"].Equal(first) {
-			t.Fatalf("putting back a later close lost the one before: %v", closed)
+		if CloseRound(&closed, "todo", first.Add(time.Second)); !closed["todo"].Equal(first.Add(time.Second)) {
+			t.Fatalf("a later close was not kept: %v", closed)
 		}
-		if undo(); len(closed) != 0 {
-			t.Fatalf("putting back the first close left %v", closed)
+	})
+	t.Run("a_task_opened_again_while_keep_asks_keeps_its_mark_and_links", func(t *testing.T) {
+		st := &memoryRoundStore{}
+		var b RoundBases
+		var task roundTaskState
+		task.opened = time.Now().UTC().Add(-time.Minute)
+		task.link(&b, "todo", "P", task.opened.Add(time.Second), time.Time{}, false)
+		b.Mark(ctx, st, "todo", time.Time{}, task.read, online, ends(map[string]string{"P": "p0"}, new(int)))
+		var reopened time.Time
+		marked := make(chan struct{})
+		b.Keep(ctx, st, func(string) bool {
+			// Read closed; opened again before Keep forgets it, with a session started for it, and its round's Mark
+			// has read it and waits for the saving lock Keep holds.
+			reopened = time.Now().UTC()
+			task.mu.Lock()
+			task.opened = reopened
+			task.mu.Unlock()
+			task.link(&b, "todo", "C", reopened, time.Time{}, true)
+			read := make(chan struct{})
+			go func() {
+				defer close(marked)
+				b.Mark(ctx, st, "todo", time.Time{}, func() (time.Time, map[[2]string]time.Time, bool) {
+					defer close(read)
+					return task.read()
+				}, online, ends(map[string]string{"P": "p1"}, new(int)))
+			}()
+			<-read
+			return false
+		})
+		<-marked
+		for _, rb := range []*RoundBases{&b, {}} {
+			closed, base := rb.Of(ctx, st, "todo")
+			link := NewRoundLink([]*time.Time{&reopened, &closed}, func(c proto.Session) (bool, time.Time, bool) {
+				return c.SessionID == "P" || c.SessionID == "C", reopened, c.SessionID == "C"
+			}, base)
+			if _, r := link(session("P"), "p2"); !r.Counts() {
+				t.Fatalf("the reopened round lost P's start: known=%v base=%q", r.known, r.base)
+			}
+			if _, r := link(session("C"), "c1"); !r.Counts() {
+				t.Fatalf("the reopened round lost the start of C, started for it: known=%v base=%q", r.known, r.base)
+			}
 		}
 	})
 	t.Run("rank_order_live_clean_earlier_unproven_aborted", func(t *testing.T) {

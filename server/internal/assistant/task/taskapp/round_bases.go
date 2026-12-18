@@ -29,17 +29,28 @@ type RoundStore interface {
 // Every write of a link records how it was written (Linked), and every change of a task's round goes through Mark, which
 // records the starts its links lack in one write: a start is read as its round opens or its link is written, and never
 // again while it stands; one task's Marks go one at a time (marking), so a start is read once. Keep forgets a closed
-// task's marking lock with the rest of it: a Mark still going then records nothing, and the task, opened again, is
-// another Mark's. The saving lock is held across its database reads and writes and never while a caller's lock is
-// taken; mu guards what is in memory and is held across nothing. The zero value is ready to use.
+// task with its marking lock, so that the task, opened again, is another Mark's: a Mark that read it before that records
+// nothing, and one that waited for the lock takes the new one. It forgets none of a task that a Mark read after Keep
+// asked whether it is open (the task may be open again), unless what that Mark read is a round that opened before, nor
+// a link written after it asked. The saving lock is held across its database reads and writes and never while a
+// caller's lock is taken; mu guards what is in memory and is held across nothing. The zero value is ready to use.
 type RoundBases struct {
 	saving, mu    sync.Mutex
 	loaded, dirty bool
 	tasks         map[string]roundTask
 	linked        map[string]map[[2]string]roundLinked // links written that no Mark has seen yet
 	written       uint64                               // how many writes of links Linked has recorded
+	reads         uint64                               // how many reads of a task Mark has begun
 	closing       map[string]time.Time                 // rounds judgments closed before the store could be read
-	marking       map[string]*sync.Mutex
+	marking       map[string]*roundMarking
+}
+
+// roundMarking is a task's marking lock, and the read of the task the last Mark that took it began (the reads counted
+// then), with when the round it read opened (zero: not read yet, or not open).
+type roundMarking struct {
+	sync.Mutex
+	read  uint64
+	round time.Time
 }
 
 // roundTask is what RoundBases keeps of a task: when its last judgment closed a round, and its links' starts.
@@ -88,22 +99,13 @@ func (b *RoundBases) Linked(todo string, c proto.Session, at, was time.Time, sta
 	b.linked[todo][key] = w
 }
 
-// CloseRound keeps in closed, by task, that a judgment closed task todo's round at at, unless it keeps a later one; undo
-// puts back what it kept before (for a write of it that failed).
-func CloseRound(closed *map[string]time.Time, todo string, at time.Time) (undo func()) {
-	was, kept := (*closed)[todo]
-	if !at.After(was) {
-		return func() {}
-	}
-	if *closed == nil {
-		*closed = map[string]time.Time{}
-	}
-	(*closed)[todo] = at
-	return func() {
-		delete(*closed, todo)
-		if kept {
-			(*closed)[todo] = was
+// CloseRound keeps in closed, by task, that a judgment closed task todo's round at at, unless it keeps a later one.
+func CloseRound(closed *map[string]time.Time, todo string, at time.Time) {
+	if at.After((*closed)[todo]) {
+		if *closed == nil {
+			*closed = map[string]time.Time{}
 		}
+		(*closed)[todo] = at
 	}
 }
 
@@ -149,24 +151,37 @@ func (b *RoundBases) Of(ctx context.Context, st RoundStore, todo string) (closed
 func (b *RoundBases) Mark(ctx context.Context, st RoundStore, todo string, closed time.Time,
 	task func() (opened time.Time, linked map[[2]string]time.Time, ok bool),
 	fresh func(machine string) bool, read func(proto.Session) (end string, ok bool)) {
-	b.mu.Lock()
-	if b.marking == nil {
-		b.marking = map[string]*sync.Mutex{}
+	var one *roundMarking
+	var written uint64 // the writes of links the task read next has, at least
+	for one == nil {
+		b.mu.Lock()
+		if b.marking == nil {
+			b.marking = map[string]*roundMarking{}
+		}
+		m := b.marking[todo]
+		if m == nil {
+			m = &roundMarking{}
+			b.marking[todo] = m
+		}
+		b.mu.Unlock()
+		m.Lock()
+		b.mu.Lock()
+		if b.marking[todo] == m { // else Keep forgot it while this Mark waited, before it read anything: the next one
+			b.reads++
+			one, written, m.read, m.round = m, b.written, b.reads, time.Time{}
+		} else {
+			m.Unlock()
+		}
+		b.mu.Unlock()
 	}
-	if b.marking[todo] == nil {
-		b.marking[todo] = &sync.Mutex{}
-	}
-	one := b.marking[todo]
-	b.mu.Unlock()
-	one.Lock()
 	defer one.Unlock()
-	b.mu.Lock()
-	written := b.written // the writes of links the task read next has, at least
-	b.mu.Unlock()
 	opened, linked, ok := task()
 	if !ok {
 		return
 	}
+	b.mu.Lock()
+	one.round = opened // what Keep finds this Mark read
+	b.mu.Unlock()
 	b.saving.Lock()
 	b.mu.Lock()
 	if b.marking[todo] != one { // the task closed since it was read (Keep): what this Mark read is of a round that is over
@@ -259,6 +274,9 @@ func (b *RoundBases) Mark(ctx context.Context, st RoundStore, todo string, close
 }
 
 // Keep forgets what it has of each task that open says is no longer open, and writes what an earlier write could not.
+// What it reads open for is forgotten only as it stood then: a Mark of the task that read it since, and read a round
+// that opened since or is not known yet, keeps all of it (the task was opened again: the next Keep asks again), and a
+// link written since stays.
 func (b *RoundBases) Keep(ctx context.Context, st RoundStore, open func(todo string) bool) {
 	b.saving.Lock()
 	defer b.saving.Unlock()
@@ -268,16 +286,29 @@ func (b *RoundBases) Keep(ctx context.Context, st RoundStore, open func(todo str
 	b.mu.Lock()
 	todos := slices.AppendSeq(slices.AppendSeq(slices.Collect(maps.Keys(b.tasks)), maps.Keys(b.linked)), maps.Keys(b.marking))
 	b.mu.Unlock()
-	gone := slices.DeleteFunc(todos, open)
-	b.mu.Lock()
-	for _, todo := range gone {
-		if _, kept := b.tasks[todo]; kept {
-			b.dirty = true
+	slices.Sort(todos)
+	for _, todo := range slices.Compact(todos) {
+		b.mu.Lock()
+		reads, written, asked := b.reads, b.written, time.Now()
+		b.mu.Unlock()
+		if open(todo) {
+			continue
 		}
-		delete(b.tasks, todo)
-		delete(b.linked, todo)
-		delete(b.marking, todo)
+		b.mu.Lock()
+		if m := b.marking[todo]; m == nil || m.read <= reads || !m.round.IsZero() && m.round.Before(asked) {
+			if _, kept := b.tasks[todo]; kept {
+				b.dirty = true
+			}
+			delete(b.tasks, todo)
+			delete(b.marking, todo)
+			maps.DeleteFunc(b.linked[todo], func(_ [2]string, w roundLinked) bool { return w.n <= written })
+			if len(b.linked[todo]) == 0 {
+				delete(b.linked, todo)
+			}
+		}
+		b.mu.Unlock()
 	}
+	b.mu.Lock()
 	dirty := b.dirty
 	b.mu.Unlock()
 	if dirty {

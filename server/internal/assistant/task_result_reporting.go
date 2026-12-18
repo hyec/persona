@@ -213,7 +213,7 @@ func (s *Service) replaceDeferredTaskAction(ctx context.Context, id string, expe
 // come here, after checking that the Agent is stopped. Both use the same ledger
 // receipt and normal supervisor routing, under the lock used for new work.
 func (s *Service) resumeDeferredTaskAction(ctx context.Context, t Todo, expected taskTurn) bool {
-	var closed time.Time // once the review is asked for: the round the judgment closed (roundClosed), marked past the lock
+	var closed time.Time // the close stored as the review is released (roundClosed): its round is marked past the lock
 	defer func(id string) {
 		if !closed.IsZero() {
 			s.markRound(ctx, id, closed)
@@ -266,17 +266,19 @@ func (s *Service) resumeDeferredTaskAction(ctx context.Context, t Todo, expected
 		}
 		return err == nil
 	}
+	// The round closes now, stored before the review is asked for: after a link written again while the review waited
+	// (it carried a start read before), before a rework of the review (it opens the next round). Not stored: not asked.
+	if closed, ok = roundClosed(ctx, s, t.ID, time.Now().UTC()); !ok {
+		closed = time.Time{}
+		return false
+	}
 	s.superviseJudged(ctx, t, e.Work, c, nil)
 	s.todosChanged(ctx)
 	now, _ := s.turnOf(ctx, t.ID)
 	// An independent review can take ownership before the parent is woken.
 	latest, _ := s.todoNow(t.ID)
 	a := latest.Supervision
-	if now.Signal != nil || a != nil && a.AutoReview != nil && a.AutoReview.Work == e.Work.UTC().Format(time.RFC3339Nano) {
-		closed, _ = roundClosed(ctx, s, t.ID, j.At) // at the judgment, before the review it asks for: a review after opens a later round
-		return true
-	}
-	return false
+	return now.Signal != nil || a != nil && a.AutoReview != nil && a.AutoReview.Work == e.Work.UTC().Format(time.RFC3339Nano)
 }
 
 var errTaskResultChanged = errors.New("the task result has changed")
