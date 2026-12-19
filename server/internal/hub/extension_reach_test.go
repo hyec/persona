@@ -442,6 +442,7 @@ func TestEveryExtensionRouteIsBounded(t *testing.T) {
 		"POST /api/v1/sessions/{mid}/{sid}/queue":          "path",
 		"POST /api/v1/sessions/{mid}/{sid}/queue/send-now": "path",
 		"POST /api/v1/sessions/{mid}/{sid}/seen":           "path",
+		"POST /api/v1/sessions/{mid}/{sid}/unread-promote": "path", // and only promoted=true on a session its extension opened (promoteRoutes)
 		"POST /api/v1/sessions/{mid}/{sid}/rename":         "path",
 		"POST /api/v1/sessions/{mid}/{sid}/archive-idle":   "path",
 		"GET /api/v1/sessions/archive-idle/audit":          "manager",

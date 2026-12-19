@@ -753,7 +753,7 @@ func (h *Hub) fleetClientsRefresh() {
 
 // markSeen tells the manager the user looked at a session (an app's WebSocket seen); manual when they pressed Mark as
 // read (#7356).
-func (h *Hub) markSeen(machine, session string, manual bool, observedAt *time.Time) {
+func (h *Hub) markSeen(machine, session string, manual bool, observedAt time.Time) {
 	_ = h.notifyBus(h.sessionOwner(machine, session), assistantwire.EventSeen, assistantwire.FleetSeen{
 		MachineID:  wireids.MachineID(machine),
 		SessionID:  wireids.SessionID(session),

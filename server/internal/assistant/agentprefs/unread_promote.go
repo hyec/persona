@@ -80,9 +80,9 @@ func ParseSeenObservedAt(body io.Reader) time.Time {
 		return time.Time{}
 	}
 	var payload struct {
-		ObservedAt *time.Time `json:"observed_at"`
+		ObservedAt time.Time `json:"observed_at,omitzero"`
 	}
-	if json.Unmarshal(raw, &payload) != nil || payload.ObservedAt == nil {
+	if json.Unmarshal(raw, &payload) != nil || payload.ObservedAt.IsZero() {
 		return time.Time{}
 	}
 	return payload.ObservedAt.Round(0)

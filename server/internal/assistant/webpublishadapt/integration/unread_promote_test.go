@@ -192,7 +192,7 @@ func TestUserSpokeAutoPromotesFoldedSessionWhileQuietRulesEnabled(t *testing.T) 
 	stalePayload, _ := json.Marshal(assistantwire.FleetSeen{
 		MachineID:  machine,
 		SessionID:  sid,
-		ObservedAt: &staleAt,
+		ObservedAt: staleAt,
 	})
 	if !s.FleetEvent(ctx, assistantwire.EventSeen, stalePayload) {
 		t.Fatal("FleetEvent(EventSeen) was not handled")
@@ -207,7 +207,7 @@ func TestUserSpokeAutoPromotesFoldedSessionWhileQuietRulesEnabled(t *testing.T) 
 	freshPayload, _ := json.Marshal(assistantwire.FleetSeen{
 		MachineID:  machine,
 		SessionID:  sid,
-		ObservedAt: &freshAt,
+		ObservedAt: freshAt,
 	})
 	if !s.FleetEvent(ctx, assistantwire.EventSeen, freshPayload) {
 		t.Fatal("FleetEvent(EventSeen) fresh was not handled")

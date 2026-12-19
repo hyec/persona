@@ -2570,7 +2570,7 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 		Epoch         string          `json:"epoch"`
 		AfterSeq      int             `json:"after_seq"`
 		Manual        bool            `json:"manual"` // seen: the user pressed Mark as read (#7356)
-		ObservedAt    *time.Time      `json:"observed_at,omitempty"`
+		ObservedAt    time.Time       `json:"observed_at,omitzero"`
 
 		RequestID      string `json:"request_id"`
 		LocalMachineID string `json:"local_machine_id"`
