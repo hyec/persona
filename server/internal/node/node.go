@@ -37,11 +37,11 @@ import (
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/actionbatchgate"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
-	"github.com/nwverse/persona/server/internal/node/claudediscovery"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
 	"github.com/nwverse/persona/server/internal/node/compactbeforeinput"
 	"github.com/nwverse/persona/server/internal/node/hubwatch"
+	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/resident"
@@ -213,6 +213,8 @@ type Node struct {
 	peer           *rpc.Peer
 	logger         *log.Logger
 	toolVisibility toolVisibilityCache
+	// missingPersonaMCP bounds the zero-Persona-tool startup rebuild fallback per conversation.
+	missingPersonaMCP mcpcatalog.MissingGuard
 	// hubPersonaContracts is connection-local: Attach makes a fresh Node on each reconnect.
 	hubPersonaContracts atomic.Bool
 	// hubMCPWait gates the opt-in interim local-socket lines on the authenticated hub's advertised feature.
@@ -262,7 +264,7 @@ type Node struct {
 	claudeSearchDirsMu    sync.Mutex
 	claudeSearchDirsAt    time.Time
 	claudeSearchDirsGen   uint64
-	claudeSearchDirsCache *claudediscovery.SessionFileIndex
+	claudeSearchDirsCache *mcpcatalog.SessionFileIndex
 	// liveClaudeScans counts liveClaudes calls, each a glob+stat+proc scan of every sessions/*.json directory.
 	liveClaudeScans atomic.Int64
 	listPush        listPush // the list pushes sends ask for, one build at a time (notifySessionsSoon)

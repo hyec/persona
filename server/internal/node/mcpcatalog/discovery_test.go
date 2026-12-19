@@ -1,4 +1,4 @@
-package claudediscovery
+package mcpcatalog
 
 import (
 	"errors"

@@ -872,7 +872,6 @@ go server/internal/node/assistantrecovery core
 go server/internal/node/bgmatch core
 go server/internal/node/bridgehub core
 go server/internal/node/checkpointrewind core
-go server/internal/node/claudediscovery core
 go server/internal/node/claudemodelpick core
 go server/internal/node/clipshare core
 go server/internal/node/codexapptest core
@@ -895,6 +894,7 @@ go server/internal/node/larkgateport core
 go server/internal/node/launchhook core
 go server/internal/node/localext core
 go server/internal/node/machinesexec core
+go server/internal/node/mcpcatalog core
 go server/internal/node/modelrunreg core
 go server/internal/node/netdiag core
 go server/internal/node/nodekit core

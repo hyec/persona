@@ -254,8 +254,9 @@ var movedClusters = []struct {
 	// by W8-1d #33387 (see the node/secgate row above).
 	{"node", "node/localext", nil, nil},
 	// Terminal /model pick (#34244) and Claude session discovery (#32762) extracted from the retained claude root files.
+	// The discovery helpers now share node/mcpcatalog with the startup Persona-MCP recovery state (#35329).
 	{"node", "node/claudemodelpick", nil, nil},
-	{"node", "node/claudediscovery", nil, nil},
+	{"node", "node/mcpcatalog", nil, nil},
 	// Codex Desktop queue/Windows pipe (#32992), in-place rewrite (#32987) and recycled spare (#32756) extracted while the
 	// many retained codex_desktop*.go / codex root files and assistant.go stay as wiring.
 	{"node", "node/codexdesktop", nil, nil},
