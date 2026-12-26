@@ -477,3 +477,55 @@ test("destroyed webContents does not throw during IPC authorization, helper even
   assert.equal(state.ipcMain.listeners.has("desktop:presence"), false);
   assert.equal(state.ipcMain.handlers.has("desktop:dictation-start"), false);
 });
+
+test("Hub switching requires the owning attached main frame inside the hub and a string argument", async t => {
+  const { state, installDesktopIPC, DesktopNotifications } = await loadIPCWithStubs(t);
+  const hubUrl = "https://hub.example/persona/";
+  const win = createFakeWindow(hubUrl);
+  const calls: string[] = [];
+  const cleanup = installDesktopIPC(win as unknown as BrowserWindow, {
+    ...makeDeps(hubUrl, new DesktopNotifications(() => {})),
+    switchHub: async url => { calls.push(url); return { ok: true }; },
+  });
+  const handler = state.ipcMain.handlers.get("desktop:switch-hub")!;
+  const frame = win.webContents.mainFrame!;
+  for (const senderFrame of [null, { url: hubUrl }, { url: hubUrl, detached: true }]) {
+    assert.deepEqual(await handler({ sender: win.webContents, senderFrame }, hubUrl), { ok: false, error: "unavailable" });
+  }
+  frame.detached = true;
+  assert.deepEqual(await invoke(state, win, "desktop:switch-hub", hubUrl), { ok: false, error: "unavailable" });
+  frame.detached = false;
+  for (const url of ["https://other.example/", "https://hub.example/outside/"]) {
+    frame.url = url;
+    assert.deepEqual(await invoke(state, win, "desktop:switch-hub", hubUrl), { ok: false, error: "unavailable" });
+  }
+  frame.url = hubUrl;
+  assert.deepEqual(await handler({ sender: createFakeWindow(hubUrl).webContents, senderFrame: frame }, hubUrl), { ok: false, error: "unavailable" });
+  for (const value of [undefined, null, {}, 1, true]) {
+    assert.deepEqual(await invoke(state, win, "desktop:switch-hub", value), { ok: false, error: "unavailable" });
+  }
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await invoke(state, win, "desktop:switch-hub", "https://next.example/"), { ok: true });
+  assert.deepEqual(calls, ["https://next.example/"]);
+  win.destroyed = true;
+  assert.deepEqual(await handler({ sender: win.webContents, senderFrame: frame }, hubUrl), { ok: false, error: "unavailable" });
+  cleanup();
+  assert.equal(state.ipcMain.handlers.has("desktop:switch-hub"), false);
+});
+
+test("retired Hub switch cleanup cannot remove the replacement window's handler", async t => {
+  const { state, installDesktopIPC, DesktopNotifications } = await loadIPCWithStubs(t);
+  const old = createFakeWindow("https://first.example/");
+  const next = createFakeWindow("https://second.example/");
+  const install = (win: FakeWindow, url: string) => installDesktopIPC(win as unknown as BrowserWindow, {
+    ...makeDeps(url, new DesktopNotifications(() => {})),
+    switchHub: async () => ({ ok: false, cancelled: true }),
+  });
+  const cleanupOld = install(old, "https://first.example/");
+  const cleanupNext = install(next, "https://second.example/");
+  old.destroyed = true;
+  cleanupOld();
+  assert.deepEqual(await invoke(state, next, "desktop:switch-hub", "https://first.example/"), { ok: false, cancelled: true });
+  cleanupNext();
+  assert.equal(state.ipcMain.handlers.has("desktop:switch-hub"), false);
+});

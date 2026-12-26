@@ -68,6 +68,7 @@ const terminalLocal = Object.freeze({
 } satisfies DesktopTerminalLocal);
 const api = Object.freeze({
   version: 1,
+  switchHub(url: string) { return ipcRenderer.invoke("desktop:switch-hub", url); },
   dictationSupported() { return ipcRenderer.sendSync("desktop:dictation-supported") === true; },
   startDictation(options?: { readonly lang?: string }) { return ipcRenderer.invoke("desktop:dictation-start", options); },
   stopDictation() { ipcRenderer.send("desktop:dictation-stop"); },

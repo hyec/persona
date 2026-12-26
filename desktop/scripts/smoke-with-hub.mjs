@@ -12,7 +12,7 @@ import { startGateway } from "./smoke-gateway.mjs";
 /**
  * Development-only acceptance smoke: a real Electron process against the repository's synthetic hub, serving the built
  * web client the way the hub does, once at the origin root, once below a reverse-proxy prefix, and once with an
- * explicit Continue to a second hub origin. Every service runs on a port this script owns and is stopped by it; the hub refuses every request without a credential, and the app signs
+ * explicit Continue to a second hub origin followed by production switchHub bridge round trips. Every service runs on a port this script owns and is stopped by it; the hub refuses every request without a credential, and the app signs
  * in with a temporary pairing code made for this run.
  *
  *   node desktop/scripts/smoke-with-hub.mjs [output directory]     (default desktop/release/smoke)
@@ -92,6 +92,9 @@ async function scenario(name, { prefix, token, starting }) {
     await rm(directory, { recursive: true, force: true }); // a previous run's verdict must not stand in for this one
     await mkdir(directory, { recursive: true });
     profile = await mkdtemp(join(tmpdir(), "persona-desktop-e2e-"));
+    // The synthetic absent-Link scenario must not probe or depend on the developer's installed local service.
+    const personaHome = join(profile, "persona-home");
+    await mkdir(personaHome, { recursive: true });
     const started = await starting;
     if (started.error) throw started.error;
     hub = started.hub;
@@ -119,7 +122,7 @@ async function scenario(name, { prefix, token, starting }) {
     const child = spawn(electron, args, {
       cwd: desktop,
       env: {
-        ...process.env, PERSONA_HUB_URL: gateway.url, PERSONA_DESKTOP_DISABLE_UPDATE: "1", PERSONA_DESKTOP_E2E: directory,
+        ...process.env, PERSONA_HOME: personaHome, PERSONA_HUB_URL: gateway.url, PERSONA_DESKTOP_DISABLE_UPDATE: "1", PERSONA_DESKTOP_E2E: directory,
         PERSONA_DESKTOP_E2E_SCENARIO: name, PERSONA_DESKTOP_E2E_MOCK: `http://127.0.0.1:${hub.port}`, PERSONA_DESKTOP_E2E_TOKEN: token,
         ...(other && otherGateway ? {
           PERSONA_DESKTOP_E2E_OTHER_MOCK: `http://127.0.0.1:${other.port}`,

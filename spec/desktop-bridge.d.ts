@@ -233,7 +233,15 @@ export interface DesktopTerminalLocal {
   close(handle: string): Promise<void>;
 }
 
+export interface DesktopSwitchHubResult {
+  readonly ok: boolean;
+  readonly cancelled?: boolean;
+  readonly error?: string;
+}
+
 export interface DesktopBridge {
+  /** Replace the hub window in its own persistent session. Absent in older version-1 shells. */
+  switchHub?(url: string): Promise<DesktopSwitchHubResult>;
   dictationSupported?(): boolean;
   startDictation?(options?: { readonly lang?: string }): Promise<{ readonly ok: boolean; readonly error?: DesktopDictationErrorCode }>;
   stopDictation?(): void;

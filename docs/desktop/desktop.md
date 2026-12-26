@@ -45,6 +45,27 @@ Preloads expose fixed operations, not arbitrary IPC, WebSocket messages, paths, 
 
 **Compatibility rule:** the desktop application may update more slowly than the hub-hosted web it loads. Version 1 therefore only adds capabilities. The web checks for an additive method or field before using it and keeps its browser fallback when an older desktop does not provide it. `openLocalSettings` is such an optional addition: without it, the Settings entry stays absent. A removed or incompatible method, parameter, return value or meaning requires incrementing `version` and an explicit migration, never silently changing the version-1 contract.
 
+The optional version-1 `switchHub(url)` bridge serves Assistant and Agents users who move between configured
+Persona servers (#42370). The existing switcher, Settings server list and sign-in list use it when available;
+custom navigation callbacks, browsers and older desktop shells keep their existing navigation behavior. No menu
+entry, layout or single-server default changes. Older Hub pages are not intercepted: their `will-navigate`
+behavior stays unchanged.
+
+The main process authorizes only the current window's attached main frame inside its Hub origin and path. It
+accepts bounded HTTP(S) addresses without credentials, normalizes the base path and carries only a nonempty,
+valid JSON-array `#hubs=` parameter. Query parameters, tokens and other fragment keys are dropped. Switching to
+the identical base address is a no-op. A native warning in English, Simplified Chinese or Japanese asks before
+ending an active call or meeting recording; Cancel leaves the existing window alive.
+
+Switches run serially. The old route controller stops and its window is destroyed before creating one window in
+the target's persistent `hubPartition`, including a separate partition for a different base path on the same origin.
+Returning to a Hub reuses its sign-in storage. Saved multi-address candidates are indexed by primary address in
+`desktop-state.json`'s optional `hubRoutes` map; the legacy active `hubRoute` field remains readable and writable.
+Setup updates both, and switching consults the target's saved route before loading. No new runtime path is added.
+Only a successful load and save commits the active connection. A failed switch restores the previous Hub and its
+route without overwriting saved connection state, explains the failure, and opens the existing recovery screen if
+the previous Hub cannot load either. Local setup connection attempts and bridge switches cannot overlap.
+
 On macOS, the optional `terminalLocal` capability lets the Agents terminal read output from the local Node after the Hub authorizes the existing subscription. The main process checks ownership and POSIX permissions on the account's `~/.persona/node.sock` path and rejects symlinks. `prepare` checks the canonical machine ID with `ping` before opening the output socket and returns `not_local` for any other machine. `confirm` checks the socket proof against the Hub's commitment. Each handle binds the output to the exact subscription ID in main. `read` returns bounded batches with `epoch`, `seq`, `full`, `cols`, `rows` and `data`. `close` is idempotent. Reloading, leaving the Hub path, a renderer crash or closing the window releases the document's handles.
 
 The Hub WebSocket remains the path for subscription, input, resize and replay. This bridge requires the canonical machine ID and the standard local service path. An unavailable or incompatible local service leaves the normal Hub transport available. The bridge is an additive shell capability that a Hub-hosted renderer can opt into.

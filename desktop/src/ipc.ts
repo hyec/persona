@@ -1,3 +1,4 @@
+import type { DesktopSwitchHubResult } from "../../spec/desktop-bridge.js";
 import { app, ipcMain, Notification } from "electron";
 import { DesktopDictation, dictationHelperPath } from "./dictation.js";
 import { DesktopMeetingTranscription, meetingTranscriptionHelperPath } from "./meeting-transcription.js";
@@ -63,6 +64,7 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   readonly notifications: DesktopNotifications;
   readonly presence: () => { active: boolean; notifies: boolean };
   readonly openLocalSettings: () => void;
+  readonly switchHub?: (url: string) => Promise<DesktopSwitchHubResult>;
   /** This window's routes, which wait until its page listens (page-routes.ts, #10282). */
   readonly routes: PageRoutes;
   /** The island at the MacBook notch (#7669, island.ts): its status, turning it on or off (kept), the web's state. */
@@ -103,13 +105,17 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   const onQuit = (event: Electron.Event) => { if (!event.defaultPrevented) cleanupDictation(); }; // kept on: nothing ends
   app.on("before-quit", onQuit);
   const names = ["desktop:dictation-supported", "desktop:dictation-stop", "desktop:dictation-cancel", "desktop:meeting-transcribe-supported", "desktop:meeting-transcribe-pause", "desktop:meeting-transcribe-stop", "desktop:meeting-transcribe-cancel", "desktop:notification-permission", "desktop:badge", "desktop:notify", "desktop:notifications-clear", "desktop:notification-close", "desktop:presence", "desktop:open-local-settings", "desktop:island-state", "desktop:page-started", "desktop:notification-listening", "desktop:window-chrome", "desktop:surface-style", "desktop:theme-source", "desktop:live", "desktop:ring", "desktop:ring-stop", "desktop:html-sandbox-status"];
-  const handlers = ["desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set", "desktop:html-sandbox-open", "desktop:html-sandbox-update", "desktop:html-sandbox-close"];
+  const handlers = ["desktop:switch-hub", "desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set", "desktop:html-sandbox-open", "desktop:html-sandbox-update", "desktop:html-sandbox-close"];
   const releaseOwnership = ipcOwner.install();
   for (const name of names) ipcMain.removeAllListeners(name);
   for (const name of handlers) ipcMain.removeHandler(name);
   const listen = (name: string, handler: Parameters<typeof ipcMain.on>[1]) => {
     ipcMain.on(name, handler);
   };
+  ipcMain.handle("desktop:switch-hub", (event, url: unknown) => {
+    if (!authorized(event) || typeof url !== "string" || !deps.switchHub) return { ok: false, error: "unavailable" };
+    return deps.switchHub(url);
+  });
   listen("desktop:dictation-supported", event => { event.returnValue = authorized(event) && dictation.supported(); });
   listen("desktop:dictation-stop", event => { if (authorized(event)) dictation.stop(); });
   listen("desktop:dictation-cancel", event => { if (authorized(event)) dictation.cancel(); });

@@ -2652,3 +2652,16 @@ frame (no `more_after`, no `batch_more`, no hole) has joined on. An update of th
 about what follows it, so the time also stays while missing items are owed or a read is on its way. Clear the time when the
 newest page comes in instead of hiding it: a later rewrite would show it again. A page held back still gets the older
 history from IndexedDB, or a reader without the hub has nothing to scroll through.
+
+## Desktop Hub changes must replace the session and contain menu rejections (#42370)
+
+- A different Hub base path on the same origin still needs its own persistent Electron partition. Reuse the window
+  replacement lifecycle, and stop route recovery before switching so an old probe cannot restore a retired owner.
+- Keep the legacy Setup persistence statement intact when extending its state: source-level regression tests pin its
+  `hub`, `hubRoute` and pin-spread order. Add the per-Hub map after those fields rather than weakening the assertions.
+- A menu invokes `onSelect` without awaiting it. Catch switch failures at that boundary, while leaving `goToHub`
+  rejecting for the server lists that already show errors and release their busy state.
+- A collapsible settings group puts its disclosure button before the action row. Desktop smoke drivers must expand
+  the group and click its `data-row` action; selecting the first button only opens the group and never calls the bridge.
+- Give each synthetic desktop run an empty Persona home as well as a fresh Electron profile. An installed local
+  Link service must not control the absent-Link assertion or be probed by the smoke driver.

@@ -1,3 +1,4 @@
+import { HubSwitcher, savedHubRoutes, type HubConnection } from "./hub-switch.js";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { BrowserWindow, Menu, app, desktopCapturer, dialog, nativeTheme, net, protocol, screen, shell, powerMonitor, powerSaveBlocker, Notification } from "electron";
@@ -70,6 +71,8 @@ let desktopStrings: DesktopStrings;
 let entries: EntryPreferences;
 let hub: HubAddress | undefined;
 let hubRoute: SavedHubRoute | undefined;
+let hubRoutes: Record<string, SavedHubRoute> = {};
+let switchingHub = false;
 let routeController: HubRouteController | undefined;
 let controllerRoute: SavedHubRoute | undefined;
 const routePreferences = new WeakMap<SavedHubRoute, HubRoutePreferences>();
@@ -263,10 +266,74 @@ async function pickSavedRoute(route: SavedHubRoute, signal?: AbortSignal): Promi
   return (await pickRoute(candidates, options))?.hub;
 }
 
+async function openSwitchedHub(target: HubConnection, initialURL?: string): Promise<void> {
+  if (quitting) throw new Error("The desktop app is closing.");
+  stopRouteController();
+  await replaceMainWindow(target.hub, window => window.destroy());
+  hub = target.hub;
+  hubRoute = target.route;
+  pendingInitialURL = initialURL ? { origin: hub.url.origin, href: initialURL } : undefined;
+  const loaded = await showMain();
+  if (!loaded || loaded !== mainWindow || loaded.isDestroyed() || quitting) throw new Error("The hub could not open.");
+}
+
+const hubSwitcher = new HubSwitcher({
+  current: () => hub ? { hub, route: hubRoute } : undefined,
+  available: () => !quitting && (!setupWindow || setupWindow.isDestroyed()),
+  confirm: () => {
+    if (!live.busy()) return true;
+    return dialog.showMessageBoxSync({
+      type: "warning",
+      message: live.get().call ? desktopStrings.switch_hub_live_call! : desktopStrings.switch_hub_live_recording!,
+      detail: desktopStrings.switch_hub_live_detail!,
+      buttons: [desktopStrings.switch_hub_live_switch!, desktopStrings.quit_live_cancel!],
+      defaultId: 1,
+      cancelId: 1,
+    }) === 0;
+  },
+  active: value => {
+    switchingHub = value;
+    if (value) stopRouteController();
+    else syncRouteController();
+  },
+  resolve: async target => {
+    const targetRoute = parseSavedHubRoute(hubRoutes[target.url.href], {
+      expectedPrimary: target, allowLoopbackHTTP: allowLoopbackVia(),
+    });
+    const next = targetRoute ? await pickSavedRoute(targetRoute) ?? target : target;
+    return { hub: next, route: targetRoute };
+  },
+  open: openSwitchedHub,
+  persist: async (target, previous) => {
+    const nextRoutes = { ...hubRoutes };
+    if (previous.route) nextRoutes[previous.route.primary] = previous.route;
+    if (target.route) nextRoutes[target.route.primary] = target.route;
+    await store().update({ hub: target.route?.primary ?? target.hub.url.href, hubRoute: target.route, hubRoutes: nextRoutes });
+    hubRoutes = nextRoutes;
+  },
+  recovery: async () => {
+    // openSwitchedHub restored the prior owner before its load failed. Keep its saved state for Retry.
+    stopRouteController();
+    const failed = mainWindow;
+    mainWindow = undefined;
+    hubWindow.replace();
+    pendingInitialURL = undefined;
+    if (failed && !failed.isDestroyed()) failed.destroy();
+    connectionFailed = true;
+    if (!quitting) await showSetup();
+  },
+  error: kind => desktopStrings[`switch_hub_${kind}`]!,
+  report: detail => { if (!quitting) dialog.showMessageBoxSync({ type: "error", message: desktopStrings.switch_hub_failed!, detail }); },
+});
+
+function switchHub(rawUrl: string) {
+  return hubSwitcher.switchHub(rawUrl);
+}
+
 async function rerouteTo(target: HubAddress, signal: AbortSignal, reason: "latency" | "failure"): Promise<boolean> {
   const route = hubRoute;
   const previousHub = hub;
-  if (signal.aborted || quitting || !route || !previousHub || previousHub.url.href === target.url.href) return false;
+  if (signal.aborted || quitting || switchingHub || !route || !previousHub || previousHub.url.href === target.url.href) return false;
   if (!mainWindow || mainWindow.isDestroyed()) return false;
   if (setupWindow && !setupWindow.isDestroyed()) return false;
   const network = routeNetwork();
@@ -279,7 +346,7 @@ async function rerouteTo(target: HubAddress, signal: AbortSignal, reason: "laten
   }
   const replacement = replaceMainWindow(target, window => window.destroy());
   const generation = hubWindow.generation;
-  const ownsTarget = () => hubRoute === route && hubWindow.generation === generation && hub?.url.href === target.url.href;
+  const ownsTarget = () => !switchingHub && hubRoute === route && hubWindow.generation === generation && hub?.url.href === target.url.href;
   try {
     await replacement;
     if (!ownsTarget() || quitting) return false;
@@ -304,7 +371,7 @@ async function rerouteTo(target: HubAddress, signal: AbortSignal, reason: "laten
 }
 
 function syncRouteController(): void {
-  if (quitting || !hub || !hubRoute || !mainWindow || mainWindow.isDestroyed()) {
+  if (quitting || switchingHub || !hub || !hubRoute || !mainWindow || mainWindow.isDestroyed()) {
     stopRouteController();
     return;
   }
@@ -604,11 +671,12 @@ async function showMain(): Promise<BrowserWindow | undefined> {
     // The partition is immutable, so derive authorization from this window's actual origin, never a later global hub.
     hub: () => {
       const url = current.webContents.getURL();
-      if (owner && inHub(owner, url)) return owner;
-      try { return parseHubAddress(url); } catch { return undefined; }
+      if (current === mainWindow && owner && inHub(owner, url)) return owner;
+      return undefined;
     },
     presence: () => desktopPresence(powerMonitor.getSystemIdleTime(), screenLocked, Notification.isSupported()),
-    openLocalSettings: () => { void showSetup(); },
+    openLocalSettings: () => { if (!switchingHub) void showSetup(); },
+    switchHub: raw => current === mainWindow && !current.isDestroyed() ? switchHub(raw) : Promise.resolve({ ok: false, error: desktopStrings.switch_hub_unavailable! }),
     routes,
     island: {
       status: () => island.status(),
@@ -796,6 +864,7 @@ async function showSetup(): Promise<void> {
       if (isValidPin(pin.fp)) verifiedLinkPins.set(pin.origin, pin.fp);
     },
     connect: async (raw: string): Promise<ConnectResponse> => {
+      if (switchingHub) return { ok: false, error: desktopStrings.switch_hub_unavailable! };
       const parsed = parseConnectInput(raw, { allowLoopbackHTTP: allowLoopbackVia() });
       if (parsed.kind === "link-pair") {
         return {
@@ -872,6 +941,7 @@ async function showSetup(): Promise<void> {
       let generation: number | undefined;
       const run = async (): Promise<ConnectResponse> => {
       if (quitting || setup.isDestroyed()) return { ok: false, replaced: true, error: "The hub connection was replaced before it finished." };
+      if (switchingHub) return { ok: false, error: desktopStrings.switch_hub_unavailable! };
       const previousHub = hub;
       const previousRoute = hubRoute;
       const previousPins = { ...hubPins };
@@ -906,7 +976,10 @@ async function showSetup(): Promise<void> {
             hub: nextRoute?.primary ?? next.url.href,
             hubRoute: nextRoute,
             ...(verifiedPin || parsed.altPins ? { pins: hubPins } : {}),
+            hubRoutes: { ...hubRoutes, ...(previousRoute ? { [previousRoute.primary]: previousRoute } : {}), ...(nextRoute ? { [nextRoute.primary]: nextRoute } : {}) },
           });
+          if (previousRoute) hubRoutes[previousRoute.primary] = previousRoute;
+          if (nextRoute) hubRoutes[nextRoute.primary] = nextRoute;
         } catch (error) {
           // Do not leave a live window using a hub that the setup state no longer owns.
           if (generation === hubWindow.generation && hub?.url.href === next.url.href) {
@@ -1029,7 +1102,7 @@ else {
       prepareQuit: () => { quitting = true; },
       mayQuit,
     });
-    const saved = await store().read<SavedEntries & { hub?: string; hubRoute?: unknown; pins?: Record<string, string>; zoomFactor?: unknown }>();
+    const saved = await store().read<SavedEntries & { hub?: string; hubRoute?: unknown; hubRoutes?: Record<string, SavedHubRoute>; pins?: Record<string, string>; zoomFactor?: unknown }>();
     entries = new EntryPreferences(process.platform, store(), saved);
     drawAppMenu();
     if (process.platform === "darwin") {
@@ -1051,6 +1124,7 @@ else {
     hubRoute = hub && !process.env.PERSONA_HUB_URL
       ? parseSavedHubRoute(saved?.hubRoute, { expectedPrimary: hub, allowLoopbackHTTP: allowLoopbackVia() })
       : undefined;
+    hubRoutes = savedHubRoutes(saved?.hubRoutes, hubRoute, allowLoopbackVia());
     if (hub && hubRoute) {
       hub = await pickSavedRoute(hubRoute) ?? hub;
     }

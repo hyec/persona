@@ -1,7 +1,7 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, ipcMain, nativeTheme, Notification, powerMonitor, shell, Tray } from "electron";
+import { app, BrowserWindow, ipcMain, dialog, nativeTheme, Notification, powerMonitor, shell, Tray } from "electron";
 import { buildViewportProbeScript, waitForTargetInViewport } from "./e2e-viewport.mjs";
 
 /**
@@ -69,6 +69,13 @@ async function islandDrawn() {
 }
 const notifyRequests = []; // what the renderer asked for over the production IPC
 const badges = []; // every count the renderer sent
+const hubSwitchResults = [];
+const productionHandle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (channel, handler) => productionHandle(channel, async (...args) => {
+  const result = await handler(...args);
+  if (channel === "desktop:switch-hub") hubSwitchResults.push(result);
+  return result;
+});
 const localSettings = []; // the shell-owned options window, observed without exposing it to the hub page
 const presenceDiagnostics = [];
 const safeURL = value => {
@@ -303,17 +310,17 @@ async function rootScenario() {
     // Settings v2 GA (#27722) moved DesktopSettings (the data-settings-group="desktop-options"
     // group) from General to the Devices category; bare /settings is General again (#28213).
     await go("/settings?tab=devices");
-    await until("desktop options entry", () => page("!!document.querySelector('[data-settings-group=\"desktop-options\"] button')"));
+    await revealDesktopOptions();
     const before = localSettings.length;
     await waitForTargetInViewport({
       label: "settings entry in the captured viewport",
       probe: ({ scroll }) => page(buildViewportProbeScript({
         targetSelector: '[data-settings-group="desktop-options"]',
-        controlSelector: "button",
+        controlSelector: "[data-row]",
         scroll,
       })),
     });
-    await page("document.querySelector('[data-settings-group=\"desktop-options\"] button').click(); true");
+    await page("document.querySelector('[data-settings-group=\"desktop-options\"] [data-row]').click(); true");
     const options = await until("local options window", () => localSettings[before]);
     options.show();
     await until("visible settled local options", async () => options.isVisible() && options.getBounds().width >= 600 && await options.webContents.executeJavaScript("document.fonts.status === 'loaded' && (document.querySelector('details').open = true)"));
@@ -380,8 +387,33 @@ async function rootScenario() {
   await lockWithdraws("unregister");
 }
 
+/** Open the existing action after its settings group is disclosed; the header button only expands the group. */
+async function revealDesktopOptions() {
+  await until("desktop options group", () => page("!!document.querySelector('[data-settings-group=\"desktop-options\"]')"));
+  await page("document.querySelector('[data-settings-group=\"desktop-options\"] [data-group-title] button[aria-expanded=\"false\"]')?.click(); true");
+  await until("desktop options action", () => page("!!document.querySelector('[data-settings-group=\"desktop-options\"] [data-row]')"));
+}
+
 async function hubChangeScenario() {
   await signIn();
+  const originalSession = win.webContents.session;
+  await step("calls and meeting recordings can cancel a bridge switch without closing the window", async () => {
+    const show = dialog.showMessageBoxSync;
+    const prompts = [];
+    dialog.showMessageBoxSync = options => { prompts.push(options); return 1; };
+    try {
+      for (const live of [{ call: { name: "Smoke call", muted: false } }, { recording: { name: "Smoke meeting", paused: false } }]) {
+        await page(`window.personaDesktop.setLive(${JSON.stringify({ ...live, offers: { call: false, meeting: false } })}); true`);
+        const cancelled = await page(`window.personaDesktop.switchHub(${JSON.stringify(otherHub.href)})`);
+        if (cancelled.ok || !cancelled.cancelled || win.isDestroyed()) throw new Error("a cancelled live switch changed the hub window");
+      }
+      if (prompts.length !== 2 || prompts.some(prompt => prompt.defaultId !== 1 || prompt.cancelId !== 1 || !prompt.detail)) throw new Error("live switch confirmation did not default to Cancel");
+      return { callCancelled: true, recordingCancelled: true, windowPreserved: true, prompts: prompts.map(({ message, detail, buttons }) => ({ message, detail, buttons })) };
+    } finally {
+      await page("window.personaDesktop.setLive({offers: {call: false, meeting: false}}); true");
+      dialog.showMessageBoxSync = show;
+    }
+  });
   await step("changing the hub replaces its window, session and IPC authorization together", async () => {
     if (!otherHub || !otherToken) throw new Error("the second synthetic hub is missing");
     // The island on (#7669), with the first hub's agents in it: none of them may stay once that hub's window is gone.
@@ -395,8 +427,8 @@ async function hubChangeScenario() {
     if (typeof replacedLogin.enabled !== "boolean" || (process.platform !== "linux" && !replacedLogin.enabled)) throw new Error(`the login setting did not round-trip before the hub change: ${JSON.stringify(replacedLogin)}`);
     // DesktopSettings lives on the Devices category since the Settings v2 GA (#27722/#28213).
     await go("/settings?tab=devices");
-    await until("desktop options entry for hub change", () => page("!!document.querySelector('[data-settings-group=\"desktop-options\"] button')"));
-    await page("document.querySelector('[data-settings-group=\"desktop-options\"] button').click(); true");
+    await revealDesktopOptions();
+    await page("document.querySelector('[data-settings-group=\"desktop-options\"] [data-row]').click(); true");
     const options = await until("local options for hub change", () => localSettings.at(-1));
     await until("local hub form", async () => !options.isDestroyed() && options.webContents.executeJavaScript("document.querySelector('#hub').value.length > 0 && !!document.querySelector('#connect button')"));
     const previousSession = win.webContents.session.storagePath;
@@ -447,6 +479,66 @@ async function hubChangeScenario() {
     if (!accepted) throw new Error("the replacement hub's production notify IPC was refused");
     await until("second hub native notification", () => shown.find(n => n.title === "Second hub notification"));
     return { oldWindowDestroyed: true, permission, presence, nativeNotification: accepted, targetURL, sessionChanged: targetSession !== previousSession, loginItemState, previousHubWithdrawn: original.registered.length === 0, islandRows: { firstHub: firstHubRows, afterChange: 0, secondHub: secondHubRows }, ...(drawn ? { islandDrawn: drawn } : {}) };
+  });
+  await step("the production switchHub bridge preserves isolated sign-in sessions on a round trip", async () => {
+    const secondSession = win.webContents.session;
+    const handed = external.length;
+    const switches = [];
+    for (const [target, mockAddress, expectedSession] of [
+      [hub, mock, originalSession], [otherHub, otherMock, secondSession], [hub, mock, originalSession],
+    ]) {
+      const retired = win;
+      const completed = hubSwitchResults.length;
+      const initial = `${target.href}?token=discard#hubs=[]&token=discard&other=discard`;
+      await page(`void window.personaDesktop.switchHub(${JSON.stringify(initial)}).catch(() => {}); true`);
+      win = await until("a bridge-created hub window", () => BrowserWindow.getAllWindows().find(candidate =>
+        candidate !== retired && !candidate.isDestroyed() && safeURL(candidate.webContents.getURL()) === target.href), 45_000);
+      activeMock = mockAddress;
+      await until("the switch transaction committed", () => hubSwitchResults.length > completed, 45_000);
+      if (!hubSwitchResults.at(-1)?.ok) throw new Error(`switchHub failed: ${JSON.stringify(hubSwitchResults.at(-1))}`);
+      await until("the original sign-in session restored without pairing again", signedIn);
+      if (!retired.isDestroyed()) throw new Error("a retired hub window survived the bridge switch");
+      if (win.webContents.session !== expectedSession) throw new Error("switchHub did not restore the hub's persistent partition");
+      const remaining = BrowserWindow.getAllWindows().filter(candidate => !candidate.isDestroyed() &&
+        [originalSession, secondSession].includes(candidate.webContents.session));
+      if (remaining.length !== 1) throw new Error(`switchHub left ${remaining.length} hub windows`);
+      if (external.length !== handed) throw new Error("switchHub opened the system browser");
+      switches.push({ target: target === hub ? "first" : "second", signedIn: true, sessionRestored: true, oldWindowDestroyed: true });
+    }
+    return { switches, externalCalls: external.length - handed, sanitized: true };
+  });
+  await step("a failed bridge load restores the previous signed-in hub without saving the failed connection", async () => {
+    const statePath = join(app.getPath("userData"), "desktop-state.json");
+    const previousState = JSON.parse(await readFile(statePath, "utf8"));
+    const load = BrowserWindow.prototype.loadURL;
+    const show = dialog.showMessageBoxSync;
+    const errors = [];
+    let failed = false;
+    const completed = hubSwitchResults.length;
+    const retired = win;
+    BrowserWindow.prototype.loadURL = function(url, ...args) {
+      if (!failed && safeURL(url) === otherHub.href) { failed = true; return Promise.reject(new Error("Synthetic load failure")); }
+      return load.call(this, url, ...args);
+    };
+    dialog.showMessageBoxSync = options => { errors.push(options); return 0; };
+    try {
+      await page(`void window.personaDesktop.switchHub(${JSON.stringify(otherHub.href)}).catch(() => {}); true`);
+      win = await until("the previous hub restored after failure", () => BrowserWindow.getAllWindows().find(candidate =>
+        candidate !== retired && !candidate.isDestroyed() && safeURL(candidate.webContents.getURL()) === hub.href), 45_000);
+      await until("failed switch rollback completed", () => hubSwitchResults.length > completed, 45_000);
+      await until("restored hub stays signed in", signedIn);
+      const result = hubSwitchResults.at(-1);
+      if (result?.ok || !result?.error || errors.length !== 1) throw new Error("the failed switch did not explain its rollback");
+      const nextState = JSON.parse(await readFile(statePath, "utf8"));
+      for (const key of ["hub", "hubRoute", "hubRoutes"]) {
+        if (JSON.stringify(previousState[key]) !== JSON.stringify(nextState[key])) throw new Error(`rollback changed saved ${key}`);
+      }
+      if (win.webContents.session !== originalSession || !retired.isDestroyed()) throw new Error("rollback lost its session or left the old window alive");
+      return { failedLoad: failed, signedIn: true, savedConnectionUnchanged: true, errorShown: true };
+    } finally {
+      BrowserWindow.prototype.loadURL = load;
+      dialog.showMessageBoxSync = show;
+    }
   });
 }
 

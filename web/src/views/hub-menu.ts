@@ -2,9 +2,11 @@
 // draws that menu in the assistant switcher, does not load Settings' hub list and dialogs (and SettingsParts with them,
 // #13319).
 import { useCallback, useRef, useSyncExternalStore } from "react";
+import type { DesktopSwitchHubResult } from "../../../spec/desktop-bridge";
 import { here, hubTitle, loadHubs, onHubsChange, switchURL, type SavedHub } from "../lib/hubs";
 import { sameValue } from "../lib/stable-lines";
-import type { MenuItem } from "../ui/atoms";
+import { errorText } from "../lib/api";
+import { toast, type MenuItem } from "../ui/atoms";
 import { t } from "../i18n";
 
 export interface UseHubsDeps {
@@ -19,7 +21,7 @@ export interface GoToHubDeps {
   hubs?: readonly SavedHub[] | (() => readonly SavedHub[]);
   /** Custom switch URL builder (defaults to `lib/hubs.switchURL`). */
   buildSwitchURL?: (target: string, list: SavedHub[]) => string;
-  /** Custom navigation callback (defaults to assigning `location.href`). */
+  /** Custom navigation callback (defaults to the desktop bridge or assigning `location.href`). */
   navigateTo?: (url: string, hub: SavedHub) => void | Promise<unknown>;
 }
 
@@ -72,6 +74,11 @@ export function goToHub(h: SavedHub, deps?: GoToHubDeps) {
     : loadHubs();
   const targetUrl = (deps?.buildSwitchURL ?? switchURL)(h.url, list);
   if (deps?.navigateTo) return deps.navigateTo(targetUrl, h);
+  if (typeof window !== "undefined" && window.personaDesktop?.switchHub) {
+    return window.personaDesktop.switchHub(targetUrl).then((result: DesktopSwitchHubResult) => {
+      if (!result.ok && !result.cancelled) throw new Error(result.error?.trim() || t("lib-api.hub_unavailable", { detail: t("hubs.switch") }));
+    });
+  }
   location.href = targetUrl;
 }
 
@@ -86,9 +93,13 @@ export function hubMenuItems(list: readonly SavedHub[], deps?: HubMenuItemsDeps)
       hint: t("hubs.switch"),
       icon: "hub" as const,
       divider: i === 0,
-      onSelect: () => {
-        if (deps?.onSwitch) return deps.onSwitch(h);
-        return goToHub(h, deps);
+      onSelect: async () => {
+        try {
+          if (deps?.onSwitch) await deps.onSwitch(h);
+          else await goToHub(h, deps);
+        } catch (error) {
+          toast(errorText(error) || t("lib-api.hub_unavailable", { detail: t("hubs.switch") }), "error");
+        }
       },
     }));
 }
