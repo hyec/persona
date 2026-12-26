@@ -50,6 +50,12 @@ interface DocumentAuthorization {
   tokens: number;
 }
 
+interface SharedDetachedGuard {
+  readonly controllers: Set<HtmlSandboxController>;
+}
+
+const sharedDetachedGuards = new WeakMap<Session, SharedDetachedGuard>();
+
 export interface HtmlSandboxControllerOptions {
   readonly getPin?: () => HubPin | undefined;
   readonly onEvent?: (event: DesktopHtmlSandboxEvent) => void;
@@ -58,6 +64,7 @@ export interface HtmlSandboxControllerOptions {
   readonly createView?: (webPreferences: Electron.WebPreferences) => WebContentsView;
   readonly verifyOverride?: () => boolean;
   readonly ipc?: Pick<typeof ipcMain, "on" | "removeListener">;
+  readonly isHostDestroyed?: () => boolean;
 }
 
 /**
@@ -87,6 +94,7 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
   private readonly onEvent: (event: DesktopHtmlSandboxEvent) => void;
   private readonly verifyOverride: (() => boolean) | undefined;
   private readonly ipc: Pick<typeof ipcMain, "on" | "removeListener">;
+  private readonly isHostDestroyed: () => boolean;
 
   private currentPin: HubPin | undefined;
   private detachedSession: Session | undefined;
@@ -160,6 +168,7 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
     this.createView = options.createView ?? (webPreferences => new WebContentsView({ webPreferences }));
     this.verifyOverride = options.verifyOverride;
     this.ipc = options.ipc ?? ipcMain;
+    this.isHostDestroyed = options.isHostDestroyed ?? (() => this.window.isDestroyed());
   }
 
   /** Install all inline & detached sandbox guards and verify them; fails closed (`verified = false`) on any error. */
@@ -386,10 +395,16 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
     this.disposed = true;
     this.verified = false;
     this.closeAll();
+    if (this.detachedSession) {
+      sharedDetachedGuards.get(this.detachedSession)?.controllers.delete(this);
+    }
     this.authorizedDocuments.clear();
     this.trackedFrameIds.clear();
     this.ipc.removeListener("html-sandbox:bridge", this.onBridgeMessage);
-    if (!this.window.isDestroyed()) {
+    const contentsDestroyed = typeof this.window.webContents.isDestroyed === "function"
+      ? this.window.webContents.isDestroyed()
+      : this.window.isDestroyed();
+    if (!contentsDestroyed) {
       this.window.webContents.removeListener("will-frame-navigate", this.onWillFrameNavigate);
       this.window.webContents.removeListener("frame-created", this.onFrameCreated);
     }
@@ -412,18 +427,63 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
     if (ses.isPersistent()) {
       throw new Error("Detached HTML sandbox session must be non-persistent");
     }
-    ses.webRequest.onBeforeRequest((details: OnBeforeRequestListenerDetails, callback) => {
-      const allowed = allowDetachedSandboxRequest(details, url => this.consumeAuthorizedDocument(url));
-      callback({ cancel: !allowed });
-    });
-    ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-    ses.setPermissionCheckHandler(() => false);
-    if (typeof ses.setDisplayMediaRequestHandler === "function") {
-      ses.setDisplayMediaRequestHandler((_request, callback) => callback({}));
+    let guard = sharedDetachedGuards.get(ses);
+    if (!guard) {
+      const controllers = new Set<HtmlSandboxController>();
+      ses.webRequest.onBeforeRequest((details: OnBeforeRequestListenerDetails, callback) => {
+        const allowed = HtmlSandboxController.allowSharedDetachedRequest(controllers, details);
+        callback({ cancel: !allowed });
+      });
+      ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+      ses.setPermissionCheckHandler(() => false);
+      if (typeof ses.setDisplayMediaRequestHandler === "function") {
+        ses.setDisplayMediaRequestHandler((_request, callback) => callback({}));
+      }
+      ses.setCertificateVerifyProc((_request, callback) => callback(-2));
+      guard = { controllers };
+      sharedDetachedGuards.set(ses, guard);
     }
-    ses.setCertificateVerifyProc((_request, callback) => callback(-2));
+    guard.controllers.add(this);
     this.detachedSession = ses;
     this.detachedWebRequestInstalled = true;
+  }
+
+  private static allowSharedDetachedRequest(
+    controllers: ReadonlySet<HtmlSandboxController>,
+    details: OnBeforeRequestListenerDetails,
+  ): boolean {
+    if (details.resourceType !== "mainFrame") {
+      return allowDetachedSandboxRequest(details);
+    }
+    if (details.url.trim().toLowerCase() === "about:blank") {
+      return true;
+    }
+    const hasCallerIdentity = Boolean(details.webContents) || typeof details.webContentsId === "number";
+    if (hasCallerIdentity) {
+      for (const controller of controllers) {
+        if (controller.ownsDetachedWebContents(details.webContents, details.webContentsId)) {
+          return allowDetachedSandboxRequest(details, url => controller.consumeAuthorizedDocument(url));
+        }
+      }
+      return false;
+    }
+    return allowDetachedSandboxRequest(details, url => {
+      for (const controller of controllers) {
+        if (!controller.disposed && controller.consumeAuthorizedDocument(url)) return true;
+      }
+      return false;
+    });
+  }
+
+  private ownsDetachedWebContents(webContents?: WebContents, webContentsId?: number): boolean {
+    if (this.disposed) return false;
+    if (webContents && this.viewsByContents.has(webContents)) return true;
+    if (typeof webContentsId === "number") {
+      for (const contents of this.viewsByContents.keys()) {
+        if (contents.id === webContentsId) return true;
+      }
+    }
+    return false;
   }
 
   private hardenDetachedWebContents(entry: DetachedViewEntry): void {
@@ -460,6 +520,8 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
     if (!this.detachedSession || this.detachedSession === this.window.webContents.session) return false;
     if (this.detachedSession.isPersistent()) return false;
     if (!this.detachedWebRequestInstalled) return false;
+    const guard = sharedDetachedGuards.get(this.detachedSession);
+    if (!guard || !guard.controllers.has(this)) return false;
     return verifyHtmlSandboxPolicies();
   }
 
@@ -500,7 +562,7 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
     this.views.delete(id);
     this.viewsByContents.delete(entry.contents);
     try {
-      if (!this.window.isDestroyed()) {
+      if (!this.isHostDestroyed()) {
         this.window.contentView.removeChildView(entry.view);
       }
     } catch { /* ignore teardown race */ }

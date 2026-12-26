@@ -542,13 +542,22 @@ async function hubChangeScenario() {
       await page("window.__hubViewMarker = document.createElement('span'); window.__hubViewMarker.id = 'hub-view-retained'; document.body.append(window.__hubViewMarker); sessionStorage.setItem('hub-view-retained', String(performance.timeOrigin)); true");
     };
     await mark();
-    for (const [target, mockAddress, expectedSession] of [
+    const staleHubURL = "https://stale-handoff.example";
+    const addedHubURL = "https://added-handoff.example";
+    let handoffVerified = false;
+    for (const [stepIndex, [target, mockAddress, expectedSession]] of [
       [hub, mock, originalSession], [otherHub, otherMock, secondSession], [hub, mock, originalSession],
-    ]) {
+    ].entries()) {
       const retired = win;
       const completed = hubSwitchResults.length;
       const started = Date.now();
-      const initial = `${target.href}?token=discard#hubs=[]&token=discard&other=discard`;
+      const handoffPayload = stepIndex === 2
+        ? [
+            { url: addedHubURL, name: "Third Handoff Hub", added: 2000 },
+            { removed: staleHubURL, at: 3000 },
+          ]
+        : [];
+      const initial = `${target.href}?token=discard#${new URLSearchParams({ hubs: JSON.stringify(handoffPayload) })}&token=discard&other=discard`;
       await page(`void window.personaDesktop.switchHub(${JSON.stringify(initial)}).catch(() => {}); true`);
       await until("the switch transaction committed", () => hubSwitchResults.length > completed, 45_000);
       if (!hubSwitchResults.at(-1)?.ok) throw new Error(`switchHub failed: ${JSON.stringify(hubSwitchResults.at(-1))}`);
@@ -565,15 +574,48 @@ async function hubChangeScenario() {
         const retained = await page("document.getElementById('hub-view-retained') === window.__hubViewMarker && sessionStorage.getItem('hub-view-retained') === String(performance.timeOrigin)");
         if (!retained || loads.get(win.webContents) !== 0) throw new Error("cached Hub DOM/session state reloaded");
         if (elapsedMs >= 1000) throw new Error(`cached switch exceeded one second: ${elapsedMs}`);
-      } else { identities.set(target.href, win.webContents); await mark(); }
+        if (stepIndex === 2) {
+          await until("cached Hub localStorage reflects #hubs= handoff without reload", async () => {
+            const raw = await page("localStorage.getItem('persona.hubs')");
+            const list = JSON.parse(raw || "[]");
+            return list.some(h => h.url === addedHubURL && h.name === "Third Handoff Hub") && !list.some(h => h.url === staleHubURL);
+          });
+          const storageEvents = await page("window.__hubsHandoffEvents || []");
+          if (!storageEvents.includes("persona.hubs")) throw new Error(`cached Hub did not receive storage event: ${JSON.stringify(storageEvents)}`);
+          // Verify the live switcher menu immediately reflects the added/removed hubs with zero reload.
+          await page("document.querySelector('[data-assistant-switcher]')?.click(); true");
+          await until("live hub menu shows handed-off hub and hides removed hub", () => page(
+            `(() => { const menu = document.querySelector('[role="menu"]'); return !!menu && menu.innerText.includes('Third Handoff Hub') && !menu.innerText.includes('Stale Handoff Hub'); })()`,
+          ));
+          await page("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true");
+          if (loads.get(win.webContents) !== 0) throw new Error("cached Hub reloaded while applying #hubs= handoff");
+          handoffVerified = true;
+        }
+      } else {
+        identities.set(target.href, win.webContents);
+        await mark();
+        if (stepIndex === 0) {
+          await page(`(() => {
+            window.__hubsHandoffEvents = [];
+            window.addEventListener('storage', e => window.__hubsHandoffEvents.push(e.key));
+            localStorage.setItem('persona.hubs', JSON.stringify([
+              { url: location.origin, name: 'First Hub', added: 1000 },
+              { url: ${JSON.stringify(staleHubURL)}, name: 'Stale Handoff Hub', added: 1000 },
+            ]));
+            window.dispatchEvent(new StorageEvent('storage', { key: 'persona.hubs' }));
+            return true;
+          })()`);
+        }
+      }
       const remaining = allWindows().filter(candidate => !candidate.isDestroyed() &&
         [originalSession, secondSession].includes(candidate.webContents.session));
       if (remaining.length !== 2) throw new Error(`switchHub retained ${remaining.length} Hub views instead of two`);
       if (external.length !== handed) throw new Error("switchHub opened the system browser");
       switches.push({ target: target === hub ? "first" : "second", elapsedMs, signedIn: true, sessionRestored: true, previousViewAlive: true, reloads: loads.get(win.webContents) });
     }
+    if (!handoffVerified) throw new Error("cached #hubs= handoff verification did not run");
     if (originalSession === secondSession || originalSession.storagePath === secondSession.storagePath) throw new Error("Hub login partitions overlap");
-    return { switches, externalCalls: external.length - handed, sanitized: true, isolatedPartitions: true };
+    return { switches, externalCalls: external.length - handed, sanitized: true, isolatedPartitions: true, cachedHubsHandoff: true };
   });
   await step("a failed bridge load restores the previous signed-in hub without saving the failed connection", async () => {
     const statePath = join(app.getPath("userData"), "desktop-state.json");

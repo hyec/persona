@@ -8,30 +8,58 @@ export interface HubSwitchTarget {
   readonly same: boolean;
 }
 
+export type HubHandoffEntry =
+  | { readonly url: string; readonly name?: string; readonly label?: string; readonly added?: number }
+  | { readonly removed: string; readonly at: number };
+
 /** Copy only address-list fields, including removal markers; nested URLs cannot smuggle credentials either. */
-function cleanHubList(value: unknown): string | undefined {
+function cleanHubEntries(value: unknown): HubHandoffEntry[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const list: Record<string, string | number>[] = [];
+  const list: HubHandoffEntry[] = [];
   for (const item of value) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const key = typeof item.url === "string" ? "url" : "removed";
-    const raw: unknown = item[key];
+    const record = item as Record<string, unknown>;
+    const key = typeof record.url === "string" ? "url" : "removed";
+    const raw: unknown = record[key];
     if (typeof raw !== "string") continue;
     try {
       const address = new URL(raw);
       if (!["http:", "https:"].includes(address.protocol) || address.username || address.password) continue;
       const url = parseHubAddress(address.origin + address.pathname).url.href.replace(/\/$/, "");
       if (key === "removed") {
-        if (typeof item.at === "number" && Number.isFinite(item.at) && item.at > 0) list.push({ removed: url, at: item.at });
+        if (typeof record.at === "number" && Number.isFinite(record.at) && record.at > 0) {
+          list.push({ removed: url, at: record.at });
+        }
         continue;
       }
-      const entry: Record<string, string | number> = { url };
-      for (const name of ["name", "label"] as const) if (typeof item[name] === "string") entry[name] = item[name];
-      if (typeof item.added === "number" && Number.isFinite(item.added) && item.added > 0) entry.added = item.added;
+      const entry: { url: string; name?: string; label?: string; added?: number } = { url };
+      if (typeof record.name === "string") entry.name = record.name;
+      if (typeof record.label === "string") entry.label = record.label;
+      if (typeof record.added === "number" && Number.isFinite(record.added) && record.added > 0) entry.added = record.added;
       list.push(entry);
     } catch { /* Invalid addresses are not carried to another Hub. */ }
   }
-  return JSON.stringify(list);
+  return list;
+}
+
+function cleanHubList(value: unknown): string | undefined {
+  const entries = cleanHubEntries(value);
+  return entries ? JSON.stringify(entries) : undefined;
+}
+
+/** Extract a validated, non-empty `#hubs=` handoff list from a sanitized initial URL for cached Hub views. */
+export function extractHubsHandoff(initialURL?: string): HubHandoffEntry[] | undefined {
+  if (!initialURL) return undefined;
+  try {
+    const url = new URL(initialURL);
+    const params = new URLSearchParams(url.hash.slice(1));
+    const hubs = params.getAll("hubs");
+    if (hubs.length !== 1 || !hubs[0]?.trim()) return undefined;
+    const entries = cleanHubEntries(JSON.parse(hubs[0]));
+    return entries && entries.length > 0 ? entries : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Only the hub list may cross this boundary; query parameters and other fragment keys never do. */

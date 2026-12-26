@@ -5,13 +5,16 @@ import { registerHooks } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import type { BaseWindow } from "electron";
-import { HubViewManager, SessionHandlerOwners, type HubSessionHandlers } from "../src/hub-views.js";
+import { ActiveRouteController, HubViewManager, SessionHandlerOwners, type HubSessionHandlers } from "../src/hub-views.js";
+import { HubRouteController, HubRoutePreferences, buildSavedHubRoute, type CandidateInspector } from "../src/hub-route.js";
+import { parseHubAddress } from "../src/urls.js";
 
 function lease(key: string) {
-  return { key, visible: false, disposed: false, live: false, sandboxVisible: false,
+  return { key, visible: false, disposed: false, live: false, sandboxVisible: false, alive: true,
     setForeground(active: boolean) { this.visible = active; this.sandboxVisible = active; },
     protected() { return this.live; },
-    dispose() { this.disposed = true; },
+    usable() { return this.alive; },
+    dispose() { this.disposed = true; this.alive = false; },
   };
 }
 const add = async (manager: HubViewManager<ReturnType<typeof lease>>, key: string) => {
@@ -211,12 +214,334 @@ test("main.ts guards shared session teardown, route controller swaps, live switc
   assert.ok(!main.includes("session.setPermissionRequestHandler(null)"), "must never clear shared session handlers unconditionally");
 
   const sync = main.slice(main.indexOf("function syncRouteController"), main.indexOf("function attachFailoverWatch"));
-  assert.ok(sync.indexOf("stopRouteController();", sync.indexOf("controllerRoute === hubRoute")) < sync.indexOf("if (kept?.controller)"),
-    "syncRouteController must stop the previous controller before starting a retained controller");
+  assert.ok(!main.includes("controller?: HubRouteController"), "KeptHub must never cache a stopped HubRouteController");
+  assert.ok(!sync.includes("kept?.controller"), "syncRouteController must never restart a stopped controller from KeptHub");
+  assert.ok(sync.includes("activeRouteController.sync("), "syncRouteController must coordinate via ActiveRouteController");
+
+  const reroute = main.slice(main.indexOf("async function rerouteTo"), main.indexOf("function syncRouteController"));
+  assert.ok(reroute.includes("activeRouteController.withReroute("), "rerouteTo must guard its window swap with withReroute");
+  assert.ok(main.includes("activeRouteController.windowClosed(current)"), "closed handler must notify ActiveRouteController");
+  assert.ok(main.includes("isHostDestroyed: () => host.isDestroyed()"), "HtmlSandboxController must check host destruction independently of view destruction");
+  assert.ok(main.includes("dispose: () => { htmlSandbox.dispose(); current.destroy(); }"), "kept.dispose must dispose htmlSandbox before destroying view");
+  assert.ok(main.includes("usable: () => !kept.crashed && !current.isDestroyed()"), "KeptHub must report unusable after renderer crash");
 
   assert.ok(main.includes("if (value?.call || value?.recording) previous.liveValue = undefined;"),
     "hubSwitcher.commit must clear previous.liveValue after ending an active call or recording");
 
   assert.equal(main.match(/closeToTray\(/g)?.length, 1, "closeToTray must be registered once on the host window");
   assert.ok(main.includes("closeToTray(host, () => quitting, () => Boolean(hubViews.active));"));
+});
+
+test("ActiveRouteController creates a fresh HubRouteController after hub switch while preserving preferences", async () => {
+  const primary = parseHubAddress("https://primary.example/");
+  const alt = parseHubAddress("https://alt.example/");
+  const route = buildSavedHubRoute({ primary, alt: [alt] })!;
+  const preferences = new HubRoutePreferences();
+  const coordinator = new ActiveRouteController<typeof route, { id: string }, HubRouteController>();
+  const winA = { id: "win-a" };
+  let activeHub = primary;
+  let now = 0;
+  let reroutes = 0;
+  const timers = new Map<number, () => void>();
+  let nextTimer = 1;
+  const setTimer = ((fn: () => void) => {
+    const id = nextTimer++;
+    timers.set(id, fn);
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  const clearTimer = ((id: ReturnType<typeof setTimeout>) => {
+    timers.delete(id as unknown as number);
+  }) as typeof clearTimeout;
+
+  const inspect: CandidateInspector = async candidate => {
+    if (candidate.hub.url.href === alt.url.href) {
+      await Promise.resolve();
+      now += 10;
+      return { outcome: "answers" };
+    }
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    now += 300;
+    return { outcome: "answers" };
+  };
+  const create = () => new HubRouteController({
+    route,
+    active: activeHub,
+    preferences,
+    inspect,
+    now: () => now,
+    setTimer,
+    clearTimer,
+    recheckMs: 1000,
+    onReroute: async target => {
+      reroutes++;
+      activeHub = target.hub;
+      return true;
+    },
+  });
+
+  const first = coordinator.sync({ enabled: true, route, window: winA, activeHref: activeHub.url.href, create });
+  assert.ok(first);
+  assert.equal(timers.size, 1);
+
+  // Switch away stops the first controller permanently.
+  coordinator.stop();
+  assert.equal(coordinator.current, undefined);
+  assert.equal(timers.size, 0);
+  // Calling recheck on the stopped instance must be a no-op.
+  assert.equal(await first.recheckPreferred(), undefined);
+
+  // Switch back to the cached window must instantiate a fresh active controller, never reusing the stopped one.
+  const second = coordinator.sync({ enabled: true, route, window: winA, activeHref: activeHub.url.href, create });
+  assert.ok(second);
+  assert.notEqual(second, first);
+  assert.equal(timers.size, 1);
+  // Two consecutive materially faster probes trigger reroute on the fresh controller.
+  assert.equal(await second.recheckPreferred(), undefined);
+  const switched = await second.recheckPreferred();
+  assert.equal(switched?.hub.url.href, alt.url.href);
+  assert.equal(reroutes, 1);
+  coordinator.stop();
+});
+
+test("ActiveRouteController preserves reroute AbortSignal across foreground window swap and isolates background closes", async () => {
+  const primary = parseHubAddress("https://primary.example/");
+  const alt = parseHubAddress("https://alt.example/");
+  const route = buildSavedHubRoute({ primary, alt: [alt] })!;
+  const coordinator = new ActiveRouteController<typeof route, { id: string }, HubRouteController>();
+  let mainWin = { id: "win-1", destroyed: false };
+  const bgWin = { id: "win-bg", destroyed: false };
+  let currentHub = primary;
+  let rerouteAbortedDuringSwap: boolean | undefined;
+
+  const inspect: CandidateInspector = async candidate => (
+    candidate.hub.url.href === primary.url.href
+      ? { outcome: "unreachable" }
+      : { outcome: "answers" }
+  );
+
+  const create = () => new HubRouteController({
+    route,
+    active: currentHub,
+    inspect,
+    recheckMs: 60_000,
+    onReroute: async (target, signal) => coordinator.withReroute(async () => {
+      const oldWin = mainWin;
+      currentHub = target.hub;
+      oldWin.destroyed = true;
+      // Destroying the old foreground window during reroute must NOT stop the controller or abort signal.
+      coordinator.windowClosed(oldWin);
+      rerouteAbortedDuringSwap = signal.aborted;
+      assert.equal(signal.aborted, false, "closing old foreground during reroute must not abort AbortSignal");
+      mainWin = { id: "win-2", destroyed: false };
+      const synced = coordinator.sync({
+        enabled: true,
+        route,
+        window: mainWin,
+        activeHref: currentHub.url.href,
+        create: () => { throw new Error("must reuse active controller during reroute"); },
+      });
+      assert.equal(synced, controller);
+      assert.equal(coordinator.currentWindow, mainWin);
+      return !signal.aborted;
+    }, () => !mainWin.destroyed && coordinator.currentRoute === route && coordinator.currentWindow === mainWin),
+  });
+
+  const controller = coordinator.sync({ enabled: true, route, window: mainWin, activeHref: currentHub.url.href, create });
+  assert.ok(controller);
+
+  // Closing an unrelated background view must not disturb the foreground controller.
+  coordinator.windowClosed(bgWin);
+  assert.equal(coordinator.current, controller);
+  assert.equal(coordinator.currentWindow, mainWin);
+
+  // Trigger a real failover reroute.
+  const winner = await controller.handleActiveFailure();
+  assert.equal(winner?.hub.url.href, alt.url.href);
+  assert.equal(rerouteAbortedDuringSwap, false);
+  assert.equal(coordinator.current, controller);
+  assert.equal(coordinator.currentWindow, mainWin);
+  assert.equal(controller.active.url.href, alt.url.href);
+
+  // Unexpected foreground close outside reroute stops and clears the controller, and a new window rebuilds it.
+  mainWin.destroyed = true;
+  coordinator.windowClosed(mainWin);
+  assert.equal(coordinator.current, undefined);
+  assert.equal(coordinator.currentRoute, undefined);
+  assert.equal(coordinator.currentWindow, undefined);
+
+  mainWin = { id: "win-3", destroyed: false };
+  const rebuilt = coordinator.sync({ enabled: true, route, window: mainWin, activeHref: currentHub.url.href, create });
+  assert.ok(rebuilt);
+  assert.notEqual(rebuilt, controller);
+  coordinator.stop();
+});
+
+test("ActiveRouteController stops the controller if reroute ends without a live foreground window", async () => {
+  const primary = parseHubAddress("https://primary.example/");
+  const alt = parseHubAddress("https://alt.example/");
+  const route = buildSavedHubRoute({ primary, alt: [alt] })!;
+  const coordinator = new ActiveRouteController<typeof route, { id: string }, { active: typeof primary; started: number; stopped: number; start(): void; stop(): void }>();
+  const win = { id: "win-1" };
+  let stopped = 0;
+  const ctrl = { active: primary, started: 0, stopped: 0, start() { this.started++; }, stop() { this.stopped++; stopped++; } };
+  coordinator.sync({ enabled: true, route, window: win, activeHref: primary.url.href, create: () => ctrl });
+
+  await coordinator.withReroute(async () => {
+    coordinator.windowClosed(win);
+    assert.equal(stopped, 0, "must not stop mid-reroute");
+  }, () => false);
+
+  assert.equal(stopped, 1, "must stop in finally when foreground did not survive");
+  assert.equal(coordinator.current, undefined);
+});
+
+test("HubViewManager evicts crashed background and foreground views and recreates cleanly without blocking capacity", async () => {
+  const manager = new HubViewManager<ReturnType<typeof lease>>(3);
+  const a = await add(manager, "a");
+  const b = await add(manager, "b");
+  const c = await add(manager, "c");
+  assert.equal(manager.views.length, 3);
+
+  // Case 1: Cached view becomes unusable -> prepare discards it and loads fresh instead of reusing it.
+  a.alive = false;
+  const recreatedA = await manager.prepare("a", async () => lease("a"));
+  assert.equal(recreatedA.fresh, true);
+  assert.notEqual(recreatedA.view, a);
+  assert.equal(a.disposed, true);
+  manager.commit(recreatedA.view);
+  assert.equal(manager.active, recreatedA.view);
+
+  // Case 2: Unusable background view does NOT block the 3-slot capacity check even when all other views are protected.
+  recreatedA.view.live = true;
+  b.live = true;
+  c.live = true;
+  b.alive = false;
+  const d = await manager.prepare("d", async () => lease("d"));
+  assert.equal(d.fresh, true);
+  assert.equal(b.disposed, true, "unusable background view must be evicted before capacity refusal");
+  manager.commit(d.view);
+  assert.equal(manager.views.length, 3);
+  assert.equal(manager.get("b"), undefined);
+
+  // Case 3: Crashed foreground view is immediately evicted on switch-away and does not block capacity.
+  d.view.live = false;
+  d.view.alive = false;
+  // Remaining background views (recreatedA and c) are both protected, yet switching away from crashed foreground d succeeds!
+  const e = await manager.prepare("e", async () => lease("e"));
+  assert.equal(e.fresh, true);
+  manager.commit(e.view);
+  assert.equal(d.view.disposed, true, "crashed foreground view must be disposed on switch-away");
+  assert.equal(manager.get("d"), undefined, "crashed foreground view must not occupy a cached slot");
+  assert.equal(manager.views.length, 3);
+
+  // Switching back to "d" later must load a brand-new view.
+  c.live = false;
+  const d2 = await manager.prepare("d", async () => lease("d"));
+  assert.equal(d2.fresh, true);
+  assert.notEqual(d2.view, d.view);
+});
+
+test("HubViewManager.commit keeps active set while synchronously disposing crashed or replaced views and prepare preserves crashed foreground on failure", async () => {
+  const observedActiveDuringDispose: Array<string | undefined> = [];
+  const manager = new HubViewManager<ReturnType<typeof lease>>(3);
+
+  function trackedLease(key: string) {
+    const view = lease(key);
+    const origDispose = view.dispose.bind(view);
+    view.dispose = () => {
+      observedActiveDuringDispose.push(manager.active?.key);
+      // Mirrors main.ts closed listener calling hubViews.forget(kept) synchronously during destroy().
+      manager.forget(view);
+      origDispose();
+    };
+    return view;
+  }
+
+  // Case 1: Switching away from a crashed foreground must keep manager.active === next during synchronous dispose().
+  const crashedFg = trackedLease("a");
+  manager.commit(crashedFg);
+  crashedFg.alive = false;
+
+  // If prepare() on the crashed foreground key itself fails, crashedFg must remain in pool until commit().
+  await assert.rejects(manager.prepare("a", async () => { throw new Error("recreate failed"); }));
+  assert.equal(manager.get("a"), crashedFg, "failed prepare must not detach foreground from pool");
+  assert.equal(manager.active, crashedFg);
+
+  const nextB = trackedLease("b");
+  manager.commit(nextB);
+  assert.equal(crashedFg.disposed, true);
+  assert.equal(manager.active, nextB);
+  assert.deepEqual(observedActiveDuringDispose, ["b"], "active must already point to next view before old crashed foreground disposes");
+
+  // Case 2: Same-key replacement must also keep manager.active === replacement during synchronous dispose().
+  const replacementB = trackedLease("b");
+  manager.commit(replacementB);
+  assert.equal(nextB.disposed, true);
+  assert.equal(manager.active, replacementB);
+  assert.deepEqual(observedActiveDuringDispose, ["b", "b"], "active must point to replacement during synchronous same-key dispose");
+});
+
+test("ActiveRouteController.withReroute binds rerouting state to its owning controller so a stale reroute cannot disrupt a newer Hub's controller", async () => {
+  const hubA = parseHubAddress("https://hub-a.example/");
+  const hubB = parseHubAddress("https://hub-b.example/");
+  const routeA = buildSavedHubRoute({ primary: hubA, alt: [parseHubAddress("https://hub-a-alt.example/")] })!;
+  const routeB = buildSavedHubRoute({ primary: hubB, alt: [parseHubAddress("https://hub-b-alt.example/")] })!;
+
+  type FakeCtrl = { active: typeof hubA; started: number; stopped: number; start(): void; stop(): void };
+  const makeCtrl = (active: typeof hubA): FakeCtrl => ({
+    active,
+    started: 0,
+    stopped: 0,
+    start() { this.started++; },
+    stop() { this.stopped++; },
+  });
+
+  const coordinator = new ActiveRouteController<typeof routeA, { id: string }, FakeCtrl>();
+  const winA = { id: "win-a" };
+  const winB = { id: "win-b" };
+  const ctrlA = makeCtrl(hubA);
+  const ctrlB = makeCtrl(hubB);
+
+  coordinator.sync({ enabled: true, route: routeA, window: winA, activeHref: hubA.url.href, create: () => ctrlA });
+  assert.equal(coordinator.current, ctrlA);
+
+  let releaseStaleA!: () => void;
+  const staleAGate = new Promise<void>(resolve => { releaseStaleA = resolve; });
+  const staleRerouteA = coordinator.withReroute(async () => {
+    await staleAGate;
+    return false;
+  }, () => false);
+  assert.equal(coordinator.isRerouting, true);
+
+  // User switches to Hub B while Hub A's reroute is awaiting confirmRouteSession.
+  coordinator.stop();
+  assert.equal(ctrlA.stopped, 1);
+  assert.equal(coordinator.isRerouting, false);
+  coordinator.sync({ enabled: true, route: routeB, window: winB, activeHref: hubB.url.href, create: () => ctrlB });
+  assert.equal(coordinator.current, ctrlB);
+
+  // Hub B starts its own reroute while Hub A's stale withReroute unwinds.
+  let releaseRerouteB!: () => void;
+  const rerouteBGate = new Promise<void>(resolve => { releaseRerouteB = resolve; });
+  const rerouteB = coordinator.withReroute(async () => {
+    await rerouteBGate;
+    return true;
+  }, () => true);
+  assert.equal(coordinator.isRerouting, true);
+
+  // Hub A's stale withReroute finishes with keepAlive() === false: must NOT clear Hub B's rerouting state or stop ctrlB.
+  releaseStaleA();
+  await staleRerouteA;
+  assert.equal(coordinator.current, ctrlB, "stale Hub A finally must not stop Hub B's controller");
+  assert.equal(ctrlB.stopped, 0);
+  assert.equal(coordinator.isRerouting, true, "stale Hub A finally must not clear Hub B's rerouting flag");
+
+  releaseRerouteB();
+  await rerouteB;
+  assert.equal(coordinator.isRerouting, false);
+  assert.equal(coordinator.current, ctrlB);
+  assert.equal(ctrlB.stopped, 0);
+  coordinator.stop();
 });

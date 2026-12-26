@@ -3,6 +3,7 @@ export interface HubViewLease {
   readonly key: string;
   setForeground(active: boolean): void;
   protected(): boolean;
+  usable?(): boolean;
   dispose(): void;
 }
 
@@ -17,11 +18,36 @@ export class HubViewManager<T extends HubViewLease> {
   get views(): readonly T[] { return [...this.pool.values()]; }
   get(key: string): T | undefined { return this.pool.get(key); }
 
+  private isUsable(view: T): boolean {
+    return view.usable ? view.usable() : true;
+  }
+
+  private evictUnusableBackground(): void {
+    for (const view of this.views) {
+      if (view !== this.foreground && !this.isUsable(view)) {
+        this.pool.delete(view.key);
+        view.dispose();
+      }
+    }
+  }
+
   async prepare(key: string, create: () => Promise<T>): Promise<{ view: T; fresh: boolean }> {
     const cached = this.pool.get(key);
-    if (cached) return { view: cached, fresh: false };
+    if (cached) {
+      if (this.isUsable(cached)) return { view: cached, fresh: false };
+      if (this.foreground !== cached) {
+        this.pool.delete(key);
+        cached.dispose();
+      }
+    }
+    this.evictUnusableBackground();
+    const foregroundWillEvict = Boolean(this.foreground && !this.isUsable(this.foreground));
     // Refuse rather than evict a protected page if every background slot is busy.
-    if (this.pool.size >= this.limit && !this.views.some(view => view !== this.foreground && !view.protected())) {
+    if (
+      this.pool.size >= this.limit &&
+      !foregroundWillEvict &&
+      !this.views.some(view => view !== this.foreground && (!this.isUsable(view) || !view.protected()))
+    ) {
       throw new Error("All background Hub views are busy");
     }
     const view = await create();
@@ -30,18 +56,28 @@ export class HubViewManager<T extends HubViewLease> {
   }
 
   commit(view: T): void {
-    if (this.foreground !== view) this.foreground?.setForeground(false);
+    const toDispose: T[] = [];
+    const previousForeground = this.foreground;
+    if (previousForeground && previousForeground !== view) {
+      previousForeground.setForeground(false);
+      if (!this.isUsable(previousForeground)) {
+        if (this.pool.get(previousForeground.key) === previousForeground) {
+          this.pool.delete(previousForeground.key);
+        }
+        toDispose.push(previousForeground);
+      }
+    }
     const replaced = this.pool.get(view.key);
     if (replaced && replaced !== view) {
       this.pool.delete(view.key);
-      if (this.foreground === replaced) this.foreground = undefined;
-      replaced.dispose();
+      if (!toDispose.includes(replaced)) toDispose.push(replaced);
     } else {
       this.pool.delete(view.key);
     }
     this.pool.set(view.key, view); // insertion order is foreground-use order, never background activity
     this.foreground = view;
     view.setForeground(true);
+    for (const retiring of toDispose) retiring.dispose();
     this.trim();
   }
 
@@ -50,6 +86,7 @@ export class HubViewManager<T extends HubViewLease> {
   }
 
   private trim(): void {
+    this.evictUnusableBackground();
     while (this.pool.size > this.limit) {
       const idle = this.views.find(view => view !== this.foreground && !view.protected());
       if (!idle) throw new Error("No idle Hub view to suspend");
@@ -67,6 +104,83 @@ export class HubViewManager<T extends HubViewLease> {
     this.pool.clear();
     this.foreground = undefined;
     for (const view of views) view.dispose();
+  }
+}
+
+export interface RouteControllerLike {
+  readonly active: { readonly url: { readonly href: string } };
+  start(): void;
+  stop(): void;
+}
+
+/** Coordinates the single foreground route controller without reusing stopped instances or aborting active reroutes. */
+export class ActiveRouteController<TRoute, TWindow, TController extends RouteControllerLike> {
+  private controller: TController | undefined;
+  private route: TRoute | undefined;
+  private window: TWindow | undefined;
+  private reroutingController: TController | undefined;
+
+  get current(): TController | undefined { return this.controller; }
+  get currentRoute(): TRoute | undefined { return this.route; }
+  get currentWindow(): TWindow | undefined { return this.window; }
+  get isRerouting(): boolean {
+    return this.reroutingController !== undefined && this.reroutingController === this.controller;
+  }
+
+  stop(): void {
+    this.controller?.stop();
+    this.controller = undefined;
+    this.route = undefined;
+    this.window = undefined;
+    this.reroutingController = undefined;
+  }
+
+  windowClosed(window: TWindow): void {
+    if (this.window !== window) return;
+    this.window = undefined;
+    if (!this.isRerouting) this.stop();
+  }
+
+  async withReroute<T>(run: () => Promise<T>, keepAlive: () => boolean): Promise<T> {
+    const owner = this.controller;
+    if (!owner) return run();
+    this.reroutingController = owner;
+    try {
+      return await run();
+    } finally {
+      if (this.reroutingController === owner) this.reroutingController = undefined;
+      if (this.controller === owner && !keepAlive()) this.stop();
+    }
+  }
+
+  sync(options: {
+    readonly enabled: boolean;
+    readonly route: TRoute | undefined;
+    readonly window: TWindow | undefined;
+    readonly activeHref: string | undefined;
+    readonly create: () => TController | undefined;
+  }): TController | undefined {
+    const { enabled, route, window, activeHref, create } = options;
+    if (!enabled || !route || !window || !activeHref) {
+      this.stop();
+      return undefined;
+    }
+    if (
+      this.controller &&
+      this.route === route &&
+      (this.isRerouting || (this.window === window && this.controller.active.url.href === activeHref))
+    ) {
+      this.window = window;
+      return this.controller;
+    }
+    this.stop();
+    const next = create();
+    if (!next) return undefined;
+    this.controller = next;
+    this.route = route;
+    this.window = window;
+    next.start();
+    return next;
   }
 }
 
