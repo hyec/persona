@@ -81,6 +81,8 @@ interface HubSwitchDeps {
   readonly resolve: (target: HubAddress) => Promise<HubConnection>;
   readonly open: (target: HubConnection, initialURL?: string) => Promise<void>;
   readonly persist: (target: HubConnection, previous: HubConnection) => Promise<void>;
+  readonly commit?: () => void;
+  readonly rollback?: () => void;
   readonly recovery: () => Promise<void>;
   readonly active: (value: boolean) => void;
   readonly error: (kind: "invalid" | "unavailable" | "restored" | "recovery") => string;
@@ -117,10 +119,12 @@ export class HubSwitcher {
       replaced = true;
       await d.open(next, initialURL);
       await d.persist(next, previous);
+      d.commit?.();
       return { ok: true };
     } catch {
       let restored = !replaced;
-      if (replaced) {
+      if (replaced && d.rollback) { d.rollback(); restored = true; }
+      else if (replaced) {
         try { await d.open(previous); restored = true; }
         catch { await d.recovery().catch(() => {}); }
       }

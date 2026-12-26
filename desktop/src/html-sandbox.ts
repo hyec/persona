@@ -39,6 +39,7 @@ interface DetachedViewEntry {
   readonly id: string;
   readonly nonce: string;
   displayMode: DesktopHtmlSandboxDisplayMode;
+  visible: boolean;
   readonly view: WebContentsView;
   readonly contents: WebContents;
   readonly pendingNavigations: Set<PendingNavigation>;
@@ -136,6 +137,13 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
       this.emit({ id: entry.id, nonce: entry.nonce, kind: "resize", height });
     }
   };
+
+  private foreground = true;
+
+  setForeground(active: boolean): void {
+    this.foreground = active;
+    for (const entry of this.views.values()) entry.view.setVisible(active && entry.visible);
+  }
 
   constructor(
     private readonly window: BrowserWindow,
@@ -248,6 +256,7 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
       id: options.id,
       nonce: options.nonce,
       displayMode: options.displayMode,
+      visible: true,
       view,
       contents,
       pendingNavigations: new Set(),
@@ -265,6 +274,7 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
     view.setBackgroundColor(options.dark ? "#0b0b0c" : "#ffffff");
     view.setBounds(options.bounds);
     this.window.contentView.addChildView(view);
+    view.setVisible(this.foreground && entry.visible);
 
     const dataURL = encodeDetachedHtmlDataURL(options.html);
     const pendingNav: PendingNavigation = { url: dataURL };
@@ -319,7 +329,8 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
       entry.view.setBackgroundColor(options.dark ? "#0b0b0c" : "#ffffff");
     }
     if (options.bounds) entry.view.setBounds(options.bounds);
-    if (options.visible !== undefined) entry.view.setVisible(options.visible);
+    if (options.visible !== undefined) entry.visible = options.visible;
+    entry.view.setVisible(this.foreground && entry.visible);
     if (options.html !== undefined) {
       const dataURL = encodeDetachedHtmlDataURL(options.html);
       const pendingNav: PendingNavigation = { url: dataURL };

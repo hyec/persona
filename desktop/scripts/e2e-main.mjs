@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, ipcMain, dialog, nativeTheme, Notification, powerMonitor, shell, Tray } from "electron";
+import { app, BaseWindow, BrowserWindow, ipcMain, dialog, nativeTheme, Notification, powerMonitor, shell, Tray } from "electron";
 import { buildViewportProbeScript, waitForTargetInViewport } from "./e2e-viewport.mjs";
 
 /**
@@ -67,6 +67,54 @@ async function islandDrawn() {
   }
   return seen;
 }
+// Test-only view facades: the production preload and bridge are unchanged.
+const observedHubWindows = new WeakMap();
+function allWindows() {
+  const windows = BrowserWindow.getAllWindows();
+  for (const host of BaseWindow.getAllWindows()) {
+    if (windows.includes(host)) continue;
+    for (const view of host.contentView.children) {
+      const contents = view.webContents;
+      if (!contents || contents.isDestroyed() || !/^https?:/.test(contents.getURL())) continue;
+      let window = observedHubWindows.get(contents);
+      if (!window) {
+        window = new Proxy(host, { get(target, key) {
+          if (key === "webContents") return contents;
+          if (key === "isDestroyed") return () => contents.isDestroyed() || host.isDestroyed();
+          if (key === "isVisible") return () => view.getVisible() && host.isVisible();
+          if (key === "loadURL") return contents.loadURL.bind(contents);
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        } });
+        observedHubWindows.set(contents, window);
+      }
+      windows.push(window);
+    }
+  }
+  return windows;
+}
+app.on("web-contents-created", (_event, contents) => {
+  const ipc = contents.ipc;
+  const handle = ipc.handle.bind(ipc);
+  ipc.handle = (channel, handler) => handle(channel, async (...args) => {
+    const result = await handler(...args);
+    if (channel === "desktop:switch-hub") hubSwitchResults.push(result);
+    return result;
+  });
+  const on = ipc.on.bind(ipc);
+  ipc.on = (channel, listener) => on(channel, (event, ...args) => {
+    const result = listener(event, ...args);
+    if (channel === "desktop:presence" || channel === "desktop:notification-permission") recordPresence("ipc-result", { channel, reply: event.returnValue });
+    return result;
+  });
+  contents.on("did-finish-load", () => {
+    if (!headless || !/^https?:/.test(contents.getURL())) return;
+    const window = allWindows().find(w => w.webContents === contents);
+    window?.setBounds({ x: 0, y: 0, width: 1280, height: 840 });
+  });
+  on("desktop:notify", (_event, value) => { if (value && typeof value === "object") notifyRequests.push({ title: value.title, body: value.body, tag: value.tag, route: value.route }); });
+  on("desktop:badge", (_event, value) => { if (win?.webContents === contents) badges.push(value); });
+});
 const notifyRequests = []; // what the renderer asked for over the production IPC
 const badges = []; // every count the renderer sent
 const hubSwitchResults = [];
@@ -434,11 +482,11 @@ async function hubChangeScenario() {
     const previousSession = win.webContents.session.storagePath;
     const saved = options.webContents.executeJavaScript(`(() => { const form = document.querySelector('#connect'); document.querySelector('#hub').value = ${JSON.stringify(otherHub.href)}; form.requestSubmit(); return true; })()`);
     if (!await saved) throw new Error("the local Continue form did not submit");
-    const replacement = await until("a new hub window", () => BrowserWindow.getAllWindows().find(candidate => candidate !== win && candidate !== options && !candidate.isDestroyed() && candidate.webContents.getURL().startsWith(otherHub.href)), 45_000);
+    const replacement = await until("a new hub window", () => allWindows().find(candidate => candidate !== win && candidate !== options && !candidate.isDestroyed() && candidate.webContents.getURL().startsWith(otherHub.href)), 45_000);
     if (!win.isDestroyed()) throw new Error("the old hub window is still alive after the hub changed");
     win = replacement;
     activeMock = otherMock;
-    const liveHubWindows = BrowserWindow.getAllWindows().filter(candidate => candidate !== options && !candidate.isDestroyed() && (candidate.webContents.getURL().startsWith(otherHub.href) || candidate === win));
+    const liveHubWindows = allWindows().filter(candidate => candidate !== options && !candidate.isDestroyed() && (candidate.webContents.getURL().startsWith(otherHub.href) || candidate === win));
     if (liveHubWindows.length !== 1 || liveHubWindows[0] !== win) throw new Error(`hub replacement left ${liveHubWindows.length} eligible hub windows instead of one`);
     const targetURL = win.webContents.getURL();
     const targetSession = win.webContents.session.storagePath;
@@ -484,47 +532,69 @@ async function hubChangeScenario() {
     const secondSession = win.webContents.session;
     const handed = external.length;
     const switches = [];
+    const identities = new Map([[otherHub.href, win.webContents]]);
+    const loads = new Map();
+    const mark = async () => {
+      const contents = win.webContents;
+      if (loads.has(contents)) return;
+      loads.set(contents, 0);
+      contents.on("did-finish-load", () => loads.set(contents, loads.get(contents) + 1));
+      await page("window.__hubViewMarker = document.createElement('span'); window.__hubViewMarker.id = 'hub-view-retained'; document.body.append(window.__hubViewMarker); sessionStorage.setItem('hub-view-retained', String(performance.timeOrigin)); true");
+    };
+    await mark();
     for (const [target, mockAddress, expectedSession] of [
       [hub, mock, originalSession], [otherHub, otherMock, secondSession], [hub, mock, originalSession],
     ]) {
       const retired = win;
       const completed = hubSwitchResults.length;
+      const started = Date.now();
       const initial = `${target.href}?token=discard#hubs=[]&token=discard&other=discard`;
       await page(`void window.personaDesktop.switchHub(${JSON.stringify(initial)}).catch(() => {}); true`);
-      win = await until("a bridge-created hub window", () => BrowserWindow.getAllWindows().find(candidate =>
-        candidate !== retired && !candidate.isDestroyed() && safeURL(candidate.webContents.getURL()) === target.href), 45_000);
-      activeMock = mockAddress;
       await until("the switch transaction committed", () => hubSwitchResults.length > completed, 45_000);
       if (!hubSwitchResults.at(-1)?.ok) throw new Error(`switchHub failed: ${JSON.stringify(hubSwitchResults.at(-1))}`);
+      win = await until("a foreground Hub view", () => allWindows().find(candidate =>
+        candidate !== retired && !candidate.isDestroyed() && candidate.isVisible() &&
+        candidate.webContents.session === expectedSession && safeURL(candidate.webContents.getURL()).startsWith(target.href)), 45_000);
+      const elapsedMs = Date.now() - started;
+      activeMock = mockAddress;
       await until("the original sign-in session restored without pairing again", signedIn);
-      if (!retired.isDestroyed()) throw new Error("a retired hub window survived the bridge switch");
+      if (retired.isDestroyed()) throw new Error("a retained Hub page was destroyed");
       if (win.webContents.session !== expectedSession) throw new Error("switchHub did not restore the hub's persistent partition");
-      const remaining = BrowserWindow.getAllWindows().filter(candidate => !candidate.isDestroyed() &&
+      if (identities.has(target.href)) {
+        if (identities.get(target.href) !== win.webContents) throw new Error("a cached Hub got new WebContents");
+        const retained = await page("document.getElementById('hub-view-retained') === window.__hubViewMarker && sessionStorage.getItem('hub-view-retained') === String(performance.timeOrigin)");
+        if (!retained || loads.get(win.webContents) !== 0) throw new Error("cached Hub DOM/session state reloaded");
+        if (elapsedMs >= 1000) throw new Error(`cached switch exceeded one second: ${elapsedMs}`);
+      } else { identities.set(target.href, win.webContents); await mark(); }
+      const remaining = allWindows().filter(candidate => !candidate.isDestroyed() &&
         [originalSession, secondSession].includes(candidate.webContents.session));
-      if (remaining.length !== 1) throw new Error(`switchHub left ${remaining.length} hub windows`);
+      if (remaining.length !== 2) throw new Error(`switchHub retained ${remaining.length} Hub views instead of two`);
       if (external.length !== handed) throw new Error("switchHub opened the system browser");
-      switches.push({ target: target === hub ? "first" : "second", signedIn: true, sessionRestored: true, oldWindowDestroyed: true });
+      switches.push({ target: target === hub ? "first" : "second", elapsedMs, signedIn: true, sessionRestored: true, previousViewAlive: true, reloads: loads.get(win.webContents) });
     }
-    return { switches, externalCalls: external.length - handed, sanitized: true };
+    if (originalSession === secondSession || originalSession.storagePath === secondSession.storagePath) throw new Error("Hub login partitions overlap");
+    return { switches, externalCalls: external.length - handed, sanitized: true, isolatedPartitions: true };
   });
   await step("a failed bridge load restores the previous signed-in hub without saving the failed connection", async () => {
     const statePath = join(app.getPath("userData"), "desktop-state.json");
     const previousState = JSON.parse(await readFile(statePath, "utf8"));
-    const load = BrowserWindow.prototype.loadURL;
+    const failURL = new URL("uncached-failure/", otherHub).href;
     const show = dialog.showMessageBoxSync;
     const errors = [];
     let failed = false;
     const completed = hubSwitchResults.length;
     const retired = win;
-    BrowserWindow.prototype.loadURL = function(url, ...args) {
-      if (!failed && safeURL(url) === otherHub.href) { failed = true; return Promise.reject(new Error("Synthetic load failure")); }
-      return load.call(this, url, ...args);
+    const failNewContents = (_event, contents) => {
+      const load = contents.loadURL.bind(contents);
+      contents.loadURL = (url, ...args) => {
+        if (safeURL(url) === failURL) { failed = true; return Promise.reject(new Error("Synthetic load failure")); }
+        return load(url, ...args);
+      };
     };
+    app.on("web-contents-created", failNewContents);
     dialog.showMessageBoxSync = options => { errors.push(options); return 0; };
     try {
-      await page(`void window.personaDesktop.switchHub(${JSON.stringify(otherHub.href)}).catch(() => {}); true`);
-      win = await until("the previous hub restored after failure", () => BrowserWindow.getAllWindows().find(candidate =>
-        candidate !== retired && !candidate.isDestroyed() && safeURL(candidate.webContents.getURL()) === hub.href), 45_000);
+      await page(`void window.personaDesktop.switchHub(${JSON.stringify(failURL)}).catch(() => {}); true`);
       await until("failed switch rollback completed", () => hubSwitchResults.length > completed, 45_000);
       await until("restored hub stays signed in", signedIn);
       const result = hubSwitchResults.at(-1);
@@ -533,10 +603,10 @@ async function hubChangeScenario() {
       for (const key of ["hub", "hubRoute", "hubRoutes"]) {
         if (JSON.stringify(previousState[key]) !== JSON.stringify(nextState[key])) throw new Error(`rollback changed saved ${key}`);
       }
-      if (win.webContents.session !== originalSession || !retired.isDestroyed()) throw new Error("rollback lost its session or left the old window alive");
+      if (win !== retired || win.webContents.session !== originalSession || retired.isDestroyed()) throw new Error("rollback disturbed the foreground page or its session");
       return { failedLoad: failed, signedIn: true, savedConnectionUnchanged: true, errorShown: true };
     } finally {
-      BrowserWindow.prototype.loadURL = load;
+      app.removeListener("web-contents-created", failNewContents);
       dialog.showMessageBoxSync = show;
     }
   });
@@ -546,7 +616,7 @@ async function subpathScenario() {
   if (!prefix) throw new Error("the sub-path scenario needs a prefixed hub address");
   await signIn();
   await chatAndAgents();
-  const windows = () => BrowserWindow.getAllWindows().length;
+  const windows = () => allWindows().length;
   const click = (href, target) => page(`(() => { const a = document.createElement("a"); a.href = ${JSON.stringify(href)}; ${target ? 'a.target = "_blank"; a.rel = "noopener";' : ""} document.body.append(a); a.click(); a.remove(); return true; })()`);
   await step("an in-hub link in a new window stays in this window", async () => {
     const count = windows(), handed = external.length;
@@ -579,8 +649,6 @@ async function main(created) {
   win.webContents.on("console-message", event => { if (event.level === "error") consoleErrors.push(String(event.message).slice(0, 300)); });
   await until("first load", () => !win.webContents.isLoading() && win.webContents.getURL().startsWith(hub.href), 45_000);
   // installDesktopIPC clears its channels when it installs; these observers are added after it, beside the real handlers.
-  ipcMain.on("desktop:notify", (_event, value) => { if (value && typeof value === "object") notifyRequests.push({ title: value.title, body: value.body, tag: value.tag, route: value.route }); });
-  ipcMain.on("desktop:badge", (_event, value) => { badges.push(value); });
   // A headless Linux display gives every window 1x1; a real desktop keeps the size the shell restored.
   if (win.getBounds().width < 600) win.setBounds({ x: 0, y: 0, width: 1280, height: 840 });
   if (scenario === "root") await rootScenario();
@@ -621,7 +689,7 @@ async function finish(error) {
 const { NotchIsland } = await import(pathToFileURL(join(import.meta.dirname, "..", "dist", "island.js")).href);
 const setIslandState = NotchIsland.prototype.setState;
 NotchIsland.prototype.setState = function setState(...args) { island = this; return setIslandState.apply(this, args); };
-const created = new Promise(done => app.once("browser-window-created", (_event, window) => done(window)));
+const created = until("the first Hub view attached to its BaseWindow", () => allWindows().find(w => w.webContents.getURL().startsWith(hub.href)), 45_000);
 await import(pathToFileURL(join(import.meta.dirname, "..", "dist", "main.js")).href);
 if (coldLink) app.emit("open-url", { preventDefault() {} }, coldLink);
 main(created).then(() => finish(), error => finish(error));

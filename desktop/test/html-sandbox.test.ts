@@ -507,6 +507,7 @@ test("HtmlSandboxController installs guards, preserves SPKI pin across updates, 
 
   // Wire production IPC and open a detached side_panel view.
   const hub = parseHubAddress(hubURL);
+  Object.assign(win.webContents, { ipc: ipcMain });
   const cleanupIPC = installDesktopIPC(win as unknown as BrowserWindow, {
     hub: () => hub,
     notifications: new DesktopNotifications(() => {}),
@@ -553,6 +554,17 @@ test("HtmlSandboxController installs guards, preserves SPKI pin across updates, 
   assert.equal(view.webPreferences.sandbox, true);
   assert.equal(view.webPreferences.webviewTag, false);
   assert.equal(win.contentView.childViews.length, 1);
+
+  controller.setForeground(false);
+  assert.equal(view.visible, false, "background Hub detached views cannot cover the foreground");
+  await updateHandler(authEvent, { id: "card-1", visible: true });
+  assert.equal(view.visible, false, "background updates cannot reveal a detached view");
+  controller.setForeground(true);
+  assert.equal(view.visible, true, "foreground restores requested visibility");
+  await updateHandler(authEvent, { id: "card-1", visible: false });
+  controller.setForeground(false);
+  controller.setForeground(true);
+  assert.equal(view.visible, false, "a page-hidden sandbox stays hidden after a round trip");
 
   // Detached view denies window.open and renderer-initiated navigations.
   assert.deepEqual(view.webContents.windowOpenHandler?.({ url: "https://attacker.invalid" }), { action: "deny" });
