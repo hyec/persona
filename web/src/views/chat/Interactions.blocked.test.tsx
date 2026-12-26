@@ -270,6 +270,59 @@ describe("closing a blocked Agent from its card", () => {
     expect(writes).toEqual([{ path: "/api/v1/sessions/m/s/archive?force=1", body: {} }]);
   });
 
+  it("leaves a hook review to the computer while its choices stay locked", async () => {
+    const writes: { path: string; body: unknown }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") writes.push({ path: new URL(url, "http://hub").pathname, body: JSON.parse(String(init.body)) });
+      return Response.json({ ok: true });
+    }));
+    // even with no row of its session on this page, where Close Agent has nothing to close
+    await renderBlocked(<InteractionCard ix={hookReview} />);
+    expect(closeButtons()).toHaveLength(0);
+    expect(line()?.textContent).toBe(t("chat-cardblocked.hooks_review"));
+    for (const label of hookOptions) expect(locked(option(label))).toBe(true);
+    expect(host.textContent).toContain("这个提问要在那台电脑的终端里回答。点「交给电脑处理」只收起这张卡，不替你按键。");
+    expect(host.textContent).not.toContain(t("chat-interactions.screen_hint"));
+    const digit = new KeyboardEvent("keydown", { key: "2", bubbles: true, cancelable: true });
+    act(() => { host.querySelector("[data-card-keys]")!.dispatchEvent(digit); });
+    expect(digit.defaultPrevented).toBe(false);
+    expect(writes).toEqual([]);
+
+    const [handBack] = buttonsNamed(t("chat-interactions.hand_back"));
+    expect(locked(handBack)).toBe(false);
+    await act(async () => handBack.click());
+    await until(() => expect(writes).toEqual([{ path: `/api/v1/interactions/${hookReview.id}/resolve`, body: { dismiss: true } }]));
+  });
+
+  it("keeps everything locked on a card another app answers, and on a command", async () => {
+    const command = { ...hookReview.dialog, command: "echo example" };
+    for (const [other, title] of [[{ answer_in: "another" }, "Hooks need review"], [{ dialog: command }, t("chat-commandask.title", { agent: "Codex" })]] as const) {
+      await renderBlocked(<InteractionCard ix={{ ...hookReview, ...other } as Interaction} />);
+      await until(() => expect(host.textContent).toContain(title)); // a command's own card comes in a chunk
+      for (const button of host.querySelectorAll<HTMLButtonElement>("[data-card] button")) expect(locked(button)).toBe(true);
+    }
+  });
+
+  it("keeps its buttons in place while the review is on its way to the computer, and after an older server's refusal", async () => {
+    let answer = (_: Response) => {};
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => init?.method === "POST" ? new Promise<Response>((done) => { answer = done; }) : Promise.resolve(Response.json({}))));
+    upsertSession(blockedAgent);
+    await renderBlocked(<InteractionCard ix={hookReview} />);
+    const [handBack] = buttonsNamed(t("chat-interactions.hand_back"));
+    const [below, choice] = [closeButtons()[0].parentElement, option(hookOptions[0])];
+    await act(async () => handBack.click());
+    expect(option(hookOptions[0])).toBe(choice);
+    expect(buttonsNamed(t("chat-interactions.hand_back"))[0]).toBe(handBack);
+    expect(locked(handBack)).toBe(true);
+    expect(closeButtons()[0].parentElement).toBe(below);
+    expect(locked(closeButtons()[0])).toBe(true);
+    await act(async () => answer(Response.json({ error: "Review the hooks in the original Codex terminal.", code: "terminal_only" }, { status: 409 })));
+    await until(() => expect(locked(handBack)).toBe(false));
+    expect(buttonsNamed(t("chat-interactions.hand_back"))[0]).toBe(handBack);
+    expect(option(hookOptions[0])).toBe(choice);
+    for (const label of hookOptions) expect(locked(option(label))).toBe(true);
+  });
+
   it("disables the single Close Agent action outside a read-only hook review card", async () => {
     const fetch = vi.fn(async () => Response.json({}));
     vi.stubGlobal("fetch", fetch);

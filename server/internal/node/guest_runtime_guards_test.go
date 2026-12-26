@@ -396,7 +396,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 		if got := fr.got("session.rewind"); len(got) != 0 {
 			t.Fatalf("session.rewind reached companion %d times on corrupted room", len(got))
 		}
-		if _, err := n.side(context.Background(), sid, "question", "en", "msg-1"); err == nil || refusalCode(err) != "side_unsupported" || !strings.Contains(strings.ToLower(err.Error()), "guest") {
+		if _, err := n.side(context.Background(), sid, "question", "en", "msg-1", nil); err == nil || refusalCode(err) != "side_unsupported" || !strings.Contains(strings.ToLower(err.Error()), "guest") {
 			t.Fatalf("side(corrupted room) err = %v, want guest side_unsupported", err)
 		}
 		asstRow := proto.Session{SessionID: sid, Assistant: true, Cwd: cwd}
@@ -1308,7 +1308,7 @@ func TestGuestRuntimeGuardsRound8Regressions(t *testing.T) {
 	loadingNode.state.beginLoad()
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := loadingNode.side(canceledCtx, extID, "question", "en", "m1"); err == nil {
+	if _, err := loadingNode.side(canceledCtx, extID, "question", "en", "m1", nil); err == nil {
 		t.Fatal("side() succeeded with canceled context while state is loading")
 	}
 	if _, err := loadingNode.assistantAsideRPC(canceledCtx, assistantAsideParams{SessionID: extID}); err == nil {

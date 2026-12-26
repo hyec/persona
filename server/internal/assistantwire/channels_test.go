@@ -46,3 +46,20 @@ func TestChannelStartRequestKeepsFirstTurnWireFields(t *testing.T) {
 		t.Fatalf("round trip changed the node payload: %s", encoded)
 	}
 }
+
+// A tool hears "unreadable" of a card that is only put away; every other end keeps its status.
+func TestReceiptToolStatus(t *testing.T) {
+	for _, c := range []struct {
+		receipt InteractionResolveReceipt
+		want    string
+	}{
+		{InteractionResolveReceipt{Status: InteractionResolveStatusCancelled, Reason: InteractionResolveReasonUnreadable}, "unreadable"},
+		{InteractionResolveReceipt{Status: InteractionResolveStatusCancelled}, "cancelled"},
+		{InteractionResolveReceipt{Status: InteractionResolveStatusCancelled, Reason: InteractionResolveReasonCallerGone}, "cancelled"},
+		{InteractionResolveReceipt{Status: InteractionResolveStatusResolved}, "resolved"},
+	} {
+		if got := c.receipt.ToolStatus(); got != c.want || !c.receipt.Reason.Valid() {
+			t.Errorf("%+v: %q, want %q", c.receipt, got, c.want)
+		}
+	}
+}

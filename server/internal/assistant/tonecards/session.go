@@ -119,13 +119,22 @@ func (s Session) place() (p assistantwire.TonePlace, ok, known bool) {
 // Where the caller puts the block into the prompt (Slot, Snapshot), the conversation's own card is noted as the one it
 // writes with (Spoken); a push card is not one: it never covers a message the conversation sends.
 func (c *Component) SessionBlock(ctx context.Context, s Session) (block, owner string, carries bool) {
+	block, owner, carries, _ = c.SessionBlockCleared(ctx, s)
+	return block, owner, carries
+}
+
+// SessionBlockCleared is SessionBlock plus ownerCleared: true only when s is an owner-facing conversation
+// (res.Speaker == ToneSpeakerPersonaToOwner) with no active tone card after a tone card set has been saved
+// (Revision > 0). Inbox twins without an override intentionally fall back to their first-message card and
+// outward conversations speak to third parties, so neither sets ownerCleared.
+func (c *Component) SessionBlockCleared(ctx context.Context, s Session) (block, owner string, carries, ownerCleared bool) {
 	place, ok, known := s.place()
 	if !known || c.Revision(ctx) == 0 { // nothing ever saved; once a set was, an empty one clears with ""
-		return "", "", false
+		return "", "", false, false
 	}
 	if !ok {
 		c.note(ctx, s, proto.ToneCardRef{}, true)
-		return "", "", s.id != ""
+		return "", "", s.id != "", false
 	}
 	res := c.Resolve(ctx, place)
 	if s.origin == "inbox" && res.Level != assistantwire.ToneLevelConversation && res.Level != assistantwire.ToneLevelContact {
@@ -133,17 +142,17 @@ func (c *Component) SessionBlock(ctx context.Context, s Session) (block, owner s
 		// conversation or person (ownerstyle's chain, in its first message): only that override rides the system layer.
 		// The card its first message carried is the one it writes with, again once an override is cleared (First).
 		c.note(ctx, s, s.first, false)
-		return "", "", true
+		return "", "", true, false
 	}
 	c.note(ctx, s, outboundvoice.ToneCardOf(res), res.Speaker == assistantwire.ToneSpeakerPersonaToOwner)
 	if res.Speaker != assistantwire.ToneSpeakerPersonaToOwner {
-		return res.Block, "", true
+		return res.Block, "", true, false
 	}
 	block = res.Block
 	if push := c.pushBlock(ctx, place, res); push != "" && utf8.RuneCountInString(block+push)+2 <= assistantwire.ToneBlockMost {
 		block = strings.TrimPrefix(block+"\n\n"+push, "\n\n")
 	}
-	return block, block, true
+	return block, block, true, block == ""
 }
 
 // pushBlock is the push card for place's conversation when it differs from the conversation's own card conv, rendered

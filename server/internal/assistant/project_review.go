@@ -436,7 +436,3 @@ func (s *Service) projectReviewReceipt(ctx context.Context, target SessionRef, m
 	}
 	return projectreview.ScanReceipt(ctx, d, model, userStoppedNotice, fetchPage, fetchItem)
 }
-
-func projectReviewOutcome(reply, id string, triage, scoped bool) string {
-	return projectreview.Outcome(reply, id, triage, scoped)
-}

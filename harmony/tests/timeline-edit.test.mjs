@@ -29,12 +29,14 @@ registerHooks({
 
 const {
   harmonyTimelineEditor,
+  resolveTimelineTakeoverOutcome,
   timelineClassLabelKey,
   timelineClearOverridePatch,
   timelineInactiveChoiceLabelKeys,
   timelineInactiveChoices,
   timelinePositionEditPatch,
   timelineScopeLabelKey,
+  timelineTakeoverFailureKey,
 } = await import(pathToFileURL(path.join(coreDir, 'TimelineEdits.ts')).href);
 
 const {
@@ -454,6 +456,288 @@ test('ConversationLayoutSettings wires per-class position editing and takeover s
   ]) {
     assert.equal(fs.readFileSync(file, 'utf8').includes('timelineOrResolvedHost'), false, file);
   }
+
+  // Takeover sheet reuses system close action (no duplicate Cancel footer), spans confirm full width,
+  // displays inline takeover errors, preserves pending state via resolveTimelineTakeoverOutcome,
+  // and routes system close through onCancel while blocking dismissal during submission.
+  const takeoverSheet = source.slice(
+    source.indexOf('@Builder timelineTakeoverSheet()'),
+    source.indexOf('@Builder backgroundActivitySection()'),
+  );
+  assert.equal(takeoverSheet.includes("Button(tr('cancel'))"), false, 'takeover sheet must not add a duplicate Cancel button');
+  assert.match(takeoverSheet, /if \(this\.timelineTakeoverError\) this\.detail\(this\.timelineTakeoverError\)/);
+  assert.match(
+    takeoverSheet,
+    /Button\(tr\('timeline_takeover_confirm'\)\)[\s\S]*?\.width\('100%'\)[\s\S]*?\.id\('settings\.timeline-takeover\.confirm'\)/,
+  );
+
+  const backgroundSection = source.slice(
+    source.indexOf('@Builder backgroundActivitySection()'),
+    source.indexOf('@Builder placementRows('),
+  );
+  assert.match(backgroundSection, /showClose:\s*true/);
+  assert.match(
+    backgroundSection,
+    /onWillDismiss:\s*\(dismiss:\s*DismissSheetAction\):\s*void\s*=>\s*\{[\s\S]*?if\s*\(!this\.timelineApplying\)\s*\{[\s\S]*?this\.onCancel\(\);[\s\S]*?dismiss\.dismiss\(\);[\s\S]*?\}/,
+  );
+
+  const confirmMethod = source.slice(
+    source.indexOf('private async confirmTimelineTakeover()'),
+    source.indexOf('@Builder timelineClassRow('),
+  );
+  assert.match(confirmMethod, /saved = await this\.model\.editTimelinePlacement\(patch\)/);
+  assert.match(confirmMethod, /resolveTimelineTakeoverOutcome\(/);
+  const finallyBlock = confirmMethod.slice(confirmMethod.indexOf('finally {'), confirmMethod.indexOf('const outcome'));
+  assert.equal(finallyBlock.includes('timelineTakeoverOpen = false'), false, 'finally must not unconditionally close the sheet');
+  assert.equal(finallyBlock.includes('timelinePendingEdit = undefined'), false, 'finally must not unconditionally drop pending edit');
+});
+
+test('unknown timeline class IDs fall back to a generic localized label across all HarmonyOS locales', () => {
+  const unknownClassId = 'future_agent_digest';
+  const key = timelineClassLabelKey(unknownClassId);
+  assert.equal(key, 'conversation_layout_recommendation_item');
+  assert.notEqual(key, undefined);
+  assert.equal(key.includes(unknownClassId), false);
+
+  const read = makeRead({
+    adopted: false,
+    overrides: [
+      {
+        scope: 'web:regular',
+        entries: [
+          { class_id: unknownClassId, position: 'inside' },
+          { class_id: '', position: 'outside' },
+        ],
+      },
+    ],
+  });
+
+  const choices = timelineInactiveChoices(read);
+  assert.deepEqual(choices, [
+    { scope: 'web:regular', kind: 'position', classId: unknownClassId, position: 'inside' },
+  ]);
+
+  const keys = timelineInactiveChoiceLabelKeys(choices[0]);
+  assert.deepEqual(keys, [
+    'timeline_scope_web_regular',
+    'conversation_layout_recommendation_item',
+    'timeline_editor_position_inside',
+  ]);
+
+  for (const locale of ['base', 'en_US', 'zh_CN', 'ja_JP']) {
+    const stringEntries = JSON.parse(
+      fs.readFileSync(path.join(resourcesDir, locale, 'element', 'string.json'), 'utf8'),
+    ).string;
+    const byName = new Map(stringEntries.map((item) => [item.name, item.value]));
+    const rendered = keys.map((k) => {
+      const value = byName.get(k);
+      assert.ok(value, `${locale} missing fallback label key ${k}`);
+      return value;
+    }).join(' · ');
+    assert.equal(rendered.includes(unknownClassId), false, `${locale} leaked raw class ID in "${rendered}"`);
+  }
+});
+
+test('failed takeover write with unchanged revision/digest preserves pending edit and keep_inactive choice for manual retry', async () => {
+  const helloV2 = {
+    hub_id: 'example-hub',
+    features: ['ui_placements_v1', UI_PLACEMENTS_TIMELINE_V1_FEATURE, UI_PLACEMENTS_TIMELINE_V2_FEATURE],
+    ui_placements_owner: owner,
+  };
+
+  let current = {
+    layout: {
+      owner,
+      revision: 'r1',
+      baseline: [],
+      overrides: [],
+      timeline: {
+        adopted: false,
+        baseline: [],
+        overrides: [{ scope: 'web:regular', entries: [{ class_id: 'mode_change', position: 'inside' }] }],
+      },
+    },
+    recommendation: makeTimelineRecommendation(),
+    effective_timeline: makeTimelineRecommendation().timeline.baseline,
+  };
+
+  let published;
+  let status = 'loading';
+  let writeAttempt = 0;
+  const submittedPatches = [];
+
+  const reads = new UIPlacementReads(
+    (value) => { published = value; },
+    (nextStatus) => { status = nextStatus; },
+  );
+
+  await reads.connect(
+    helloV2,
+    'example-hub',
+    async () => current,
+    async (patch) => {
+      writeAttempt += 1;
+      submittedPatches.push(patch);
+      if (writeAttempt === 1) {
+        const err = new Error('transient hub error');
+        err.status = 500;
+        throw err;
+      }
+      current = {
+        layout: {
+          owner,
+          revision: 'r2',
+          baseline: [],
+          overrides: [],
+          timeline: {
+            adopted: true,
+            baseline: [],
+            overrides: [
+              { scope: 'web:regular', entries: [{ class_id: 'mode_change', position: 'inside' }] },
+              { scope: 'harmony:compact', entries: [{ class_id: 'supervision', position: 'outside' }] },
+            ],
+          },
+        },
+        recommendation: makeTimelineRecommendation(),
+        effective_timeline: [
+          { scope: 'harmony:compact', entries: [{ class_id: 'supervision', position: 'outside' }] },
+        ],
+      };
+      return { layout: current.layout };
+    },
+  );
+
+  // User opens takeover sheet and toggles keep_inactive_choices = true.
+  const initialEditor = harmonyTimelineEditor(published, 'compact', status);
+  assert.ok(initialEditor);
+  let open = true;
+  let pendingEdit = { classId: 'supervision', position: 'outside' };
+  let keepInactive = true;
+  let errorKey = '';
+  const expectedRevision = initialEditor.revision;
+  const expectedDigest = initialEditor.recommendationDigest;
+
+  // Attempt 1: transient failure with unchanged revision and digest.
+  const firstPatch = timelinePositionEditPatch(published, 'compact', pendingEdit.classId, pendingEdit.position, keepInactive);
+  assert.ok(firstPatch);
+  const firstSaved = await reads.patch(firstPatch);
+  assert.equal(firstSaved, false);
+  assert.equal(status, 'failed');
+
+  const editorAfterFailure = harmonyTimelineEditor(published, 'compact', status);
+  assert.ok(editorAfterFailure);
+  assert.equal(editorAfterFailure.canEdit, true);
+  const firstOutcome = resolveTimelineTakeoverOutcome(firstSaved, editorAfterFailure, expectedRevision, expectedDigest, status);
+  assert.deepEqual(firstOutcome, { close: false, errorKey: 'conversation_layout_unconfirmed' });
+  if (firstOutcome.close) {
+    open = false;
+    pendingEdit = undefined;
+  } else {
+    errorKey = firstOutcome.errorKey;
+  }
+
+  // Sheet stays open, pending edit and keepInactive choice are preserved, and failure notice is set.
+  assert.equal(open, true);
+  assert.deepEqual(pendingEdit, { classId: 'supervision', position: 'outside' });
+  assert.equal(keepInactive, true);
+  assert.equal(errorKey, 'conversation_layout_unconfirmed');
+
+  // Attempt 2: user explicitly taps Confirm again and succeeds with the same preserved selections.
+  const retryPatch = timelinePositionEditPatch(published, 'compact', pendingEdit.classId, pendingEdit.position, keepInactive);
+  assert.ok(retryPatch);
+  const secondSaved = await reads.patch(retryPatch);
+  assert.equal(secondSaved, true);
+  assert.equal(submittedPatches.length, 2);
+  assert.equal(submittedPatches[1].operations[0].op, 'take_over_timeline');
+  assert.equal(submittedPatches[1].operations[0].keep_inactive_choices, true);
+  assert.deepEqual(submittedPatches[1].operations[1], {
+    op: 'set_timeline_position',
+    scope: 'harmony:compact',
+    class_id: 'supervision',
+    position: 'outside',
+  });
+
+  const editorAfterSuccess = harmonyTimelineEditor(published, 'compact', status);
+  const secondOutcome = resolveTimelineTakeoverOutcome(secondSaved, editorAfterSuccess, expectedRevision, expectedDigest, status);
+  assert.deepEqual(secondOutcome, { close: true, errorKey: '' });
+  if (secondOutcome.close) {
+    open = false;
+    pendingEdit = undefined;
+    errorKey = '';
+  }
+  assert.equal(open, false);
+  assert.equal(pendingEdit, undefined);
+  assert.equal(errorKey, '');
+  assert.equal(published?.layout.timeline?.adopted, true);
+});
+
+test('failed takeover write closes sheet when revision, recommendation digest, or adoption state changed, and maps unavailable status', async () => {
+  const helloV2 = {
+    hub_id: 'example-hub',
+    features: ['ui_placements_v1', UI_PLACEMENTS_TIMELINE_V1_FEATURE, UI_PLACEMENTS_TIMELINE_V2_FEATURE],
+    ui_placements_owner: owner,
+  };
+
+  let current = {
+    layout: { owner, revision: 'r1', baseline: [], overrides: [], timeline: { adopted: false, baseline: [], overrides: [] } },
+    recommendation: makeTimelineRecommendation(),
+    effective_timeline: makeTimelineRecommendation().timeline.baseline,
+  };
+  let published;
+  let status = 'loading';
+  const reads = new UIPlacementReads((value) => { published = value; }, (next) => { status = next; });
+  await reads.connect(
+    helloV2,
+    'example-hub',
+    async () => current,
+    async () => {
+      // Simulate another peer committing r2 while our PATCH conflicts (409).
+      current = {
+        ...current,
+        layout: { ...current.layout, revision: 'r2' },
+      };
+      const err = new Error('conflict');
+      err.status = 409;
+      throw err;
+    },
+  );
+
+  const patch = timelinePositionEditPatch(published, 'compact', 'supervision', 'outside');
+  const saved = await reads.patch(patch);
+  assert.equal(saved, false);
+  assert.equal(status, 'conflict');
+  assert.equal(published?.layout.revision, 'r2');
+
+  const afterConflictEditor = harmonyTimelineEditor(published, 'compact', status);
+  assert.deepEqual(
+    resolveTimelineTakeoverOutcome(saved, afterConflictEditor, 'r1', recommendationDigest, status),
+    { close: true, errorKey: '' },
+  );
+
+  // Recommendation digest changed with same revision -> closes.
+  const digestChangedRead = makeRead({ revision: 'r1', adopted: false });
+  digestChangedRead.recommendation.digest = 'timeline-recommendation-v3';
+  const digestChangedEditor = harmonyTimelineEditor(digestChangedRead, 'compact', 'failed');
+  assert.deepEqual(
+    resolveTimelineTakeoverOutcome(false, digestChangedEditor, 'r1', recommendationDigest, 'failed'),
+    { close: true, errorKey: '' },
+  );
+
+  // Unavailable/offline status with unchanged revision & digest -> stays open with offline notice.
+  const unchangedEditor = harmonyTimelineEditor(makeRead({ revision: 'r1', adopted: false }), 'compact', 'unavailable');
+  assert.equal(timelineTakeoverFailureKey('unavailable'), 'conversation_layout_offline');
+  assert.equal(timelineTakeoverFailureKey('offline'), 'conversation_layout_offline');
+  assert.equal(timelineTakeoverFailureKey('failed'), 'conversation_layout_unconfirmed');
+  assert.deepEqual(
+    resolveTimelineTakeoverOutcome(false, unchangedEditor, 'r1', recommendationDigest, 'unavailable'),
+    { close: false, errorKey: 'conversation_layout_offline' },
+  );
+
+  // Missing editor (e.g., disconnected) -> closes.
+  assert.deepEqual(
+    resolveTimelineTakeoverOutcome(false, undefined, 'r1', recommendationDigest, 'offline'),
+    { close: true, errorKey: '' },
+  );
 });
 
 test('multi-scope inactive choices label every row with localized scope and never leak raw scope strings', () => {

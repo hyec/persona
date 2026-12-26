@@ -1,6 +1,25 @@
-import { describe, expect, it } from "vitest";
-import { ASSISTANT_ASIDE_FEATURE, canAskOnTheSide, isAside, SIDE_CHAT_FEATURE, sideChatPath, sideParentOf } from "./side-chat";
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { getComposerImages, setComposerImages } from "./composer-images";
+import {
+  askOnTheSide,
+  ASSISTANT_ASIDE_FEATURE,
+  ASSISTANT_ASIDE_IMAGES_FEATURE,
+  canAskOnTheSide,
+  canAskOnTheSideWithImages,
+  isAside,
+  restoreSideDraft,
+  SIDE_CHAT_FEATURE,
+  SIDE_CHAT_IMAGES_FEATURE,
+  sideChatPath,
+  sideParentOf,
+} from "./side-chat";
 import type { Session } from "./types";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
 
 const agent = { machine_id: "m", session_id: "s", status: "working", agent: "agy" } as Session;
 
@@ -62,5 +81,51 @@ describe("sideParentOf", () => {
     expect(sideParentOf(agent)).toBe("s");
     expect(sideParentOf({ ...agent, folded_under: "lead", folded_as: "side" })).toBe("lead");
     expect(sideParentOf({ ...conv, origin: "aside", folded_under: "main", folded_as: "side" })).toBe("main");
+  });
+});
+
+describe("canAskOnTheSideWithImages", () => {
+  it("checks session_side_images for Agent sessions and assistant_aside_images for Assistant conversations", () => {
+    expect(canAskOnTheSideWithImages(agent, [SIDE_CHAT_FEATURE, SIDE_CHAT_IMAGES_FEATURE])).toBe(true);
+    expect(canAskOnTheSideWithImages(agent, [SIDE_CHAT_FEATURE, ASSISTANT_ASIDE_IMAGES_FEATURE])).toBe(false);
+    expect(canAskOnTheSideWithImages(conv, [ASSISTANT_ASIDE_FEATURE, ASSISTANT_ASIDE_IMAGES_FEATURE])).toBe(true);
+    expect(canAskOnTheSideWithImages(conv, [ASSISTANT_ASIDE_FEATURE, SIDE_CHAT_IMAGES_FEATURE])).toBe(false);
+    expect(canAskOnTheSideWithImages(undefined, [SIDE_CHAT_IMAGES_FEATURE, ASSISTANT_ASIDE_IMAGES_FEATURE])).toBe(false);
+  });
+});
+
+describe("askOnTheSide with images", () => {
+  it("serializes images for both text+image and image-only Agent and Assistant side chats", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
+      return new Response(JSON.stringify({ session_id: "side-1" }), { headers: { "Content-Type": "application/json" } });
+    }));
+    const img = { mime: "image/png", data: "iVBORw0KGgo=" };
+
+    await askOnTheSide(agent, "  Explain this ", "en", "req-1", [img]);
+    await askOnTheSide(conv, "", "zh-Hans", "req-2", [img]);
+    await askOnTheSide(agent, "text only", "en", "req-3", []);
+
+    expect(calls[0]!.url).toContain("/sessions/m/s/fork");
+    expect(calls[0]!.body).toEqual({ side: true, text: "Explain this", images: [img], lang: "en", client_msg_id: "req-1" });
+    expect(calls[1]!.url).toContain("/assistant/conversations/c/aside");
+    expect(calls[1]!.body).toEqual({ text: "", images: [img], lang: "zh-Hans", client_msg_id: "req-2" });
+    expect(calls[2]!.body).toEqual({ side: true, text: "text only", lang: "en", client_msg_id: "req-3" });
+    expect("images" in calls[2]!.body).toBe(false);
+  });
+});
+
+describe("restoreSideDraft", () => {
+  it("restores both text and images for an unmounted side session on send_error", () => {
+    vi.stubGlobal("URL", { ...URL, createObjectURL: vi.fn(() => "blob:test-image"), revokeObjectURL: vi.fn() });
+    const key = "mac/side-recover";
+    const img = { mime: "image/jpeg", data: btoa("img-bytes") };
+    restoreSideDraft(key, "retry question", [img]);
+    expect(localStorage.getItem(`draft:${key}`)).toBe("retry question");
+    const imgs = getComposerImages(key);
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0]).toMatchObject({ name: "image-1.jpg", mime: "image/jpeg", data: img.data });
+    setComposerImages(key, []);
   });
 });

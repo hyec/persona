@@ -2,7 +2,6 @@ package aside
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -13,10 +12,12 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
+	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
@@ -26,7 +27,7 @@ import (
 // The side knows the conversation (a copy or a record) and inherits its execution permissions. The prompt asks it to
 // read and answer by default; explicitly requested actions use the source's authority (the root's aside_policy.go).
 //
-// POST /api/v1/assistant/conversations/{id}/aside {text, lang?, client_msg_id?, machine_id?} → {session_id, send_error?}
+// POST /api/v1/assistant/conversations/{id}/aside {text?, images?, lang?, client_msg_id?, machine_id?} → {session_id, send_error?}
 //
 // The side's origin is noted before anything exists on the node (the copy takes the id chosen here), so no moment
 // can lose the source identity used for task attribution. A node without side-chat support is refused (409
@@ -45,10 +46,11 @@ const asideTextCap = 32000
 const asideTitleCap = 40
 
 type asideRequest struct {
-	Text        string `json:"text"`
-	Lang        string `json:"lang"`
-	ClientMsgID string `json:"client_msg_id"`
-	MachineID   string `json:"machine_id"` // "" is the conversation's own
+	Text        string        `json:"text"`
+	Images      []proto.Image `json:"images"`
+	Lang        string        `json:"lang"`
+	ClientMsgID string        `json:"client_msg_id"`
+	MachineID   string        `json:"machine_id"` // "" is the conversation's own
 }
 
 type asideResult struct {
@@ -94,8 +96,11 @@ func (c *Component) Routes() {
 			return
 		}
 		var in asideRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
-			apierr.Write(w, http.StatusBadRequest, err)
+		if err := reqbody.DecodeLarge(w, r, &in, proto.MessageBodyLimit); err != nil && !errors.Is(err, io.EOF) {
+			reqbody.WriteErr(w, err, err)
+			return
+		}
+		if apierr.ImagesOverLimit(w, proto.HubImageLimits.For(""), len(in.Images)) {
 			return
 		}
 		lang := c.host.AppLang(r.Context(), in.Lang)
@@ -115,10 +120,10 @@ func (c *Component) Routes() {
 	})
 }
 
-// openAside opens a side chat of conversation id (its public id) with the question in.Text.
+// openAside opens a side chat of conversation id (its public id) with the question in.Text and optional in.Images.
 func (s *Component) openAside(ctx context.Context, machine, id string, in asideRequest, lang i18n.Lang) (asideResult, error) {
 	text := strings.TrimSpace(in.Text)
-	if text == "" {
+	if text == "" && len(in.Images) == 0 {
 		return asideResult{}, asideRefused(http.StatusBadRequest, "aside_text_required", "text_required")
 	}
 	if utf8.RuneCountInString(text) > asideTextCap {
@@ -142,8 +147,12 @@ func (s *Component) openAside(ctx context.Context, machine, id string, in asideR
 	sideID := codereview.NewUUID()
 	// Noted first: should the response be lost, the copy still has a recorded source.
 	s.host.OriginSet(ctx, machine, sideID, conversationhistory.OriginAside, id, "")
+	title := asideTitle(text)
+	if title == "" && len(in.Images) > 0 {
+		title = i18n.T(lang, "assistant-aside.image_title")
+	}
 	var made asideNodeResult
-	err := s.host.Call(ctx, machine, DeviceAssistantAside, map[string]any{"session_id": id, "new_session_id": sideID, "title": asideTitle(text)}, &made)
+	err := s.host.Call(ctx, machine, DeviceAssistantAside, map[string]any{"session_id": id, "new_session_id": sideID, "title": title}, &made)
 	if err != nil {
 		var re *rpc.Error
 		if errors.As(err, &re) && re.Code == "aside_unsupported" {
@@ -159,6 +168,9 @@ func (s *Component) openAside(ctx context.Context, machine, id string, in asideR
 		note.Forked, note.MidTurn = true, made.MidTurn
 		res := asideResult{SessionID: made.SessionID}
 		params := map[string]any{"session_id": made.SessionID, "text": prompts.RenderAssistantAside(note)}
+		if len(in.Images) > 0 {
+			params["images"] = in.Images
+		}
 		if in.ClientMsgID != "" {
 			params["client_msg_id"] = in.ClientMsgID
 		}
@@ -171,7 +183,7 @@ func (s *Component) openAside(ctx context.Context, machine, id string, in asideR
 	note.Record = made.Record
 	sess, err := s.host.Start(ctx, assistantwire.StartParams{MachineID: machine, Space: parentSpace, Cwd: made.Cwd, Launcher: made.Launcher, Model: made.Model,
 		PermissionMode: made.PermissionMode, Effort: made.Effort, ConfigDir: made.ConfigDir,
-		Text: prompts.RenderAssistantAside(note), Origin: conversationhistory.OriginAside, OriginRef: id, ClientMsgID: in.ClientMsgID})
+		Text: prompts.RenderAssistantAside(note), Images: in.Images, Origin: conversationhistory.OriginAside, OriginRef: id, ClientMsgID: in.ClientMsgID})
 	if err != nil {
 		return asideResult{}, err
 	}

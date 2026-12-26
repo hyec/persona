@@ -155,6 +155,9 @@ final class InboxHandOffModel {
     private(set) var error: String?
     /// Where the last send went, and to which target: what `open()` opens.
     private(set) var sent: (target: Target, key: SessionKey)?
+    /// The last send has not reached the agent: the assistant keeps it and sends it by itself (`AgentSendResult.kept`), and
+    /// the item is not done.
+    private(set) var goesLater = false
     /// A send went from a sheet that is closing: `closed()` opens where it went.
     @ObservationIgnored private(set) var opensWhenClosed = false
     /// The ask waiting out the Undo window (`queue`).
@@ -510,6 +513,7 @@ final class InboxHandOffModel {
         sending = true
         error = nil
         sent = nil
+        goesLater = false
         lastAsk = ask
         defer { sending = false }
         #if os(iOS)
@@ -571,6 +575,7 @@ final class InboxHandOffModel {
                     return false
                 }
                 filed = result.filed || result.kept // a kept message has not reached the agent: nothing is filed
+                goesLater = result.kept
                 sent = (target, key)
             }
             if let sent { record(sent.target, sent.key, title: itemTitle ?? ask, clientID: UUID()) }
@@ -580,6 +585,13 @@ final class InboxHandOffModel {
             self.error = Self.words(for: error)
             return false
         }
+    }
+
+    /// What the notice says once a send ended well: where it went, or that it goes there by itself later and that the item
+    /// is still open.
+    func sentNotice(to name: String) -> (words: String, style: Toast.Style) {
+        if goesLater { return (String(localized: "Will be handed to \(name) automatically · not marked done"), .later) }
+        return (markDone ? String(localized: "Handed to \(name) · marked done") : String(localized: "Handed to \(name)"), .success)
     }
 
     /// What the sheet says for a failed send. Timeouts and no network are quiet elsewhere, but here the sheet stays open

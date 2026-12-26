@@ -3,9 +3,22 @@ package uiplacementscatalog
 import "github.com/nwverse/persona/server/internal/assistantwire"
 
 func filePreviewRegionDecls() []regionDecl {
+	androidPreviewOrder := []assistantwire.UIPlacementID{
+		"core/files.view-mode", "core/files.preview-share", "core/files.preview-reload",
+	}
+	iosPreviewOrder := []assistantwire.UIPlacementID{
+		"core/files.preview-reload", "core/files.edit", "core/files.archive-entry-download",
+		"core/files.view-mode", "core/files.preview-port", "core/files.archive-filter",
+	}
 	return []regionDecl{
 		{
 			id: "core/files.preview-toolbar", domain: "workspace", countRule: CountRuleOverflow,
+			releasedOrders: map[assistantwire.UIPlacementScope][]assistantwire.UIPlacementID{
+				"android:compact": androidPreviewOrder,
+				"android:regular": androidPreviewOrder,
+				"ios:compact":     iosPreviewOrder,
+				"ios:regular":     iosPreviewOrder,
+			},
 			entries: []entryDecl{
 				hostedEntry("core/files.view-mode", pinned, "web", "android", "harmony", "ios").
 					recAtBoth("android", more).
@@ -13,9 +26,9 @@ func filePreviewRegionDecls() []regionDecl {
 				hostedEntry("core/files.edit", pinned, "web", "harmony", "ios").
 					recAtBoth("ios", more),
 				webEntry("core/files.review-comments", pinned),
-				webEntry("core/files.publish-review", more),
-				hostedEntry("core/files.preview-reload", more, "web", "android", "ios"),
-				webEntry("core/files.preview-history", more),
+				webEntry("core/files.publish-review", more).webPreAdoptionMount(pinned),
+				hostedEntry("core/files.preview-reload", more, "web", "android", "ios").webPreAdoptionMount(hidden),
+				webEntry("core/files.preview-history", more).webPreAdoptionMount(hidden),
 				hostedEntry("core/files.preview-port", pinned, "web", "harmony", "ios"),
 				hostedEntry("core/files.archive-entry-download", pinned, "web", "harmony", "ios").
 					recAtBoth("ios", more),
@@ -28,9 +41,20 @@ func filePreviewRegionDecls() []regionDecl {
 
 func workspaceRegionDecls() []regionDecl {
 	androidBrowserOrder := []assistantwire.UIPlacementID{
-		"core/files.hidden-files", "core/files.copy-path", "core/files.download", "core/files.rename",
-		"core/files.move", "core/files.delete", "core/files.open-terminal-here", "core/files.download-folder-zip",
-		"core/files.compress", "core/files.browser-share",
+		"core/files.open-terminal-here", "core/files.download-folder-zip", "core/files.hidden-files",
+		"core/files.copy-path", "core/files.download", "core/files.browser-share",
+		"core/files.rename", "core/files.move", "core/files.compress", "core/files.delete",
+	}
+	harmonyBrowserOrder := []assistantwire.UIPlacementID{
+		"core/files.copy-path", "core/files.hidden-files", "core/files.new-text",
+		"core/files.new-folder", "core/files.upload", "core/files.open",
+		"core/files.copy-to", "core/files.download", "core/files.rename",
+		"core/files.move", "core/files.delete",
+	}
+	iosBrowserOrder := []assistantwire.UIPlacementID{
+		"core/files.download", "core/files.copy-path", "core/files.hidden-files",
+		"core/files.new-folder", "core/files.new-text", "core/files.upload",
+		"core/files.rename", "core/files.copy-to", "core/files.move", "core/files.delete",
 	}
 	androidWorkspaceOrder := []assistantwire.UIPlacementID{
 		"core/files.workspace-browser", "core/files.workspace-git", "core/files.git-refresh",
@@ -41,12 +65,21 @@ func workspaceRegionDecls() []regionDecl {
 		"core/terminal.new", "core/terminal.settings", "core/terminal.wrap",
 		"core/terminal.find", "core/terminal.line-input", "core/terminal.shortcuts",
 	}
+	iosTerminalOrder := []assistantwire.UIPlacementID{
+		"core/terminal.new", "core/terminal.rename-tab", "core/terminal.close-tab",
+		"core/terminal.settings", "core/terminal.wrap", "core/terminal.history",
+		"core/terminal.reconnect", "core/terminal.shortcuts",
+	}
 	return []regionDecl{
 		{
 			id: "core/files.browser-toolbar", domain: "workspace", countRule: CountRuleOverflow,
 			releasedOrders: map[assistantwire.UIPlacementScope][]assistantwire.UIPlacementID{
 				"android:compact": androidBrowserOrder,
 				"android:regular": androidBrowserOrder,
+				"harmony:compact": harmonyBrowserOrder,
+				"harmony:regular": harmonyBrowserOrder,
+				"ios:compact":     iosBrowserOrder,
+				"ios:regular":     iosBrowserOrder,
 			},
 			entries: []entryDecl{
 				webEntry("core/files.tree", more),
@@ -107,6 +140,8 @@ func workspaceRegionDecls() []regionDecl {
 			releasedOrders: map[assistantwire.UIPlacementScope][]assistantwire.UIPlacementID{
 				"android:compact": androidTerminalOrder,
 				"android:regular": androidTerminalOrder,
+				"ios:compact":     iosTerminalOrder,
+				"ios:regular":     iosTerminalOrder,
 			},
 			entries: []entryDecl{
 				hostedEntry("core/terminal.new", pinned, "web", "android", "harmony", "ios"),
@@ -134,9 +169,17 @@ func workspaceRegionDecls() []regionDecl {
 }
 
 func linkPreviewRegionDecls() []regionDecl {
+	androidLinkOrder := []assistantwire.UIPlacementID{
+		"core/web-and-document-preview.copy-link", "core/web-and-document-preview.open-app",
+		"core/web-and-document-preview.open-tab", "core/web-and-document-preview.share",
+	}
 	return []regionDecl{
 		{
 			id: "core/web-and-document-preview.toolbar", domain: "workspace", countRule: CountRuleOverflow,
+			releasedOrders: map[assistantwire.UIPlacementScope][]assistantwire.UIPlacementID{
+				"android:compact": androidLinkOrder,
+				"android:regular": androidLinkOrder,
+			},
 			entries: []entryDecl{
 				hostedEntry("core/web-and-document-preview.copy-link", more, "web", "android", "ios"),
 				hostedEntry("core/web-and-document-preview.open-tab", pinned, "web", "android", "ios").

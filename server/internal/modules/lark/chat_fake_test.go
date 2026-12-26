@@ -385,6 +385,8 @@ func (s *Service) EndedText(l i18n.Lang, status, fallback string) string {
 		return i18n.T(l, "assistant-answered.ended_caller_gone")
 	case "failed":
 		return i18n.T(l, "assistant-answered.ended_failed")
+	case proto.DismissedUnreadable:
+		return i18n.T(l, "assistant-answered.ended_unreadable")
 	}
 	return i18n.T(l, fallback)
 }

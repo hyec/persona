@@ -36,6 +36,7 @@ type HandlerHost interface {
 	ResolutionHow(l i18n.Lang, ix proto.Interaction, r proto.Resolution) string
 	EndedLark(ix proto.Interaction, how string, inChat bool)
 	EndedChannel(ix proto.Interaction, inChat bool)
+	AwayChannel(ix proto.Interaction)
 	BoardChanged()
 }
 
@@ -82,6 +83,10 @@ func EndedDispatch(h HandlerHost, ix proto.Interaction, resolution *proto.Resolu
 	how := EndedHow(language, ix, resolution, h.ResolutionHow)
 	inChat := InChatResolution(resolution)
 	h.EndedLark(ix, how, inChat)
-	h.EndedChannel(ix, inChat)
+	if resolution != nil && resolution.Dismiss && resolution.Reason == proto.DismissedUnreadable {
+		h.AwayChannel(ix) // the question may come back
+	} else {
+		h.EndedChannel(ix, inChat)
+	}
 	h.BoardChanged()
 }

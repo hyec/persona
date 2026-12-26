@@ -2,7 +2,12 @@
 // Aligns strictly with server/internal/assistant/uiplacements/uiplacementshttp/recommendation.go.
 // Preserves legacy desktop/phone layout 1:1 when no Hub snapshot is loaded or the region is unadopted.
 import type { PublicPlacements } from "../../lib/ui-placements-client";
-import { projectUIPlacements, scopeLayers, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
+import { scopeLayers, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
+import {
+  releasedSpecFromDefaults,
+  resolveRegionPlacements,
+  type ReleasedRegionSpec,
+} from "../../lib/ui-placements-resolve";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
 import { uIPlacementRegionID, type UIPlacementVisibility } from "../../lib/ui-placements-wire";
 
@@ -146,6 +151,17 @@ function buildProjected(
 const BUNDLED_REGULAR = buildProjected(false, AGENTS_DIRECTORY_ENTRY_IDS, AGENTS_DIRECTORY_DEFAULTS, false);
 const BUNDLED_COMPACT = buildProjected(false, AGENTS_DIRECTORY_ENTRY_IDS, AGENTS_DIRECTORY_COMPACT_DEFAULTS, false);
 
+export function releasedAgentsDirectorySpec(
+  formFactor: UIPlacementFormFactor,
+): ReleasedRegionSpec<AgentsDirectoryEntryID> {
+  return releasedSpecFromDefaults(
+    AGENTS_DIRECTORY_REGION,
+    "overflow",
+    AGENTS_DIRECTORY_ENTRY_IDS,
+    formFactor === "compact" ? AGENTS_DIRECTORY_COMPACT_DEFAULTS : AGENTS_DIRECTORY_DEFAULTS,
+  );
+}
+
 export function projectAgentsDirectory(
   placements: PublicPlacements | undefined,
   formFactor: UIPlacementFormFactor,
@@ -153,17 +169,12 @@ export function projectAgentsDirectory(
   const fallback = formFactor === "compact" ? BUNDLED_COMPACT : BUNDLED_REGULAR;
   if (!placements) return fallback;
   const scope = webUIPlacementScope(formFactor);
-  const bucket = projectUIPlacements(
-    placements.layout,
-    placements.recommendation,
-    scope,
-  ).find((item) => item.region_id === AGENTS_DIRECTORY_REGION);
-  if (!bucket?.entries?.length) return fallback;
+  const resolved = resolveRegionPlacements(placements, formFactor, releasedAgentsDirectorySpec(formFactor));
+  if (!resolved.fromServerResolved && !resolved.live) return fallback;
 
   const liveById = new Map<AgentsDirectoryEntryID, UIPlacementVisibility>();
   const liveOrder: AgentsDirectoryEntryID[] = [];
-  for (const entry of bucket.entries) {
-    if (!entry.binding?.hosts.includes("web") || !entry.visibility) continue;
+  for (const entry of resolved.entries) {
     if (!KNOWN_IDS.has(entry.id)) continue;
     const id = entry.id as AgentsDirectoryEntryID;
     if (!liveById.has(id)) liveOrder.push(id);
@@ -199,13 +210,14 @@ export function projectAgentsDirectory(
   const visibility: Record<AgentsDirectoryEntryID, UIPlacementVisibility> = { ...defaults };
   for (const [id, vis] of liveById) visibility[id] = vis;
 
-  const limit = bucket.limit !== undefined && bucket.limit >= 0 ? bucket.limit : undefined;
+  const limit = resolved.limit !== undefined && resolved.limit >= 0 ? resolved.limit : undefined;
   if (limit !== undefined) {
     let kept = 0;
     for (const id of order) {
       if (visibility[id] !== "pinned") continue;
       if (kept < limit) kept++;
-      else visibility[id] = "more";
+      // AgentsDirectory has no overflow menu for Terminal History, so limit never spills it from pinned to more.
+      else if (id !== AGENTS_DIR_TERMINAL_HISTORY) visibility[id] = "more";
     }
   }
 

@@ -9076,7 +9076,8 @@ enum AppTab: String, Hashable {
 }
 
 struct Toast: Identifiable, Equatable {
-    enum Style { case info, success, error }
+    /// `later`: it has not happened yet and will by itself.
+    enum Style { case info, success, error, later }
     /// A button on the toast (Undo): it runs, and the toast goes.
     struct Action {
         let title: String

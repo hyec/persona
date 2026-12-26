@@ -32,5 +32,6 @@
   "ended_stale": "未执行（审批已失效）",
   "ended_not_applied": "未执行",
   "ended_caller_gone": "未执行（发起方已停止等待）",
+  "ended_unreadable": "现在读不到那台电脑的屏幕，先收起来了。读得到后，如果还在问会再出现",
   "ended_failed": "执行结果不确定，请先核对当前状态再决定是否重试"
 }

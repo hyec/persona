@@ -11,7 +11,9 @@ import (
 // AskResumable routes an approval interaction through askOnce and, when a
 // keeper is active, retries transient hub disconnects until ix.ExpiresAt or
 // nodeclient.ResumeWait expires. Explicit refusals and dismissals stop
-// immediately without retrying.
+// immediately without retrying. askOnce is called again for every retry, and a
+// reconnect hands the conversation to another connection: askOnce must look up
+// the connection that owns it on each call, never be one bound before the loop.
 func AskResumable(
 	ctx context.Context,
 	ix proto.Interaction,

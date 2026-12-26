@@ -9,4 +9,21 @@ const (
 	PromptDirectKey = "assistant.prompt_direct"
 	// PromptProfileDirect is what assistant.prepare's prompt_profile carries to the node for the direct profile.
 	PromptProfileDirect = "direct"
+	// PromptProfileStandard is what assistant.prepare's prompt_profile carries when keeping .persona-supervision.md
+	// readable for already-frozen conversations without enabling the direct profile or guided slim pointer for new ones.
+	PromptProfileStandard = "standard"
 )
+
+// PromptProfileFor returns the assistant.prepare prompt_profile value for the current settings:
+// "direct" for the direct profile, "" for slim guided instructions (enabling the guided main pointer),
+// and "standard" when neither is active so the node still updates .persona-supervision.md without shortening new chats.
+func PromptProfileFor(direct, guidedSlim bool) string {
+	switch {
+	case direct:
+		return PromptProfileDirect
+	case guidedSlim:
+		return ""
+	default:
+		return PromptProfileStandard
+	}
+}

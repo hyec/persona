@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	g "github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
+	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -117,6 +118,11 @@ type stale410Env struct {
 
 func newStale410BusEnv(t *testing.T, st *stale410Store) *stale410Env {
 	t.Helper()
+	return newStale410BusEnvOn(t, st, func(d stale410Devices) ports.Devices { return d })
+}
+
+func newStale410BusEnvOn(t *testing.T, st *stale410Store, on func(stale410Devices) ports.Devices) *stale410Env {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	cards := make(chan proto.Interaction, 16)
 	var seenMu sync.Mutex
@@ -124,8 +130,8 @@ func newStale410BusEnv(t *testing.T, st *stale410Store) *stale410Env {
 	peerReady := make(chan *rpc.Peer, 1)
 
 	fleetHub := newFleetTestHub(false, assistant.Device{ID: "server", Online: true, Reachable: true})
-	fleetHub.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "conv1", Assistant: true}}
-	devs := stale410Devices{menuDevices{&fleetTestDevices{hub: fleetHub}}}
+	fleetHub.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "conv1", Assistant: true}, {MachineID: "server", SessionID: "codex-terminal", Agent: "codex"}}
+	devs := on(stale410Devices{menuDevices{&fleetTestDevices{hub: fleetHub}}})
 
 	wsSrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		ws, err := websocket.Accept(rw, r, nil)

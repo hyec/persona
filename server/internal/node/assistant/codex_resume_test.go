@@ -111,3 +111,29 @@ func TestAskResumableRetriesDisconnectAndStopsOnFinalError(t *testing.T) {
 		}
 	})
 }
+
+// A reconnect hands the conversation to another connection while the approval waits: the retry after the disconnect
+// must go through the connection that owns the conversation then, not the one that owned it when the ask began.
+func TestAskResumableRetryReachesTheConnectionThatOwnsItNow(t *testing.T) {
+	errGone := errors.New("node gone")
+	owner := "first"
+	asked := map[string]int{}
+	askThrough := func(conn string) (proto.Resolution, bool, error) {
+		asked[conn]++
+		if conn == "first" {
+			owner = "second" // the hub connection dropped; the keeper adopts the conversation on the new one
+			return proto.Resolution{}, false, errGone
+		}
+		return proto.Resolution{Action: "allow"}, true, nil
+	}
+	ix := proto.Interaction{ID: "ix-owner", ExpiresAt: time.Now().Add(time.Minute)}
+	res, ok, err := AskResumableWith(
+		context.Background(), ix, true, time.Second, time.Millisecond, time.Now,
+		func(context.Context, proto.Interaction) (proto.Resolution, bool, error) { return askThrough(owner) },
+		func(err error) bool { return errors.Is(err, errGone) },
+		make(chan struct{}),
+	)
+	if err != nil || !ok || res.Action != "allow" || asked["first"] != 1 || asked["second"] != 1 {
+		t.Fatalf("ask = (%+v, %v, %v), asked %v: the retry must reach the connection that owns the conversation now", res, ok, err, asked)
+	}
+}

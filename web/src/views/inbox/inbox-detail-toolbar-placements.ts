@@ -2,7 +2,8 @@
 // Aligns strictly with server/internal/assistant/uiplacements/uiplacementshttp/recommendation.go.
 // Keeps core reply delivery (`core/inbox.reply-delivery`), Done / Move back, and the overflow `⋯` trigger host-protected.
 import type { PublicPlacements } from "../../lib/ui-placements-client";
-import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
+import type { UIPlacementFormFactor } from "../../lib/ui-placements-projection";
+import { resolveRegionPlacements, type ReleasedRegionSpec } from "../../lib/ui-placements-resolve";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
 import type { UIPlacementVisibility } from "../../lib/ui-placements-wire";
 
@@ -102,23 +103,32 @@ function bundledFallback(formFactor: UIPlacementFormFactor): ProjectedInboxDetai
   };
 }
 
+export function releasedInboxDetailToolbarSpec(
+  formFactor: UIPlacementFormFactor,
+): ReleasedRegionSpec<InboxDetailToolbarEntryID> {
+  return {
+    regionId: INBOX_DETAIL_TOOLBAR_REGION,
+    countRule: "overflow",
+    entries: INBOX_DETAIL_TOOLBAR_ENTRY_IDS.map((id) => ({
+      id,
+      visibility: defaultVisibilityFor(id, formFactor),
+    })),
+  };
+}
+
 /** Project `core/inbox.detail-toolbar` for the active Web form factor (`web:regular` / `web:compact`). */
 export function projectInboxDetailToolbar(
   placements: PublicPlacements | undefined,
   formFactor: UIPlacementFormFactor,
 ): ProjectedInboxDetailToolbar {
   if (!placements) return bundledFallback(formFactor);
-  const bucket = projectUIPlacements(
-    placements.layout,
-    placements.recommendation,
-    webUIPlacementScope(formFactor),
-  ).find((item) => item.region_id === INBOX_DETAIL_TOOLBAR_REGION);
-  if (!bucket?.entries?.length) return bundledFallback(formFactor);
+  const resolved = resolveRegionPlacements(placements, formFactor, releasedInboxDetailToolbarSpec(formFactor));
+  if (!resolved.fromServerResolved && !resolved.live) return bundledFallback(formFactor);
 
   const liveById = new Map<InboxDetailToolbarEntryID, UIPlacementVisibility>();
   const liveOrder: InboxDetailToolbarEntryID[] = [];
-  for (const entry of bucket.entries) {
-    if (!entry.binding?.hosts.includes("web") || !entry.visibility || !KNOWN_IDS.has(entry.id)) continue;
+  for (const entry of resolved.entries) {
+    if (!KNOWN_IDS.has(entry.id)) continue;
     const id = entry.id as InboxDetailToolbarEntryID;
     if (!liveById.has(id)) liveOrder.push(id);
     liveById.set(id, entry.visibility);
@@ -153,12 +163,12 @@ export function projectInboxDetailToolbar(
   const visibility = {} as Record<InboxDetailToolbarEntryID, UIPlacementVisibility>;
   const visibilityById = new Map<InboxDetailToolbarEntryID, UIPlacementVisibility>();
   for (const id of INBOX_DETAIL_TOOLBAR_ENTRY_IDS) {
-    const resolved = liveById.get(id) ?? defaultVisibilityFor(id, formFactor);
-    visibility[id] = resolved;
-    visibilityById.set(id, resolved);
+    const resolvedVis = liveById.get(id) ?? defaultVisibilityFor(id, formFactor);
+    visibility[id] = resolvedVis;
+    visibilityById.set(id, resolvedVis);
   }
 
-  const cap = bucket.limit !== undefined && bucket.limit >= 0 ? bucket.limit : undefined;
+  const cap = resolved.limit !== undefined && resolved.limit >= 0 ? resolved.limit : undefined;
   const pinnedHeader: InboxDetailHeaderEntryID[] = [];
   const spilledHeader: InboxDetailHeaderEntryID[] = [];
   const explicitMoreHeader: InboxDetailHeaderEntryID[] = [];
@@ -186,6 +196,6 @@ export function projectInboxDetailToolbar(
     showDetailStatus: visibilityById.get(INBOX_DETAIL_STATUS) !== "hidden",
     showReplyQuote: visibilityById.get(INBOX_REPLY_QUOTE) !== "hidden",
     showHandoffImages: visibilityById.get(INBOX_HANDOFF_IMAGES) !== "hidden",
-    limit: bucket.limit,
+    limit: resolved.limit,
   };
 }

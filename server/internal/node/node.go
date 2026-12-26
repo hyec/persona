@@ -2061,7 +2061,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		var opts sendOpts
 		_ = json.Unmarshal(params, &opts)
-		return n.side(ctx, p.SessionID, p.Text, p.Lang, opts.ClientMsgID)
+		return n.side(ctx, p.SessionID, p.Text, p.Lang, opts.ClientMsgID, p.Images)
 	}
 	// A session of a runtime (runtimes.go): the runtime answers every call about it, also for an older session it no
 	// longer lists; one whose runtime is away is refused, never resumed in a terminal as a Claude session. An
@@ -4468,14 +4468,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if n.assistantPrepared == nil {
 			n.assistantPrepared = map[string]assistantPrepareState{}
 		}
-		var guidedReference string
-		if a.Space == nil {
-			guidedReference = a.SupervisionReference
-		}
+		guidedReference, supervisionReference := nodekit.GuidedReferenceFor(a.Space != nil, a.PromptProfile, a.SupervisionReference)
 		n.assistantPrepared[key] = assistantPrepareState{connectors: a.Connectors, clis: a.CLIs, workGuide: a.WorkGuideMD != "", workGuideFeatures: a.WorkGuideFeatures,
-			guidedReference: guidedReference,
-			settingsSkill:   a.SettingsV2 == nil || *a.SettingsV2,
-			trackKind:       trackKindValue(a.TrackKind), categories: prepCats, categoriesKnown: prepCatsKnown, mcpMounts: a.MCPMounts,
+			guidedReference: guidedReference, supervisionReference: supervisionReference,
+			settingsSkill: a.SettingsV2 == nil || *a.SettingsV2,
+			trackKind:     trackKindValue(a.TrackKind), categories: prepCats, categoriesKnown: prepCatsKnown, mcpMounts: a.MCPMounts,
 			direct: a.Space == nil && a.PromptProfile == nodekit.PromptProfileDirect}
 		n.mu.Unlock()
 		var need []string
@@ -4540,7 +4537,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, err
 		}
 		if err := nodekit.WriteSupervisionReference(dir, a.PromptProfile, a.SupervisionReference, nodeassistant.WriteIfChanged); err != nil {
-			if guidedReference == "" {
+			if a.PromptProfile == nodekit.PromptProfileDirect {
 				return nil, err
 			}
 			n.logf("assistant: guided supervision reference unavailable, keeping inline instructions: %v", err)

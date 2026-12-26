@@ -27,7 +27,8 @@ import (
 // waiting Codex's first message (no to-do with it) begins its thread: named as one (first_message), never refused,
 // reported with that thread; a clear of that row, or a switch's message to it, is a start of its own and named as none.
 func TestForkSideNeedsANodeThatTakesSides(t *testing.T) {
-	newNode := proto.NodeInfo{Version: "t", Protocol: nodeproto.Version, Capabilities: []string{nodeproto.SessionSide, nodeproto.LauncherSwitch, nodeproto.VisitorIsolation}}
+	newNode := proto.NodeInfo{Version: "t", Protocol: nodeproto.Version, Capabilities: []string{nodeproto.SessionSide, nodeproto.SessionSideImages, nodeproto.LauncherSwitch, nodeproto.VisitorIsolation}}
+	noSideImagesNode := proto.NodeInfo{Version: "t", Protocol: nodeproto.Version, Capabilities: []string{nodeproto.SessionSide, nodeproto.LauncherSwitch, nodeproto.VisitorIsolation}}
 	oldNode := proto.NodeInfo{Version: "t", Protocol: nodeproto.Version, Capabilities: []string{nodeproto.Sessions}}
 	for _, c := range []struct {
 		name, body, code, manager string // manager: whether it says the session forks (yes, no), an older one, or none
@@ -36,6 +37,9 @@ func TestForkSideNeedsANodeThatTakesSides(t *testing.T) {
 		route, method             string // under /api/v1/ ("": the branch route), and the node's method
 	}{
 		{"side, new node", `{"side":true,"text":"why?"}`, "", "yes", newNode, 1, "", ""},
+		{"side with image, new node", `{"side":true,"text":"","images":[{"mime":"image/png","data":"AAAA"}]}`, "", "yes", newNode, 1, "", ""},
+		{"side with image, node without side images", `{"side":true,"text":"why?","images":[{"mime":"image/png","data":"AAAA"}]}`, "side_images_unsupported", "yes", noSideImagesNode, 0, "", ""},
+		{"side with empty images, node without side images", `{"side":true,"text":"why?","images":[]}`, "", "yes", noSideImagesNode, 1, "", ""},
 		{"side, old node", `{"side":true,"text":"why?"}`, "side_unsupported", "yes", oldNode, 0, "", ""},
 		{"side, not reported", `{"side":true,"text":"why?"}`, "side_unsupported", "yes", proto.NodeInfo{}, 0, "", ""},
 		{"branch, old node", `{"at_item_id":"u#0"}`, "", "yes", oldNode, 1, "", ""},
@@ -121,7 +125,7 @@ func TestForkSideNeedsANodeThatTakesSides(t *testing.T) {
 				t.Fatalf("node asked %d (want %d) params %v: %v", len(got), c.calls, got, body)
 			}
 			starting := method != "session.side_promote" && method != "session.modes" && (!plainSend || first)
-			if (c.manager == "yes" || c.manager == "no") && c.code != "side_unsupported" && (len(asked) != 1 || asked[0]["machine_id"] != "box" ||
+			if (c.manager == "yes" || c.manager == "no") && c.code != "side_unsupported" && c.code != "side_images_unsupported" && (len(asked) != 1 || asked[0]["machine_id"] != "box" ||
 				asked[0]["session_id"] != sid || (asked[0]["start"] != nil) != starting || (asked[0]["first_message"] == true) != first) {
 				t.Fatalf("the manager was asked %v", asked)
 			}

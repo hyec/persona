@@ -319,6 +319,134 @@ func TestOpenWithoutACopy(t *testing.T) {
 	}
 }
 
+func TestOpenWithFirstTurnImages(t *testing.T) {
+	img := proto.Image{Mime: "image/png", Data: "iVBORw0KGgo="}
+
+	t.Run("forked copy forwards images with text and image-only uses localized title", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			body      string
+			wantTitle string
+			wantText  string
+		}{
+			{
+				name:      "text_and_image",
+				body:      `{"text":"Explain this chart","lang":"en","client_msg_id":"c-img-1","images":[{"mime":"image/png","data":"iVBORw0KGgo="}]}`,
+				wantTitle: "Explain this chart",
+				wantText:  "Explain this chart",
+			},
+			{
+				name:      "image_only",
+				body:      `{"text":"","lang":"zh-Hans","client_msg_id":"c-img-2","images":[{"mime":"image/png","data":"iVBORw0KGgo="}]}`,
+				wantTitle: i18n.T("zh-Hans", "assistant-aside.image_title"),
+				wantText:  "",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				h := newFakeHost(t)
+				calls := answerNode(h, func(method string, p map[string]any) (any, error) {
+					if method == DeviceAssistantAside {
+						return map[string]any{"session_id": p["new_session_id"]}, nil
+					}
+					return nil, nil
+				})
+				New(h).Routes()
+				r := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversations/main1/aside", strings.NewReader(tc.body))
+				r.SetPathValue("id", "main1")
+				w := httptest.NewRecorder()
+				h.Route(openPattern)(w, r)
+				if w.Code != http.StatusOK {
+					t.Fatalf("open: %d %s", w.Code, w.Body.String())
+				}
+				got := calls()
+				if len(got) != 2 {
+					t.Fatalf("calls %v", got)
+				}
+				if got[0].params["title"] != tc.wantTitle {
+					t.Fatalf("title = %v, want %q", got[0].params["title"], tc.wantTitle)
+				}
+				send := got[1]
+				if send.method != assistantwire.DeviceAssistantSend {
+					t.Fatalf("second call = %+v, want %s", send, assistantwire.DeviceAssistantSend)
+				}
+				rawImages, _ := json.Marshal(send.params["images"])
+				var sentImages []proto.Image
+				if err := json.Unmarshal(rawImages, &sentImages); err != nil || len(sentImages) != 1 || sentImages[0] != img {
+					t.Fatalf("sent images = %v (%v), want [%+v]", send.params["images"], err, img)
+				}
+				text, _ := send.params["text"].(string)
+				if tc.wantText == "" {
+					if !strings.HasSuffix(text, "</persona-context>") {
+						t.Fatalf("image-only prompt should end after </persona-context>, got %q", text)
+					}
+				} else if !strings.HasSuffix(text, tc.wantText) {
+					t.Fatalf("prompt should end with %q, got %q", tc.wantText, text)
+				}
+			})
+		}
+	})
+
+	t.Run("record fallback forwards images to Start", func(t *testing.T) {
+		h := newFakeHost(t)
+		answerNode(h, func(method string, _ map[string]any) (any, error) {
+			if method == DeviceAssistantAside {
+				return map[string]any{"record": "the record of main1", "launcher": "codex", "model": "m", "cwd": "/w", "parent": "thread1"}, nil
+			}
+			return nil, nil
+		})
+		res, err := New(h).openAside(t.Context(), "box", "main1", asideRequest{Images: []proto.Image{img}, ClientMsgID: "c-rec"}, "en")
+		if err != nil || res.SessionID != "new1" {
+			t.Fatalf("open: %+v %v", res, err)
+		}
+		if len(h.started) != 1 || len(h.started[0].Images) != 1 || h.started[0].Images[0] != img {
+			t.Fatalf("started = %+v, want image %+v", h.started, img)
+		}
+		if !strings.HasSuffix(h.started[0].Text, "</persona-context>") {
+			t.Fatalf("image-only start prompt should end after </persona-context>, got %q", h.started[0].Text)
+		}
+	})
+
+	t.Run("accepts bodies over 1 MiB and enforces image count limit", func(t *testing.T) {
+		h := newFakeHost(t)
+		answerNode(h, func(method string, p map[string]any) (any, error) {
+			if method == DeviceAssistantAside {
+				return map[string]any{"session_id": p["new_session_id"]}, nil
+			}
+			return nil, nil
+		})
+		New(h).Routes()
+
+		// >1 MiB image payload succeeds under proto.MessageBodyLimit (32 MiB).
+		largeBody, _ := json.Marshal(asideRequest{
+			Text:   "large image",
+			Images: []proto.Image{{Mime: "image/png", Data: strings.Repeat("A", (1<<20)+1024)}},
+		})
+		rLarge := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversations/main1/aside", strings.NewReader(string(largeBody)))
+		rLarge.SetPathValue("id", "main1")
+		wLarge := httptest.NewRecorder()
+		h.Route(openPattern)(wLarge, rLarge)
+		if wLarge.Code != http.StatusOK {
+			t.Fatalf("large image body: %d %s", wLarge.Code, wLarge.Body.String())
+		}
+
+		// More than ImagesPerMessage returns 413 images_over_limit.
+		tooMany := make([]proto.Image, proto.ImagesPerMessage+1)
+		for i := range tooMany {
+			tooMany[i] = img
+		}
+		overBody, _ := json.Marshal(asideRequest{Images: tooMany})
+		rOver := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversations/main1/aside", strings.NewReader(string(overBody)))
+		rOver.SetPathValue("id", "main1")
+		wOver := httptest.NewRecorder()
+		h.Route(openPattern)(wOver, rOver)
+		var errBody map[string]any
+		_ = json.Unmarshal(wOver.Body.Bytes(), &errBody)
+		if wOver.Code != http.StatusRequestEntityTooLarge || errBody["code"] != proto.CodeImagesOverLimit {
+			t.Fatalf("over limit: %d %s, want 413 %s", wOver.Code, wOver.Body.String(), proto.CodeImagesOverLimit)
+		}
+	})
+}
+
 // Promotion: only a side question the book knows reaches the node; the node must answer for the same conversation;
 // the book is changed only after the node promoted it.
 func TestPromote(t *testing.T) {

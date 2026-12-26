@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -43,12 +43,12 @@ type sideResult struct {
 	SendError string `json:"send_error,omitempty"`
 }
 
-// side opens a side chat of session parentID with the question text and returns it. lang is the owner's interface
-// language (the note's title only); clientMsgID is the question's, for the send's echo.
-func (n *Node) side(ctx context.Context, parentID, text, lang, clientMsgID string) (sideResult, error) {
+// side opens a side chat of session parentID with the question text and optional images and returns it. lang is the
+// owner's interface language (the note's title only); clientMsgID is the question's, for the send's echo.
+func (n *Node) side(ctx context.Context, parentID, text, lang, clientMsgID string, images []proto.Image) (sideResult, error) {
 	text = strings.TrimSpace(text)
-	if text == "" {
-		return sideResult{}, refusal("side_text_required", "Write the question for the side chat", nil)
+	if text == "" && len(images) == 0 {
+		return sideResult{}, refusal("side_text_required", "Write the question or attach an image for the side chat", nil)
 	}
 	if utf8.RuneCountInString(text) > sideTextCap {
 		return sideResult{}, refusal("side_text_too_long", "The question is too long for a side chat", nil)
@@ -66,18 +66,18 @@ func (n *Node) side(ctx context.Context, parentID, text, lang, clientMsgID strin
 	if n.isVisitorSession(parent.SessionID) {
 		return sideResult{}, refusal("side_unsupported", "A visitor session cannot have a side chat", nil)
 	}
-	if reason := sideRefusal(parent, n.isAssistantSession(parent.SessionID)); reason != "" {
+	if reason := nodekit.SideRefusal(parent, n.isAssistantSession(parent.SessionID), subagentSep); reason != "" {
 		return sideResult{}, refusal("side_unsupported", reason, nil)
 	}
 	note := prompts.SideChat{Language: lang, Parent: strings.TrimSpace(parent.Title), Message: text}
-	if n.forkable(parent) && !sideRunning(parent) {
+	if n.forkable(parent) && !nodekit.SideRunning(parent) {
 		id, err := n.fork(ctx, parent.SessionID, "")
 		switch {
 		case err == nil:
 			n.markSide(id, parent.SessionID)
 			note.Forked = true
 			res := sideResult{SessionID: id}
-			if err := n.sideSend(ctx, id, prompts.RenderSideChat(note), clientMsgID); err != nil {
+			if err := n.sideSend(ctx, id, prompts.RenderSideChat(note), clientMsgID, images); err != nil {
 				res.SendError = err.Error()
 			}
 			return res, nil
@@ -87,35 +87,12 @@ func (n *Node) side(ctx context.Context, parentID, text, lang, clientMsgID strin
 		// mid-turn after all, or not forkable on a closer look: the record below
 	}
 	note.Record = n.sideRecord(ctx, parent)
-	id, err := n.sideStart(ctx, parent, prompts.RenderSideChat(note), clientMsgID)
+	id, err := n.sideStart(ctx, parent, prompts.RenderSideChat(note), clientMsgID, images)
 	if err != nil {
 		return sideResult{}, err
 	}
 	n.markSide(id, parent.SessionID)
 	return sideResult{SessionID: id}, nil
-}
-
-// sideRefusal is why session s cannot have a side chat, "" when it can. assistant: it is an assistant conversation.
-// The Assistant's chats are out of scope (#19005): its ordinary chats already are its side chats, and Branch to new
-// chat forks one.
-func sideRefusal(s proto.Session, assistant bool) string {
-	switch {
-	case s.Assistant || assistant:
-		return "Side chats are for Agent sessions; branch an assistant chat to a new chat instead"
-	case s.IsSubagent || strings.Contains(s.SessionID, subagentSep):
-		return "A subagent cannot have a side chat"
-	case s.Archived:
-		return "This session is archived"
-	case s.Starting:
-		return "This session is still starting"
-	}
-	return ""
-}
-
-// sideRunning: session s is in a turn (or waiting on the user within one), so a fork could end on a tool call
-// without its result.
-func sideRunning(s proto.Session) bool {
-	return s.Status == proto.StatusWorking || s.Status == proto.StatusBlocked
 }
 
 // sideParent is the listed row of session id (by its id, or by one its row names in aliases).
@@ -156,8 +133,12 @@ func (n *Node) markSide(id, parent string) {
 }
 
 // sideSend delivers the side's first message to a fresh fork as any message is: its first message starts it.
-func (n *Node) sideSend(ctx context.Context, id, text, clientMsgID string) error {
-	raw, err := json.Marshal(map[string]any{"session_id": id, "text": text, "client_msg_id": clientMsgID})
+func (n *Node) sideSend(ctx context.Context, id, text, clientMsgID string, images []proto.Image) error {
+	params := map[string]any{"session_id": id, "text": text, "client_msg_id": clientMsgID}
+	if len(images) > 0 {
+		params["images"] = images
+	}
+	raw, err := json.Marshal(params)
 	if err != nil {
 		return err
 	}
@@ -183,7 +164,7 @@ func firstValidEffort(launcher string, candidates ...string) string {
 	return ""
 }
 
-func (n *Node) sideStartParams(parent proto.Session, prompt, clientMsgID string) map[string]any {
+func (n *Node) sideStartParams(parent proto.Session, prompt, clientMsgID string, images []proto.Image) map[string]any {
 	var st sessionState
 	if n.state != nil {
 		st, _ = n.state.get(parent.SessionID)
@@ -192,6 +173,9 @@ func (n *Node) sideStartParams(parent proto.Session, prompt, clientMsgID string)
 	launcher := firstNonEmpty(parent.Launcher, st.Launcher)
 	model := firstNonEmpty(parent.Model, st.Model)
 	params := map[string]any{"cwd": cwd, "prompt": prompt, "name_hint": parent.Title}
+	if len(images) > 0 {
+		params["images"] = images
+	}
 	if launcher != "" {
 		params["launcher"] = launcher
 	}
@@ -234,9 +218,9 @@ func (n *Node) sideStartParams(parent proto.Session, prompt, clientMsgID string)
 }
 
 // sideStart starts the side as a new session of parent's agent in parent's folder, with its launcher, model and
-// permission mode (never a wider one: the parent's own), the first message being prompt.
-func (n *Node) sideStart(ctx context.Context, parent proto.Session, prompt, clientMsgID string) (string, error) {
-	params := n.sideStartParams(parent, prompt, clientMsgID)
+// permission mode (never a wider one: the parent's own), the first message being prompt (plus any images).
+func (n *Node) sideStart(ctx context.Context, parent proto.Session, prompt, clientMsgID string, images []proto.Image) (string, error) {
+	params := n.sideStartParams(parent, prompt, clientMsgID, images)
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return "", err
@@ -275,27 +259,11 @@ func (n *Node) sideRecord(ctx context.Context, parent proto.Session) string {
 	if err != nil {
 		return ""
 	}
-	items := sideItems(out)
+	items := nodekit.SideItems(out)
 	if len(items) == 0 {
 		return ""
 	}
 	return buildHandoff(handoffNote{Items: items, From: agent, To: agent, Side: true})
-}
-
-// sideItems are the items of a session.items answer, whatever shape it came in (the node's own map, a runtime's raw
-// reply).
-func sideItems(out any) []proto.Item {
-	b, err := json.Marshal(out)
-	if err != nil {
-		return nil
-	}
-	var page struct {
-		Items []proto.Item `json:"items"`
-	}
-	if json.Unmarshal(b, &page) != nil {
-		return nil
-	}
-	return page.Items
 }
 
 // sideLinks are the side chats the node opened, by their session id: the session each was opened from.
@@ -313,38 +281,4 @@ func (s *stateFile) sideLinks() map[string]string {
 		out[id] = v.SideOf
 	}
 	return out
-}
-
-// linkPersonaSides draws each side chat the node opened under the session it was opened from (parent_agent_id), as
-// linkSideSessions does the desktop app's: links names a side's id to its parent's. A side or a parent may be listed
-// under another id its row names in aliases (an Antigravity conversation a pane took over). The parent must be listed
-// too; a link leading back to the side stays a root.
-func linkPersonaSides(list []proto.Session, links map[string]string) {
-	if len(links) == 0 {
-		return
-	}
-	rowOf := make(map[string]string, len(list))
-	for i := range list {
-		rowOf[list[i].SessionID] = list[i].SessionID
-	}
-	for i := range list {
-		for _, a := range list[i].Aliases() {
-			if _, taken := rowOf[a]; !taken {
-				rowOf[a] = list[i].SessionID
-			}
-		}
-	}
-	parents := map[string]string{} // by listed row id
-	for side, parent := range links {
-		s, p := rowOf[side], rowOf[parent]
-		if s != "" && p != "" && s != p {
-			parents[s] = p
-		}
-	}
-	for i := range list {
-		s := &list[i]
-		if p := parents[s.SessionID]; p != "" && s.ParentAgentID() == "" && !desktop.LoopsBack(s.SessionID, parents) {
-			s.SetParentAgentID(p)
-		}
-	}
 }

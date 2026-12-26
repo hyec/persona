@@ -189,6 +189,11 @@ const (
 	// /handoff/queue). The hub lists inbox_handoff_images only while every manager whose inbox it merges names it, and
 	// fails closed with 501 if a request carries images for an older manager so they are never silently dropped.
 	CapabilityHandoffImages = "inbox_handoff_images"
+	// CapabilityAssistantAsideImages: the manager accepts images (with or without text) on assistant side chats
+	// (POST /api/v1/assistant/conversations/{id}/aside, #42300). The hub lists assistant_aside_images only while every
+	// manager names it, and fails closed with 501 if a request carries images for an older manager so they are never
+	// silently dropped.
+	CapabilityAssistantAsideImages = "assistant_aside_images"
 )
 
 // BusLanesHello is the hub's matching opt-in, returned only to a manager that offered lanes.

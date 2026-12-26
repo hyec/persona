@@ -902,8 +902,8 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		}
 	}
 	parents, origins := n.offlineDesktop()
-	desktop.LinkSideSessions(out, parents)     // the desktop app's side sessions under the sessions that started them (#5935)
-	linkPersonaSides(out, n.state.sideLinks()) // and the side chats opened here under theirs (fork_side.go, #19005)
+	desktop.LinkSideSessions(out, parents)             // the desktop app's side sessions under the sessions that started them (#5935)
+	nodekit.LinkPersonaSides(out, n.state.sideLinks()) // and the side chats opened here under theirs (fork_side.go, #19005)
 	// Orca's workers as their coordinator's children (orcaworkers.go, #25242).
 	linkOrcaWorkers(out, orcaWorkerSigns{agents: agents, chats: n.orcaChatSessions(), dispatched: func(s *proto.Session) (string, bool) { return n.orcaDispatchedRow(s, agyRuntimeIDs) }})
 	linkHostChildren(out, agents)            // herdr's sub-agent terminals under the pane that started them

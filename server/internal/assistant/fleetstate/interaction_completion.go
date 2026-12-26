@@ -112,7 +112,7 @@ func (s InteractionSnapshot) CreatedAt() time.Time { return s.createdAt }
 // InteractionCompletion is the pure result of completing one frozen
 // occurrence. It carries every decision the lock-free finish path needs: the
 // resolved wire event, the optional dismiss resolution for an expired ask_user
-// question, and whether the screen must be resynced after hook expiry. The root
+// question or a terminal's card that is put away, and whether the screen must be resynced after hook expiry. The root
 // still performs task-plan escalation and all notifications/IO as side effects
 // outside the fleet lock.
 type InteractionCompletion struct {
@@ -131,7 +131,7 @@ type InteractionCompletion struct {
 func (c InteractionCompletion) Resolved() assistantwire.FleetResolved { return c.resolved }
 
 // Dismiss is the optional resolution used to turn an expired ask_user question
-// into a to-do; nil when the completion does not dismiss the card. The returned
+// into a to-do, or to say that a terminal's card is put away; nil when the completion does not dismiss the card. The returned
 // pointer is freshly allocated per Complete and is safe for the root to refine
 // (for example to the in-chat reason) before broadcasting.
 func (c InteractionCompletion) Dismiss() *proto.Resolution { return c.dismiss }
@@ -180,6 +180,8 @@ func (s InteractionSnapshot) Complete() InteractionCompletion {
 	if s.expired && s.toolName == "ask_user" {
 		// The assistant's question becomes a to-do (ask_todo.go): its card says so.
 		dismiss = &proto.Resolution{Dismiss: true, Reason: proto.DismissedExpired}
+	} else if s.answeredBy == "" && s.answeredReason == proto.DismissedUnreadable {
+		dismiss = &proto.Resolution{Dismiss: true, Reason: s.answeredReason} // the channels say so, not "Ended"
 	}
 
 	// A hook permission/question that expired without a local resolver and that

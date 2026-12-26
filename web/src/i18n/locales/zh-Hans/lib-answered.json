@@ -23,6 +23,7 @@
   "ended_dismissed": "该请求已交回电脑处理，回复未能送达",
   "ended_stale": "该审批已失效，未执行任何操作",
   "ended_not_applied": "该请求未执行",
+  "ended_unreadable": "现在读不到那台电脑的屏幕，回复未能送达。读得到后，如果还在问会再出现",
   "ended_generic": "该请求已结束，回复未能送达",
   "elicitation_submitted": "已提交",
   "elicitation_opened": "已打开链接并继续",

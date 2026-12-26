@@ -176,7 +176,7 @@ func TestTraexNonPaginatedRunningTurnCompletesInPlace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res.turn != int64(turn.ordinal) || res.turnID != turn.id || res.status != status {
+		if res.Turn != int64(turn.ordinal) || res.TurnID != turn.id || res.Status != status {
 			t.Fatalf("watermark for %s: %+v", status, res)
 		}
 		items, err := f.Refresh()

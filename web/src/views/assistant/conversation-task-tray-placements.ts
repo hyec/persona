@@ -1,7 +1,8 @@
 // Pure runtime projection for `core/conversation.task-tray` (#28869 Phase 8-2).
 // Projects both visibility and display order across the composer-top assistant task tray capsules.
 import type { PublicPlacements } from "../../lib/ui-placements-client";
-import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
+import type { UIPlacementFormFactor } from "../../lib/ui-placements-projection";
+import { resolveRegionPlacements, type ReleasedRegionSpec } from "../../lib/ui-placements-resolve";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
 import type { UIPlacementVisibility } from "../../lib/ui-placements-wire";
 
@@ -79,22 +80,28 @@ export const DEFAULT_CONVERSATION_TASK_TRAY: ProjectedConversationTaskTray = {
   capsuleOrder: BUNDLED_CAPSULE_ORDER,
 };
 
+export function releasedConversationTaskTraySpec(): ReleasedRegionSpec<ConversationTaskTrayEntryID> {
+  return {
+    regionId: CONVERSATION_TASK_TRAY_REGION,
+    countRule: "none",
+    entries: (Object.entries(conversationTaskTrayPlacementBinding.entries) as [
+      ConversationTaskTrayEntryID,
+      { readonly defaultVisibility: UIPlacementVisibility },
+    ][]).map(([id, spec]) => ({ id, visibility: spec.defaultVisibility })),
+  };
+}
+
 export function projectConversationTaskTray(
   placements: PublicPlacements | undefined,
   formFactor: UIPlacementFormFactor,
 ): ProjectedConversationTaskTray {
   if (!placements) return DEFAULT_CONVERSATION_TASK_TRAY;
-  const bucket = projectUIPlacements(
-    placements.layout,
-    placements.recommendation,
-    webUIPlacementScope(formFactor),
-  ).find((item) => item.region_id === CONVERSATION_TASK_TRAY_REGION);
-  if (!bucket?.entries?.length) return DEFAULT_CONVERSATION_TASK_TRAY;
+  const resolved = resolveRegionPlacements(placements, formFactor, releasedConversationTaskTraySpec());
+  if (!resolved.fromServerResolved && !resolved.hasBucket) return DEFAULT_CONVERSATION_TASK_TRAY;
 
   const visById = new Map<string, UIPlacementVisibility>();
   const presentCapsules: TaskTrayCapsuleKey[] = [];
-  for (const entry of bucket.entries) {
-    if (!entry.binding?.hosts.includes("web") || !entry.visibility) continue;
+  for (const entry of resolved.entries) {
     visById.set(entry.id, entry.visibility);
     const capsule = ID_TO_CAPSULE[entry.id];
     if (capsule) presentCapsules.push(capsule);
@@ -129,5 +136,6 @@ export function projectConversationTaskTray(
     }
   }
 
-  return { showBar: true, capsuleOrder: capsuleOrder.slice(0, bucket.limit) };
+  // The task tray has no More/overflow menu on Web, so region limits never drop capsules.
+  return { showBar: true, capsuleOrder };
 }

@@ -7,14 +7,25 @@ vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
 });
+let capturedComposerOnSend: ((out: { text: string; images: { mime: string; data: string }[] }) => Promise<boolean>) | undefined;
+let capturedComposerAgent: string | undefined;
 vi.mock("../shell/chat/ChatView", () => ({
   ChatView: ({ sid, landAt }: { sid: string; landAt?: string }) => <div data-side-chat={sid} data-land={landAt} />,
 }));
+vi.mock("../shell/chat/Composer", () => ({
+  Composer: ({ agent, onSend }: { agent?: string; onSend?: (out: { text: string; images: { mime: string; data: string }[] }) => Promise<boolean> }) => {
+    capturedComposerAgent = agent;
+    capturedComposerOnSend = onSend;
+    return <div data-side-draft-composer />;
+  },
+}));
 import { t } from "../../i18n";
+import { getComposerImages, setComposerImages } from "../../lib/composer-images";
 import { applyCompleteSessions, reset } from "../../lib/store";
 import { getPanel, openPanel, usePanel } from "../../lib/panel";
+import { ASSISTANT_ASIDE_FEATURE, ASSISTANT_ASIDE_IMAGES_FEATURE, SIDE_CHAT_FEATURE, SIDE_CHAT_IMAGES_FEATURE } from "../../lib/side-chat";
 import { setSideFold } from "../../lib/side-fold";
-import { closeSideQuestion, sideQuestionTabs } from "../../lib/side-question-tabs";
+import { closeSideQuestion, openSideQuestion, sideQuestionTabs } from "../../lib/side-question-tabs";
 import type { Session } from "../../lib/types";
 import { sideHint } from "./TeamPanel";
 import { SidesPanel } from "./SideQuestionPanel";
@@ -35,7 +46,16 @@ beforeEach(() => {
   openPanel(null);
   act(() => applyCompleteSessions([parent(), side("chat", { title: "Side chat" }), side("btw", { title: "Why was this chosen?", state: "needs_you", status: "blocked" }), side("deep", { title: "Deeper", state: "working", status: "working" })]));
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); reset(); setSideFold(false); vi.unstubAllGlobals(); });
+afterEach(() => {
+  capturedComposerOnSend = undefined;
+  capturedComposerAgent = undefined;
+  act(() => root.unmount());
+  host.remove();
+  reset();
+  setSideFold(false);
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
 const tabs = () => [...host.querySelectorAll<HTMLButtonElement>("[role=tab]")];
 const button = (name: string) => host.querySelector<HTMLButtonElement>('button[aria-label="'+name+'"]')!;
 const byText = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
@@ -93,5 +113,55 @@ describe("Side question tabs", () => {
   });
   it("continues to name a side's state without exposing its engine", () => {
     expect(sideHint(side("r", { agent: "codex", title: "Review", state: "unread" }), false)).toBe("Review · 完成未看");
+  });
+  it("sends text+image and image-only first turns when supported, blocks legacy hubs, and preserves images on send_error", async () => {
+    vi.stubGlobal("URL", { ...URL, createObjectURL: vi.fn(() => "blob:side-draft"), revokeObjectURL: vi.fn() });
+    const img = { mime: "image/png", data: btoa("png-bytes") };
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    let nextResult: { session_id: string; send_error?: string } = { session_id: "side-img-1" };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
+      return new Response(JSON.stringify(nextResult), { headers: { "Content-Type": "application/json" } });
+    }));
+
+    // 1. Legacy hub (no session_side_images): refuses images cleanly and does not hit API.
+    const agentParent = row("review", { title: "Review example", agent: "codex" });
+    act(() => {
+      applyCompleteSessions([agentParent], [], { loaded: true, features: [SIDE_CHAT_FEATURE] });
+      openSideQuestion(agentParent);
+      root.render(<Harness />);
+    });
+    expect(capturedComposerAgent).toBe("codex");
+    let ok = true;
+    await act(async () => { ok = await capturedComposerOnSend!({ text: "check this", images: [img] }); });
+    expect(ok).toBe(false);
+    expect(calls).toHaveLength(0);
+
+    // 2. Capable hub: image-only Agent side chat succeeds and forwards images.
+    act(() => applyCompleteSessions([agentParent], [], { loaded: true, features: [SIDE_CHAT_FEATURE, SIDE_CHAT_IMAGES_FEATURE] }));
+    await act(async () => { ok = await capturedComposerOnSend!({ text: "", images: [img] }); });
+    expect(ok).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toContain("/sessions/mac/review/fork");
+    expect(calls[0]!.body).toMatchObject({ side: true, text: "", images: [img] });
+    expect(getPanel()).toMatchObject({ kind: "sides", side: "side-img-1" });
+
+    // 3. send_error on Assistant side chat with text+image restores both text and image into the opened side session's draft.
+    nextResult = { session_id: "side-err-2", send_error: "node busy" };
+    const asstParent = row("review", { title: "Main chat", assistant: true });
+    act(() => {
+      applyCompleteSessions([asstParent], [], { loaded: true, features: [ASSISTANT_ASIDE_FEATURE, ASSISTANT_ASIDE_IMAGES_FEATURE] });
+      openSideQuestion(asstParent);
+      root.render(<Harness />);
+    });
+    await act(async () => { ok = await capturedComposerOnSend!({ text: "why failed?", images: [img] }); });
+    expect(ok).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.url).toContain("/assistant/conversations/review/aside");
+    expect(calls[1]!.body).toMatchObject({ text: "why failed?", images: [img] });
+    expect(localStorage.getItem("draft:mac/side-err-2")).toBe("why failed?");
+    expect(getComposerImages("mac/side-err-2")).toHaveLength(1);
+    expect(getComposerImages("mac/side-err-2")[0]).toMatchObject({ mime: "image/png", data: img.data });
+    setComposerImages("mac/side-err-2", []);
   });
 });

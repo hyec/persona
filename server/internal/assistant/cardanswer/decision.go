@@ -22,7 +22,7 @@ func EndedBy(status string, r *proto.Resolution) string {
 			return r.AnsweredBy
 		case r.Remembered:
 			return db.EndedByRemembered
-		case r.Dismiss && (r.Reason == proto.DismissedCleared || r.Reason == "replaced"):
+		case r.Dismiss && (r.Reason == proto.DismissedCleared || r.Reason == proto.DismissedUnreadable || r.Reason == "replaced"):
 			return db.EndedByCleared
 		case r.Dismiss && r.Reason == proto.DismissedWithdrawn:
 			return db.EndedByWithdrawn

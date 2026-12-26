@@ -336,6 +336,17 @@ export type TaskRuntimeName = string;
 export type TaskModelName = string;
 
 /**
+ * A preset or collaboration role handle by its id (dev, fast, review, ...), as the launch names it. Free text, not a
+ * closed set.
+ */
+export type TaskPresetName = string;
+
+/**
+ * A reasoning effort level (low, medium, high, ...), as the launch names it. Free text, not a closed set.
+ */
+export type TaskEffortName = string;
+
+/**
  * Who the plan names for a task no Agent has worked on: `planned_run` of the task on GET /api/v1/tasks/{id}. The
  * launch the manager worked out when it made the plan; placement may still move it. Absent once an Agent works on the
  * task, on a closed task, without a plan, for an extension's token and from older managers.
@@ -346,6 +357,13 @@ export interface TaskPlannedRun {
   runtime: TaskRuntimeName;
   /** Absent when the launch names none. */
   model?: TaskModelName;
+  /** The preset or collaboration role handle resolved for the launch; absent when none is resolved. */
+  preset?: TaskPresetName;
+  /**
+   * The reasoning effort level chosen or configured for the launch; absent when the launch uses its own default or
+   * names none.
+   */
+  effort?: TaskEffortName;
 }
 
 /**

@@ -2,6 +2,8 @@
 
 Autonomous tier active: decide routine plans, schedules, and implementation details directly without routine ask_user/needs_user prompts (exceptions: physical password/unlock/login or private owner-only facts).
 
+- 方向说明：
+  当前没有方向说明；开头指令中的旧方向说明已作废。
 - <now>
 - 模型档位：未设置（model_profiles_list 查看，model_profile_switch 切换）
 - 默认编程 Agent：Claude Code (claude)（launcher 留空即走这里）

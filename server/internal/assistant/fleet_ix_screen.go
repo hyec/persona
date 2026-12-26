@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
@@ -75,15 +74,7 @@ func (s *Service) syncScreenInteractions(machine string, list []proto.Session) {
 				delete(s.fleet.screenHandedBack, k)
 			}
 		}
-		for id, g := range s.fleet.screenDetached {
-			// Too old, or the agent moved on while its node was away (anything but blocked, or unknown while the node is
-			// gone): the same dialog asked later is a new question (screenBackLocked).
-			if g.Expired(now, resumeGrace) || g.On(machine) && slices.ContainsFunc(list, func(sess proto.Session) bool {
-				return sess.SessionID == g.Session() && sess.Status != proto.StatusBlocked && sess.Status != proto.StatusUnknown
-			}) {
-				delete(s.fleet.screenDetached, id)
-			}
-		}
+		s.fleet.screenProbes.MovedOn(machine, list, s.fleet.screenDetached, now, resumeGrace)
 		for id, p := range s.fleet.interactions {
 			if p.ix.MachineID != machine {
 				continue
@@ -132,7 +123,7 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 		return p.ix.Kind == proto.IxScreen && p.ix.MachineID == machine && p.ix.SessionID == sess.SessionID
 	})
 	text, d, owned, err := s.screenDialog(ctx, machine, sess.SessionID)
-	if err != nil {
+	if s.screenGone(machine, cur, observed, text, d, err) || err != nil {
 		return
 	}
 	if latest, found := s.nodeSession(machine, cur.SessionID); !found || !screencard.SameCapture(cur, latest) ||
@@ -194,12 +185,11 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 		}
 		if owned || idle {
 			if idle && cur.Agent == "codex" {
-				s.screenHandedBackLocked(machine, sess.SessionID, "", false)
 				s.screenMovedOnLocked(machine, sess.SessionID, "")
 			}
 			return
 		}
-		if s.screenHandedBackLocked(machine, sess.SessionID, id, d != nil) {
+		if s.fleet.screenProbes.HandedBack(s.fleet.screenHandedBack, machine, cur, text, d, time.Now()) {
 			return
 		}
 		s.screenMovedOnLocked(machine, sess.SessionID, id)
@@ -223,15 +213,15 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 			return
 		}
 		var rang bool
-		back, rang, told = s.screenBackLocked(machine, sess.SessionID, id, d != nil, time.Now())
+		back, rang, told = screencard.Back(s.fleet.screenDetached, machine, sess.SessionID, id, d != nil, time.Now(), resumeGrace)
 		handed = !back && d != nil && s.hookOwnerTookLocked(machine, sess.SessionID)
 		// Back from a detach: its predecessor's ring is carried (announced), and whether it was the user's (told).
 		p = &pending{ix: ix, screen: screencard.Watch(cur), announced: rang || !back && d != nil, told: told || handed, local: func(_ context.Context, r proto.Resolution) error {
-			if ix.TerminalOnly {
-				return errCodexTerminalReview
-			}
 			if r.Dismiss {
 				return nil
+			}
+			if ix.TerminalOnly {
+				return errCodexTerminalReview
 			}
 			params, err := screencard.AnswerOn(cur, d, r)
 			if err != nil {
@@ -285,7 +275,7 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 	if back || d == nil || handed {
 		s.show(ix) // back: pushed before the node's connection ended (#4252); no dialog: the real card rings later (#4450)
 		if back {
-			go s.larkModule().AskBack(ix, resumeGrace)
+			go s.channelInteractionBack(ix)
 		}
 	} else {
 		s.announce(ix)
@@ -303,21 +293,37 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 	}
 }
 
+// screenGone notes one read of row's terminal and takes its card down when the reads up to now say so (screencard.Settle).
+// True: nothing else is made of the read.
+func (s *Service) screenGone(machine string, row proto.Session, card *pending, text string, d *screen.Dialog, err error) bool {
+	var v screencard.Verdict
+	s.fleet.withLock(func() {
+		var up screencard.Up
+		if card != nil && s.fleet.isCurrentCardLocked(card) {
+			up = screencard.NewUp(&card.ix, card.announced, card.told)
+		}
+		v = s.fleet.screenProbes.Settle(machine, row, up, text, d, err, &s.fleet.screenDetached, s.fleet.screenHandedBack, time.Now())
+		if v.Down() != nil {
+			card.answeredReason = v.Reason()
+			s.fleet.removeCardLocked(card)
+		}
+	})
+	if v.Reason() != "" {
+		s.larkModule().AskDetached([]string{card.ix.ID}, screenHandedBackFor, v.Reason())
+	}
+	if v.Down() != nil {
+		s.finishScreen(card)
+	}
+	return v.Stop()
+}
+
 func (s *Service) finishScreen(p *pending) {
 	if err := s.recordEndOccurrenceStrictBy(p.ix, "cancelled", db.EndedByCleared,
-		&proto.Resolution{Dismiss: true, Reason: proto.DismissedCleared}); err != nil {
+		&proto.Resolution{Dismiss: true, Reason: cmp.Or(p.answeredReason, proto.DismissedCleared)}); err != nil {
 		s.logf("record screen card withdrawal: %v", err)
 	}
 	s.finishLogicalInteractionRoute(p.ix.ID)
 	s.finished(p)
-}
-
-// A restored placeholder inherits the earlier ring. Only an exact match
-// consumes the detached mark and inherits delivery to the user. Hold the
-// mark for a later upgrade when the dialog is still drawing (#4252, #4979).
-// screenBackLocked applies the detached-occurrence rule while the caller holds s.fleet.mu.
-func (s *Service) screenBackLocked(machine, session, id string, dialog bool, now time.Time) (back, announced, told bool) {
-	return screencard.Back(s.fleet.screenDetached, machine, session, id, dialog, now, resumeGrace)
 }
 
 // screenUpgradeEvery: how often, and screenUpgradeFor how long, a screen card made without a dialog it could read
@@ -444,11 +450,6 @@ func (s *Service) hookOwnerTookLocked(machine, session string) bool {
 	at, ok := s.askUp.fingerprints[hookOwnerKey(machine, session)]
 	delete(s.askUp.fingerprints, hookOwnerKey(machine, session))
 	return ok && time.Since(at) <= 2*time.Minute
-}
-
-// screenHandedBackLocked applies the hand-back rule while the caller holds s.fleet.mu.
-func (s *Service) screenHandedBackLocked(machine, session, id string, dialog bool) bool {
-	return screencard.HandedBack(s.fleet.screenHandedBack, machine, session, id, dialog, time.Now())
 }
 
 // screenMovedOnLocked: machine's session shows something other than screen card keep (another dialog, none, or it

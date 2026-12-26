@@ -198,6 +198,13 @@ func (h *Hub) assistantRoutesRelayed(api *http.ServeMux) {
 		if todoReceipt { // relayed as a send: one cut off on the way may have been taken (todo_receipts.go)
 			relay = h.todoRelay(todoKind, by)
 		}
+		if pattern == "POST /api/v1/assistant/conversations/{id}/aside" {
+			relay = func(w http.ResponseWriter, r *http.Request) {
+				if id, ok := h.owner(w, r, by); ok && httpauth.GuardAsideImages(w, r, h.busConnOf(id) == nil || h.managerCan(id, assistantwire.CapabilityAssistantAsideImages)) {
+					h.forwardHTTP(w, r, id)
+				}
+			}
+		}
 		if pattern == "POST /api/v1/sessions/{mid}/{sid}/unread-promote" {
 			next := relay
 			relay = h.extensionControllable(func(w http.ResponseWriter, r *http.Request) {

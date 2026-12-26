@@ -46,15 +46,20 @@ func Dialog(text, nodeRev string, l i18n.Lang) *screen.Dialog {
 	return d
 }
 
-// Interaction makes a screen card. A dialog revision is part of its identity so
-// a new dialog cannot receive an answer chosen on the preceding one.
-func Interaction(machine string, sess proto.Session, text string, d *screen.Dialog, now time.Time) proto.Interaction {
-	id := "scr_" + machine + "_" + sess.SessionID
+// cardID names the card for d on a terminal, or for its screen without a dialog (nil).
+func cardID(machine, session string, d *screen.Dialog) string {
+	id := "scr_" + machine + "_" + session
 	if d != nil {
 		id += "_" + d.Rev
 	}
+	return id
+}
+
+// Interaction makes a screen card. A dialog revision is part of its identity so
+// a new dialog cannot receive an answer chosen on the preceding one.
+func Interaction(machine string, sess proto.Session, text string, d *screen.Dialog, now time.Time) proto.Interaction {
 	return proto.Interaction{
-		ID: id, MachineID: machine, SessionID: sess.SessionID, Cwd: sess.Cwd, Kind: proto.IxScreen,
+		ID: cardID(machine, sess.SessionID, d), MachineID: machine, SessionID: sess.SessionID, Cwd: sess.Cwd, Kind: proto.IxScreen,
 		CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour), Screen: Trim(text), Dialog: d, Secret: screen.SecretPrompt(text),
 		TerminalOnly: sess.Agent == "codex" && screen.CodexHooksReview(text),
 	}.WithOwnTitle(sess.Title)

@@ -64,6 +64,24 @@ def failures(before, after, gated=None, budget_table=None):
     return problems
 
 
+def _effective_order(reg):
+    """Apply reg.order permutation to reg.entries (matching server/internal/assistant/uiplacements/view.go:permute)."""
+    entries = list(reg.entries)
+    if not entries:
+        return list(reg.order)
+    if not reg.order:
+        return entries
+    by_id = set(entries)
+    ranked = set()
+    ordered = []
+    for entry_id in reg.order:
+        if entry_id in by_id:
+            ranked.add(entry_id)
+            ordered.append(entry_id)
+    ordered_iter = iter(ordered)
+    return [next(ordered_iter) if entry_id in ranked else entry_id for entry_id in entries]
+
+
 def released_failures(before, after, gated=None, budget_table=None, before_meta=None, after_meta=None):
     """Verify shipped/released behavior stays immutable for existing entries and hidden for new ones.
 
@@ -80,6 +98,8 @@ def released_failures(before, after, gated=None, budget_table=None, before_meta=
         old, new = before.get(key, UNSUPPORTED), after.get(key, UNSUPPORTED)
         if old == new:
             continue
+        if old.supported and new.supported and old.declares_default and not new.declares_default:
+            problems.append(f"{key} stopped declaring a client default; released default cannot be verified")
         if old.protected:
             if not new.supported or not new.protected:
                 problems.append(f"{key} loses a protected entry or its protection")
@@ -120,10 +140,12 @@ def released_failures(before, after, gated=None, budget_table=None, before_meta=
             if old_reg.variant != new_reg.variant:
                 problems.append(
                     f"{scope} {region} changes immutable released variant: {old_reg.variant} -> {new_reg.variant}")
-            shared = set(old_reg.order) & set(new_reg.order)
+            old_effective = _effective_order(old_reg)
+            new_effective = _effective_order(new_reg)
+            shared = set(old_effective) & set(new_effective)
             if shared:
-                old_seq = [entry_id for entry_id in old_reg.order if entry_id in shared]
-                new_seq = [entry_id for entry_id in new_reg.order if entry_id in shared]
+                old_seq = [entry_id for entry_id in old_effective if entry_id in shared]
+                new_seq = [entry_id for entry_id in new_effective if entry_id in shared]
                 if old_seq != new_seq:
                     problems.append(
                         f"{scope} {region} changes immutable released order: {old_seq} -> {new_seq}")

@@ -6,4 +6,9 @@ package nodeproto
 // `side` to it (409 side_unsupported).
 const SessionSide = "session_side_v1"
 
-func init() { Announced = append(Announced, SessionSide) }
+// SessionSideImages: the node's session.fork with `side` accepts `images` (with or without `text`, #42300) and
+// forwards them through both the native-fork send and record-based start paths. A node without it would drop the
+// images, so the hub refuses image-bearing side requests to it (409 side_images_unsupported).
+const SessionSideImages = "session_side_images_v1"
+
+func init() { Announced = append(Announced, SessionSide, SessionSideImages) }

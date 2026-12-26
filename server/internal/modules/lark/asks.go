@@ -328,7 +328,7 @@ func (s core) feishuInteractionEnded(ix proto.Interaction, how string, inChat bo
 type detachedCard struct {
 	card   botCard
 	post   *botCardPost // in-flight post when the node disconnected before Feishu returned a message ID
-	at     time.Time
+	until  time.Time    // it may come back till then
 	closed chan struct{}
 }
 
@@ -339,16 +339,16 @@ type botCardPost struct {
 	detached bool    // under detachedCards.mu: feishuDetach took the card, and closes it once the post returns
 }
 
-// feishuDetach: the cards ids are about to end because their node went away. Their Feishu cards say "Ended" as any
-// ended card's, and are kept for grace (the core's resumeGrace) in case the same card comes back (#4583).
-func (s core) feishuDetach(ids []string, grace time.Duration) {
+// feishuDetach: the cards ids are about to end because their node went away, or for reason. Their Feishu cards say so
+// ("Ended" without a reason), and are kept for grace in case the same card comes back (#4583).
+func (s core) feishuDetach(ids []string, grace time.Duration, reason string) {
 	dc := &s.t.detached
 	dc.mu.Lock()
 	var closing []detachedCard
 	s.book(context.Background(), func(b chatBook) {
 		now := b.Now()
 		for id, d := range dc.cards {
-			if now.Sub(d.at) > grace {
+			if now.After(d.until) {
 				delete(dc.cards, id)
 			}
 		}
@@ -368,7 +368,7 @@ func (s core) feishuDetach(ids []string, grace time.Duration) {
 			if dc.cards == nil {
 				dc.cards = map[string]detachedCard{}
 			}
-			d := detachedCard{card: c, post: post, at: now, closed: make(chan struct{})}
+			d := detachedCard{card: c, post: post, until: now.Add(grace), closed: make(chan struct{})}
 			dc.cards[id] = d
 			closing = append(closing, d)
 		}
@@ -388,7 +388,7 @@ func (s core) feishuDetach(ids []string, grace time.Duration) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			ended := i18n.T(s.botLang(ctx), "assistant-channels.ended")
+			ended := s.h.EndedText(s.botLang(ctx), reason, "assistant-channels.ended")
 			for _, mid := range ids {
 				s.botCardDone(ctx, mid, card.Ix, ended)
 			}
@@ -396,10 +396,10 @@ func (s core) feishuDetach(ids []string, grace time.Duration) {
 	}
 }
 
-// feishuCardBack: ix is a card back on the apps after its node reconnected (shown, not announced). Its Feishu card,
-// closed when the node went away, asks it again, in the same message and without a new one. A card that did not come
+// feishuCardBack: ix is a card back on the apps after its node, or its terminal, was (shown, not announced). Its Feishu
+// card, closed when that went away, asks it again, in the same message and without a new one. A card that did not come
 // back (answered, moved on, away past grace) stays closed.
-func (s core) feishuCardBack(ix proto.Interaction, grace time.Duration) {
+func (s core) feishuCardBack(ix proto.Interaction) {
 	dc := &s.t.detached
 	dc.mu.Lock()
 	d, ok := dc.cards[ix.ID]
@@ -439,7 +439,7 @@ func (s core) feishuCardBack(ix proto.Interaction, grace time.Duration) {
 	delete(dc.cards, ix.ID)
 	back := false
 	s.book(context.Background(), func(b chatBook) {
-		if _, posted := b.Card(ix.ID); !ok || posted || b.Now().Sub(d.at) > grace {
+		if _, posted := b.Card(ix.ID); !ok || posted || b.Now().After(d.until) {
 			return
 		}
 		deadlineNudge := d.card.DeadlineNudge

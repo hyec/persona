@@ -77,7 +77,16 @@ func LarkAgentAllowed(agent string, runtime, assistant bool) bool {
 
 func UsesChatModes(agent string) bool { return profile(agent).chatModes }
 
-func StartTakesModes(agent string) bool  { return len(profile(agent).modes) > 0 }
+func StartTakesModes(agent string) bool { return StartTakesModesFor(agent, 0) }
+
+// StartTakesModesFor reports whether a start passes a permission mode for the launcher's advertised set.
+// Built-in profiles keep their fixed defaults when listed is zero; an external runtime list can opt an
+// otherwise mode-less agent (for example pi) into the modes it actually accepts.
+func StartTakesModesFor(agent string, listed proto.PermissionModeSet) bool {
+	p := profile(agent)
+	return !p.refuseMode && len(p.supportedModes(listed)) > 0
+}
+
 func StartTakesEffort(agent string) bool { return profile(agent).effort }
 
 // StartModesRefused is the refusal of a permission mode or effort the caller named for a launcher whose agent the node

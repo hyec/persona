@@ -399,11 +399,12 @@ const (
 // assistant's, with their rules and wording.
 const (
 	// InteractionsGet: {interaction_id} → {interaction, ok}, the interaction while it is pending; when it is not (ok
-	// false), status says how it ended (resolved, dismissed, expired, cancelled; "" when there is no such interaction).
+	// false), status says how it ended (resolved, dismissed, expired, cancelled; "" when there is no such interaction) and
+	// reason why (InteractionResolveReason), e.g. unreadable for a terminal's card that is only put away.
 	InteractionsGet = "interactions.get"
 	// InteractionsAnswer: {machine_id, session_id, interaction_id, answers: {question: answer}} → {ok, status}: the
 	// pending question of that session resolved with answers, answered by the assistant; ok false (with status as
-	// InteractionsGet's) when it is no longer pending. An interaction that is not a question, or not that session's,
+	// InteractionsGet's, or unreadable for a card that is put away) when it is no longer pending. An interaction that is not a question, or not that session's,
 	// is an error.
 	InteractionsAnswer = "interactions.answer"
 )

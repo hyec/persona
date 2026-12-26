@@ -126,7 +126,10 @@ export function resolveSidebarConversationMenuPlacements(
   const isDefault =
     resolved.pinned.length === 0 &&
     resolved.more.length === SIDEBAR_CONVERSATION_MENU_ENTRY_IDS.length &&
-    resolved.order.every((id, idx) => id === SIDEBAR_CONVERSATION_MENU_ENTRY_IDS[idx] && resolved.visibility[id] === "more");
+    resolved.entries.length === SIDEBAR_CONVERSATION_MENU_ENTRY_IDS.length &&
+    resolved.entries.every(
+      (entry, idx) => entry.id === SIDEBAR_CONVERSATION_MENU_ENTRY_IDS[idx] && entry.visibility === "more",
+    );
 
   return {
     ...shared,

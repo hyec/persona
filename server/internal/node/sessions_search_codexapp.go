@@ -41,7 +41,7 @@ func (n *Node) refreshCodexAppHistoryCtx(ctx context.Context, id string) error {
 	history := ""
 	if db != "" {
 		history = fileStamp(db) + fileStamp(db+"-wal")
-		if t.includeRunning {
+		if t.rebuildOnChange {
 			history = traex.HistoryStamp(db, t.ID, history, querySQLite)
 		}
 	}
@@ -51,10 +51,11 @@ func (n *Node) refreshCodexAppHistoryCtx(ctx context.Context, id string) error {
 	if db == "" {
 		return nil
 	}
+	segReady := !t.Paginated || !codexContinuationPath(t.RolloutPath) || fileExists(t.RolloutPath) || fileExists(t.RolloutPath+".zst")
 	codexAppHistoryFailed.Lock()
 	f, failed := codexAppHistoryFailed.byPath[p]
 	codexAppHistoryFailed.Unlock()
-	if failed && f.updated == t.UpdatedAtMs && (time.Since(f.at) < codexAppHistoryRetrySoon || f.history == history && time.Since(f.at) < codexAppHistoryRetry) {
+	if failed && f.updated == t.UpdatedAtMs && f.segReady == segReady && (time.Since(f.at) < codexAppHistoryRetrySoon || f.history == history && time.Since(f.at) < codexAppHistoryRetry) {
 		return errors.New("Codex history is waiting to retry a failed read")
 	}
 	ctx, cancel := context.WithTimeout(ctx, codexAppHistoryWait)
@@ -63,19 +64,18 @@ func (n *Node) refreshCodexAppHistoryCtx(ctx context.Context, id string) error {
 	if t.Paginated {
 		lineage = t.RolloutPath
 	}
-	grow := !t.includeRunning && mark.Version == codexhistory.Version && mark.Size >= 0 && mark.Size == size && mark.TurnID != "" && mark.Lineage == lineage
+	grow := !t.rebuildOnChange && mark.Version == codexhistory.Version && mark.Size >= 0 && mark.Size == size && mark.TurnID != "" && mark.Lineage == lineage && (!mark.Open || t.includeRunning)
 	res, err := writeCodexAppHistory(ctx, db, t, p, mark, grow)
 	if errors.Is(err, codexhistory.ErrChanged) { // a written turn is not what it was (the App rolled back): anew
 		res, err = writeCodexAppHistory(ctx, db, t, p, codexhistory.Mark{Turn: -1}, false)
 	}
 	if err == nil {
 		_, size = codexhistory.ReadMark(p)
-		err = codexhistory.WriteMark(p, codexhistory.Mark{Version: codexhistory.Version, Turn: res.turn, TurnID: res.turnID, Status: res.status,
-			Updated: t.UpdatedAtMs, History: history, Size: size, Lineage: lineage})
+		err = codexhistory.WriteMark(p, codexhistory.MarkFromResult(res, t.UpdatedAtMs, history, size, lineage))
 	}
 	codexAppHistoryFailed.Lock()
 	if err != nil {
-		codexAppHistoryFailed.byPath[p] = codexHistoryFailure{t.UpdatedAtMs, history, time.Now()}
+		codexAppHistoryFailed.byPath[p] = codexHistoryFailure{t.UpdatedAtMs, history, segReady, time.Now()}
 	} else {
 		delete(codexAppHistoryFailed.byPath, p)
 	}

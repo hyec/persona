@@ -47,8 +47,9 @@ type codexAppThread struct {
 	// history in the App's database says neither. Empty in a schema without them.
 	Model  string `json:"model"`
 	Effort string `json:"effort"`
-	// Terminal CLIs have no app-server stream: include the stored items of their running turn too.
-	includeRunning bool
+	// includeRunning projects completed items of a trailing inProgress turn; rebuildOnChange keeps TRAE's full-revision rebuilds.
+	includeRunning  bool
+	rebuildOnChange bool
 	// Pre-parsed origin computed once when read from SQLite so 1s list passes avoid repeating json.Unmarshal.
 	parsedOrigin codexOrigin
 	originParsed bool

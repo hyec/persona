@@ -506,6 +506,25 @@ value class TaskModelName(val raw: String) {
 }
 
 /**
+ * A preset or collaboration role handle by its id (dev, fast, review, ...), as the launch names it. It encodes as the
+ * bare string.
+ */
+@Serializable
+@JvmInline
+value class TaskPresetName(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * A reasoning effort level (low, medium, high, ...), as the launch names it. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class TaskEffortName(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
  * Who the plan names for a task no Agent has worked on: `planned_run` of the task on GET /api/v1/tasks/{id}. The
  * launch the manager worked out when it made the plan; placement may still move it. Absent once an Agent works on the
  * task, on a closed task, without a plan, for an extension's token and from older managers.
@@ -521,6 +540,15 @@ data class TaskPlannedRun(
      * Absent when the launch names none.
      */
     val model: TaskModelName? = null,
+    /**
+     * The preset or collaboration role handle resolved for the launch; absent when none is resolved.
+     */
+    val preset: TaskPresetName? = null,
+    /**
+     * The reasoning effort level chosen or configured for the launch; absent when the launch uses its own default or
+     * names none.
+     */
+    val effort: TaskEffortName? = null,
 )
 
 /**

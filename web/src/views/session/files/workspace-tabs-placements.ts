@@ -2,7 +2,12 @@
 // Aligns strictly with server/internal/assistant/uiplacements/uiplacementshttp/recommendation.go.
 // Kept dependency-light so shell hosts such as WorktreeActions incur negligible startup cost.
 import type { PublicPlacements } from "../../../lib/ui-placements-client";
-import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../../lib/ui-placements-projection";
+import type { UIPlacementFormFactor } from "../../../lib/ui-placements-projection";
+import {
+  releasedSpecFromDefaults,
+  resolveRegionPlacements,
+  type ReleasedRegionSpec,
+} from "../../../lib/ui-placements-resolve";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../../lib/ui-placements-registry";
 import type { UIPlacementVisibility } from "../../../lib/ui-placements-wire";
 
@@ -84,23 +89,28 @@ function buildProjected(
 
 const BUNDLED_FALLBACK = buildProjected(false, WORKSPACE_TABS_ENTRY_IDS, WORKSPACE_TABS_DEFAULTS);
 
+export function releasedWorkspaceTabsSpec(): ReleasedRegionSpec<WorkspaceTabsEntryID> {
+  return releasedSpecFromDefaults(
+    WORKSPACE_TABS_REGION,
+    "overflow",
+    WORKSPACE_TABS_ENTRY_IDS,
+    WORKSPACE_TABS_DEFAULTS,
+  );
+}
+
 /** Project `core/files.workspace-tabs` for the active Web form factor (`web:regular` / `web:compact`). */
 export function projectWorkspaceTabs(
   placements: PublicPlacements | undefined,
   formFactor: UIPlacementFormFactor,
 ): ProjectedWorkspaceTabs {
   if (!placements) return BUNDLED_FALLBACK;
-  const bucket = projectUIPlacements(
-    placements.layout,
-    placements.recommendation,
-    webUIPlacementScope(formFactor),
-  ).find((item) => item.region_id === WORKSPACE_TABS_REGION);
-  if (!bucket?.entries?.length) return BUNDLED_FALLBACK;
+  const resolved = resolveRegionPlacements(placements, formFactor, releasedWorkspaceTabsSpec());
+  if (!resolved.fromServerResolved && !resolved.live) return BUNDLED_FALLBACK;
 
   const liveById = new Map<WorkspaceTabsEntryID, UIPlacementVisibility>();
   const liveOrder: WorkspaceTabsEntryID[] = [];
-  for (const entry of bucket.entries) {
-    if (!entry.binding?.hosts.includes("web") || !entry.visibility || !KNOWN_IDS.has(entry.id)) continue;
+  for (const entry of resolved.entries) {
+    if (!KNOWN_IDS.has(entry.id)) continue;
     const id = entry.id as WorkspaceTabsEntryID;
     if (!liveById.has(id)) liveOrder.push(id);
     liveById.set(id, entry.visibility);
@@ -134,7 +144,7 @@ export function projectWorkspaceTabs(
   const visibility: Record<WorkspaceTabsEntryID, UIPlacementVisibility> = { ...WORKSPACE_TABS_DEFAULTS };
   for (const [id, vis] of liveById) visibility[id] = vis;
 
-  const cap = bucket.limit !== undefined && bucket.limit >= 0 ? bucket.limit : undefined;
+  const cap = resolved.limit !== undefined && resolved.limit >= 0 ? resolved.limit : undefined;
   if (cap !== undefined) {
     let kept = 0;
     for (const id of order) {
@@ -144,5 +154,5 @@ export function projectWorkspaceTabs(
     }
   }
 
-  return buildProjected(true, order, visibility, bucket.limit);
+  return buildProjected(true, order, visibility, resolved.limit);
 }

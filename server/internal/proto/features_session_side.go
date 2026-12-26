@@ -6,4 +6,10 @@ package proto
 // that lists it.
 const FeatureSessionSide = "session_side"
 
-func init() { Features = append(Features, FeatureSessionSide) }
+// FeatureSessionSideImages: the hub accepts `images` (with or without `text`) on `side` requests to
+// POST /api/v1/sessions/{mid}/{sid}/fork (#42300) and forwards them only to nodes that announce
+// nodeproto.SessionSideImages (refusing older nodes with 409 side_images_unsupported instead of silently dropping
+// images). Clients send first-turn images on an Agent side chat only when the hub lists it.
+const FeatureSessionSideImages = "session_side_images"
+
+func init() { Features = append(Features, FeatureSessionSide, FeatureSessionSideImages) }

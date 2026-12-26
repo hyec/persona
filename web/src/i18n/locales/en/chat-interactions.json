@@ -125,6 +125,7 @@
   "screen_kicker": "Needs your answer",
   "screen_title": "The agent on the computer is waiting at a dialog",
   "screen_hint": "Pick one. Keys are worked out from the screen at that moment.",
+  "screen_hint_terminal": "This question is answered in that computer's terminal. “{button}” only puts this card away and presses no key for you.",
   "password": "Password",
   "type_and_enter": "Type, then press Enter",
   "send": "Send",

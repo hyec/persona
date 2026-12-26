@@ -47,6 +47,13 @@ func TestSideChatGolden(t *testing.T) {
 	}
 }
 
+func TestSideChatEmptyMessageEndsCleanly(t *testing.T) {
+	got := RenderSideChat(SideChat{Language: "en", Parent: "Release plan", Forked: true, Message: ""})
+	if !strings.HasSuffix(got, "</persona-context>") {
+		t.Fatalf("image-only side chat prompt should end right at </persona-context>, got %q", got)
+	}
+}
+
 // The side framing changes only a side's record: an engine switch's note stays as it was.
 func TestEngineHandoffSideFramingOnlyForSides(t *testing.T) {
 	h := EngineHandoff{From: "Claude Code", To: "Codex", Recent: []EngineHandoffTurn{{Text: "hi"}}}

@@ -348,6 +348,8 @@ func (s *Service) outboundApprovalStatus(w http.ResponseWriter, r *http.Request,
 // when every place resolves to no card and nothing can be saved.
 func (s *Service) tonecardSets() tonecards.Sets {
 	switch st := s.store().(type) {
+	case tonecards.Sets:
+		return st
 	case *repositorystore.Store: // the manager's store (main.go)
 		return tonecardstore.New(st.DB)
 	case *db.DB:

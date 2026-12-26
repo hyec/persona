@@ -3,6 +3,7 @@ package channelpace
 import (
 	"context"
 	"slices"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -51,10 +52,54 @@ func AskInChannel(ctx context.Context, p AskFlowPort, id string, ix proto.Intera
 		!slices.ContainsFunc(p.Asks(), func(x *channel.Ask) bool {
 			return x.Channel == id && SameAskOccurrence(x, ix)
 		}) {
-		p.SetAsks(append(p.Asks(), a))
+		// The card asks anew: what is left of the time before it was put away is past.
+		p.SetAsks(append(slices.DeleteFunc(p.Asks(), func(x *channel.Ask) bool {
+			return x.Channel == id && x.ID == ix.ID && !x.AwayAt.IsZero()
+		}), a))
 		_ = p.SaveStateLocked(ctx)
 	}
 	p.Unlock()
+}
+
+// awayAskFor is how long an ask waits for its put-away card (screencard reads such a terminal on for as long).
+const awayAskFor = 24 * time.Hour
+
+// InteractionAway keeps the channel asks naming ix while its card is put away: what was sent as text cannot be taken back,
+// and the card may ask again.
+func InteractionAway(ctx context.Context, b AskBook, ix proto.Interaction) {
+	updateAsks(ctx, b, func(a *channel.Ask) bool {
+		if !SameAskOccurrence(a, ix) {
+			return false
+		}
+		a.AwayAt = b.Now()
+		return true
+	})
+}
+
+// InteractionBack has the asks of a card that went and is back as the same question (ix) wait for its answer again,
+// without sending it a second time.
+func InteractionBack(ctx context.Context, b AskBook, ix proto.Interaction) {
+	updateAsks(ctx, b, func(a *channel.Ask) bool {
+		if a.ID != ix.ID || a.AwayAt.IsZero() {
+			return false
+		}
+		a.AwayAt, a.CreatedAt = time.Time{}, ix.CreatedAt
+		return true
+	})
+}
+
+func updateAsks(ctx context.Context, b AskBook, change func(*channel.Ask) bool) {
+	b.Lock()
+	defer b.Unlock()
+	changed := false
+	if b.StateLoaded() {
+		for _, a := range b.Asks() {
+			changed = change(a) || changed
+		}
+	}
+	if changed {
+		_ = b.SaveStateLocked(ctx)
+	}
 }
 
 // InteractionEnded drops the channel asks naming ix and remembers each as a

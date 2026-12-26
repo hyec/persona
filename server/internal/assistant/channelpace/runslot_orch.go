@@ -48,7 +48,7 @@ func HeldRunIDs(runs []channel.Run, machine, session string) []string {
 func WaitingFor(runs []*channel.Run, asks []*channel.Ask, id string) channel.Waiting {
 	w := channel.Waiting{Answers: channel.ActiveAnswers(runs, id)}
 	for _, a := range asks {
-		if a.Channel == id {
+		if a.Channel == id && a.AwayAt.IsZero() {
 			w.Asks++
 		}
 	}

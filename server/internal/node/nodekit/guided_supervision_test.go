@@ -63,10 +63,26 @@ func TestGuidedMainPolicyOnDemand(t *testing.T) {
 	if GuidedMainPolicy(cwd, full, main, full) != full {
 		t.Fatal("a modified guide replaced the manager policy")
 	}
+	// Turning slim/direct off (standard profile or omitted reference) keeps .persona-supervision.md readable on disk.
+	if err := WriteSupervisionReference(cwd, PromptProfileStandard, full, write); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(file); err != nil || string(got) != full {
+		t.Fatalf("standard profile did not keep %s updated: %q %v", prompts.SupervisionReferenceFile, got, err)
+	}
 	if err := WriteSupervisionReference(cwd, "", "", write); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(file); !os.IsNotExist(err) || GuidedMainPolicy(cwd, full, main, full) != full {
+	if got, err := os.ReadFile(file); err != nil || string(got) != full {
+		t.Fatalf("empty reference unexpectedly removed %s: %q %v", prompts.SupervisionReferenceFile, got, err)
+	}
+	if g, s := GuidedReferenceFor(false, PromptProfileStandard, full); g != "" || s != full {
+		t.Fatalf("GuidedReferenceFor(standard) = (%q, %q), want (\"\", full)", g, s)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if GuidedMainPolicy(cwd, full, main, full) != full {
 		t.Fatal("a missing guide replaced the manager policy")
 	}
 }

@@ -182,7 +182,7 @@ func (s *Service) prepareSpaceOnce(ctx context.Context, machine, space string, o
 	// The digest of the hub's own part lets the extensions' data instructions ride along when it changes (the
 	// conversation restarts for it anyway) instead of restarting it on their own (extmgr extension_assistant_data.go).
 	pluginParams := map[string]any{"machine_id": machine}
-	var own, onDemand, viewsGuide, supervisionRef string
+	var own, onDemand, viewsGuide, supervisionRef, promptProfile string
 	var nonClaude nodeproto.AssistantInstructionVariants
 	settings := s.settings(ctx)
 	if tmpl == trackTemplateAssistant {
@@ -194,9 +194,8 @@ func (s *Service) prepareSpaceOnce(ctx context.Context, machine, space string, o
 		nonClaude = instprep.RenderInstructionVariants(d, workGuide)
 		sum := sha256.Sum256([]byte(own))
 		pluginParams["base_digest"] = hex.EncodeToString(sum[:16])
-		if d.Direct || d.PromptRuntimeSlim && !settings.autonomousOn() {
-			supervisionRef = prompts.RenderSupervisionReference(settings.supervisionParts(supervisionrole.RoleMain()))
-		}
+		supervisionRef = prompts.RenderSupervisionReference(settings.supervisionParts(supervisionrole.RoleMain()))
+		promptProfile = assistantsettings.PromptProfileFor(d.Direct, d.PromptRuntimeSlim && !settings.autonomousOn())
 	}
 	if err := s.appCall(ctx, AppPlugins, PluginsAssistant, pluginParams, &plugins); err != nil {
 		return "", false, err
@@ -248,7 +247,7 @@ func (s *Service) prepareSpaceOnce(ctx context.Context, machine, space string, o
 		inboxreconcile.ObserveMounts(ctx, began)
 		skillPins = s.fleet.telemetry.PinnedSkills(ctx, tmpl == trackTemplateSpace, s.lang(ctx).Name())
 	}
-	given := preparedState{md: md, supervisionRef: supervisionRef, skills: digests, nodeVersion: node.Version, workGuide: assembled.WorkGuideMD() != "", workGuideFeatures: workGuideFeatures,
+	given := preparedState{md: md, supervisionRef: supervisionRef, promptProfile: promptProfile, skills: digests, nodeVersion: node.Version, workGuide: assembled.WorkGuideMD() != "", workGuideFeatures: workGuideFeatures,
 		viewsGuide: assembled.ViewsGuideMD() != "", deny: string(denyKey), extGuidesDigest: prepExt.GuidesDigest(),
 		trackKind: kind, categories: strings.Join(prepCats, ","), categoriesKnown: floorKnown, mcpRevision: mounts.Revision, pinnedSkills: len(skillPins.Names) > 0,
 		settingsSkillDefault: ok && nodes.NodeAnnounced(machine, nodeproto.AssistantSettingsSkillDefault)}
@@ -275,8 +274,8 @@ func (s *Service) prepareSpaceOnce(ctx context.Context, machine, space string, o
 	}
 	if supervisionRef != "" {
 		params["supervision_reference"] = supervisionRef
-		if settings.directPromptOn() {
-			params["prompt_profile"] = assistantsettings.PromptProfileDirect
+		if promptProfile != "" {
+			params["prompt_profile"] = promptProfile
 		}
 	}
 	// Older nodes read only claude_md, so they retain every complete instruction. New nodes select each compact
@@ -347,7 +346,7 @@ func (s *Service) prepareSpaceOnce(ctx context.Context, machine, space string, o
 // preparedState is what prepareSpaceIf gave a node for a directory.
 type preparedState struct {
 	md, skills, deny, nodeVersion string
-	supervisionRef                string // Full main policy for direct or slim guided instructions.
+	supervisionRef, promptProfile string // Full main policy and prompt profile for .persona-supervision.md and guided slim.
 	settingsSkillDefault          bool
 	mcpRevision                   string
 	pinnedSkills                  bool
@@ -1986,7 +1985,7 @@ func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]a
 		return nil, false, err
 	}
 	if err := s.roomRefusesSend(ctx, p.MachineID, p.SessionID, p.Lang); err != nil {
-		return nil, false, err // an ended room: 409 meeting_ended (meeting_room.go)
+		return nil, false, err // a room whose recording is not ready: 400 with its words (meetingbook)
 	}
 	if s.isGuest(ctx, p.MachineID, p.SessionID) {
 		// A guest conversation keeps what it started on: no launcher, model or mode picked for a message (the node

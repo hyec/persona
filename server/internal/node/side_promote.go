@@ -1,6 +1,10 @@
 package node
 
-import "context"
+import (
+	"context"
+
+	"github.com/nwverse/persona/server/internal/node/nodekit"
+)
 
 func init() {
 	nodeRPC("assistant.aside_promote", (*Node).promoteAsideRPC)
@@ -30,7 +34,7 @@ func (n *Node) promoteSide(ctx context.Context, id string, assistant bool) (map[
 		return map[string]string{"session_id": id}, nil
 	}
 	session, listed := n.sideParent(ctx, id)
-	if !listed || sideRunning(session) || n.assistantBusy(id) || n.runtimeSideBusy(id) {
+	if !listed || nodekit.SideRunning(session) || n.assistantBusy(id) || n.runtimeSideBusy(id) {
 		return nil, refusal("conversation_busy", "Wait for the side question to finish before continuing as a regular conversation", nil)
 	}
 	if assistant {

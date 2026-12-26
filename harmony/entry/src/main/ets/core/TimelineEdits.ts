@@ -66,7 +66,8 @@ export interface HarmonyTimelineEditor {
 
 export type HarmonyTimelinePositionChoice = UIPlacementTimelinePosition | 'restore';
 
-export function timelineClassLabelKey(classId: UIPlacementTimelineClassID): string {
+/** Localized resource key for a timeline class (falls back to a generic localized item label for unknown IDs). */
+export function timelineClassLabelKey(classId: string): string {
   switch (classId) {
     case 'supervision': return 'bg_cat_supervision';
     case 'conversation_relay': return 'bg_cat_conversation';
@@ -86,6 +87,7 @@ export function timelineClassLabelKey(classId: UIPlacementTimelineClassID): stri
     case 'compaction_recap': return 'timeline_class_compaction_recap';
     case 'mode_change': return 'timeline_class_mode_change';
     case 'device_handoff': return 'timeline_class_device_handoff';
+    default: return 'conversation_layout_recommendation_item';
   }
 }
 
@@ -175,7 +177,7 @@ export function timelineInactiveChoices(read: UIPlacementRead | undefined): Harm
     if (!bucket || typeof bucket.scope !== 'string' || !bucket.scope) continue;
     if (Array.isArray(bucket.entries)) {
       for (const entry of bucket.entries) {
-        if (!entry || typeof entry.class_id !== 'string') continue;
+        if (!entry || typeof entry.class_id !== 'string' || !entry.class_id) continue;
         if (entry.position !== 'inside' && entry.position !== 'outside') continue;
         choices.push({ scope: bucket.scope, kind: 'position', classId: entry.class_id, position: entry.position });
       }
@@ -302,4 +304,37 @@ export function timelineClearOverridePatch(
     class_id: classId,
   };
   return { owner: read.layout.owner, revision: read.layout.revision, operations: [clearOp] };
+}
+
+export interface HarmonyTimelineTakeoverOutcome {
+  readonly close: boolean;
+  readonly errorKey: string;
+}
+
+/** Localized failure notice key for an unsuccessful timeline takeover submission. */
+export function timelineTakeoverFailureKey(status: UIPlacementEditorStatus): string {
+  return status === 'unavailable' || status === 'offline'
+    ? 'conversation_layout_offline'
+    : 'conversation_layout_unconfirmed';
+}
+
+/**
+ * Resolve whether the first-edit takeover sheet should close or stay open with an inline error after
+ * `editTimelinePlacement` returns. Preserves the pending edit and `keep_inactive_choices` toggle on failure
+ * while the layout revision and recommendation digest remain unchanged; closes on success or stale state.
+ */
+export function resolveTimelineTakeoverOutcome(
+  saved: boolean,
+  latestEditor: HarmonyTimelineEditor | undefined,
+  expectedRevision: string,
+  expectedDigest: string,
+  status: UIPlacementEditorStatus,
+): HarmonyTimelineTakeoverOutcome {
+  if (saved) return { close: true, errorKey: '' };
+  if (latestEditor && latestEditor.needsTakeover &&
+    latestEditor.revision === expectedRevision &&
+    latestEditor.recommendationDigest === expectedDigest) {
+    return { close: false, errorKey: timelineTakeoverFailureKey(status) };
+  }
+  return { close: true, errorKey: '' };
 }

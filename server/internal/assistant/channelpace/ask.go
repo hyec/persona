@@ -55,7 +55,12 @@ type AskBook interface {
 	PendingIDs(ctx context.Context) map[string]time.Time
 	ResolveAt(ctx context.Context, ch, askID string, r proto.Resolution, action string, expected *time.Time) (assistantwire.InteractionResolveReceipt, error)
 	BotLang(ctx context.Context) i18n.Lang
+	// PutAwayIDs are the cards put away while their terminals cannot be read, a map of the caller's own. Not called under Lock.
+	PutAwayIDs() map[string]bool
 }
+
+// notOpen says that nothing took an answer, without a word on who ended the question.
+const notOpen = "assistant-codex_delivery.gone"
 
 // AnswerAsk takes the owner's message as the answer to the latest thing asked in the channel; false when nothing waits
 // (or what waited was answered elsewhere), so the message is then ordinary. singleUseCheckpoint is nil when there is
@@ -72,7 +77,9 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 	if !waits {
 		return AnsweredElsewhere(ctx, b, id, m, text, reply), nil
 	}
-	pending := b.PendingIDs(ctx) // before the book lock: a hub call is never made under it
+	putAway := b.PutAwayIDs()
+	pending := b.PendingIDs(ctx)       // before the book lock: a hub call is never made under it
+	maps.Copy(putAway, b.PutAwayIDs()) // a card can go or come back in between
 	l := b.BotLang(ctx)
 	if pending == nil {
 		if singleUseCheckpoint != nil {
@@ -85,9 +92,18 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 		b.Unlock()
 		return true, ErrAdmissionChanged
 	}
-	n := len(b.Asks())
+	n, changed := len(b.Asks()), false
 	asks := slices.DeleteFunc(b.Asks(), func(a *channel.Ask) bool {
 		at, ok := pending[a.ID]
+		if !ok && putAway[a.ID] && a.AwayAt.IsZero() { // InteractionAway has not said so yet
+			a.AwayAt, changed = b.Now(), true
+		}
+		if !a.AwayAt.IsZero() {
+			if ok && at.After(a.CreatedAt) { // its card is back, though InteractionBack has not said so yet
+				a.AwayAt, a.CreatedAt, changed = time.Time{}, at, true
+			}
+			return !ok && b.Now().Sub(a.AwayAt) >= awayAskFor
+		}
 		if ok && (a.CreatedAt.IsZero() || a.CreatedAt.Equal(at)) {
 			return false // a timestamp-less persisted ask retains its legacy ID-only cleanup
 		}
@@ -97,16 +113,28 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 	b.SetAsks(asks)
 	var a *channel.Ask
 	for _, x := range b.Asks() {
-		if x.Channel == id && (!x.Later || channel.ReadsAsAnswer(x, text)) {
+		away := !x.AwayAt.IsZero()
+		if x.Channel == id && (!x.Later && !away || channel.ReadsAsAnswer(x, text)) && !(away && len(m.Images)+len(m.Files) > 0) {
 			a = x // the latest one asked that this reply may answer
 		}
 	}
-	if len(b.Asks()) != n {
+	if len(b.Asks()) != n || changed {
 		_ = b.SaveStateLocked(ctx)
 	}
 	if a == nil {
 		b.Unlock()
 		return AnsweredElsewhere(ctx, b, id, m, text, reply), nil
+	}
+	if !a.AwayAt.IsZero() { // nothing takes this answer now, and it must not reach an earlier question
+		why := fleetview.EndedText(l, proto.DismissedUnreadable, "")
+		if !putAway[a.ID] { // the terminal went on, or this manager started again since: nobody waits for the card any more
+			why = i18n.T(l, notOpen)
+			b.SetAsks(slices.DeleteFunc(b.Asks(), func(x *channel.Ask) bool { return x == a }))
+			_ = b.SaveStateLocked(ctx)
+		}
+		b.Unlock()
+		reply(channel.AskHead(l, a) + why)
+		return true, nil
 	}
 	if singleUseCheckpoint != nil {
 		if err := singleUseCheckpoint(); err != nil {
@@ -151,8 +179,11 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 		return x.ID == a.ID && x.CreatedAt.Equal(a.CreatedAt)
 	}
 	b.Lock()
+	// Its card went while the reply was on its way, put away or not said yet (pending): it may come back, and if it ended
+	// for good, InteractionEnded drops the ask.
+	left := !receipt.OK && (receipt.Reason == assistantwire.InteractionResolveReasonUnreadable || receipt.Status == "pending")
 	if err == nil {
-		b.SetAsks(slices.DeleteFunc(b.Asks(), func(x *channel.Ask) bool { return sameOccurrence(x) }))
+		b.SetAsks(slices.DeleteFunc(b.Asks(), func(x *channel.Ask) bool { return sameOccurrence(x) && !left }))
 		if e, _, ok := b.LastEnded(id); ok && e.ID == a.ID && e.CreatedAt.Equal(a.CreatedAt) {
 			b.DeleteLastEnded(id) // answered here: interaction.ended came before the resolve returned
 		}
@@ -162,11 +193,11 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 		// so the re-sent reply answers that same question again.
 		RewindLastAnswer(a)
 	}
-	left := 0
+	more := 0
 	for _, x := range b.Asks() {
 		// On a failed resolve this ask is still in the list and is the one the note is about: it is not "more".
-		if x.Channel == id && !sameOccurrence(x) {
-			left++
+		if x.Channel == id && x.AwayAt.IsZero() && !sameOccurrence(x) {
+			more++
 		}
 	}
 	_ = b.SaveStateLocked(ctx)
@@ -174,13 +205,15 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 	switch {
 	case err != nil:
 		reply(i18n.T(l, "assistant-channels_plugin.answer_not_sent", i18n.Args{"error": textfmt.Clip(textfmt.OneLine(err.Error()), 200)}))
+	case left && receipt.Reason == "":
+		reply(i18n.T(l, notOpen))
 	case !receipt.OK:
 		reply(fleetview.EndedText(l, receipt.EndedKey(), "assistant-channels_plugin.answered_elsewhere"))
 	default:
 		reply(channel.Answered(l, r))
 	}
-	if left > 0 {
-		reply(i18n.T(l, "assistant-channels_plugin.more_waiting", i18n.Args{"count": left}))
+	if more > 0 {
+		reply(i18n.T(l, "assistant-channels_plugin.more_waiting", i18n.Args{"count": more}))
 	}
 	return true, err
 }

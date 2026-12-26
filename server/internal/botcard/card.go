@@ -723,12 +723,13 @@ func MarkdownLinkOK(u string) bool {
 }
 
 // ClosedOutcomeApplied reports whether how represents an applied/answered outcome rather than a terminal
-// non-applied state (expired, withdrawn, stale, not_applied, caller_gone, failed, or generic ended).
+// non-applied state (expired, withdrawn, stale, not_applied, caller_gone, unreadable, failed, or generic ended).
 func ClosedOutcomeApplied(l i18n.Lang, how string) bool {
 	for _, key := range []string{
 		"assistant-answered.ended_stale",
 		"assistant-answered.ended_not_applied",
 		"assistant-answered.ended_caller_gone",
+		"assistant-answered.ended_unreadable",
 		"assistant-answered.ended_failed",
 		"assistant-feishu_cards.card_expired",
 		"assistant-feishu_cards.card_withdrawn",
@@ -769,7 +770,7 @@ func EndedKey(status, reason string) string {
 // EndedToastType picks the toast kind for a non-applied resolve receipt (never "success").
 func EndedToastType(key string) string {
 	switch key {
-	case "stale", "not_applied", "caller_gone", "failed", "expired", "cancelled", "withdrawn":
+	case "stale", "not_applied", "caller_gone", "failed", "expired", "cancelled", "withdrawn", "unreadable":
 		return "warning"
 	}
 	return "info"
@@ -778,7 +779,7 @@ func EndedToastType(key string) string {
 // IsFinalInteractionStatus reports whether status is a terminal InteractionsGet status.
 func IsFinalInteractionStatus(status string) bool {
 	switch status {
-	case "resolved", "dismissed", "expired", "cancelled", "stale", "failed":
+	case "resolved", "dismissed", "expired", "cancelled", "stale", "failed", "unreadable":
 		return true
 	}
 	return false

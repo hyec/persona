@@ -29,9 +29,6 @@ func startCIWatch(c proto.Session, e *db.SessionWork, now time.Time, ask, reply 
 }
 func ciCheckNames(names []string) string   { return agentdelivery.CICheckNames(names) }
 func sameCIWatch(a, b db.SessionWork) bool { return agentdelivery.SameCIWatch(a, b) }
-func keepCIWatch(e *db.SessionWork, now time.Time, repo string, number int) {
-	agentdelivery.KeepCIWatch(e, now, repo, number)
-}
 
 // startRuntimeCIWatch uses a reported external wait for an exact, tracked PR
 // and fresh pending checks on its current head.

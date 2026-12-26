@@ -71,7 +71,8 @@ struct ToastCapsule: View {
     }
 
     private var mark: some View {
-        ThemedIcon(toast.style == .error ? Theme.Icon.errorFilled : toast.style == .success ? Theme.Icon.successFilled : Theme.Icon.infoFilled)
+        ThemedIcon(toast.style == .error ? Theme.Icon.errorFilled : toast.style == .success ? Theme.Icon.successFilled
+            : toast.style == .later ? Theme.Icon.time : Theme.Icon.infoFilled)
             .foregroundStyle(toast.style == .error ? Theme.danger : toast.style == .success ? Theme.positive : Theme.accent)
     }
 

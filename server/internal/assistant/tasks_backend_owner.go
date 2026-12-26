@@ -276,12 +276,12 @@ func (s *Service) resolveProposedTaskMachine(ctx context.Context, conv string, t
 	if resolved.SwappedLauncher() {
 		task.Launcher, task.Model, task.Effort = cmp.Or(resolved.LegacyLauncher, resolved.Runtime), resolved.EffectiveModel(), resolved.Effort
 	}
-	if fitOK && !models.StartTakesModes(fit.Agent) {
+	if fitOK && !fit.TakesModes() {
 		if err := models.StartModesRefused(cmp.Or(task.Launcher, resolved.LegacyLauncher, resolved.Runtime), fit.Agent, "", task.Effort); err != nil {
 			return err
 		}
 	}
-	if task.Permission == "" && (!fitOK || models.StartTakesModes(fit.Agent)) {
+	if task.Permission == "" && (!fitOK || fit.TakesModes()) {
 		task.Permission = s.taskPermission(ctx, task.Machine, map[string]string{})
 	}
 	if err := s.resolveTaskWorkspace(ctx, task); err != nil {

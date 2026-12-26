@@ -1340,7 +1340,7 @@ permissions and questions go to its supervising conversation (the main conversat
   question, command, warning and option labels, and picks the option itself (`interaction_answer`: answers keyed by the
   question, or `allow` for Yes/No), kept as the assistant's answer and the task's decision; a dialog that trusts a
   folder, accepts Bypass Permissions, may delete files (`Risk: delete`) or acts in the owner's name is the owner's
-  (`userScreen`), and only an explicit `ask_escalate` rings the owner about it. Unparsed screens and password or private
+  (`ownercard.Screen`), and only an explicit `ask_escalate` rings the owner about it. Unparsed screens and password or private
   input keep their existing owner route. Internal cards raised by a direction lead now go to the main conversation. The main
   conversation's own internal cards use an independent background reviewer; if none is registered, the manager starts
   that reviewer through the existing audited conversation lifecycle. Failure to obtain a reviewer closes the request

@@ -461,25 +461,66 @@ test('all-released server resolved from HARMONY_UI_PLACEMENTS_RELEASED matches n
     }, OWNER);
     const adoptedComposer = conversationActionLayout(adoptedOrderRead, formFactor, 'composer');
     assert.equal(separateReferenceChoices(adoptedComposer), true, `adopted baseline order splits references (${formFactor})`);
-  }
+    // 8. Explicit orders containing non-Harmony controls (start, middle, end) and overlapping multi-layer orders
+    // must produce identical nativeActionOrder with or without server resolved.
+    const nativeIds = ['core/message.copy', 'core/message.quote', 'core/message.select-text'];
+    const webOnly = 'core/message.web-only';
+    const anchorCases = [
+      { name: 'non-Harmony control at start [x, a, b]', order: [webOnly, 'core/message.copy', 'core/message.quote'], expected: ['core/message.copy', 'core/message.select-text', 'core/message.quote'] },
+      { name: 'non-Harmony control in middle [a, x, b]', order: ['core/message.copy', webOnly, 'core/message.quote'], expected: ['core/message.copy', 'core/message.select-text', 'core/message.quote'] },
+      { name: 'non-Harmony control at end [a, b, x]', order: ['core/message.quote', 'core/message.copy', webOnly], expected: ['core/message.quote', 'core/message.copy', 'core/message.select-text'] },
+    ];
+    for (const tc of anchorCases) {
+      const baseWire = {
+        layout: {
+          owner: OWNER,
+          revision: 'r-non-harmony-anchor',
+          baseline: [{ scope: 'global', region_id: 'core/message.footer', order: tc.order }],
+          overrides: [],
+        },
+        recommendation: { digest: 'd-released', baseline: [] },
+      };
+      const withoutResolved = decodePlacementRead(baseWire, OWNER);
+      const withResolved = decodePlacementRead({ ...baseWire, resolved: allReleasedResolved }, OWNER);
+      const legacyOrder = nativeActionOrder(nativeIds, conversationActionLayout(withoutResolved, formFactor, 'messages'));
+      const resolvedOrder = nativeActionOrder(nativeIds, conversationActionLayout(withResolved, formFactor, 'messages'));
+      assert.deepEqual(resolvedOrder, legacyOrder, `${tc.name} parity (${formFactor})`);
+      assert.deepEqual(resolvedOrder, tc.expected, `${tc.name} expected order (${formFactor})`);
+    }
 
-  // 8. Disjoint explicit order layers stay independent when projected against server displayOrder.
-  const disjointLayout = {
-    visibility: new Map(),
-    edited: new Set(),
-    orders: [
-      ['core/message.star', 'core/message.edit'],
-      ['core/message.quote', 'core/message.copy'],
-    ],
-    displayOrder: [
-      'core/message.quote', 'core/message.star', 'core/message.edit', 'core/message.select-text', 'core/message.copy',
-    ],
-  };
-  const nativeIds = ['core/message.copy', 'core/message.quote', 'core/message.select-text', 'core/message.edit', 'core/message.star'];
-  assert.deepEqual(
-    nativeActionOrder(nativeIds, disjointLayout),
-    ['core/message.quote', 'core/message.copy', 'core/message.select-text', 'core/message.star', 'core/message.edit'],
-  );
+    const overlapNativeIds = ['core/message.copy', 'core/message.quote', 'core/message.select-text', 'core/message.edit', 'core/message.star'];
+    const overlapWire = {
+      layout: {
+        owner: OWNER,
+        revision: 'r-overlap-layers',
+        baseline: [{
+          scope: 'global',
+          region_id: 'core/message.footer',
+          order: [webOnly, 'core/message.edit', 'core/message.quote'],
+        }],
+        overrides: [
+          {
+            scope: formFactor,
+            region_id: 'core/message.footer',
+            order: ['core/message.star', 'core/message.edit'],
+          },
+          {
+            scope,
+            region_id: 'core/message.footer',
+            order: ['core/message.quote', 'core/message.copy'],
+          },
+        ],
+      },
+      recommendation: { digest: 'd-released', baseline: [] },
+    };
+    const overlapWithoutResolved = decodePlacementRead(overlapWire, OWNER);
+    const overlapWithResolved = decodePlacementRead({ ...overlapWire, resolved: allReleasedResolved }, OWNER);
+    assert.deepEqual(
+      nativeActionOrder(overlapNativeIds, conversationActionLayout(overlapWithResolved, formFactor, 'messages')),
+      nativeActionOrder(overlapNativeIds, conversationActionLayout(overlapWithoutResolved, formFactor, 'messages')),
+      `overlapping multi-layer order parity (${formFactor})`,
+    );
+  }
 });
 
 test('nativePlacementActions keeps identical visibility with and without resolved when limit is set; only conversation header enforces limit', () => {

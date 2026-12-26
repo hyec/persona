@@ -90,6 +90,8 @@ var identityAdded = []string{
 	"VoiceInstructions.Avatar", "VoiceInstructions.OutboundCall",
 	// The direct prompt profile renders its own templates (assistant_direct_test.go); off, these render as before.
 	"AssistantClaudeMD.Direct", "AssistantContext.Direct",
+	// Live retraction sections for opening freeze (#42159); zero renders as before.
+	"AssistantContext.ToneCardCleared", "AssistantContext.DirectionNotes", "AssistantContext.DirectionNotesCleared",
 	// assistant.auto_memory: false (#31570) swaps the memory line; on, the instructions render as before.
 	"AssistantClaudeMD.AutoMemoryOff",
 	"VoiceMeeting.WakeNames", "VoiceMeeting.Artifacts",

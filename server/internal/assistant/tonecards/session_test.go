@@ -160,9 +160,22 @@ func TestSessionBlockTwinCarriesOnlyItsOverride(t *testing.T) {
 // Once a set was saved, a set with no card left (the last card retired) still carries: "" clears what nodes keep.
 func TestSessionBlockClearsTheLastRetiredCard(t *testing.T) {
 	c := tonecards.New(sessionHost{&sessionSets{set: assistantwire.ToneSet{Revision: 3}}})
-	if block, owner, carries := c.SessionBlock(context.Background(), tonecards.NewSession("s1").Known(true).Main(true)); !carries ||
-		block != "" || owner != "" {
-		t.Fatalf("an empty saved set must clear the slot: %v %q %q", carries, block, owner)
+	if block, owner, carries, ownerCleared := c.SessionBlockCleared(context.Background(), tonecards.NewSession("s1").Known(true).Main(true)); !carries ||
+		block != "" || owner != "" || !ownerCleared {
+		t.Fatalf("an empty saved set must clear the owner slot and snapshot: carries=%v block=%q owner=%q ownerCleared=%v", carries, block, owner, ownerCleared)
+	}
+	// Inbox twin without an override keeps carries=true (empty slot) to fall back to its first-message card,
+	// and must NOT set ownerCleared.
+	twin := tonecards.NewSession("s2").Known(true).Origin("inbox", "", "").
+		Item(assistantwire.TonePlace{Surface: assistantwire.ToneSurfaceInboxDraft, Audience: assistantwire.ToneAudienceContact, Setting: assistantwire.ToneSettingFamiliar})
+	if block, owner, carries, ownerCleared := sessionComponent(sessionBindings...).SessionBlockCleared(context.Background(), twin); !carries ||
+		block != "" || owner != "" || ownerCleared {
+		t.Fatalf("inbox twin without override must not set ownerCleared: carries=%v block=%q owner=%q ownerCleared=%v", carries, block, owner, ownerCleared)
+	}
+	// Outward conversations and zero-revision installs must never set ownerCleared.
+	outward := tonecards.NewSession("s3").Known(true).Origin("lark_agent", "lark", "")
+	if _, _, _, ownerCleared := c.SessionBlockCleared(context.Background(), outward); ownerCleared {
+		t.Fatal("outward conversation unexpectedly set ownerCleared")
 	}
 }
 

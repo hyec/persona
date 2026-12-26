@@ -271,43 +271,19 @@ func (h *Hub) features() []string {
 		out = append(out, assistantwire.UIPlacementCapabilities(capabilities)...)
 	}
 	out = h.appendDefaultManagerFeatures(out)
-	if h.defaultManagerNames(assistantwire.CapabilityHealthTell) {
-		out = append(out, assistantwire.CapabilityHealthTell)
-	}
-	if h.defaultManagerNames(assistantwire.CapabilityHealthStrength) {
-		out = append(out, assistantwire.CapabilityHealthStrength)
-	}
-	if h.defaultManagerNames(assistantwire.CapabilityHealthItems) {
-		out = append(out, assistantwire.CapabilityHealthItems)
-	}
 	if h.defaultManagerNames(assistantwire.CapabilityHealthIntake) {
 		out = append(out, assistantwire.CapabilityHealthIntake)
 	}
-	for _, capability := range []string{assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityAssistantNewSegment, assistantwire.CapabilityAssistantDirectionClear, assistantwire.CapabilityAssistantTimelineV1, assistantwire.CapabilityExecutionPools, assistantwire.CapabilityFeatureChannels, assistantwire.CapabilityQuickActions} {
+	for _, capability := range []string{
+		assistantwire.CapabilityHealthTell, assistantwire.CapabilityHealthStrength, assistantwire.CapabilityHealthItems,
+		assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityAssistantNewSegment, assistantwire.CapabilityAssistantDirectionClear, assistantwire.CapabilityAssistantTimelineV1,
+		assistantwire.CapabilityExecutionPools, assistantwire.CapabilityFeatureChannels, assistantwire.CapabilityQuickActions,
+		assistantwire.CapabilityEntityLinks, assistantwire.CapabilityConversationOrganize, assistantwire.CapabilityDirectionSessions,
+		assistantwire.CapabilityExternalQuietMessages, assistantwire.CapabilityTaskInput, assistantwire.CapabilityModelRoles, assistantwire.CapabilityRemoteImages,
+	} {
 		if h.defaultManagerNames(capability) {
 			out = append(out, capability)
 		}
-	}
-	if h.defaultManagerNames(assistantwire.CapabilityEntityLinks) {
-		out = append(out, assistantwire.CapabilityEntityLinks)
-	}
-	if h.defaultManagerNames(assistantwire.CapabilityConversationOrganize) {
-		out = append(out, assistantwire.CapabilityConversationOrganize)
-	}
-	if h.defaultManagerNames(assistantwire.CapabilityDirectionSessions) {
-		out = append(out, assistantwire.CapabilityDirectionSessions)
-	}
-	if h.defaultManagerNames(assistantwire.CapabilityExternalQuietMessages) {
-		out = append(out, assistantwire.CapabilityExternalQuietMessages)
-	}
-	if h.defaultManagerNames(assistantwire.CapabilityTaskInput) {
-		out = append(out, assistantwire.CapabilityTaskInput)
-	}
-	if h.defaultManagerNames(assistantwire.CapabilityModelRoles) {
-		out = append(out, assistantwire.CapabilityModelRoles)
-	}
-	if h.defaultManagerNames(assistantwire.CapabilityRemoteImages) {
-		out = append(out, assistantwire.CapabilityRemoteImages)
 	}
 	out = append(out, h.assistantStartServiceTierFeatures()...)
 	out = append(out, h.todoViewFeatures()...)
@@ -320,6 +296,7 @@ func (h *Hub) features() []string {
 	out = append(out, h.todoTimelineFeatures()...)
 	out = append(out, h.todoImageFeatures()...)
 	out = append(out, h.allManagersFeature(assistantwire.CapabilityHandoffImages)...)
+	out = append(out, h.allManagersFeature(assistantwire.CapabilityAssistantAsideImages)...)
 	out = append(out, h.previewOriginFeatures()...)
 	out = append(out, h.sandboxOriginFeatures()...)
 	// The assistant's card interfaces, always on (docs/assistant/assistant-views.md, #5509): assistant_views is declarative
@@ -338,7 +315,7 @@ func (h *Hub) features() []string {
 			assistantwire.CapabilityUIPlacementsTimelineV1,
 			assistantwire.CapabilityUIPlacementsComposerSlotsV1, assistantwire.CapabilityUIPlacementsUsageV1:
 			continue // only the public owner's current Manager capability enables the Hub contract
-		case assistantwire.CapabilityNavigationSidebarVisibilityV1, assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch, assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskConversationFilter, assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2, assistantwire.CapabilityTodoListNotes, assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles, assistantwire.CapabilityHandoffImages, assistantwire.CapabilityFeatureChannels, assistantwire.CapabilityAssistantTimelineV1, assistantwire.CapabilityQuickActions:
+		case assistantwire.CapabilityNavigationSidebarVisibilityV1, assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch, assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskConversationFilter, assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2, assistantwire.CapabilityTodoListNotes, assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles, assistantwire.CapabilityHandoffImages, assistantwire.CapabilityAssistantAsideImages, assistantwire.CapabilityFeatureChannels, assistantwire.CapabilityAssistantTimelineV1, assistantwire.CapabilityQuickActions:
 			continue // reserved for negotiation with the live managers
 		case assistantwire.CapabilityExecutionPools, assistantwire.CapabilityEntityLinks,
 			assistantwire.CapabilityHealthTell, assistantwire.CapabilityHealthItems, assistantwire.CapabilityHealthStrength, assistantwire.CapabilityHealthIntake, assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityAssistantNewSegment, assistantwire.CapabilityAssistantDirectionClear, featureAgentSessionArchives, featureAgentSessionArchiveClose, featureAgentSessionIdleArchive, featureAgentAutoname, featureMeetingAttendance, featureMeetingConversation,
@@ -383,7 +360,7 @@ func (h *Hub) appendDefaultManagerFeatures(out []string) []string {
 			assistantwire.CapabilityUIPlacementsTimelineV1,
 			assistantwire.CapabilityUIPlacementsComposerSlotsV1, assistantwire.CapabilityUIPlacementsUsageV1:
 			continue // the default Manager does not determine the public layout capability
-		case assistantwire.CapabilityNavigationSidebarVisibilityV1, assistantwire.CapabilityAssistantNewSegment, assistantwire.CapabilityExecutionPools, assistantwire.CapabilityEntityLinks, assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch, assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskConversationFilter, assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2, assistantwire.CapabilityTodoListNotes, assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles, assistantwire.CapabilityHandoffImages, assistantwire.CapabilityFeatureChannels:
+		case assistantwire.CapabilityNavigationSidebarVisibilityV1, assistantwire.CapabilityAssistantNewSegment, assistantwire.CapabilityExecutionPools, assistantwire.CapabilityEntityLinks, assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch, assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskConversationFilter, assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2, assistantwire.CapabilityTodoListNotes, assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles, assistantwire.CapabilityHandoffImages, assistantwire.CapabilityAssistantAsideImages, assistantwire.CapabilityFeatureChannels:
 			continue // publish these from negotiated manager capabilities
 		}
 		out = taskcaps.AppendIfMissing(out, f)

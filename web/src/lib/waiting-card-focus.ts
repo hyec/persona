@@ -5,8 +5,8 @@
  *  fieldset, which stops its buttons but not a plain div's focus — so the card's own keys stand down there too. */
 export const UNANSWERABLE = "fieldset[disabled]";
 
-/** The first waiting card on the page that is showing and can be answered here (what the "focus-card" shortcut gives
- *  the keyboard). */
+/** The first waiting card on the page that is showing and can be answered here, or left to the computer (what the
+ *  "focus-card" shortcut gives the keyboard). */
 export function focusWaitingCard(): boolean {
   const el = [...document.querySelectorAll<HTMLElement>(`[data-card-keys]:not(${UNANSWERABLE} *)`)]
     .find((e) => e.getClientRects().length > 0);

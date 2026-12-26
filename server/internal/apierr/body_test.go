@@ -2,6 +2,7 @@ package apierr
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -42,5 +43,12 @@ func TestReadAdminJSON(t *testing.T) {
 		if msg, _ := body["error"].(string); rec.Code != http.StatusBadRequest || body["code"] != "bad_request" || !strings.HasPrefix(msg, tc.errPrefix) {
 			t.Fatalf("%s: %d %v", tc.name, rec.Code, body)
 		}
+	}
+}
+
+// Nothing was pressed on a terminal whose card is only put away, and answering it again now does not help.
+func TestUnreadableTerminalBody(t *testing.T) {
+	if body := Body(http.StatusGone, "terminal_unreadable", errors.New("put away")); body["retryable"] != false || body["delivered"] != "none" {
+		t.Fatalf("%v", body)
 	}
 }

@@ -2623,7 +2623,6 @@ internal fun AssistantDrawer(
     val foldContext = androidx.compose.ui.platform.LocalContext.current
     val foldStore = remember { SidebarFoldStore(foldContext) }
     var recentFolded by remember { mutableStateOf(foldStore.recentFolded) }
-    var directionsFolded by remember { mutableStateOf(foldStore.directionsFolded) }
     var directionsOverflowExpanded by rememberSaveable { mutableStateOf(false) }
     val styleStore = LocalAppStyleStore.current
     val directionsMaxVisible = if (styleStore != null) {
@@ -2646,14 +2645,12 @@ internal fun AssistantDrawer(
     val narrowDrawer = merged == null && !fullWindowSearch
     val holdsActiveRecent = shadeConversations && active != null && groups.recent.any { it.key == active }
     val narrowRecentFold = rememberNarrowChatsFoldState(recentFolded, { recentFolded = it; foldStore.setRecentFolded(it) }, holdsActiveRecent, forceOpen = false)
-    val activeDirection = remember(groups, active, shadedPlace, merged, shadeConversations) {
-        activeDirectionId(groups, active, shadedPlace, merged != null, shadeConversations)
-    }
-    val directionsFold = rememberDirectionsFoldState(
-        directionsFolded = directionsFolded,
-        onDirectionsFoldedChange = { directionsFolded = it; foldStore.setDirectionsFolded(it) },
-        heldDirectionId = activeDirection,
-        forceOpen = false,
+    val sectionFolds = rememberSidebarSectionFoldStates(
+        foldStore = foldStore, groups = groups, active = active, shadedPlace = shadedPlace,
+        merged = merged != null, shadeConversations = shadeConversations,
+        // Local inline search filters the sections in place; force-open both so matching rows stay visible without
+        // overwriting the persisted fold preferences (clearing the query restores them).
+        forceOpen = query.isNotBlank(),
     )
     // Wide / Merged keeps holdsCurrent; narrow drawer uses edge-triggered narrowRecentFold (use-folded.ts).
     val holdsCurrent = (merged == null || shadeConversations) && active != null && groups.recent.any { it.key == active }
@@ -2927,7 +2924,7 @@ internal fun AssistantDrawer(
                     onLeader = onLeader, onEndDirectionAndPin = onEndDirectionAndPin,
                 )
                 pinnedSidebarSection(
-                    pinned = groups.pinned, narrowDrawer = narrowDrawer, keyPrefix = "arrange-pinned-",
+                    groups = groups, narrowDrawer = narrowDrawer, keyPrefix = "arrange-pinned-",
                     headerKey = "arrange-pinned-header", headingTestTag = null,
                     row = { session, pos -> ordinaryRow(session, pos, pinnedHasDisclosure, true) },
                 )
@@ -3108,17 +3105,18 @@ internal fun AssistantDrawer(
                 groups = groups, narrowDrawer = narrowDrawer, active = active, shadedPlace = shadedPlace,
                 merged = merged != null, shadeConversations = shadeConversations, resources = resources,
                 keyPrefix = "direction-", headerKey = "directions-header", headingTestTag = "sidebar-directions-heading",
-                sectionOpen = directionsFold.open, onToggleSection = directionsFold.toggle,
+                sectionOpen = sectionFolds.directions.open, onToggleSection = sectionFolds.directions.toggle,
                 maxVisible = directionsMaxVisible, overflowExpanded = directionsOverflowExpanded,
                 onToggleOverflow = { directionsOverflowExpanded = !directionsOverflowExpanded },
-                activeDirectionId = activeDirection,
+                activeDirectionId = sectionFolds.activeDirectionId,
                 onOpen = onOpen, onOpenAgent = onOpenAgent, onOpenTodo = onOpenTodo, onEnd = onEnd, onCopy = onCopy,
                 onArchive = onArchive, onDelete = onDelete, canDelete = canDelete, onRename = onRename,
                 onDiagnostics = onDiagnostics, onLeader = onLeader, onEndDirectionAndPin = onEndDirectionAndPin,
             )
             pinnedSidebarSection(
-                pinned = groups.pinned, narrowDrawer = narrowDrawer, keyPrefix = "pinned-",
+                groups = groups, narrowDrawer = narrowDrawer, keyPrefix = "pinned-",
                 headerKey = "pinned-header", headingTestTag = "sidebar-pinned-heading",
+                sectionOpen = sectionFolds.pinned.open, onToggleSection = sectionFolds.pinned.toggle,
                 row = { session, pos -> ordinaryRow(session, pos, pinnedHasDisclosure, true) },
             )
             if (groups.sidebarGroups.isNotEmpty()) {
@@ -3435,19 +3433,60 @@ private fun androidx.compose.foundation.lazy.LazyListScope.directionSidebarSecti
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.pinnedSidebarSection(
-    pinned: List<Session>,
+    groups: ConversationGroups,
     narrowDrawer: Boolean,
     keyPrefix: String,
     headerKey: String,
     headingTestTag: String?,
+    sectionOpen: Boolean = true,
+    onToggleSection: (() -> Unit)? = null,
     row: @Composable (Session, GroupPosition) -> Unit,
 ) {
+    val pinned = groups.pinned
     if (pinned.isEmpty()) return
+    val sectionTally = if (!sectionOpen) {
+        pinnedFoldedCounts(groups)
+    } else null
     item(key = headerKey) {
         val label = stringResource(R.string.assistant_pinned)
-        if (narrowDrawer) NarrowSidebarSubHeading(label, if (headingTestTag != null) Modifier.testTag(headingTestTag) else Modifier)
-        else JSectionHeader(label, count = pinned.size)
+        when {
+            narrowDrawer && onToggleSection != null -> NarrowCollapsibleSubHeading(
+                label = label,
+                open = sectionOpen,
+                tally = sectionTally,
+                onToggle = onToggleSection,
+                headingTestTag = headingTestTag,
+                tallyTestTag = "sidebar-pinned-folded-tally",
+            )
+            narrowDrawer -> NarrowSidebarSubHeading(label, if (headingTestTag != null) Modifier.testTag(headingTestTag) else Modifier)
+            onToggleSection != null -> JSectionHeader(
+                title = label,
+                modifier = if (headingTestTag != null) Modifier.testTag(headingTestTag) else Modifier,
+                count = pinned.size,
+                onClick = onToggleSection,
+                open = sectionOpen,
+                action = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                    ) {
+                        if (!sectionOpen && sectionTally != null && sectionTally.hasAny) {
+                            DirectionsStateTally(sectionTally, Modifier.testTag("sidebar-pinned-folded-tally"))
+                        }
+                        JIcon(
+                            if (sectionOpen) PersonaIcons.collapse else PersonaIcons.expand,
+                            null,
+                            size = Tokens.Space.l,
+                            tint = PersonaTheme.palette.ink3,
+                            decorative = true,
+                        )
+                    }
+                },
+            )
+            else -> JSectionHeader(label, count = pinned.size)
+        }
     }
+    if (!sectionOpen) return
     itemsIndexed(pinned, key = { _, session -> keyPrefix + session.key.path }) { index, session ->
         row(session, GroupPosition.of(index, pinned.size))
     }

@@ -360,11 +360,12 @@ func (d *Deduper) Cleanup(ctx context.Context, st Store) {
 	target := st
 	if target == nil {
 		d.mu.Lock()
-		target = d.mem
+		mem := d.mem
 		d.mu.Unlock()
-		if target == nil {
+		if mem == nil { // no call came yet; as a Store, a nil *MemStore would not be nil
 			return
 		}
+		target = mem
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	err := target.CleanupMCPCallOps(cctx, d.now().Add(-d.retention()))

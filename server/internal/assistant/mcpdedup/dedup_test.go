@@ -1013,3 +1013,9 @@ func TestDoAlreadyDoneContextSkipsClaimExecutionAndWaiterAttach(t *testing.T) {
 		t.Fatal("detached flight did not cancel after grace")
 	}
 }
+
+// A manager without a database that got no call yet has nothing to clean up.
+func TestCleanupBeforeTheFirstCallWithoutAStore(t *testing.T) {
+	d := New(WithLogf(t.Errorf))
+	d.Cleanup(t.Context(), nil)
+}

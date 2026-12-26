@@ -32,6 +32,19 @@ describe("answerCard", () => {
     expect(apiOp).not.toHaveBeenCalled();
   });
 
+  it("a dialog only its terminal answers takes nothing but being left to the computer", async () => {
+    const review = { ...ix, id: "scr_hooks", kind: "screen", terminal_only: true } as Interaction;
+    for (const body of [{ option: "2" }, { option: "2", dismiss: false }, { text: "2", keys: ["enter"] }]) {
+      expect(await answerCard(review, body)).toEqual({ ok: false, error: "此会话不允许审批" });
+    }
+    expect(await answerCard({ ...review, answer_in: "another" }, { dismiss: true })).toEqual({ ok: false, error: "此会话不允许审批" });
+    expect(await answerCard({ ...review, kind: "plan" }, { dismiss: true })).toEqual({ ok: false, error: "此会话不允许审批" });
+    expect(apiOp).not.toHaveBeenCalled();
+    apiOp.mockResolvedValue({ ok: true });
+    expect(await answerCard(review, { dismiss: true })).toMatchObject({ ok: true });
+    expect(apiOp).toHaveBeenCalledTimes(1);
+  });
+
   it("a stopped Agent's work card sends only local defer/dismiss answers", async () => {
     session = { machine_id: "m", session_id: "a", status: "offline", capabilities: { read: true, terminal: true, approve: false, send: false } } as Session;
     const work: Interaction = {

@@ -212,10 +212,10 @@ func (f *fake) ToneRevision(context.Context) assistantwire.ToneRevision {
 	return f.revision
 }
 
-func (f *fake) ToneBlock(_ context.Context, v tonecards.Session) (block, owner string, carries bool) {
+func (f *fake) ToneBlock(_ context.Context, v tonecards.Session) (block, owner string, carries, ownerCleared bool) {
 	f.record("ToneBlock")
 	f.views = append(f.views, v)
-	return f.block, "owner-" + f.block, f.carries
+	return f.block, "owner-" + f.block, f.carries, false
 }
 
 // assistantRow is a conversation the node lists as an assistant conversation on machine.
@@ -797,7 +797,7 @@ func TestToneSessionBlockDescribesTheConversation(t *testing.T) {
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			block, owner, carries := New(f).ToneSessionBlock(ctx, tc.machine, tc.id, tc.p, tc.placed)
+			block, owner, carries, _ := New(f).ToneSessionBlock(ctx, tc.machine, tc.id, tc.p, tc.placed)
 			if tc.none {
 				if block != "" || owner != "" || carries {
 					t.Fatalf("ToneSessionBlock = %q, %q, %t, want none", block, owner, carries)

@@ -90,10 +90,12 @@ func PlanRemoteAsk(in RemoteAskInput) (RemoteAskPlan, bool) {
 				command = strings.Join(argv, " ")
 			}
 			ix.ToolName, ix.Summary = "Bash", in.ports.unwrapShell(command)
-			if r.OffersDecision("acceptForSession") {
+			if r.Kind != "humanCommand" && r.OffersDecision("acceptForSession") {
 				ix.AlwaysLabel = "本会话不再问这个命令"
 			}
-			amendments = r.ApprovalAmendments(&ix, in.home, in.ports.lang)
+			if r.Kind != "humanCommand" {
+				amendments = r.ApprovalAmendments(&ix, in.home, in.ports.lang)
+			}
 			ix.ToolInput, _ = json.Marshal(commandToolInput{Command: ix.Summary})
 		} else {
 			paths = append(paths, slices.Sorted(maps.Keys(r.FileChanges))...)
@@ -105,6 +107,9 @@ func PlanRemoteAsk(in RemoteAskInput) (RemoteAskPlan, bool) {
 			ix.ToolInput, _ = json.Marshal(filePathToolInput{FilePath: firstNonEmpty(paths...)})
 		}
 		response := func(res proto.Resolution) (any, bool) {
+			if res.Always && r.Kind == "humanCommand" {
+				return nil, false
+			}
 			decision := amendments.Approval(res, legacy)
 			return approvalDecisionWire{Decision: decision}, decision != nil && r.OffersDecision(decision)
 		}
@@ -161,6 +166,57 @@ type approvalDecisionWire struct {
 	Decision any `json:"decision"`
 }
 
+// NewRemoteAskArgs builds the private interaction.create payload. Supervisor
+// route facts stay outside Resolution and are interpreted only by the Hub.
+func NewRemoteAskArgs(ix proto.Interaction, origin, parent string, answers, decline bool) any {
+	return struct {
+		Interaction            proto.Interaction `json:"interaction"`
+		Origin                 string            `json:"origin"`
+		CodexParentSessionID   string            `json:"codex_parent_session_id,omitempty"`
+		CodexSupervisorAnswers bool              `json:"codex_supervisor_answers,omitempty"`
+		CodexSupervisorDecline bool              `json:"codex_supervisor_decline"`
+	}{ix, origin, parent, answers, decline}
+}
+
+// SupervisorDecisionPolicy reports whether this command/file request can carry
+// a supervisor's one-shot allow and whether it also offers a non-interrupting
+// decline. Codex's ordinary command default is accept, optional execpolicy,
+// cancel; cancel interrupts the turn and must never be treated as decline.
+// Extra permissions, managed network access and terminal input stay with the
+// owner. Both 0.179 and 0.180 use "local" for the local environment.
+func (r remoteRequest) SupervisorDecisionPolicy(method string) (allow, decline bool) {
+	if method == "execCommandApproval" || method == "applyPatchApproval" {
+		// Legacy callbacks are not eligible for the new direct-task capability,
+		// but an existing native child supervisor may still use their decline.
+		return false, true
+	}
+	command := method == "item/commandExecution/requestApproval"
+	file := method == "item/fileChange/requestApproval"
+	if !command && !file {
+		return false, false
+	}
+	absent := func(raw json.RawMessage) bool { return len(raw) == 0 || string(raw) == "null" }
+	if (r.EnvironmentID != "" && r.EnvironmentID != "local") || !absent(r.AdditionalPermissions) ||
+		!absent(r.NetworkContext) || !absent(r.NetworkAmendments) || !r.OffersDecision("accept") {
+		return false, false
+	}
+	// An omitted list predates availableDecisions and retains legacy decline
+	// compatibility. An explicit modern list is authoritative, including the
+	// common accept/execpolicy/cancel set with no non-interrupting decline.
+	decline = r.AvailableDecisions == nil || r.OffersDecision("decline")
+	if command && r.Kind != "" && r.Kind != "command" {
+		return false, decline
+	}
+	return true, decline
+}
+
+// SupervisorAnswerable reports whether a supervisor can at least allow this
+// request once. Use SupervisorDecisionPolicy for the separate decline fact.
+func (r remoteRequest) SupervisorAnswerable(method string) bool {
+	allow, _ := r.SupervisorDecisionPolicy(method)
+	return allow
+}
+
 // CanStartClaim is the first readiness guard before an ask is built: the
 // connection is ready, the thread exists and is joined, and the key is not
 // finished or already tracked.
@@ -184,11 +240,16 @@ func CanDeliver(claimCurrent, finished, ready, joined, provisional, ctxDone bool
 // ValidRemoteResolution is the acceptance predicate for a hub answer. The
 // request must succeed with a live context; dismiss/remembered/late answers are
 // rejected; a supervisor decision is accepted only for a permission on a
-// parent session answered by the assistant; cancellations must match the card's
+// verified child or direct task answered by the assistant; cancellations must match the card's
 // cancel policy.
-func ValidRemoteResolution(reqErr, ctxErr error, res proto.Resolution, fromSupervisor bool, ix proto.Interaction) bool {
+func ValidRemoteResolution(reqErr, ctxErr error, res proto.Resolution, fromSupervisor bool, ix proto.Interaction, declineSupported ...bool) bool {
 	validCancel := ix.Kind != proto.IxQuestion || (ix.CanCancel && res.IsQuestionCancel())
-	return reqErr == nil && ctxErr == nil && !res.Dismiss && !res.Remembered &&
+	decline := true
+	if len(declineSupported) > 0 {
+		decline = declineSupported[0]
+	}
+	validSupervisor := !fromSupervisor || ix.Kind == proto.IxPermission && res.ValidSupervisorPermissionDecision(decline)
+	return validSupervisor && reqErr == nil && ctxErr == nil && !res.Dismiss && !res.Remembered &&
 		(res.AnsweredBy == "" || fromSupervisor) &&
 		!res.Late && (!res.Cancel || validCancel)
 }

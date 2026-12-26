@@ -129,7 +129,7 @@ func TestTodoImageHandoffCarriesStoredBytes(t *testing.T) {
 // Image creation is offered only while every manager whose to-dos the list merges can persist them. An older manager
 // must never receive a create whose additive images field it would drop (#11084).
 func TestTodoImagesFeatureWhileEveryManagerNamesIt(t *testing.T) {
-	for _, feat := range []string{"todo_images", assistantwire.CapabilityHandoffImages} {
+	for _, feat := range []string{"todo_images", assistantwire.CapabilityHandoffImages, assistantwire.CapabilityAssistantAsideImages} {
 		h, _, a, b, _, _ := todoViewHub(t)
 		listed := func() bool { return slices.Contains(h.features(), feat) }
 		todoViewCapabilities(t, a, feat)

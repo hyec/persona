@@ -2,7 +2,12 @@
 // Aligns strictly with server/internal/assistant/uiplacements/uiplacementshttp/recommendation.go.
 // Keeps default state, legacy Hubs, and unadopted baselines 100% identical to the pre-migration UI.
 import type { PublicPlacements } from "../../lib/ui-placements-client";
-import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
+import type { UIPlacementFormFactor } from "../../lib/ui-placements-projection";
+import {
+  releasedSpecFromDefaults,
+  resolveRegionPlacements,
+  type ReleasedRegionSpec,
+} from "../../lib/ui-placements-resolve";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
 import type { UIPlacementVisibility } from "../../lib/ui-placements-wire";
 
@@ -84,23 +89,28 @@ function buildProjected(
 
 const BUNDLED_FALLBACK = buildProjected(false, TERMINAL_ACTIONS_ENTRY_IDS, TERMINAL_ACTIONS_DEFAULTS);
 
+export function releasedTerminalActionsSpec(): ReleasedRegionSpec<TerminalActionEntryID> {
+  return releasedSpecFromDefaults(
+    TERMINAL_ACTIONS_REGION,
+    "overflow",
+    TERMINAL_ACTIONS_ENTRY_IDS,
+    TERMINAL_ACTIONS_DEFAULTS,
+  );
+}
+
 /** Project `core/terminal.history-and-pane-actions` for the active Web form factor (`web:regular` / `web:compact`). */
 export function projectTerminalActions(
   placements: PublicPlacements | undefined,
   formFactor: UIPlacementFormFactor,
 ): ProjectedTerminalActions {
   if (!placements) return BUNDLED_FALLBACK;
-  const bucket = projectUIPlacements(
-    placements.layout,
-    placements.recommendation,
-    webUIPlacementScope(formFactor),
-  ).find((item) => item.region_id === TERMINAL_ACTIONS_REGION);
-  if (!bucket?.entries?.length) return BUNDLED_FALLBACK;
+  const resolved = resolveRegionPlacements(placements, formFactor, releasedTerminalActionsSpec());
+  if (!resolved.fromServerResolved && !resolved.live) return BUNDLED_FALLBACK;
 
   const liveById = new Map<TerminalActionEntryID, UIPlacementVisibility>();
   const liveOrder: TerminalActionEntryID[] = [];
-  for (const entry of bucket.entries) {
-    if (!entry.binding?.hosts.includes("web") || !entry.visibility || !KNOWN_IDS.has(entry.id)) continue;
+  for (const entry of resolved.entries) {
+    if (!KNOWN_IDS.has(entry.id)) continue;
     const id = entry.id as TerminalActionEntryID;
     if (!liveById.has(id)) liveOrder.push(id);
     liveById.set(id, entry.visibility);
@@ -134,7 +144,7 @@ export function projectTerminalActions(
   const visibility: Record<TerminalActionEntryID, UIPlacementVisibility> = { ...TERMINAL_ACTIONS_DEFAULTS };
   for (const [id, vis] of liveById) visibility[id] = vis;
 
-  const cap = bucket.limit !== undefined && bucket.limit >= 0 ? bucket.limit : undefined;
+  const cap = resolved.limit !== undefined && resolved.limit >= 0 ? resolved.limit : undefined;
   if (cap !== undefined) {
     let kept = 0;
     for (const id of order) {
@@ -144,5 +154,5 @@ export function projectTerminalActions(
     }
   }
 
-  return buildProjected(true, order, visibility, bucket.limit);
+  return buildProjected(true, order, visibility, resolved.limit);
 }

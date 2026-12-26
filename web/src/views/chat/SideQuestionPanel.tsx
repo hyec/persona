@@ -2,9 +2,8 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { currentLanguage, t } from "../../i18n";
 import { credentialOwner, errorText } from "../../lib/api";
-import { sendDraft } from "../../lib/drafts";
 import { sessionTitle } from "../../lib/format";
-import { askOnTheSide, canAskOnTheSide, isAside, openSideQuestion } from "../../lib/side-chat";
+import { askOnTheSide, canAskOnTheSide, canAskOnTheSideWithImages, isAside, openSideQuestion, restoreSideDraft } from "../../lib/side-chat";
 import { sidesAmong } from "../../lib/side-fold";
 import { showSide } from "../../lib/side-panel";
 import { closeSideQuestion, rememberSideQuestion, replaceSideQuestion, sideDraftKey, sideQuestionDrafts, useSideQuestionTabs } from "../../lib/side-question-tabs";
@@ -79,19 +78,24 @@ export function SidesPanel({ mid, sid, side, at, onClose }: { mid: string; sid: 
 
 function SideQuestionDraft({ parent, root, id }: { parent: Session; root: string; id: string }) {
   const [busy, setBusy] = useState(false);
+  const features = useStore((s) => s.features);
   const key = sideDraftKey(parent.machine_id, root, id);
   const send = async (out: Outgoing): Promise<boolean> => {
-    if (busy || !out.text.trim()) return false;
-    if (out.images.length) { toast(t("side-question.text_only"), "error"); return false; }
+    const trimmed = out.text.trim();
+    if (busy || (!trimmed && !out.images.length)) return false;
+    if (out.images.length && !canAskOnTheSideWithImages(parent, features)) {
+      toast(t("side-question.text_only"), "error");
+      return false;
+    }
     const owner = credentialOwner();
     setBusy(true);
     try {
-      const result = await askOnTheSide(parent, out.text, currentLanguage(), id);
+      const result = await askOnTheSide(parent, out.text, currentLanguage(), id, out.images);
       if (credentialOwner() !== owner) return false;
       replaceSideQuestion(parent.machine_id, root, id, result.session_id);
       showSide(parent.machine_id, root, result.session_id);
       if (result.send_error) {
-        sendDraft(`${parent.machine_id}/${result.session_id}`, { type: "replace", text: out.text });
+        restoreSideDraft(`${parent.machine_id}/${result.session_id}`, out.text, out.images);
         toast(t("chat-sessiondialogs.side_not_sent", { error: result.send_error }), "error");
       }
       return true;
@@ -102,6 +106,6 @@ function SideQuestionDraft({ parent, root, id }: { parent: Session; root: string
   };
   return <div className="flex min-h-0 flex-1 flex-col" data-side-question-draft>
     <div className="flex flex-1 items-center justify-center p-6 text-center text-meta text-ink-3">{t("side-question.hint")}</div>
-    <div className="p-3"><Composer draftKey={key} autoFocus placeholder={t("chat-sessiondialogs.side_placeholder")} disabled={busy} commands={[]} onSend={send} /></div>
+    <div className="p-3"><Composer draftKey={key} agent={parent.agent} autoFocus placeholder={t("chat-sessiondialogs.side_placeholder")} disabled={busy} commands={[]} onSend={send} /></div>
   </div>;
 }

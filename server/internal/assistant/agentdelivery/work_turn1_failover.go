@@ -123,6 +123,7 @@ func BuildWorkTurn1AgentStartParams(
 	prev assistantwire.ResolvedLaunchWire,
 	sess proto.Session,
 	backup assistantwire.ResolvedLaunchWire,
+	backupFit models.StartAgent,
 ) map[string]any {
 	params := map[string]any{
 		"cwd":              cwd,
@@ -132,12 +133,12 @@ func BuildWorkTurn1AgentStartParams(
 		"todo_creation_id": todoID,
 		"model_source":     models.PlanModelSource(todoID, ""),
 	}
-	if readonly {
+	// A prompt-only Claude snapshot still limits what its replacement may inherit.
+	if readonly || prev.Capability == "readonly" || backup.Capability == "readonly" {
 		params["enforce_readonly"] = true
-	} else if models.StartTakesModes(backup.Runtime) {
-		if mode := cmp.Or(prev.LegacyMode, sess.PermissionMode); mode != "" && models.PermissionModeSupported(backup.Runtime, 0, mode) {
-			params["permission_mode"] = mode
-		}
+	} else if mode := backupFit.StartMode(cmp.Or(prev.LegacyMode, sess.PermissionMode)); mode != "" &&
+		(mode != proto.ModeBypass || prev.Capability != "workspace" && backup.Capability != "workspace") {
+		params["permission_mode"] = mode
 	}
 	if prev.BoundaryConstraints.Active() {
 		params[proto.ParamBoundaryConstraints] = prev.BoundaryConstraints.Clone()

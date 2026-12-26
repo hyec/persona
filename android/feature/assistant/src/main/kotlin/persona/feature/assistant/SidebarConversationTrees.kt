@@ -28,6 +28,17 @@ import persona.core.designsystem.Tokens
 internal fun sidebarConversationTreeEnabled(): Boolean =
     LocalAppStyleStore.current?.sidebarConversationTreeEnabled?.collectAsStateWithLifecycle()?.value ?: true
 
+internal fun Direction.needsYouWithLooseRequests(): Int {
+    val taskAgents = tasks.flatMap { it.agents }.flatMap { it.flatten() }.mapTo(HashSet()) { it.key }
+    val looseNeedsYou = sessions
+        .distinctBy { it.key }
+        .count {
+            it.key !in taskAgents &&
+                persona.core.contracts.AgentState.of(it.state.ifEmpty { null }, null) == persona.core.contracts.AgentState.NeedsYou
+        }
+    return counts.needsYou + looseNeedsYou
+}
+
 /**
  * Attention label for an ordinary conversation home, strictly matching Web `conversationDirectionCounts` /
  * `directionHint` and Apple `SidebarConversationTaskPresentation.countsWithLooseRequests`: counts `counts.needsYou`
@@ -40,14 +51,7 @@ internal fun conversationCountsLabel(
     resources: android.content.res.Resources,
 ): String? {
     if (direction == null) return null
-    val taskAgents = direction.tasks.flatMap { it.agents }.flatMap { it.flatten() }.mapTo(HashSet()) { it.key }
-    val looseNeedsYou = direction.sessions
-        .distinctBy { it.key }
-        .count {
-            it.key !in taskAgents &&
-                persona.core.contracts.AgentState.of(it.state.ifEmpty { null }, null) == persona.core.contracts.AgentState.NeedsYou
-        }
-    val needsYou = direction.counts.needsYou + looseNeedsYou
+    val needsYou = direction.needsYouWithLooseRequests()
     val userCheck = direction.counts.userCheck.coerceIn(0, direction.counts.review)
     val parts = listOfNotNull(
         needsYou.takeIf { it > 0 }?.let { resources.getString(R.string.assistant_leader_needs_you, it) },

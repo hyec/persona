@@ -93,8 +93,8 @@ type Host interface {
 	TwinPlace(sessionID string, twin bool) (place assistantwire.TonePlace, first proto.ToneCardRef, known, busy bool)
 	// ToneRevision is the tone cards' revision; 0 while no set was ever saved.
 	ToneRevision(ctx context.Context) assistantwire.ToneRevision
-	// ToneBlock is the tone card block for the conversation v describes (tonecards.Component.SessionBlock).
-	ToneBlock(ctx context.Context, v tonecards.Session) (block, owner string, carries bool)
+	// ToneBlock is the tone card block for the conversation v describes (tonecards.Component.SessionBlockCleared).
+	ToneBlock(ctx context.Context, v tonecards.Session) (block, owner string, carries, ownerCleared bool)
 }
 
 // Startup marks a manager-authorized start before its conversation id exists: the start's context carries the

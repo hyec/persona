@@ -117,7 +117,7 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 		if last.PermissionMode != "" {
 			params["permission_mode"] = last.PermissionMode
 		} else {
-			s.models().ApplyResolvedToParams(sctx, resolved, params)
+			s.models().ApplyResolvedToParams(sctx, resolved, params, fit)
 			delete(params, "permission_mode")
 			dispatchAllowAll(sctx, s, m, cmp.Or(resolved.LegacyLauncher, last.Launcher), params)
 		}

@@ -185,9 +185,7 @@ func TestCodexSQLiteFallbackReadsStateAndHistory(t *testing.T) {
 		UpdatedAtMs: row.UpdatedAtMs(), IncludeRunning: row.Running(),
 	}, output, codexhistory.Mark{Turn: -1}, false, codexhistory.WriteDeps{
 		ResolveProgram: resolveProgram,
-		ProjectItem: func(kind string, raw []byte, recorded bool) any {
-			return transcript.ProjectCodexAppItem(kind, raw, recorded)
-		},
+		ProjectItem:    transcript.ProjectCodexAppItem,
 	}); err != nil {
 		t.Fatal(err)
 	}

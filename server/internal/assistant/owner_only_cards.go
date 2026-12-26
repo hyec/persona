@@ -41,9 +41,6 @@ func (s *Service) openForAnswer(id string) (proto.Interaction, bool) {
 	return p.displayInteraction(), true
 }
 
-// answerOnlyDeclines reports whether r only says no. The rule lives beside the other owner-card classification.
-func answerOnlyDeclines(r proto.Resolution) bool { return ownercard.AnswerOnlyDeclines(r) }
-
 // extensionAnswerRefused says whether an extension's answer may not settle card ix, and why.
 func extensionAnswerRefused(ix proto.Interaction, r proto.Resolution) ownerOnlyCard {
 	return newOwnerOnlyCard(ownercard.ExtensionAnswerRefused(ix, r, ownerSettingsCardID(ix.ID), extmgr.UIConfirmTool))

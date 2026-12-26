@@ -136,5 +136,23 @@ func TestToneCardContextSection(t *testing.T) {
 		if !strings.Contains(section, "  </tone-card>\n") {
 			t.Errorf("%q: the card is not in the section:\n%s", lang, section)
 		}
+		// Direct profile uses the same ToneCard heading and indented body.
+		dc := c
+		dc.Direct = true
+		dgot := RenderAssistantContext(dc)
+		if !strings.Contains(dgot, "\n"+heading+"\n") || !strings.Contains(dgot, "  </tone-card>\n") {
+			t.Errorf("%q: direct context missing tone card section:\n%s", lang, dgot)
+		}
+		// Cleared state reuses the exact same heading with an indented retraction line in both standard and direct contexts.
+		for _, direct := range []bool{false, true} {
+			cc := base
+			cc.Language = lang
+			cc.Direct = direct
+			cc.ToneCardCleared = true
+			cgot := RenderAssistantContext(cc)
+			if !strings.Contains(cgot, "\n"+heading+"\n  ") {
+				t.Errorf("%q (direct=%v): cleared tone card missing same heading:\n%s", lang, direct, cgot)
+			}
+		}
 	}
 }

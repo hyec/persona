@@ -147,6 +147,14 @@ schema in Orca's bundle says what it accepts, not what it does.
 
 Codex can draw an empty input box before its folder-trust dialog arrives. A takeover must wait for the original thread to be loaded and joined on the shared app-server, not merely for a running process, a visible composer, or an HTTP success. Test the late dialog after a transient composer, and send a real follow-up from the client. Keep the pending client action mounted when session discovery changes the history row into a live row, or a later failure and its continuation-only fallback can disappear before the request completes (#5739).
 
+## A row that says "blocked" is a memory, not a reading (#42193)
+
+A terminal host that stopped or hangs leaves its rows as they were, so a card that goes only by the row stays up, and
+counted, long after its question is gone. What decides about a question on a screen has to read that screen again, and what
+one read shows is not enough either way: a screen caught half drawn, Codex's transcript over the dialog, or a list scrolled
+to its footer all look as though the question were gone. A read that fails says only that nobody can tell. Put the card
+away then, say so, and take it back as the same one: "answered elsewhere" would be a lie, and a second push a nuisance.
+
 ## A terminal with no session row, and a wait with no end (#6327)
 
 - A gate keyed on the session row (`session(key)?.canTerminal == true`) silently drops a terminal addressed by its pane (`pane:<id>`, a plain shell), which has no row: iOS sent no `terminal_subscribe` for Open Terminal Here and the page sat on Taking over… for good. When a capability check guards a stream, decide what an address with no row means (`AppModel.terminalUsable`), and let the caller know when nothing went out (`terminalSubscribe` returns false) rather than letting it wait for an answer.

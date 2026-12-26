@@ -552,8 +552,8 @@ type assistantPrepareState struct {
 	// said them (assistant.prepare categories): its processes' PERSONA_CATEGORIES when categoriesKnown is true.
 	categories      string
 	categoriesKnown bool
-	// guidedReference is set only by a manager preparing slim guided instructions.
-	guidedReference string
+	// guidedReference is set only when slim guided instructions are active; supervisionReference always holds the latest main reference.
+	guidedReference, supervisionReference string
 	// direct: the manager's direct prompt profile for this directory (assistant.prepare prompt_profile, direct_prompt.go).
 	direct bool
 }

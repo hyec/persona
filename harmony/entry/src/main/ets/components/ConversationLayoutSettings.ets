@@ -9,8 +9,8 @@ import type { SecondaryPlacementGroup, SecondaryPlacementSection, SidebarConvers
 import { isSidebarDerivedNavEnabled } from '../core/LabsSettings';
 import { layoutSectionTitleKey } from '../core/LayoutSections';
 import type { LayoutSection } from '../core/LayoutSections';
-import { harmonyTimelineEditor, timelineClearOverridePatch, timelineInactiveChoiceLabelKeys,
-  timelinePositionEditPatch } from '../core/TimelineEdits';
+import { harmonyTimelineEditor, resolveTimelineTakeoverOutcome, timelineClearOverridePatch,
+  timelineInactiveChoiceLabelKeys, timelinePositionEditPatch, timelineTakeoverFailureKey } from '../core/TimelineEdits';
 import type { HarmonyTimelineClassRow, HarmonyTimelineEditor, HarmonyTimelineInactiveChoice,
   HarmonyTimelinePositionChoice } from '../core/TimelineEdits';
 import { COMPACT_FOCUS_PRESET_ID, overallDefaultSelectedKeys, overallRecommendationDismissKey,
@@ -71,6 +71,7 @@ export struct ConversationLayoutSettings {
   @Local private timelineKeepInactive: boolean = false;
   @Local private timelinePendingEdit: PendingTimelineEdit | undefined = undefined;
   @Local private timelineApplying: boolean = false;
+  @Local private timelineTakeoverError: string = '';
   @Local private timelineTakeoverInset: number = 0;
   private overallRevision: string = '';
   private overallDigest: string = '';
@@ -191,12 +192,11 @@ export struct ConversationLayoutSettings {
 
   @Monitor('active', 'model', 'model.connected', 'formFactor', 'model.publicPlacementRead')
   closeTimelineTakeoverOnChange(): void {
-    if (!this.timelineTakeoverOpen) return;
+    if (!this.timelineTakeoverOpen || this.timelineApplying) return;
     const editor = this.timelineEditor;
     if (!this.active || !this.model.connected || !editor || !editor.needsTakeover ||
       editor.revision !== this.timelineTakeoverRevision || editor.recommendationDigest !== this.timelineTakeoverDigest) {
-      this.timelineTakeoverOpen = false;
-      this.timelinePendingEdit = undefined;
+      this.resetTimelineTakeover();
     }
   }
 
@@ -286,10 +286,17 @@ export struct ConversationLayoutSettings {
     this.overallOpen = true;
   }
 
+  private resetTimelineTakeover(): void {
+    this.timelineTakeoverOpen = false;
+    this.timelinePendingEdit = undefined;
+    this.timelineKeepInactive = false;
+    this.timelineTakeoverError = '';
+  }
+
   private onCancel(): void {
     if (this.timelineTakeoverOpen) {
-      this.timelineTakeoverOpen = false;
-      this.timelinePendingEdit = undefined;
+      if (!this.timelineApplying) this.resetTimelineTakeover();
+      return;
     }
     this.overallOpen = false;
   }
@@ -727,6 +734,7 @@ export struct ConversationLayoutSettings {
         summary: tr(current.labelKey) + ' · ' + this.timelinePositionLabel(choice),
       };
       this.timelineKeepInactive = false;
+      this.timelineTakeoverError = '';
       this.timelineTakeoverRevision = editor.revision;
       this.timelineTakeoverDigest = editor.recommendationDigest;
       this.timelineTakeoverOpen = true;
@@ -741,27 +749,41 @@ export struct ConversationLayoutSettings {
     const editor = this.timelineEditor;
     const read = this.model.publicPlacementRead;
     const pending = this.timelinePendingEdit;
-    if (!editor || !read || !pending || !editor.needsTakeover || !editor.canEdit ||
+    if (!this.active || !this.model.connected || !editor || !read || !pending || !editor.needsTakeover ||
       editor.revision !== this.timelineTakeoverRevision || editor.recommendationDigest !== this.timelineTakeoverDigest) {
-      this.timelineTakeoverOpen = false;
-      this.timelinePendingEdit = undefined;
+      this.resetTimelineTakeover();
+      return;
+    }
+    if (!editor.canEdit) {
+      this.timelineTakeoverError = timelineTakeoverFailureKey(this.model.publicPlacementEditorStatus);
       return;
     }
     const keepInactive = editor.inactiveChoices.length > 0 ? this.timelineKeepInactive : undefined;
     const patch: UIPlacementPatch | undefined = timelinePositionEditPatch(
       read, this.formFactor, pending.classId, pending.position, keepInactive);
     if (!patch) {
-      this.timelineTakeoverOpen = false;
-      this.timelinePendingEdit = undefined;
+      this.resetTimelineTakeover();
       return;
     }
     this.timelineApplying = true;
+    this.timelineTakeoverError = '';
+    let saved = false;
     try {
-      await this.model.editTimelinePlacement(patch);
+      saved = await this.model.editTimelinePlacement(patch);
     } finally {
       this.timelineApplying = false;
-      this.timelineTakeoverOpen = false;
-      this.timelinePendingEdit = undefined;
+    }
+    const outcome = resolveTimelineTakeoverOutcome(
+      saved,
+      this.active && this.model.connected ? this.timelineEditor : undefined,
+      this.timelineTakeoverRevision,
+      this.timelineTakeoverDigest,
+      this.model.publicPlacementEditorStatus,
+    );
+    if (outcome.close) {
+      this.resetTimelineTakeover();
+    } else {
+      this.timelineTakeoverError = outcome.errorKey;
     }
   }
 
@@ -816,15 +838,13 @@ export struct ConversationLayoutSettings {
               .id('settings.timeline-takeover.keep-inactive')
           }.width('100%').padding(Tokens.inset).backgroundColor(Colors.surface).borderRadius(Tokens.card)
         }
-        Row({ space: Tokens.gap }) {
-          Button(tr('cancel')).attributeModifier(ButtonStyles.secondary).layoutWeight(1)
-            .enabled(!this.timelineApplying)
-            .onClick(() => this.onCancel())
-          Button(tr('timeline_takeover_confirm')).attributeModifier(ButtonStyles.primary).layoutWeight(1)
-            .enabled(!this.timelineApplying)
-            .onClick(() => { void this.onConfirm(); })
-            .id('settings.timeline-takeover.confirm')
-        }.width('100%')
+        if (this.timelineTakeoverError) this.detail(this.timelineTakeoverError)
+        Button(tr('timeline_takeover_confirm'))
+          .attributeModifier(ButtonStyles.primary)
+          .width('100%')
+          .enabled(!this.timelineApplying)
+          .onClick(() => { void this.onConfirm(); })
+          .id('settings.timeline-takeover.confirm')
       }.width('100%').padding({ left: Tokens.page, right: Tokens.page, bottom: Tokens.page + this.timelineTakeoverInset })
     }.width('100%').id('settings.timeline-takeover.sheet').onAreaChange(() => this.measureTimelineTakeoverSheet())
   }
@@ -850,7 +870,20 @@ export struct ConversationLayoutSettings {
     }.width('100%').alignItems(HorizontalAlign.Start)
       .bindSheet($$this.timelineTakeoverOpen, this.timelineTakeoverSheet(), {
         title: { title: tr('timeline_takeover_title') }, height: SheetSize.MEDIUM, showClose: true,
-        onAppear: () => this.measureTimelineTakeoverSheet()
+        onAppear: () => this.measureTimelineTakeoverSheet(),
+        onWillDismiss: (dismiss: DismissSheetAction): void => {
+          if (!this.timelineApplying) {
+            this.onCancel();
+            dismiss.dismiss();
+          }
+        },
+        onDisappear: (): void => {
+          if (!this.timelineTakeoverOpen && !this.timelineApplying) {
+            this.timelinePendingEdit = undefined;
+            this.timelineKeepInactive = false;
+            this.timelineTakeoverError = '';
+          }
+        }
       })
   }
 

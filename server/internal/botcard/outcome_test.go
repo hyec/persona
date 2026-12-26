@@ -11,11 +11,14 @@ func TestWithdrawnAndUncertainFailedClosedOutcomes(t *testing.T) {
 	if got := EndedToastType("withdrawn"); got != "warning" {
 		t.Fatalf("EndedToastType(withdrawn) = %q, want warning", got)
 	}
+	if got := EndedToastType("unreadable"); got != "warning" {
+		t.Fatalf("EndedToastType(unreadable) = %q, want warning", got)
+	}
 	if got := EndedKey("cancelled", "withdrawn"); got != "withdrawn" {
 		t.Fatalf("EndedKey(cancelled, withdrawn) = %q, want withdrawn", got)
 	}
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		for _, key := range []string{"assistant-feishu_cards.card_withdrawn", "assistant-answered.ended_failed"} {
+		for _, key := range []string{"assistant-feishu_cards.card_withdrawn", "assistant-answered.ended_failed", "assistant-answered.ended_unreadable"} {
 			text := i18n.T(lang, key)
 			if ClosedOutcomeApplied(lang, text) {
 				t.Fatalf("ClosedOutcomeApplied(%q, %q) = true, want false", lang, key)

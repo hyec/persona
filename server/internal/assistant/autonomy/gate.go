@@ -386,6 +386,9 @@ func evaluatePersonaSettingsCard(ix proto.Interaction, tainted bool) GateDecisio
 			if strings.EqualFold(key, settings.OutboundUserConfirmKey) {
 				return "", "outbound_user_confirm_owner_approval_required"
 			}
+			if strings.EqualFold(key, settings.HideDispatchedAgentsKey) {
+				return "", "hide_dispatched_agents_owner_approval_required"
+			}
 		}
 		if strings.EqualFold(key, settings.PermissionTierKey) {
 			val := bytes.TrimSpace(it.Value)

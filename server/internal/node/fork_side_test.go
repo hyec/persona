@@ -11,65 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// A side chat the node opened is drawn under the session it was opened from, also when either is listed under an id
-// its row names in aliases; a parent not listed, a link back to the side and a parent the row already has leave it be.
-func TestLinkPersonaSides(t *testing.T) {
-	row := func(id string, aliases ...string) proto.Session {
-		s := proto.Session{SessionID: id}
-		if len(aliases) > 0 {
-			s.SetAliases(aliases)
-		}
-		return s
-	}
-	desktop := row("desktop-side")
-	desktop.SetParentAgentID("p")
-	list := []proto.Session{row("p"), row("side"), row("pane-2", "agy-conv"), row("orphan"), row("a"), row("b"), desktop, row("agy-parent-row", "agy-parent")}
-	linkPersonaSides(list, map[string]string{
-		"side":         "p",          // plain
-		"agy-conv":     "agy-parent", // both by alias
-		"orphan":       "gone",       // parent not listed
-		"a":            "b",          // a loop
-		"b":            "a",
-		"desktop-side": "side", // the desktop app's own link wins
-	})
-	got := map[string]string{}
-	for i := range list {
-		got[list[i].SessionID] = list[i].ParentAgentID()
-	}
-	want := map[string]string{"p": "", "side": "p", "pane-2": "agy-parent-row", "orphan": "", "a": "", "b": "", "desktop-side": "p", "agy-parent-row": ""}
-	for id, w := range want {
-		if got[id] != w {
-			t.Errorf("%s: parent_agent_id %q, want %q", id, got[id], w)
-		}
-	}
-}
-
-func TestSideRefusalAndRunning(t *testing.T) {
-	for _, c := range []struct {
-		s         proto.Session
-		assistant bool
-		refused   bool
-	}{
-		{proto.Session{SessionID: "x", Agent: "agy"}, false, false},
-		{proto.Session{SessionID: "x", Agent: "codex"}, false, false},
-		{proto.Session{SessionID: "x", Assistant: true}, false, true},
-		{proto.Session{SessionID: "x"}, true, true},
-		{proto.Session{SessionID: "x", IsSubagent: true}, false, true},
-		{proto.Session{SessionID: "x" + subagentSep + "y"}, false, true},
-		{proto.Session{SessionID: "x", Archived: true}, false, true},
-		{proto.Session{SessionID: "x", Starting: true}, false, true},
-	} {
-		if got := sideRefusal(c.s, c.assistant) != ""; got != c.refused {
-			t.Errorf("%+v assistant=%v: refused %v, want %v", c.s.SessionID, c.assistant, got, c.refused)
-		}
-	}
-	for status, want := range map[string]bool{proto.StatusWorking: true, proto.StatusBlocked: true, proto.StatusIdle: false, proto.StatusDone: false, proto.StatusOffline: false} {
-		if got := sideRunning(proto.Session{Status: status}); got != want {
-			t.Errorf("%s: running %v, want %v", status, got, want)
-		}
-	}
-}
-
 // markSide keeps the session's record (a fork's launcher and folder) and adds the link, or makes a record for a
 // session with none; sideLinks reads them back.
 func TestMarkSideKeepsTheRecord(t *testing.T) {
@@ -97,10 +38,14 @@ func TestSideRefusesBeforeTouchingAnything(t *testing.T) {
 		{strings.Repeat("x", sideTextCap+1), "side_text_too_long"},
 		{"what did we decide?", "side_unsupported"}, // no such session on the list
 	} {
-		_, err := n.side(context.Background(), "missing", c.text, "en", "")
+		_, err := n.side(context.Background(), "missing", c.text, "en", "", nil)
 		if rpcCode(err) != c.code {
 			t.Errorf("%.20q: %v, want %s", c.text, err, c.code)
 		}
+	}
+	// Image-only input passes the empty-question check and reaches session lookup.
+	if _, err := n.side(context.Background(), "missing", "  ", "en", "", []proto.Image{{Mime: "image/png", Data: "AAAA"}}); rpcCode(err) != "side_unsupported" {
+		t.Errorf("image-only on missing session: %v, want side_unsupported", err)
 	}
 	if links := n.state.sideLinks(); len(links) != 0 {
 		t.Fatalf("a refused side left links %v", links)
@@ -138,7 +83,7 @@ func TestSideForksAndLinks(t *testing.T) {
 	}
 	n.state.put(id, sessionState{Cwd: "/work", Launcher: "claude"})
 	n.forked = map[string]bool{id: true} // listed however short the fixture is (scanOffline)
-	res, err := n.side(context.Background(), id, "what did we decide about the fruit?", "en", "")
+	res, err := n.side(context.Background(), id, "what did we decide about the fruit?", "en", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +155,7 @@ func TestSideStartPreservesHostEffortLauncherAndCwd(t *testing.T) {
 			PermissionMode: proto.ModePlan,
 			Title:          "Parent chat",
 		}
-		id, err := n.sideStart(context.Background(), parent, "side question", "msg-1")
+		id, err := n.sideStart(context.Background(), parent, "side question", "msg-1", nil)
 		if err != nil {
 			t.Fatalf("sideStart failed: %v", err)
 		}
@@ -239,7 +184,7 @@ func TestSideStartPreservesHostEffortLauncherAndCwd(t *testing.T) {
 			Agent:     "codex",
 			Model:     "gpt-new",
 			Host:      "tmux", // not an enabled engine host
-		}, "q", "")
+		}, "q", "", nil)
 		if _, has := got["effort"]; has {
 			t.Errorf("stale ModelEffort for old model must not be forwarded: %v", got)
 		}
@@ -257,7 +202,7 @@ func TestSideStartPreservesHostEffortLauncherAndCwd(t *testing.T) {
 			Launcher:  "my_codex",
 			Cwd:       "/w/c",
 			Effort:    "ultra",
-		}, "q", "")
+		}, "q", "", nil)
 		if gotCodex["effort"] != "ultra" {
 			t.Errorf("custom codex launcher effort = %v, want ultra", gotCodex["effort"])
 		}
@@ -268,7 +213,7 @@ func TestSideStartPreservesHostEffortLauncherAndCwd(t *testing.T) {
 			Agent:     traexAgent,
 			Cwd:       "/w/t",
 			Effort:    effortAuto,
-		}, "q", "")
+		}, "q", "", nil)
 		if _, has := gotTrae["effort"]; has {
 			t.Errorf("invalid traex effort %q must be omitted: %v", effortAuto, gotTrae)
 		}
@@ -281,7 +226,7 @@ func TestSideStartPreservesHostEffortLauncherAndCwd(t *testing.T) {
 			Model:          "gpt-5.4",
 			PermissionMode: "unknownMode",
 			Effort:         effortAuto,
-		}, "q", "")
+		}, "q", "", nil)
 		if _, has := gotFallback["permission_mode"]; has {
 			t.Errorf("invalid permission_mode must be omitted: %v", gotFallback)
 		}
@@ -295,7 +240,7 @@ func TestSideStartPreservesHostEffortLauncherAndCwd(t *testing.T) {
 			SessionID: "s-app-effort",
 			Agent:     "codex",
 			Model:     "gpt-new",
-		}, "q", "")
+		}, "q", "", nil)
 		if gotAppEffort["effort"] != "medium" {
 			t.Errorf("conversation-level AppEffort = %v, want medium across model switch", gotAppEffort["effort"])
 		}
@@ -306,7 +251,7 @@ func TestSideStartPreservesHostEffortLauncherAndCwd(t *testing.T) {
 			SessionID: "s-invalid-app-effort",
 			Agent:     "claude",
 			Model:     "opus",
-		}, "q", "")
+		}, "q", "", nil)
 		if gotInvalidApp["effort"] != "high" {
 			t.Errorf("valid ModelEffort fallback = %v, want high when AppEffort is engine-invalid", gotInvalidApp["effort"])
 		}

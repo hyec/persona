@@ -39,9 +39,6 @@ func (s *Service) a2aAllowed(ctx context.Context, cfg assistantwire.A2AConfig, r
 func (s *Service) a2aEndpointAllowed(ctx context.Context, cfg assistantwire.A2AConfig, ref a2aRef, allowSubagent bool) bool {
 	return s.a2aHop.A2AEndpointAllowed(ctx, cfg, ref, allowSubagent)
 }
-func (s *Service) a2aTaskEndpointAllowed(ctx context.Context, cfg assistantwire.A2AConfig, ref a2aRef, t *a2aTask) bool {
-	return s.a2aHop.A2ATaskEndpointAllowed(ctx, cfg, ref, t)
-}
 func (s *Service) a2aToolAllowed(ctx context.Context, cfg assistantwire.A2AConfig, ref a2aRef) bool {
 	return s.a2aHop.A2AToolAllowed(ctx, cfg, ref)
 }
@@ -75,9 +72,6 @@ func (s *Service) a2aTaskVisible(ctx context.Context, cfg assistantwire.A2AConfi
 }
 func (s *Service) a2aMutate(ctx context.Context, st a2aStore, cfg assistantwire.A2AConfig, c a2aCaller, id string, change func(*a2aTask) (bool, error)) (*a2aTask, error) {
 	return s.a2aHop.A2AMutate(ctx, st, cfg, c, id, change)
-}
-func (s *Service) a2aContinueWithPlan(ctx context.Context, t *a2aTask, id string, text string) (bool, error) {
-	return s.a2aHop.A2AContinueWithPlan(ctx, t, id, text)
 }
 func (s *Service) a2aContinueTask(ctx context.Context, st a2aStore, cfg assistantwire.A2AConfig, c a2aCaller, taskID, id, text string, opts a2ahop.ContinueOpts) (*a2aTask, error) {
 	return s.a2aHop.A2AContinueTask(ctx, st, cfg, c, taskID, id, text, opts)
@@ -401,10 +395,6 @@ func a2aEventIndex(t *a2aTask, seq int) int { return a2ahop.EventIndex(t, seq) }
 
 func a2aResumeAllowed(sess proto.Session, allowSubagent bool) bool {
 	return a2ahop.ResumeAllowed(sess, allowSubagent)
-}
-
-func a2aCheckRetry(t *a2aTask, err error, to a2aRef, contextID, text string, wake bool, launch *a2aLaunch, sendOpts ...a2aSendOpts) (*a2aTask, error) {
-	return a2ahop.CheckRetry(t, err, to, contextID, text, wake, launch, sendOpts...)
 }
 
 func a2aAppendOnce(t *a2aTask, ev a2aEvent) (bool, error) { return a2ahop.AppendOnce(t, ev) }

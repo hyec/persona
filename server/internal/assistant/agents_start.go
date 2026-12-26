@@ -87,7 +87,7 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 		if err != nil {
 			return nil, err
 		}
-		s.models().ApplyResolvedToParams(ctx, resolved, params)
+		s.models().ApplyResolvedToParams(ctx, resolved, params, agent)
 		delete(params, "capability")
 		delete(params, "channel")
 		note := models.FormatLaunchNotices(resolved, s.appLang(ctx, p.Lang))

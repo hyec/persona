@@ -128,7 +128,7 @@ func TestAskPostSkipsDetachedSameOccurrenceToPreventDuplicateCard(t *testing.T) 
 		t.Fatalf("initial posts = %d, want 1", got)
 	}
 	// Detach moves the card into dc.cards while waiting for reconnect.
-	s.layer.AskDetached([]string{ix.ID}, time.Minute)
+	s.layer.AskDetached([]string{ix.ID}, time.Minute, "")
 	waitFor(t, "detached card to close", func() bool {
 		return len(f.appParams(AppFeishu, FeishuUpdateCard)) == 1
 	})

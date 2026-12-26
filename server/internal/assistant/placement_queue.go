@@ -796,7 +796,7 @@ func (s *Service) assignPendingPlacement(
 		}
 		candidate.Permission = dispatchcap.TaskDefault(fit, candidate.Readonly, candidate.Permission, configuredMode, nil)
 	}
-	takesModes := models.StartTakesModes(fit.Agent)
+	takesModes := fit.TakesModes()
 	if !takesModes {
 		if err := models.StartModesRefused(cmp.Or(candidate.Launcher, resolvedLauncher), fit.Agent, asked, own.Effort); err != nil {
 			return nil, &placementHTTPError{status: http.StatusUnprocessableEntity, code: "launcher_unavailable", err: err}

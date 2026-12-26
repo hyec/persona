@@ -26,7 +26,7 @@ import { isSessionReview } from "../../lib/types";
 import type { Interaction } from "../../lib/types";
 import type { TurnAsk } from "../../lib/turn-asks";
 import { answerLines } from "../../lib/answered";
-import { answerBlock, cardToRead, isNativeAsyncQuestion } from "../../lib/answer-target";
+import { answerBlock, cardToRead, handsBackOnly, isNativeAsyncQuestion } from "../../lib/answer-target";
 import { safeWebURL, sessionCan } from "../../lib/format";
 import { modeTitle, PERMISSION_MODE_IDS } from "../../lib/session-actions";
 import { interactionAskLine } from "../../lib/inbox";
@@ -131,6 +131,7 @@ type CardKeys = ReturnType<typeof useCardKeys>;
  * A card waiting on you. No `onDismiss`: it has no "Hand back" (a card no computer's terminal can take back).
  * `looking`: a question the assistant is still deciding on (#544), marked as at work rather than waiting on the user.
  * `busy`: an answer to this card is on its way; hand back is off with the rest of its answers (#1120).
+ * `answersOff`: its choices and fields are off, while Leave to computer stays (`handsBackOnly`).
  * `cardKeys`: the card's own keyboard (useCardKeys); without it the card is only reachable by pointer, as before.
  * `shrink-0`: the box above the input scrolls (ChatView's dock), and a card with `overflow-hidden` would otherwise let
  * flex squeeze it below its content — its footer (the very buttons that answer it) out of sight below the fold.
@@ -174,7 +175,7 @@ const KIND_TONE: Record<CardKind["tone"], string> = { needs: "text-status-needs-
  * Hand back stays in a question's header (#23385) wherever the hub offers it (`card.actions`, else `no_hand_back`), and under the
  * body on the other kinds. `viewSource`: the card's own way to the conversation it came from, outside To decide.
  */
-export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone, kicker, kind, onDismiss, headerHandBack = false, skip, viewSource, busy, children, footer, footerError, scrollCue, looking = false, compact = false, dotTone = "warm", cardKeys, tapGuard, previewWhenTitleHidden }: { title: string; titleContent?: React.ReactNode; subtitle?: React.ReactNode; subtitleRole?: "status"; subtitleTone?: "attention"; kicker: string; kind?: CardKind; onDismiss?: () => void; headerHandBack?: boolean; skip?: { run: () => void; error?: string }; viewSource?: () => void; busy?: boolean; children: React.ReactNode; footer: React.ReactNode; footerError?: string; scrollCue?: boolean; looking?: boolean; compact?: boolean; dotTone?: "warm" | "needs"; cardKeys?: CardKeys; tapGuard?: { ref: RefObject<HTMLDivElement | null> }; previewWhenTitleHidden?: boolean }) {
+export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone, kicker, kind, onDismiss, headerHandBack = false, skip, viewSource, busy, children, footer, footerError, scrollCue, looking = false, compact = false, dotTone = "warm", cardKeys, tapGuard, previewWhenTitleHidden, answersOff = false }: { title: string; titleContent?: React.ReactNode; subtitle?: React.ReactNode; subtitleRole?: "status"; subtitleTone?: "attention"; kicker: string; kind?: CardKind; onDismiss?: () => void; headerHandBack?: boolean; skip?: { run: () => void; error?: string }; viewSource?: () => void; busy?: boolean; children: React.ReactNode; footer: React.ReactNode; footerError?: string; scrollCue?: boolean; looking?: boolean; compact?: boolean; dotTone?: "warm" | "needs"; cardKeys?: CardKeys; tapGuard?: { ref: RefObject<HTMLDivElement | null> }; previewWhenTitleHidden?: boolean; answersOff?: boolean }) {
   const marks = useContext(CardMarks);
   const sending = useContext(SendingAnswer);
   const from = useContext(AskedFrom);
@@ -207,6 +208,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone
   // the task a card in To decide is for: its header's source (#23279)
   const source = decision?.source;
   const handBackInHeader = headerHandBack && !compact && Boolean(onDismiss);
+  const answering = (part: React.ReactNode, box = "contents") => answersOff ? <fieldset disabled className={box}>{part}</fieldset> : part;
   const handBackHint = onDismiss ? t("chat-interactions.hand_back_hint") : undefined;
   // Hand back leaves the request to the computer's terminal.
   const handBack = onDismiss && (
@@ -292,7 +294,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone
       )}
       {sending && <p data-card-pending role="status" className="basis-full truncate text-[12px] text-ink-2">{sending}</p>}
       {footerError && <p role="alert" className="basis-full text-label text-attention">{footerError}</p>}
-      {footer}
+      {answering(footer, "w-full min-w-0")}
     </>
   );
   return (
@@ -363,7 +365,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone
         </div>
         <div className={compact ? "mt-2.5" : "mt-2"}>
           {from && (!kind || source) && <p data-permission-from title={from} className="mb-2 truncate text-[12px] leading-snug text-ink-3">{from}</p>}
-          {children}
+          {answering(children)}
         </div>
         {/* Skip sits in the card's ⋯: why it can't be skipped, and a skip that failed, stay in view under its answers */}
         {(noSkip || skip?.error) && (
@@ -1457,14 +1459,14 @@ function SupervisorHeldCard({ ix }: { ix: Interaction }) {
 /** A message Claude Code held (#25941), as its own card: its own chunk, loaded only when such a card appears. */
 const HeldMessageCard = lazyPage(() => import("./HeldMessageCard").then((m) => m.HeldMessageCard));
 
-function ScreenCard({ ix, closeBelow }: { ix: Interaction; closeBelow: boolean }) {
+function ScreenCard({ ix, closeBelow, answersOff }: { ix: Interaction; closeBelow: boolean; answersOff: boolean }) {
   // The hub sets `command` only on a shell command's permission prompt (one choice, no free-text field).
-  const plain = <PlainScreenCard ix={ix} closeBelow={closeBelow} />;
+  const plain = <PlainScreenCard ix={ix} closeBelow={closeBelow} answersOff={answersOff} />;
   if (ix.dialog?.held) return <Suspense fallback={<fieldset disabled className="contents">{plain}</fieldset>}><HeldMessageCard ix={ix} /></Suspense>;
   return isCommandPrompt(ix.dialog) ? <Suspense fallback={<fieldset disabled className="contents">{plain}</fieldset>}><CommandScreenCard ix={ix} onCloseBlockedAgent={closeBelow ? null : undefined} /></Suspense> : plain;
 }
 
-function PlainScreenCard({ ix, closeBelow }: { ix: Interaction; closeBelow: boolean }) {
+function PlainScreenCard({ ix, closeBelow, answersOff }: { ix: Interaction; closeBelow: boolean; answersOff: boolean }) {
   const ime = useComposition();
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -1487,13 +1489,13 @@ function PlainScreenCard({ ix, closeBelow }: { ix: Interaction; closeBelow: bool
   const keys = useCardKeys({
     digit: (n) => {
       const o = d?.options?.[n - 1];
-      if (!o || busy !== null) return false;
+      if (!o || busy !== null || answersOff) return false;
       if (o.kind === "type_something") setTyping(o.key);
       else void go({ option: o.key }, o.key);
       return true;
     },
     enter: () => {
-      if (busy !== null || (d?.options?.length ?? 0) > 0) return false;
+      if (busy !== null || answersOff || (d?.options?.length ?? 0) > 0) return false;
       void go({ text, keys: ["enter"] }, "text");
     },
   });
@@ -1507,10 +1509,11 @@ function PlainScreenCard({ ix, closeBelow }: { ix: Interaction; closeBelow: bool
       tapGuard={tapGuard}
       onDismiss={!offersHandBack(ix) ? undefined : () => go({ dismiss: true }, "dismiss")}
       busy={busy !== null}
+      answersOff={answersOff}
       footer={<div className="flex w-full min-w-0 flex-col gap-2">
         <div className="flex min-w-0 items-center gap-2">
         {d?.options?.length ? (
-          <span className="text-[11.5px] text-ink-3">{t("chat-interactions.screen_hint")}</span>
+          <span className="text-[11.5px] text-ink-3">{answersOff ? t("chat-interactions.screen_hint_terminal", { button: t("chat-interactions.hand_back") }) : t("chat-interactions.screen_hint")}</span>
         ) : (
           <>
             <input
@@ -1566,7 +1569,7 @@ function PlainScreenCard({ ix, closeBelow }: { ix: Interaction; closeBelow: bool
                 className="touch-hit -mx-1.5 flex items-start gap-2 rounded-control px-1.5 py-1.5 text-left transition-colors hover:bg-hover disabled:opacity-60"
               >
                 <span className="mt-[1px] flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-[5px] bg-field px-1 font-mono text-[10.5px] text-ink-2 shadow-hairline">{o.key}</span>
-                {keys.focused && i < 9 && <DigitHint n={i + 1} />}
+                {keys.focused && !answersOff && i < 9 && <DigitHint n={i + 1} />}
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   <OptionLabel label={o.label} />
                   {o.detail && <span className="block text-[12px] text-ink-3">{o.detail}</span>}
@@ -1777,7 +1780,10 @@ export function InteractionCard({ ix }: { ix: Interaction }) {
   useOwnerCardSeen(ix, !supHeld);
   const renderer = useCardRenderer(ix.kind);
   const screenClose = !held && !renderer && !["question", "plan", "permission", "elicitation"].includes(ix.kind) && !ix.dialog?.held && !ix.dialog?.multi;
-  const closeBelow = blockedReason !== null && screenClose;
+  // Answered in the terminal alone, but the owner can leave it there: the card itself turns its answers off. It stays
+  // laid out like that while this is on its way (`pending`). A command prompt (CommandScreenCard) is all answers.
+  const handBackOnly = block !== null && screenClose && handsBackOnly(ix) && !isCommandPrompt(ix.dialog);
+  const closeBelow = screenClose && (blockedReason !== null || handBackOnly);
   const decision = useContext(DecisionCardContext);
   const submittedQuestion = isNativeAsyncQuestion(ix, child ?? getSession(ix.machine_id, ix.session_id)) &&
     (ix.answer_delivery === "queued" || ix.answer_delivery === "unconfirmed");
@@ -1804,19 +1810,19 @@ export function InteractionCard({ ix }: { ix: Interaction }) {
     : ix.kind === "permission" ? <PermissionCardFrame key={ix.id} ix={ix} />
     : ix.kind === "elicitation" ? <PermissionCardFrame ix={ix} loading={<ElicitationLoading ix={ix} />}><ElicitationCard ix={ix} /></PermissionCardFrame>
     // a kind the core has no card for, drawn by the module that names it (core/module-host.ts `cardRenderers`)
-    : renderer ? <ModuleCard key={ix.id} module={renderer} interaction={ix} /> : <ScreenCard ix={ix} closeBelow={closeBelow} />;
+    : renderer ? <ModuleCard key={ix.id} module={renderer} interaction={ix} /> : <ScreenCard ix={ix} closeBelow={closeBelow} answersOff={handBackOnly} />;
   const marks = <InteractionMarks interaction={ix} />;
   // a permission card says it in its body (PermissionBody); a secret run's, hand-off's or command input's card has none,
   // so it says it here
   const from = ix.folded_under && (ix.kind !== "permission" || isSecretRun(ix) || isSecretHandoff(ix) || isCommandInput(ix)) ? permissionFrom(ix) : "";
   // what it asks in one line, as the folded cards' line says it (the command of a tool approval, a question)
   const about = cardLine(ix);
-  const disabled = pending || (!canApprove && !managerWork && !toRead);
+  const disabled = pending || (!canApprove && !managerWork && !toRead && !handBackOnly);
   // drawn by a module (the last branch above): no Card, so no header or ⋯ to carry the pager's controls
   const moduleDrawn = Boolean(renderer) && !held && !isSessionReview(ix) && !["question", "plan", "permission", "elicitation"].includes(ix.kind) && !isSecretRun(ix) && !isSecretHandoff(ix);
   // To decide's controls go over the card when it has no header for them, or when it cannot be answered here (its
   // fieldset turns off everything in it, and paging away must still work)
-  const separateNavigation = decision && (disabled || moduleDrawn);
+  const separateNavigation = decision && (disabled || moduleDrawn || handBackOnly);
   // data-card: which card this is, for the sync scenarios (spec/fixtures/sync); `contents` keeps the layout as it was.
   // The fieldset is always there (switching it in would remount the card): disabled, it stops every answer and the
   // card's keys (lib/card-keys.ts) while the session can't be approved here or an answer is on its way. A manager work
@@ -1848,7 +1854,7 @@ export function InteractionCard({ ix }: { ix: Interaction }) {
             {!held && canApprove && ix.answer_delivery === "queued" && ix.can_interrupt_answer && <QueuedAnswerAction ix={ix} />}
             {blockedReason && <Suspense fallback={null}><CardBlockedLine ix={ix} block={blockedReason} /></Suspense>}
             {/* Closing the agent is separate from answering the card, so it stays outside the disabled fieldset. */}
-            {closeBelow && <div className="flex min-w-0 flex-col items-start px-1 empty:hidden"><CloseBlockedAgent ix={ix} disabled={!canClose} /></div>}
+            {closeBelow && <div className="flex min-w-0 flex-col items-start px-1 empty:hidden"><CloseBlockedAgent ix={ix} disabled={!canClose || pending} /></div>}
             {!held && !submittedQuestion && underCard.line?.(canApprove ? ix : { ...ix, disabled: true })}
             </CardAbout.Provider>
           </AskedFrom.Provider>

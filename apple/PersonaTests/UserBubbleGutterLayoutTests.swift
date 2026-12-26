@@ -54,6 +54,19 @@ struct UserBubbleGutterLayoutTests {
         #expect(height(showMark: false) == height(showMark: true))
     }
 
+    @Test func aFailedMessageKeepsItsReasonUnderIt() {
+        func reason(_ state: PendingMessage.State, _ why: String?, edit: String? = nil) -> String? {
+            var msg = PendingMessage(text: "hi", images: [], state: state)
+            msg.failure = why
+            msg.editGroupID = edit
+            return PendingBubble.shownReason(msg)
+        }
+        #expect(reason(.failed, "The computer is offline\n") == "The computer is offline")
+        #expect(reason(.failed, nil) == nil && reason(.failed, " ") == nil)
+        for state in [PendingMessage.State.sending, .sent, .waiting] { #expect(reason(state, "an earlier try") == nil) }
+        #expect(reason(.failed, "why", edit: "e1") == nil, "an edit's own line has it")
+    }
+
     @Test func delayedSendingClockHidesEarlyAndOnProcessingReceipt() {
         #expect(!PendingBubble.shouldShowSendingClock(state: .sending, sendPhase: .sending, elapsedMS: 0))
         #expect(!PendingBubble.shouldShowSendingClock(state: .sending, sendPhase: .sending, elapsedMS: 499))

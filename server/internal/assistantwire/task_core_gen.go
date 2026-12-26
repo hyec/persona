@@ -416,6 +416,14 @@ type TaskRuntimeName string
 // It is free text, not a closed set of values.
 type TaskModelName string
 
+// TaskPresetName: A preset or collaboration role handle by its id (dev, fast, review, ...), as the launch names it.
+// It is free text, not a closed set of values.
+type TaskPresetName string
+
+// TaskEffortName: A reasoning effort level (low, medium, high, ...), as the launch names it.
+// It is free text, not a closed set of values.
+type TaskEffortName string
+
 // TaskPlannedRun: who the plan names for a task no Agent has worked on: `planned_run` of the task on GET
 // /api/v1/tasks/{id}. The launch the manager worked out when it made the plan; placement may still move it. Absent
 // once an Agent works on the task, on a closed task, without a plan, for an extension's token and from older
@@ -426,6 +434,11 @@ type TaskPlannedRun struct {
 	Runtime   TaskRuntimeName   `json:"runtime"`
 	// Absent when the launch names none.
 	Model TaskModelName `json:"model,omitempty"`
+	// The preset or collaboration role handle resolved for the launch; absent when none is resolved.
+	Preset TaskPresetName `json:"preset,omitempty"`
+	// The reasoning effort level chosen or configured for the launch; absent when the launch uses its own default or
+	// names none.
+	Effort TaskEffortName `json:"effort,omitempty"`
 }
 
 // TaskWritten: the committed scalar row returned by a Core Task write (POST/PATCH/seen/Inbox commit/external-run),

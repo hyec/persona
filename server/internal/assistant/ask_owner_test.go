@@ -340,9 +340,7 @@ func TestNativeCodexChildCardFollowsDirectionTask(t *testing.T) {
 	e := newRouteEnv(t, newOrphanPlanFleetMem(), true)
 	cardSupervisionScope(t, e.s, "") // the production default
 	parent := e.agents[0]
-	child := proto.Session{SessionID: "0190abcd-0001-7000-8000-000000000001", MachineID: parent.MachineID, Agent: "codex",
-		Cwd: parent.Cwd, Status: proto.StatusBlocked, SourceKind: "codex_app_server", IsSubagent: true, ParentThreadID: "0190abcd-0000-7000-8000-000000000000",
-		ParentSessionID: parent.SessionID}
+	child := proto.Session{SessionID: "0190abcd-0001-7000-8000-000000000001", MachineID: parent.MachineID, Agent: "codex", Cwd: parent.Cwd, Status: proto.StatusBlocked, SourceKind: "codex_app_server", IsSubagent: true, ParentThreadID: "0190abcd-0000-7000-8000-000000000000", ParentSessionID: parent.SessionID}
 	manual := proto.Session{SessionID: "codex-manual", MachineID: parent.MachineID, Agent: "codex", Cwd: parent.Cwd, Status: proto.StatusBlocked}
 	e.listed(parent.MachineID, append(slices.Clone(e.agents), child, manual)...)
 	if _, linked := e.s.taskOf(t.Context(), child.MachineID, child.SessionID); linked {
@@ -371,8 +369,12 @@ func TestNativeCodexChildCardFollowsDirectionTask(t *testing.T) {
 	}
 	early := ix
 	early.ID, early.SessionID = "codex-early-child", "0190abcd-0002-7000-8000-000000000002"
-	raiseNative := func(ix proto.Interaction) <-chan []byte {
-		payload := mustJSON(map[string]any{"interaction": ix, "codex_parent_session_id": parent.SessionID})
+	raiseNative := func(ix proto.Interaction, direct ...bool) <-chan []byte {
+		parentID := parent.SessionID
+		if len(direct) > 0 && direct[0] {
+			parentID = ""
+		}
+		payload := mustJSON(map[string]any{"interaction": ix, "codex_parent_session_id": parentID, "codex_supervisor_answers": parentID == ""})
 		reply := make(chan []byte, 1)
 		e.raiseWG.Go(func() {
 			result, _, _ := e.s.NodeRequest(e.raiseCtx, ix.MachineID, "interaction.create", payload)
@@ -395,24 +397,22 @@ func TestNativeCodexChildCardFollowsDirectionTask(t *testing.T) {
 		}
 		return done
 	}
-	for tool, input := range map[string]string{"Bash": `{"command":"touch sample"}`, "Edit": `{"file_path":"sample"}`} {
-		t.Run("direct/"+tool, func(t *testing.T) {
-			direct := askPermission("codex-direct-"+tool, parent.SessionID)
-			direct.Agent, direct.ToolName, direct.ToolInput = "codex", tool, json.RawMessage(input)
-			done := assertOwner(t, direct)
-			if e.s.resolve(direct.ID, proto.Resolution{Allow: ptr(false), AnsweredBy: proto.AnsweredByAssistant}) == nil {
-				t.Fatal("an assistant denial consumed the owner's card")
-			}
-			allow := tool == "Bash"
-			mustDo(t, e.s.resolve(direct.ID, proto.Resolution{Allow: &allow}))
-			if r := answerOf(t, done); r.Allow == nil || *r.Allow != allow || r.AnsweredBy != "" {
-				t.Fatalf("owner decision = %+v, want allow=%v", r, allow)
-			}
-		})
+	cardSupervisionScope(t, e.s, agentCardSupervisionSupervised)
+	for tool, input := range map[string]string{"Bash": `{"command":"go test ./..."}`, "Edit": `{"file_path":"sample"}`} {
+		direct := askPermission("codex-direct-"+tool, parent.SessionID)
+		direct.Agent, direct.ToolName, direct.ToolInput, direct.Cwd = "codex", tool, json.RawMessage(input), parent.Cwd
+		reply := raiseNative(direct, true)
+		if !heldBySupervisor(e.s, direct.ID) || !e.lastShown(direct.ID).Delegating || e.pushesOf(direct.ID) != 0 {
+			t.Fatal("direct-task card was not held for its supervisor")
+		}
+		mustDo(t, answer("lead1", direct, direct.SessionID))
+		if got := string(recvWithin(t, reply, 5*time.Second, "missing direct supervisor reply")); !strings.Contains(got, `"supervisor_decision":true`) || !strings.Contains(got, `"allow":true`) {
+			t.Fatalf("missing direct supervisor approval: %s", got)
+		}
 	}
+	cardSupervisionScope(t, e.s, "")
 	assertOwner(t, askPermission("ix_native_manual", manual.SessionID))
-	for _, class := range []proto.DecisionClass{proto.DecisionDirection, proto.DecisionOwnerKnows, proto.DecisionOutward,
-		proto.DecisionMoney, proto.DecisionIrreversible, proto.DecisionInPerson} {
+	for _, class := range []proto.DecisionClass{proto.DecisionDirection, proto.DecisionOwnerKnows, proto.DecisionOutward, proto.DecisionMoney, proto.DecisionIrreversible, proto.DecisionInPerson} {
 		owner := askPermission("ix_native_child_"+string(class), child.SessionID)
 		owner.DecisionClass = class
 		assertOwner(t, owner)

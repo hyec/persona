@@ -145,8 +145,6 @@ export interface NativePlacementActions {
   edited: Set<UIPlacementID>;
   /** Explicit order leaves from `read.layout.baseline` / `read.layout.overrides` for this host scope. */
   orders: UIPlacementID[][];
-  /** Server-resolved display order when `resolved` is present; applied only alongside explicit order leaves. */
-  displayOrder?: UIPlacementID[];
   presentation?: ProjectedPlacementBucket;
 }
 
@@ -176,9 +174,7 @@ export function nativePlacementActions(read: UIPlacementRead | undefined, region
     };
     const resolved = resolveRegionWithFallback(read, clientScope, released).bucket;
     const presentationEntries: UIPlacementEntry[] = [];
-    const displayOrder: UIPlacementID[] = [];
     for (const entry of resolved.entries) {
-      displayOrder.push(entry.id);
       if (entry.source === 'override') edited.add(entry.id);
       if (pinOnlyOnEdit && entry.visibility === 'pinned' && visibility.get(entry.id) === 'more' && entry.source !== 'override') {
         // Preserve native menu-only safety until explicitly overridden.
@@ -203,7 +199,7 @@ export function nativePlacementActions(read: UIPlacementRead | undefined, region
         entry_choices: projected.entry_choices,
       };
     }
-    return { visibility, edited, orders, displayOrder, presentation };
+    return { visibility, edited, orders, presentation };
   }
   const projected = projectUIPlacements(read.layout, read.recommendation, region, formFactor);
   const overrides = resolveUIPlacementBuckets(region, formFactor, [], read.layout.overrides);
@@ -216,48 +212,9 @@ export function nativePlacementActions(read: UIPlacementRead | undefined, region
   return { visibility, edited, orders, presentation: read.entryPresentation ? projected : undefined };
 }
 
-interface ExplicitOrderGroup {
-  members: Set<UIPlacementID>;
-  layers: UIPlacementID[][];
-}
-
-function projectExplicitOrders(orders: readonly UIPlacementID[][], displayOrder: readonly UIPlacementID[]): UIPlacementID[][] {
-  const groups: ExplicitOrderGroup[] = [];
-  for (const order of orders) {
-    if (order.length < 2) continue;
-    const mergedMembers = new Set<UIPlacementID>(order);
-    const mergedLayers: UIPlacementID[][] = [order];
-    const next: ExplicitOrderGroup[] = [];
-    for (const group of groups) {
-      if (order.some((id: UIPlacementID) => group.members.has(id))) {
-        for (const id of group.members) mergedMembers.add(id);
-        mergedLayers.unshift(...group.layers);
-      } else {
-        next.push(group);
-      }
-    }
-    next.push({ members: mergedMembers, layers: mergedLayers });
-    groups.length = 0;
-    groups.push(...next);
-  }
-  const projected: UIPlacementID[][] = [];
-  for (const group of groups) {
-    const subset = displayOrder.filter((id: UIPlacementID) => group.members.has(id));
-    if (subset.length > 1) projected.push(subset);
-    else projected.push(...group.layers);
-  }
-  return projected;
-}
-
 export function nativeActionOrder(ids: string[], layout: NativePlacementActions): string[] {
   if (layout.orders.length === 0) return ids;
   const visible = new Set(ids);
-  if (layout.displayOrder && layout.displayOrder.length > 0) {
-    const projected = projectExplicitOrders(layout.orders, layout.displayOrder);
-    if (projected.length > 0) {
-      return orderWithAnchors(ids, projected).filter((id: string) => visible.has(id));
-    }
-  }
   return orderWithAnchors(ids, layout.orders).filter((id: string) => visible.has(id));
 }
 

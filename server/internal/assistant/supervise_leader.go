@@ -666,7 +666,7 @@ func (s *Service) endSessionCards(machine, session string, only ...string) {
 		}
 	}
 	s.fleet.mu.Unlock()
-	s.larkModule().AskDetached(ids, resumeGrace)
+	s.larkModule().AskDetached(ids, resumeGrace, "")
 	for _, id := range ids {
 		if resolveFlow.EndPreparedByID(resolvePortFor(s), id, "cancelled", "The conversation that owned this approval ended; nothing changed.", "") {
 			continue

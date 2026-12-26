@@ -221,51 +221,48 @@ const CLOSED: ReadonlySet<GlanceState["kind"]> = new Set(["done", "cancelled", "
 
 const folderOf = (cwd?: string) => baseName(cwd) || undefined;
 
-const UNSPECIFIED_MODELS = new Set(["default", "auto"]);
-const UNSPECIFIED_EFFORTS = new Set(["auto", "default"]);
+const UNSPECIFIED = new Set(["default", "auto"]);
+const LAUNCHER_DEFAULT = "launcher_default";
+
+const firstOf = (values: (string | undefined)[], map?: (raw: string) => string | undefined): string | undefined => {
+  for (const raw of values) {
+    const trimmed = raw?.trim();
+    if (!trimmed) continue;
+    const out = map ? map(trimmed) : trimmed;
+    if (out) return out;
+  }
+  return undefined;
+};
 
 function plannedRole(planned?: PlanTask): string | undefined {
-  const raw = planned?.resolved?.preset || planned?.resolved?.requested_preset || planned?.dispatch?.tier || planned?.tier;
-  const trimmed = raw?.trim();
-  if (!trimmed) return undefined;
-  const handle = normalizeRoleHandle(trimmed);
-  return handle ? roleMention(handle) : trimmed;
-}
-
-function concreteModelName(raw?: string): string | undefined {
-  const trimmed = raw?.trim();
-  if (!trimmed || UNSPECIFIED_MODELS.has(trimmed.toLowerCase())) return undefined;
-  return modelDisplayName(trimmed) || undefined;
+  const raw = firstOf(planned?.resolved ? [planned.resolved.preset] : [planned?.dispatch?.tier, planned?.tier]);
+  if (!raw) return undefined;
+  const handle = normalizeRoleHandle(raw);
+  return handle ? roleMention(handle) : raw;
 }
 
 function plannedModel(run?: TaskPlannedRun, planned?: PlanTask): string | undefined {
   const resolved = planned?.resolved;
-  const nonDefaultResolved = resolved?.sources?.model === "launcher_default" ? undefined : resolved;
-  return concreteModelName(run?.model)
-    || concreteModelName(resolved?.actual_model)
-    || concreteModelName(nonDefaultResolved?.model)
-    || concreteModelName(nonDefaultResolved?.wire_model)
-    || concreteModelName(planned?.dispatch?.actual_model)
-    || concreteModelName(planned?.dispatch?.model)
-    || concreteModelName(planned?.model);
-}
-
-function concreteEffortTitle(raw?: string): string | undefined {
-  const trimmed = raw?.trim();
-  if (!trimmed) return undefined;
-  const normalized = trimmed.toLowerCase();
-  if (UNSPECIFIED_EFFORTS.has(normalized)) return undefined;
-  const titled = effortTitle(normalized);
-  return titled === normalized ? trimmed : titled;
+  return firstOf(
+    resolved
+      ? resolved.sources?.model === LAUNCHER_DEFAULT ? [run?.model] : [run?.model, resolved.actual_model, resolved.model, resolved.wire_model]
+      : [run?.model, planned?.dispatch?.actual_model, planned?.dispatch?.model, planned?.model],
+    (s) => (UNSPECIFIED.has(s.toLowerCase()) ? undefined : modelDisplayName(s) || undefined),
+  );
 }
 
 function plannedEffort(planned?: PlanTask): string | undefined {
   const resolved = planned?.resolved;
-  const nonDefaultResolved = resolved?.sources?.effort === "launcher_default" ? undefined : resolved;
-  return concreteEffortTitle(nonDefaultResolved?.effort)
-    || concreteEffortTitle(nonDefaultResolved?.wire_effort)
-    || concreteEffortTitle(planned?.dispatch?.effort)
-    || concreteEffortTitle(planned?.effort);
+  if (resolved?.sources?.effort === LAUNCHER_DEFAULT) return undefined;
+  return firstOf(
+    resolved ? [resolved.effort, resolved.wire_effort] : [planned?.dispatch?.effort, planned?.effort],
+    (s) => {
+      const n = s.toLowerCase();
+      if (UNSPECIFIED.has(n)) return undefined;
+      const titled = effortTitle(n);
+      return titled === n ? s : titled;
+    },
+  );
 }
 
 /** Formats who runs or will run a task: "@dev · Codex · GPT-5.4 (Medium)", omitting absent parts cleanly. */
@@ -310,7 +307,11 @@ export function glanceWho(agents: readonly TodoAgent[], lead: Session | undefine
   }
   // a closed task has nobody to come, even when its plan named someone
   if (CLOSED.has(state.kind)) return undefined;
-  const rawRuntime = run?.runtime || planned?.resolved?.runtime || planned?.resolved?.agent || planned?.dispatch?.launcher || planned?.launcher;
+  const resolved = planned?.resolved;
+  const rawRuntime = firstOf(
+    resolved ? [run?.runtime, resolved.runtime, resolved.agent] : [run?.runtime],
+    (s) => (s.toLowerCase() === "unknown" ? undefined : s),
+  ) || (resolved ? resolved.legacy_launcher?.trim() : firstOf([planned?.dispatch?.launcher, planned?.launcher]));
   const role = plannedRole(planned);
   const model = plannedModel(run, planned);
   const effort = plannedEffort(planned);

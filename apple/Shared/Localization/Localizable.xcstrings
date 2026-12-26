@@ -288452,6 +288452,28 @@
         }
       }
     },
+    "Will be handed to %@ automatically · not marked done": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Will be handed to %1$@ automatically · not marked done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あとで自動的に%1$@に任せます · 完了にはしていません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稍后自动交给%1$@ · 还没标完成"
+          }
+        }
+      }
+    },
     "Will be offloaded": {
       "extractionState": "manual",
       "localizations": {

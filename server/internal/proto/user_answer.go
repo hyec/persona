@@ -26,7 +26,9 @@ const (
 	// after it had (Late).
 	OutcomeExpired   = "expired"
 	OutcomeWithdrawn = "withdrawn" // the asker went away first: its call ended, its hook disconnected (DismissedWithdrawn)
-	OutcomeCleared   = "cleared"   // a newer card replaced it, or it was cleared with the others (DismissedCleared)
+	// OutcomeCleared: a newer card replaced it, it was cleared with the others (DismissedCleared), or its terminal could
+	// not be read (DismissedUnreadable).
+	OutcomeCleared   = "cleared"
 	OutcomeCancelled = "cancelled" // the question was discarded (Cancel)
 	OutcomeInChat    = "replied_in_chat"
 	// OutcomeDismissed: closed without a choice (a bare Dismiss: the app's "close", or an end nothing said more of).
@@ -58,7 +60,7 @@ func (r Resolution) Outcome() string {
 			return OutcomeExpired
 		case DismissedWithdrawn:
 			return OutcomeWithdrawn
-		case DismissedCleared, "replaced":
+		case DismissedCleared, DismissedUnreadable, "replaced":
 			return OutcomeCleared
 		case DismissedInChat:
 			return OutcomeInChat

@@ -36,4 +36,4 @@ func (s *Service) postInteractionCard(ctx context.Context, ix proto.Interaction)
 }
 
 // feishuDetach: the cards ids are about to end because their node went away.
-func (s *Service) feishuDetach(ids []string) { s.larkModule().AskDetached(ids, resumeGrace) }
+func (s *Service) feishuDetach(ids []string) { s.larkModule().AskDetached(ids, resumeGrace, "") }

@@ -19,6 +19,7 @@
   "asks_full": "This meeting already has {max} questions.",
   "ask_busy": "Two questions are being answered now. Ask again once one is answered.",
   "meeting_ended": "This meeting has ended. Write in its follow-up instead.",
+  "room_send_unavailable": "This meeting room’s recording isn’t ready yet, so the message wasn’t sent. Try again in a moment.",
   "bad_private": "private must be true or false.",
   "bad_title": "A title must be one line of at most 200 characters.",
   "not_meeting": "This recording isn’t a meeting.",

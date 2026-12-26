@@ -17,6 +17,7 @@ struct InboxHandOffModelTests {
         var agents: [(key: SessionKey, text: String, markDone: Bool)] = []
         var agentAccepted = true
         var agentFiled = false
+        var agentKept = false
         var agentError: String?
         var agentDelay: Duration?
         /// What `open()` went to.
@@ -72,7 +73,8 @@ struct InboxHandOffModelTests {
             sendToAgent: { key, text, markDone in
                 calls.agents.append((key, text, markDone))
                 if let delay = calls.agentDelay { try? await Task.sleep(for: delay) }
-                return calls.agentAccepted ? InboxHandOffModel.AgentSendResult(delivered: true, error: nil, filed: calls.agentFiled) : .failed(calls.agentError)
+                return calls.agentAccepted ? InboxHandOffModel.AgentSendResult(delivered: true, error: nil, filed: calls.agentFiled, kept: calls.agentKept)
+                    : .failed(calls.agentError)
             },
             waitForNewAgent: { _, _ in .sent },
             open: { calls.went.append(($0, $1)) },
@@ -192,6 +194,24 @@ struct InboxHandOffModelTests {
         m.setMarkDone(true)
         #expect(await m.send(ask: "a"))
         #expect(calls.done == 0)
+    }
+
+    /// The agent could not take it and the assistant sends it later (#10194): the notice says so, and that the item is open.
+    @Test(arguments: [true, false]) func aHandOffKeptForLaterIsNotSaidToBeDone(markDone: Bool) async {
+        let calls = Calls(), m = model(calls)
+        calls.agentKept = true
+        m.target = .agent(SessionKey(machineID: "m", sessionID: "a"))
+        m.setMarkDone(markDone)
+        #expect(await m.send(ask: "a"))
+        #expect(m.goesLater && calls.done == 0)
+        let later = m.sentNotice(to: "Weekly")
+        #expect(later.style == .later)
+        #expect(later.words == String(localized: "Will be handed to \("Weekly") automatically · not marked done"))
+        calls.agentKept = false
+        #expect(await m.send(ask: "b"))
+        let sent = m.sentNotice(to: "Weekly")
+        #expect(!m.goesLater && sent.style == .success)
+        #expect(sent.words == (markDone ? String(localized: "Handed to \("Weekly") · marked done") : String(localized: "Handed to \("Weekly")")))
     }
 
     private func session(_ id: String, assistant: Bool = false, state: AgentState = .working, viewOnly: Bool = false, machine: String = "m") throws -> Session {

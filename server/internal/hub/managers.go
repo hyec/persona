@@ -14,7 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/updatelayers"
@@ -136,14 +135,10 @@ func (h *Hub) managerList(ctx context.Context) ([]managerInfo, error) {
 				sw := updatelayers.RedactSwitch(*p.Switch)
 				m.Switch = &sw
 			}
-			m.NeedsUpdate = !slices.Contains(p.Capabilities, assistantwire.CapabilityConfigOwn)
 			m.InboxNeedsYou, m.InboxUnreadNeedsYou = needsYou[b.ID].Count, needsYou[b.ID].Unread
 			m.InboxHasOpenHandoffs = needsYou[b.ID].HasOpenHandoffs
 			m.Main, m.MainMachineID = h.rosterMainConversation(b.ID)
-			m.CountsView = slices.Contains(p.Capabilities, assistantwire.CapabilityCountsView)
-			m.IntegrationsProjectionV1 = slices.Contains(p.Capabilities, assistantwire.CapabilityIntegrationsProjection)
-			m.CapabilitiesCatalogV1 = slices.Contains(p.Capabilities, assistantwire.CapabilityCatalogV1)
-			m.FeedTail = slices.Contains(p.Capabilities, assistantwire.CapabilityFeedTail)
+			federation.ApplyManagerCapabilities(&m, p.Capabilities)
 			m.TasksContractsV1 = p.offersTaskContracts()
 			m.TasksWriteRoutesV1 = p.offersTaskWrites()
 			m.TasksInboxV1 = p.offersTaskInbox()
@@ -153,13 +148,7 @@ func (h *Hub) managerList(ctx context.Context) ([]managerInfo, error) {
 			m.TasksConversationFilter = p.offersTaskConversationFilter()
 			m.TasksRoundsV1 = p.offersTaskRounds()
 			m.TasksWriteAckV2 = p.offersTaskWriteAckV2()
-			m.ExtensionInfoAccessScoped = slices.Contains(p.Capabilities, assistantwire.CapabilityExtensionInfoAccessScoped)
-			m.AssistantNewSegment = slices.Contains(p.Capabilities, assistantwire.CapabilityAssistantNewSegment)
-			m.AssistantSegments = slices.Contains(p.Capabilities, assistantwire.CapabilityAssistantSegments)
-			m.AssistantDirectionClear = slices.Contains(p.Capabilities, assistantwire.CapabilityAssistantDirectionClear)
-			m.UIPlacementsV1 = slices.Contains(p.Capabilities, assistantwire.CapabilityUIPlacementsV1)
 			m.ModuleFeatures = h.managerModuleFeatures(p)
-			m.SessionsContentSearch = slices.Contains(p.Capabilities, devicewire.ContentSearchCapability)
 		}
 		if m.Builtin {
 			// Not hidden while it is used: the default, a computer of its own, or something in its inbox that needs

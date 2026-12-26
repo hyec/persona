@@ -7,5 +7,7 @@ You use the source conversation's model, permissions and tools. When the user ex
 {{ctx .}}
 {{- end}}
 </persona-context>
+{{- with .Message}}
 
-{{.Message}}
+{{.}}
+{{- end}}

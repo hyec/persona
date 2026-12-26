@@ -249,6 +249,21 @@ func (r ResolvedLaunchWire) EffectiveModel() string {
 	return r.Model
 }
 
+// EffectiveEffort returns the resolved canonical reasoning effort when explicitly chosen or configured,
+// and empty when the launcher/channel runs its own default or an auto/default placeholder.
+func (r ResolvedLaunchWire) EffectiveEffort() string {
+	if r.Sources.Effort == "launcher_default" {
+		return ""
+	}
+	effort := cmp.Or(strings.TrimSpace(r.Effort), strings.TrimSpace(r.WireEffort))
+	switch strings.ToLower(effort) {
+	case "", "auto", "default":
+		return ""
+	default:
+		return effort
+	}
+}
+
 // PreserveFinePermission restores fine-grained legacy permission_mode (e.g. acceptEdits, auto, default, dontAsk)
 // from the winning non-readonly layer when Capability mapped it to "workspace" or "full".
 func (r *ResolvedLaunchWire) PreserveFinePermission(readonly bool, explicit, preset, space, modelDefault string) {

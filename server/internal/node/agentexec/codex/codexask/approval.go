@@ -35,7 +35,7 @@ func PolicyHost(host string) bool {
 // available decisions; a request without the list offers every decision.
 func (r remoteRequest) OffersDecision(decision any) bool {
 	want := string(marshalJSON(decision))
-	return len(r.AvailableDecisions) == 0 || slices.ContainsFunc(r.AvailableDecisions, func(option json.RawMessage) bool {
+	return r.AvailableDecisions == nil || slices.ContainsFunc(r.AvailableDecisions, func(option json.RawMessage) bool {
 		return CompactJSON(option) == want
 	})
 }
@@ -43,6 +43,39 @@ func (r remoteRequest) OffersDecision(decision any) bool {
 // OffersAlways reports whether the amendments' "always" decision is offered.
 func (r remoteRequest) OffersAlways(a ApprovalAmendments, allow bool) bool {
 	return r.OffersDecision(a.Approval(proto.Resolution{Allow: &allow, Always: true}, false))
+}
+
+// A server may advertise the complete amendment in the decision list alone.
+// Never infer a prefix from the displayed shell text or choose between rules.
+func (r remoteRequest) execPrefix() []string {
+	var prefix []string
+	found := false
+	keep := func(candidate []string) bool {
+		if len(candidate) == 0 {
+			return true
+		}
+		if found && !slices.Equal(prefix, candidate) {
+			return false
+		}
+		prefix = candidate
+		found = true
+		return true
+	}
+	if len(r.ExecAmendment) != 0 && string(r.ExecAmendment) != "null" {
+		var candidate []string
+		if json.Unmarshal(r.ExecAmendment, &candidate) != nil || !keep(candidate) {
+			return nil
+		}
+	}
+	for _, option := range r.AvailableDecisions {
+		var d ExecPolicyDecision
+		if json.Unmarshal(option, &d) == nil && d.AcceptWithExecpolicyAmendment.ExecpolicyAmendment != nil {
+			if !keep(d.AcceptWithExecpolicyAmendment.ExecpolicyAmendment) {
+				return nil
+			}
+		}
+	}
+	return prefix
 }
 
 // ApprovalAmendments validates the request's network/exec amendments against
@@ -70,8 +103,7 @@ func (r remoteRequest) ApprovalAmendments(ix *proto.Interaction, home string, la
 		ix.AlwaysLabel = i18n.T(lang, "node-codex-approval.network_allow", i18n.Args{"host": a.allow.Host})
 		details = append(details, ix.AlwaysLabel)
 	} else {
-		var prefix []string
-		if json.Unmarshal(r.ExecAmendment, &prefix) == nil && len(prefix) != 0 &&
+		if prefix := r.execPrefix(); len(prefix) != 0 &&
 			!slices.ContainsFunc(prefix, func(arg string) bool {
 				return strings.TrimSpace(arg) == "" || strings.ContainsFunc(arg, unicode.IsControl)
 			}) && r.OffersAlways(ApprovalAmendments{exec: prefix}, true) {
@@ -81,7 +113,7 @@ func (r remoteRequest) ApprovalAmendments(ix *proto.Interaction, home string, la
 				quoted[i] = osproc.ShellQuote(arg)
 			}
 			ix.AlwaysLabel = i18n.T(lang, "node-codex-approval.exec_allow", i18n.Args{"prefix": strings.Join(quoted, " ")})
-			details = append(details, ix.AlwaysLabel)
+			details = append(details, ix.AlwaysLabel, i18n.T(lang, "node-codex-approval.exec_scope"))
 		}
 	}
 	if a.deny.Host != "" {

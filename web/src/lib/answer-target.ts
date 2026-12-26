@@ -41,6 +41,12 @@ export function interactionCanAnswer(ix: AnswerTarget, session: Session | undefi
     && native && ix.questions?.length);
 }
 
+/** A dialog only its terminal answers (Codex's hook review): this page can still leave it to the computer, which takes
+ *  the card away and presses no key. Not a card another app answers (`answer_in`): that app ends it. */
+export function handsBackOnly(ix: Partial<Pick<Interaction, "kind" | "terminal_only" | "answer_in">>): boolean {
+  return ix.kind === "screen" && Boolean(ix.terminal_only) && !ix.answer_in;
+}
+
 /** Why this page can't answer a card (#7497), as iOS (#6868) and Android (`approvalBlockedReason`) say it: null when it
  *  can; "attach" when linking the session live would let it (a Codex thread Persona hasn't joined yet); else "computer",
  *  an unknown session included. */

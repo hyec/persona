@@ -583,8 +583,8 @@ type InteractionAnnounced struct {
 	Interaction proto.Interaction `json:"interaction"`
 }
 
-// InteractionEnded is interaction.ended's params: Resolution when it was answered (how, for its cards), nil when it
-// ended otherwise (withdrawn, expired, answered and gone).
+// InteractionEnded is interaction.ended's params: Resolution when it was answered (how, for its cards) or put away
+// (proto.DismissedUnreadable), nil when it ended otherwise (withdrawn, expired, answered and gone).
 type InteractionEnded struct {
 	Interaction proto.Interaction `json:"interaction"`
 	Resolution  *proto.Resolution `json:"resolution,omitempty"`

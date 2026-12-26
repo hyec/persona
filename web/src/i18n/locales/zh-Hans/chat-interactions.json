@@ -124,6 +124,7 @@
   "screen_kicker": "需要你的回复",
   "screen_title": "电脑上的 Agent 正在对话框处等待响应",
   "screen_hint": "请选择一项，系统将根据电脑当时的屏幕状态计算对应按键。",
+  "screen_hint_terminal": "这个提问要在那台电脑的终端里回答。点「{button}」只收起这张卡，不替你按键。",
   "password": "密码",
   "type_and_enter": "输入文字后按 Enter",
   "send": "发送",

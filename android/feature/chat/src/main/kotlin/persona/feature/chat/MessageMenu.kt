@@ -429,7 +429,7 @@ internal enum class MessageAction(@StringRes val label: Int, val placement: Plac
     SelectMessages(R.string.chat_export_select_messages, SecondaryAction.SelectMessages),
 }
 
-private fun ChatActionPlacement.separatesCodeRewind(): Boolean =
+internal fun ChatActionPlacement.separatesCodeRewind(): Boolean =
     choice(MessageFooterAction.RewindCode) == UIPlacementVisibility.Pinned ||
         choice(MessageFooterAction.RewindConversation) == UIPlacementVisibility.Hidden || orders(MessageFooterAction.RewindCode.id)
 

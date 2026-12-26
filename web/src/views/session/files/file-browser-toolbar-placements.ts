@@ -3,6 +3,11 @@
 // Keeps default state, legacy Hubs, and unadopted baselines 100% identical to the pre-migration UI.
 import type { PublicPlacements } from "../../../lib/ui-placements-client";
 import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../../lib/ui-placements-projection";
+import {
+  releasedSpecFromDefaults,
+  resolveRegionPlacements,
+  type ReleasedRegionSpec,
+} from "../../../lib/ui-placements-resolve";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../../lib/ui-placements-registry";
 import type { UIPlacementVisibility } from "../../../lib/ui-placements-wire";
 
@@ -158,23 +163,28 @@ function buildProjected(
 
 const BUNDLED_FALLBACK = buildProjected(false, FILE_BROWSER_ENTRY_IDS, FILE_BROWSER_DEFAULTS);
 
+export function releasedFileBrowserToolbarSpec(): ReleasedRegionSpec<FileBrowserToolbarEntryID> {
+  return releasedSpecFromDefaults(
+    FILE_BROWSER_TOOLBAR_REGION,
+    "overflow",
+    FILE_BROWSER_ENTRY_IDS,
+    FILE_BROWSER_DEFAULTS,
+  );
+}
+
 /** Project `core/files.browser-toolbar` for the active Web form factor (`web:regular` / `web:compact`). */
 export function projectFileBrowserToolbar(
   placements: PublicPlacements | undefined,
   formFactor: UIPlacementFormFactor,
 ): ProjectedFileBrowserToolbar {
   if (!placements) return BUNDLED_FALLBACK;
-  const bucket = projectUIPlacements(
-    placements.layout,
-    placements.recommendation,
-    webUIPlacementScope(formFactor),
-  ).find((item) => item.region_id === FILE_BROWSER_TOOLBAR_REGION);
-  if (!bucket?.entries?.length) return BUNDLED_FALLBACK;
+  const resolved = resolveRegionPlacements(placements, formFactor, releasedFileBrowserToolbarSpec());
+  if (!resolved.fromServerResolved && !resolved.live) return BUNDLED_FALLBACK;
 
   const liveById = new Map<FileBrowserToolbarEntryID, UIPlacementVisibility>();
   const liveOrder: FileBrowserToolbarEntryID[] = [];
-  for (const entry of bucket.entries) {
-    if (!entry.binding?.hosts.includes("web") || !entry.visibility || !KNOWN_IDS.has(entry.id)) continue;
+  for (const entry of resolved.entries) {
+    if (!KNOWN_IDS.has(entry.id)) continue;
     const id = entry.id as FileBrowserToolbarEntryID;
     if (!liveById.has(id)) liveOrder.push(id);
     liveById.set(id, entry.visibility);
@@ -208,7 +218,7 @@ export function projectFileBrowserToolbar(
   const visibility: Record<FileBrowserToolbarEntryID, UIPlacementVisibility> = { ...FILE_BROWSER_DEFAULTS };
   for (const [id, vis] of liveById) visibility[id] = vis;
 
-  const cap = bucket.limit !== undefined && bucket.limit >= 0 ? bucket.limit : undefined;
+  const cap = resolved.limit !== undefined && resolved.limit >= 0 ? resolved.limit : undefined;
   if (cap !== undefined) {
     let kept = 0;
     for (const id of order) {
@@ -218,5 +228,5 @@ export function projectFileBrowserToolbar(
     }
   }
 
-  return buildProjected(true, order, visibility, bucket.limit);
+  return buildProjected(true, order, visibility, resolved.limit);
 }

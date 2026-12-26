@@ -36,6 +36,7 @@ SOURCES = {BEHAVIOR, WEB, WEB_LEGACY, WEB_SIDEBAR, NAV_PREFS,
            ANDROID_HEADER, ANDROID_ACTIONS, ANDROID_SECONDARY, HARMONY_CHAT, HARMONY_SECONDARY}
 VISIBILITIES = ("hidden", "more", "pinned")
 STRING = r'''["']([^"']+)["']'''
+LITERAL_VIS = STRING + r'''(?:\s+(?:as|satisfies)\s+[\w.]+)?(?=\s*(?:[,}]|$))'''
 VALUE = r'''(?:["'][\w./-]+["']|\w+)'''
 DELIMITERS = re.compile(r'''"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`|[{}()\[\],;\n]''')
 
@@ -58,6 +59,7 @@ class Default(NamedTuple):
     supported: bool
     default_visibility: str | None
     protected: bool = False
+    declares_default: bool = True
 
 
 UNSUPPORTED = Default(False, None)
@@ -358,23 +360,38 @@ def web_runtime(sources, size, *, allow_generated_defaults=False):
             excluded = set(re.findall(r"if\s*\(\s*compact\s*&&\s*item\.id\s*===\s*(\w+)\s*\)\s*continue", text))
             if size == "compact":
                 for _, overlay in blocks(r"const\s+\w+_COMPACT_DEFAULTS\b[^=]*=\s*\{", text):
-                    defaults.update(re.findall(r"\[(\w+)\]\s*:\s*" + STRING, overlay))
+                    seen_override = False
+                    for item in parts(overlay):
+                        if item.startswith("..."):
+                            source = item[3:].strip()
+                            if not named or source != named[1] or seen_override:
+                                raise PlacementError(
+                                    f"{path}: unsupported compact defaults spread {item!r} for {region}"
+                                )
+                            continue
+                        seen_override = True
+                        overlay_key = required(r"^\[?(" + VALUE + r")\]?\s*:", item)
+                        overlay_match = re.search(r"^\s*" + LITERAL_VIS, item.partition(":")[2])
+                        defaults[overlay_key] = overlay_match[1] if overlay_match is not None else None
             for field in parts(entries):
                 key = required(r"^\[?(" + VALUE + r")\]?\s*:", field)
                 entry = resolve(key, constants)
                 if size == "compact" and key in excluded:
                     continue
+                default_declared = key in defaults
                 default = defaults.get(key)
-                if size == "compact" and (compact := re.search(r"\bcompactVisibility\s*:\s*" + STRING, field)):
-                    default = compact[1]
-                if default is None:
-                    match = re.search(r"(?:^\s*|\bdefaultVisibility\s*:\s*)" + STRING, field.partition(":")[2])
+                if size == "compact" and re.search(r"\bcompactVisibility\s*:", field):
+                    default_declared = True
+                    compact = re.search(r"\bcompactVisibility\s*:\s*" + LITERAL_VIS, field)
+                    default = compact[1] if compact is not None else None
+                if not default_declared:
+                    match = re.search(r"(?:^\s*|\bdefaultVisibility\s*:\s*)" + LITERAL_VIS, field.partition(":")[2])
                     if match is not None:
                         default = match[1]
-                    elif not allow_generated_defaults:
-                        raise PlacementError(
-                            r"UI placement parity: cannot read declaration matching (?:^\s*|\bdefaultVisibility\s*:\s*)" + STRING
-                        )
+                if default is None and not allow_generated_defaults:
+                    raise PlacementError(
+                        r"UI placement parity: cannot read declaration matching (?:^\s*|\bdefaultVisibility\s*:\s*)" + STRING
+                    )
                 protected = bool(re.search(r"\bnonHideable\s*:\s*true\b", field))
                 yield region, entry, Default(True, visibility(default) if default is not None else None, protected)
 
@@ -455,7 +472,12 @@ def apple_registry(sources, host, size):
                 cases = dict(re.findall(r"let\s+(\w+)\s*=\s*UIPlacementID\(\s*" + STRING, enum))
                 names = parts(body(r"entries\s*:\s*\[", enum))
             for name in names:
-                yield region, cases[name], Default(True, defaults[name] if defaults is not None else None, name in protected)
+                yield region, cases[name], Default(
+                    True,
+                    defaults[name] if defaults is not None else None,
+                    name in protected,
+                    declares_defaults,
+                )
     if not re.search(r"SecondaryPlacementRegion\.registrations\s*\(", reader):
         return
     enums = {match[1]: enum for match, enum in blocks(r"\benum\s+(\w+)[^{]*\{", sources[APPLE_SECONDARY])}
@@ -765,12 +787,19 @@ def snapshot(files, *, include_legacy=True):
             projection[key] = server._replace(protected=True)
         if using_generated:
             shipped = released[key]
+            if not client.supported or not client.declares_default:
+                released[key] = shipped._replace(declares_default=False)
+                shipped = released[key]
             if key.entry_id == "core/message.answer-body" and (
                 not client.protected or server.default_visibility != "pinned" or shipped.default_visibility != "pinned"
             ):
                 problems.append(f"{key} must stay protected and pinned")
             fallback = client.default_visibility
-            if fallback and shipped.default_visibility != fallback:
+            if client.supported and client.declares_default and fallback is None:
+                problems.append(
+                    f"{key} releases {shipped.default_visibility} but the client default cannot be verified"
+                )
+            elif fallback and shipped.default_visibility != fallback:
                 problems.append(f"{key} releases {shipped.default_visibility} but the client defaults to {fallback}")
         else:
             if key.entry_id == "core/message.answer-body" and (not client.protected or server.default_visibility != "pinned"):
@@ -785,7 +814,8 @@ def snapshot(files, *, include_legacy=True):
             else:
                 client = clients.get(key, UNSUPPORTED)
                 vis = client.default_visibility if (client.supported and client.default_visibility) else server.default_visibility
-                released[key] = Default(True, vis, server.protected)
+                declares = client.supported and client.declares_default
+                released[key] = Default(True, vis, server.protected, declares)
     host_protections(sources, projection, problems)
     for key, value in projection.items():
         if key not in released and value.protected:

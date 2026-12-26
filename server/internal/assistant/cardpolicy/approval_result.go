@@ -271,6 +271,8 @@ func InteractionEnded(id, status string) error {
 		return fmt.Errorf("interaction %s expired", id)
 	case "cancelled":
 		return fmt.Errorf("interaction %s was cancelled", id)
+	case proto.DismissedUnreadable:
+		return fmt.Errorf("interaction %s is put away for now: its terminal cannot be read. Nobody answered it, and it comes back by itself if it is still being asked", id)
 	}
 	return fmt.Errorf("no pending interaction %s (use agents_list)", id)
 }

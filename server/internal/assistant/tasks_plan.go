@@ -565,7 +565,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 				})
 			}
 			// Check the caller's choices before saving a plan for a launcher with limited start options.
-			if takesModes = models.StartTakesModes(fit.Agent); !takesModes {
+			if takesModes = fit.TakesModes(); !takesModes {
 				if err := models.StartModesRefused(cmp.Or(t.Launcher, resolvedLauncher), fit.Agent, asked, own.Effort); err != nil {
 					return "", fmt.Errorf("task %d: %w", i+1, err)
 				}

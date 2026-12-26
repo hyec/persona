@@ -110,6 +110,9 @@ export function endedText(status: unknown, code?: unknown): string {
   if (code === "approval_not_applied") {
     return t("lib-answered.ended_not_applied");
   }
+  if (code === "terminal_unreadable") {
+    return t("lib-answered.ended_unreadable"); // put away, not over: it can come back
+  }
   switch (status) {
     case "expired":
       return t("lib-answered.ended_expired");

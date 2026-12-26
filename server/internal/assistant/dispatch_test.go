@@ -342,12 +342,14 @@ func TestDispatchWithoutMainConversationMakesNoTodo(t *testing.T) {
 // not list (nothing is guessed or swapped).
 func TestDispatchClaudeBypassesPermissions(t *testing.T) {
 	for _, tc := range []struct {
-		name, launcher, listed, agent, want string
+		name, launcher, listed, agent string
+		want                          any
 	}{
 		{"default Claude", "", "claude", "claude", "bypassPermissions"},
 		{"aliased Claude", "cc-relay", "cc-relay", "claude", "bypassPermissions"},
-		{"Codex", "codex", "codex", "codex", ""},
-		{"not listed", "elsewhere", "claude", "claude", ""},
+		{"Codex", "codex", "codex", "codex", nil},
+		{"not listed", "elsewhere", "claude", "claude", nil},
+		{"pi runtime", "pi-companion", "pi-companion", "pi", proto.ModeBypass},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, _ := newDispatchService(t, true)
@@ -356,16 +358,12 @@ func TestDispatchClaudeBypassesPermissions(t *testing.T) {
 			if tc.launcher != "" {
 				input["launcher"] = tc.launcher
 			}
-			args, err := json.Marshal(input)
-			if err != nil {
-				t.Fatal(err)
+			if tc.agent == "pi" {
+				f.launcherList, input["capability"] = piModeLaunchers(), "full"
 			}
-			r := dispatchCall(s, "mac", "caller-0001", "dispatch_start", string(args))
-			if len(f.starts) != 1 {
-				t.Fatalf("start: %q; starts %v", resultText(r), f.starts)
-			}
-			if got, _ := f.starts[0]["permission_mode"].(string); got != tc.want {
-				t.Fatalf("permission_mode = %q, want %q; start = %v", got, tc.want, f.starts[0])
+			r := dispatchCall(s, "mac", "caller-0001", "dispatch_start", managedJSON(t, input))
+			if starts := startsOf(f); r.IsError || len(starts) != 1 || starts[0]["permission_mode"] != tc.want {
+				t.Fatalf("start: %q; want mode %v, starts %v", resultText(r), tc.want, starts)
 			}
 		})
 	}

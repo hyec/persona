@@ -441,4 +441,36 @@ describe("core/navigation.sidebar-conversation-menu projection", () => {
     expect(applied.map((i) => i.key)).toEqual(["rename", "archive"]);
     expect(applied[1]?.divider).toBe(true);
   });
+
+  it("marks limit=0 with a non-first pinned entry as non-default and places it first in more, while keeping all-more default unchanged", () => {
+    const overflowed = makeSnapshot({
+      overrides: [
+        {
+          region_id: SIDEBAR_CONVERSATION_MENU_REGION,
+          scope: uIPlacementScope("web:regular"),
+          limit: 0,
+          entries: [
+            { id: uIPlacementID("core/navigation.conversation-delete"), visibility: "pinned" as UIPlacementVisibility },
+          ],
+        },
+      ],
+    });
+    const resolved = resolveSidebarConversationMenuPlacements(overflowed, "regular");
+    expect(resolved.isDefault).toBe(false);
+    expect(resolved.pinned).toEqual([]);
+    expect(resolved.more[0]).toBe("core/navigation.conversation-delete");
+
+    const sampleItems = [
+      { key: "mark-read", label: "Mark read", onSelect: () => {} },
+      { key: "rename", label: "Rename", divider: true, onSelect: () => {} },
+      { key: "delete", label: "Delete", divider: true, onSelect: () => {} },
+    ];
+    const applied = applySidebarConversationMenuPlacements(sampleItems, resolved);
+    expect(applied.map((i) => i.key)).toEqual(["delete", "mark-read", "rename"]);
+
+    // An all-more default layout still reports isDefault=true and returns items unchanged.
+    const defaultResolved = resolveSidebarConversationMenuPlacements(makeSnapshot({ adopted: true }), "regular");
+    expect(defaultResolved.isDefault).toBe(true);
+    expect(applySidebarConversationMenuPlacements(sampleItems, defaultResolved)).toEqual(sampleItems);
+  });
 });

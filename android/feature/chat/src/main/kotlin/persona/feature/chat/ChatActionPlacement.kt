@@ -7,6 +7,7 @@ import persona.core.contracts.UIPlacementEditorState
 import persona.core.contracts.UIPlacementSnapshot
 import persona.core.contracts.generated.UIPlacementID
 import persona.core.contracts.generated.UIPlacementRegionID
+import persona.core.contracts.generated.UIPlacementResolvedSource
 import persona.core.contracts.generated.UIPlacementVisibility
 import persona.core.moduleapi.PlacementAction
 import persona.core.moduleapi.SecondaryPlacementRegion
@@ -87,9 +88,11 @@ enum class MessageProcessBlock(
  * `assistant.main_background_folded` boolean (#36137). This is a direct snapshot projection, not a shell action
  * placement, so it needs no new governed host mount.
  */
-fun UIPlacementSnapshot.backgroundActivityVisibility(form: UIPlacementFormFactor): UIPlacementVisibility? =
-    project(MessageProcessBlock.region, form)
-        .entries.firstOrNull { it.id == MessageProcessBlock.BackgroundActivity.id }?.visibility
+fun UIPlacementSnapshot.backgroundActivityVisibility(form: UIPlacementFormFactor): UIPlacementVisibility? {
+    val projection = project(MessageProcessBlock.region, form)
+    if (projection.sourceOf(MessageProcessBlock.BackgroundActivity.id) == UIPlacementResolvedSource.Released) return null
+    return projection.entries.firstOrNull { it.id == MessageProcessBlock.BackgroundActivity.id }?.visibility
+}
 
 /** The accepted public layout is usable during a write. A read-only or unavailable Hub uses the native controls. */
 internal fun UIPlacementEditorState.chatActionsSnapshot(): UIPlacementSnapshot? =
@@ -100,7 +103,9 @@ class ChatActionPlacement internal constructor(
 ) {
     private val projection = snapshot?.project(region, form)
     private val entries = projection?.entries.orEmpty().associateBy { it.id }
-    val modelVariant = if (snapshot?.entryPresentation == true) {
+    val modelVariant = if (snapshot?.entryPresentation == true &&
+        projection?.sourceOf(ComposerTool.Model.id) != UIPlacementResolvedSource.Released
+    ) {
         ComposerModelVariant.entries.firstOrNull { it.id == entries[ComposerTool.Model.id]?.variant }
     } else null
 

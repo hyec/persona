@@ -446,7 +446,7 @@ func isNonOwnerOrUnansweredDecisionText(lower string) bool {
 
 func isUnansweredDismissReason(reason string) bool {
 	switch strings.ToLower(strings.TrimSpace(reason)) {
-	case proto.DismissedWithdrawn, proto.DismissedCleared, proto.DismissedExpired, proto.DismissedInChat,
+	case proto.DismissedWithdrawn, proto.DismissedCleared, proto.DismissedUnreadable, proto.DismissedExpired, proto.DismissedInChat,
 		"cancelled", "canceled", "dismissed", "pending", "open", "defaulted", "auto_started":
 		return true
 	}

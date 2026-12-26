@@ -810,7 +810,7 @@ func (s *Service) tryWorkTurn1Failover(ctx context.Context, machine string, c pr
 			if custodyWire.DelegatedReadScopes != nil {
 				backupWire.DelegatedReadScopes = custodyWire.DelegatedReadScopes
 			}
-			params := agentdelivery.BuildWorkTurn1AgentStartParams(todo.ID, todo.Title, cwd, prompt, readonly, custodyWire, c, backupWire)
+			params := agentdelivery.BuildWorkTurn1AgentStartParams(todo.ID, todo.Title, cwd, prompt, readonly, custodyWire, c, backupWire, s.models().StartAgentForResolved(linkCtx, backupWire))
 			sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartTimeout)
 			newSess, err := s.startResolved(sctx, backupWire, params, launchCustodyMeta{ParentKind: db.CustodyParentConversation, ParentSession: cmp.Or(supervisorOf(todo), todo.Origin), Origin: "assistant_start", TodoID: todo.ID})
 			scancel()

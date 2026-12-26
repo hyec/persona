@@ -23,6 +23,7 @@
   "ended_dismissed": "This request was handed back to the computer, so the answer wasn't delivered",
   "ended_stale": "This approval is no longer current, so nothing was applied",
   "ended_not_applied": "This request wasn't applied",
+  "ended_unreadable": "The computer's terminal can't be read right now, so the answer wasn't delivered. The question comes back if it is still being asked",
   "ended_generic": "This request is over, so the answer wasn't delivered",
   "elicitation_submitted": "Submitted",
   "elicitation_opened": "Opened the link, continued",

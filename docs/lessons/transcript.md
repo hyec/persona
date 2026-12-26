@@ -552,6 +552,13 @@ step's creation time for completion. Cron iterations and heartbeat messages leav
   previous turn. Verify the active continuation, desktop process, and recent activity in that turn before sending
   stored assistant text. Stopped turns can remain indexed as running. At the live preview limit, keep the newest
   text. The completed transcript uses the ordinary append path (#33662).
+- Paginated Codex Desktop histories (continuations created by message edit/revert and rolloutless paginated chats)
+  must project completed items of a trailing `inProgress` turn incrementally in place rather than dropping the open
+  turn or rewriting multi-megabyte projections every second. Record an open-turn prefix cursor (highest projected item
+  ordinal, count, and digest) plus any immediately preceding unsettled turn in `<file>.mark` so new items and turn
+  completion append without rotating the file inode, while edits, earlier insertions, deletions, or rollbacks fail
+  closed to a full rewrite before any byte is written. Keep continuation lineage resolution fail-closed when the
+  continuation rollout is missing so abandoned pre-revert turns never leak (#42359).
 
 ## Antigravity can defer task completions until the next turn (#25468)
 

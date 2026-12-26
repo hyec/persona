@@ -2,10 +2,12 @@ package meetingbook
 
 import (
 	"context"
-	"errors"
 
+	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // MeetingTurnToolRefusal is the writer-independent meeting turn policy. The caller supplies the authoritative resident
@@ -31,18 +33,24 @@ func meetingTurnReadTool(name string) bool {
 	}
 }
 
-// CandidateRoomSendError keeps sends fail-closed while the selected candidate is not ready. A ready candidate owns
-// the detailed active/ended room decision; an unknown ordinary session is not a recording room and is allowed.
-func CandidateRoomSendError(ctx context.Context, rooms Port, ready bool, machine, session string, lang i18n.Lang) error {
+// CandidateRoomSendError keeps sends to a meeting room fail-closed while the selected candidate is not ready. A ready
+// candidate owns the detailed active/ended room decision; an unknown ordinary session is not a recording room and is
+// allowed. When the guest book cannot be read, it decides as before #41755 retired the legacy layer: listed (read only
+// then) is the session list's own row. A row that shows a meeting room (its origin or its room folder) is refused as a
+// room. Any other conversation sends: an ordinary one, a plain guest's (its guest folder is no room, and its guest
+// rules apply later) and one the list does not show, since refusing those would refuse ordinary conversations too.
+func CandidateRoomSendError(ctx context.Context, rooms Port, ready bool, machine, session string, lang i18n.Lang, listed func() (proto.Session, bool)) error {
 	if ready {
 		return nil
 	}
 	_, found, err := rooms.RoomOf(ctx, machine, session)
 	if err != nil {
-		return err
+		row, ok := listed()
+		found = ok && (row.Origin == sessionauth.OriginMeeting || sessionauth.IsMeetingRoomCwd(row.Cwd))
 	}
 	if !found {
 		return nil
 	}
-	return errors.New(i18n.T(lang, "assistant-space_recordings.unavailable"))
+	// Coded, so the hub shows these words (an uncoded error reaches the person as a generic failure).
+	return &rpc.Error{Code: assistantwire.CodeBadRequest, Message: i18n.T(lang, "assistant-meeting.room_send_unavailable")}
 }

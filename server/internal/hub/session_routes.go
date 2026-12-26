@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -106,18 +107,21 @@ func (h *Hub) clearSession(w http.ResponseWriter, r *http.Request, m *Machine, p
 // node answered (none: refused; a timeout says nothing, as it may come still). A node without session_side would take
 // a side request for a plain branch and drop the question: refused with 409 side_unsupported until it is updated.
 func (h *Hub) forkSession(w http.ResponseWriter, r *http.Request, m *Machine) {
-	p, ok := optionalObject(w, r, 32<<20)
+	p, ok := optionalObject(w, r, proto.MessageBodyLimit)
 	if !ok {
 		return
 	}
-	p["session_id"] = r.PathValue("sid")
+	sid := r.PathValue("sid")
+	p["session_id"] = sid
 	// Resuming an offline session can take a while (shell + agent startup); a side also starts one.
 	method, params, wait := "session.fork", any(p), 90*time.Second
 	if promote, _ := p["promote_side"].(bool); promote { // a distinct method lets old nodes refuse it, not make a plain fork
-		method, params, wait = "session.side_promote", map[string]any{"session_id": r.PathValue("sid")}, 30*time.Second
-	} else if side, _ := p["side"].(bool); side && !m.takesSides() {
-		writeErrCode(w, http.StatusConflict, "side_unsupported", i18n.Err("hub-session_side.node_outdated"))
-		return
+		method, params, wait = "session.side_promote", map[string]any{"session_id": sid}, 30*time.Second
+	} else if side, _ := p["side"].(bool); side {
+		row, _ := m.session(sid)
+		if !httpauth.ValidateSideFork(w, p, m.takes(nodeproto.SessionSide), m.takes(nodeproto.SessionSideImages), row.Agent) {
+			return
+		}
 	}
 	if out, ok := h.carry(w, r, m, method, params, wait, "", method == "session.fork"); ok {
 		writeRawJSON(w, out)
@@ -188,13 +192,12 @@ func (h *Hub) forks(w http.ResponseWriter, r *http.Request, m *Machine, start as
 	return err == nil && res.Forks, err == nil && !res.Forks && !res.Unsure
 }
 
-// takesSides: the machine's node opens side chats (capability session_side), as its manager reported it; not before
-// the manager reported the node at all (switchesLaunchers says why).
-func (m *Machine) takesSides() bool {
+// takes reports whether the machine's node has reported and advertises capability cap.
+func (m *Machine) takes(cap string) bool {
 	m.mu.Lock()
 	reported := m.info.Protocol > 0 || m.info.Version != ""
 	m.mu.Unlock()
-	return reported && m.hasCapability(nodeproto.SessionSide)
+	return reported && m.hasCapability(cap)
 }
 
 // Only hub configuration can vouch for a launcher absent from the node's list.

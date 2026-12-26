@@ -1821,8 +1821,23 @@ func hasLaunchSelection(launcher, runtime, channel string) bool {
 	return strings.TrimSpace(launcher) != "" || strings.TrimSpace(runtime) != "" || strings.TrimSpace(channel) != ""
 }
 
-func (c *Component) ApplyResolvedToParams(ctx context.Context, r assistantwire.ResolvedLaunchWire, params map[string]any) {
-	launcher := r.ApplyToParams(params, PermissionModeSupported(r.Runtime, 0, r.LegacyMode))
+func (c *Component) ApplyResolvedToParams(ctx context.Context, r assistantwire.ResolvedLaunchWire, params map[string]any, fits ...StartAgent) {
+	fit := StartAgent{Agent: cmp.Or(r.Agent, r.Runtime)}
+	if len(fits) > 0 && fits[0].Agent != "" {
+		fit = fits[0]
+	} else if fit.Agent == "pi" && r.Machine != "" && (r.LegacyMode != "" || params["permission_mode"] != nil) {
+		fit = c.StartAgentForResolved(ctx, r)
+	}
+	if !fit.TakesModes() {
+		delete(params, "permission_mode")
+	} else if fit.Agent == "pi" {
+		if mode, ok := params["permission_mode"].(string); ok && fit.resolvedMode(mode, r) != mode {
+			delete(params, "permission_mode")
+		}
+		r.LegacyMode = fit.resolvedMode(r.LegacyMode, r)
+	}
+	modeSupported := r.LegacyMode == "" || fit.TakesModes() && fit.SupportsPermissionMode(r.LegacyMode)
+	launcher := r.ApplyToParams(params, modeSupported)
 	if launcher == "" {
 		return
 	}
@@ -1877,7 +1892,9 @@ func (c *Component) ResolveTimeoutContinue(ctx context.Context, machine, todo st
 // ResolveTaskSuccessor chooses the next worker on the stopped session's computer.
 // A nil pick keeps the original launcher and legacy permission handling.
 func (c *Component) ResolveTaskSuccessor(sctx context.Context, m assistantwire.Device, last proto.Session, todoID, runtime string, prev *assistantwire.ResolvedLaunchWire, confirmedMode, planCap string, fit *StartAgent) (assistantwire.ResolvedLaunchWire, *TierPick, error) {
+	var resolvedFit StartAgent
 	req := LaunchResolveReq{
+		OutAgent: &resolvedFit,
 		Draft: assistantwire.LaunchDraftInput{
 			Machine: m.ID, Workdir: last.Cwd, Launcher: last.Launcher,
 			LegacyPermissionMode: last.PermissionMode, Todo: todoID,
@@ -1925,7 +1942,6 @@ func (c *Component) ResolveTaskSuccessor(sctx context.Context, m assistantwire.D
 	// Keep the previous ceiling and any enforced read-only phase.
 	if confirmedMode != "" && !req.Draft.ReadonlyWork {
 		req.Draft.LegacyPermissionMode, req.Draft.Capability = confirmedMode, planCap
-		req.OutAgent = fit
 	}
 	resolved, pick, err := c.ResolveLaunch(sctx, req)
 	if err != nil {
@@ -1946,7 +1962,7 @@ func (c *Component) ResolveTaskSuccessor(sctx context.Context, m assistantwire.D
 			mode := last.PermissionMode
 			inherit := mode != "" && resolved.Sources.Capability == "launcher_default" &&
 				dispatchcap.Covers(resolved.Capability, dispatchcap.ModeRequiredCeiling(mode)) &&
-				PermissionModeSupported(resolved.Runtime, 0, mode)
+				resolvedFit.StartMode(mode) != ""
 			if mode == "plan" || inherit {
 				resolved.LegacyMode, resolved.Sources.Capability = mode, "explicit"
 			}
@@ -1958,6 +1974,9 @@ func (c *Component) ResolveTaskSuccessor(sctx context.Context, m assistantwire.D
 		if pick != nil && pick.QuotaBlocked {
 			return assistantwire.ResolvedLaunchWire{}, nil, errors.New(pick.QuotaNote)
 		}
+	}
+	if fit != nil {
+		*fit = resolvedFit
 	}
 	return resolved, pick, nil
 }

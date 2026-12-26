@@ -2,7 +2,12 @@
 // Reconciles all nine server-recommended file preview toolbar entries against `usePublicUIPlacements`
 // under Option A per-client scopes (`web:regular` / `web:compact`) with zero-disturbance bundled fallback.
 import type { PublicPlacements } from "../../../lib/ui-placements-client";
-import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../../lib/ui-placements-projection";
+import type { UIPlacementFormFactor } from "../../../lib/ui-placements-projection";
+import {
+  releasedSpecFromDefaults,
+  resolveRegionPlacements,
+  type ReleasedRegionSpec,
+} from "../../../lib/ui-placements-resolve";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../../lib/ui-placements-registry";
 import type { UIPlacementVisibility } from "../../../lib/ui-placements-wire";
 
@@ -52,7 +57,8 @@ const HEADER_ENTRIES: readonly FileViewHeaderEntryID[] = [
   FILE_PREVIEW_HISTORY,
 ];
 const HEADER_ENTRY_SET = new Set<string>(HEADER_ENTRIES);
-const KNOWN_ENTRIES = new Set<string>(Object.keys(filePreviewToolbarPlacementBinding.entries));
+const ALL_ENTRIES = Object.keys(filePreviewToolbarPlacementBinding.entries) as FilePreviewToolbarEntryID[];
+const KNOWN_ENTRIES = new Set<string>(ALL_ENTRIES);
 
 const BUNDLED_PINNED: readonly FileViewHeaderEntryID[] = [
   FILE_VIEW_MODE,
@@ -107,26 +113,31 @@ const BUNDLED_RESULT: ProjectedFilePreviewToolbar = {
   archiveFilter: "pinned",
 };
 
+export function releasedFilePreviewToolbarSpec(): ReleasedRegionSpec<FilePreviewToolbarEntryID> {
+  return releasedSpecFromDefaults(
+    FILE_PREVIEW_TOOLBAR_REGION,
+    "overflow",
+    ALL_ENTRIES,
+    BUNDLED_VISIBILITY,
+  );
+}
+
 /** Project `core/files.preview-toolbar` for the active Web form factor, falling back to bundled defaults before Hub data arrives. */
 export function projectFilePreviewToolbar(
   placements: PublicPlacements | undefined,
   formFactor: UIPlacementFormFactor,
 ): ProjectedFilePreviewToolbar {
   if (!placements) return BUNDLED_RESULT;
-  const bucket = projectUIPlacements(
-    placements.layout,
-    placements.recommendation,
-    webUIPlacementScope(formFactor),
-  ).find((item) => item.region_id === FILE_PREVIEW_TOOLBAR_REGION);
-  if (!bucket) return BUNDLED_RESULT;
+  const resolved = resolveRegionPlacements(placements, formFactor, releasedFilePreviewToolbarSpec());
+  if (!resolved.fromServerResolved && !resolved.hasBucket) return BUNDLED_RESULT;
 
   const rawPinned: FileViewHeaderEntryID[] = [];
   const rawMore: FileViewHeaderEntryID[] = [];
   const liveTail = new Map<FilePreviewToolbarEntryID, UIPlacementVisibility>();
   const liveHeader = new Set<FileViewHeaderEntryID>();
 
-  for (const entry of bucket.entries ?? []) {
-    if (!entry.binding?.hosts.includes("web") || !KNOWN_ENTRIES.has(entry.id) || !entry.visibility) continue;
+  for (const entry of resolved.entries) {
+    if (!KNOWN_ENTRIES.has(entry.id) || !entry.visibility) continue;
     const id = entry.id as FilePreviewToolbarEntryID;
     if (HEADER_ENTRY_SET.has(id)) {
       const hid = id as FileViewHeaderEntryID;
@@ -138,7 +149,7 @@ export function projectFilePreviewToolbar(
     }
   }
 
-  const cap = bucket.limit !== undefined && bucket.limit >= 0 ? bucket.limit : undefined;
+  const cap = resolved.limit !== undefined && resolved.limit >= 0 ? resolved.limit : undefined;
   const pinned = cap !== undefined ? rawPinned.slice(0, cap) : rawPinned;
   const spilled = cap !== undefined ? rawPinned.slice(cap) : [];
   const more = [...spilled, ...rawMore];
@@ -180,6 +191,6 @@ export function projectFilePreviewToolbar(
     previewPort,
     archiveEntryDownload,
     archiveFilter,
-    limit: bucket.limit,
+    limit: resolved.limit,
   };
 }

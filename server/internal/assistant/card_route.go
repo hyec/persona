@@ -188,12 +188,10 @@ func (s *Service) dispatchForCard(ctx context.Context, ix proto.Interaction) (di
 	if session == "" || s.supervisorConversation(ctx, session) {
 		return "", false
 	}
-	parent := s.nativeCodexParent(ctx, ix)
-	// Shared requests use codex- IDs, while confirmPlan uses a stable ix_ ID.
-	unverifiedObserver := parent == "" && ix.Agent == "codex" && (strings.HasPrefix(ix.ID, "codex-") ||
-		ix.Kind == proto.IxPlan && ix.ToolName == "ExitPlanMode" && strings.HasPrefix(ix.ID, "ix_"))
-	if unverifiedObserver && ix.Kind == proto.IxPermission {
-		return "", true // Even a direct dispatch cannot deliver a supervisor decision without a native parent.
+	parent, answerable := s.nativeCodexRoute(ctx, ix)
+	unverifiedObserver := parent == "" && ix.Agent == "codex" && (strings.HasPrefix(ix.ID, "codex-") || ix.Kind == proto.IxPlan && ix.ToolName == "ExitPlanMode" && strings.HasPrefix(ix.ID, "ix_"))
+	if unverifiedObserver && ix.Kind == proto.IxPermission && (!answerable || !s.dispatchedAgent(ctx, machine, session)) {
+		return "", true // No verified callback or direct dispatch can carry this supervisor decision.
 	}
 	if s.dispatchedAgent(ctx, machine, session) {
 		return session, false
@@ -213,23 +211,23 @@ func (s *Service) dispatchForCard(ctx context.Context, ix proto.Interaction) (di
 
 type nativeCodexCardKey struct{}
 
-// nativeCodexCard binds the parent and supervisor decision to one node request, outside the public Resolution.
+// nativeCodexCard binds route facts to one authenticated node request outside Resolution.
 type nativeCodexCard struct {
-	parent     string
-	supervised atomic.Bool
+	parent                  string
+	answerable, declineOkay bool
+	supervised              atomic.Bool
 }
 
-func (s *Service) nativeCodexParent(ctx context.Context, ix proto.Interaction) string {
+func (s *Service) nativeCodexRoute(ctx context.Context, ix proto.Interaction) (string, bool) {
 	if card, _ := ctx.Value(nativeCodexCardKey{}).(*nativeCodexCard); card != nil {
-		return card.parent
+		return card.parent, card.answerable
 	}
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
-	if p := s.fleet.interactions[ix.ID]; p != nil && p.nativeCodex != nil && p.ix.SessionID == ix.SessionID &&
-		p.ix.MachineID == ix.MachineID && p.ix.CreatedAt.Equal(ix.CreatedAt) {
-		return p.nativeCodex.parent
+	if p := s.fleet.interactions[ix.ID]; p != nil && p.nativeCodex != nil && p.ix.SessionID == ix.SessionID && p.ix.MachineID == ix.MachineID && p.ix.CreatedAt.Equal(ix.CreatedAt) {
+		return p.nativeCodex.parent, p.nativeCodex.answerable
 	}
-	return ""
+	return "", false
 }
 
 // routeCard announces a card after checking fixed routes and standing authorizations.

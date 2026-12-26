@@ -5,5 +5,7 @@ This is a side chat the user opened beside another session of theirs{{with .Pare
 {{ctx .}}
 {{- end}}
 </persona-context>
+{{- with .Message}}
 
-{{.Message}}
+{{.}}
+{{- end}}

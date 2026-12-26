@@ -2,6 +2,7 @@ package codexask
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -121,13 +122,21 @@ func TestRapidValidRemoteResolution(t *testing.T) {
 		fromSupervisor := rapid.Bool().Draw(t, "supervisor")
 		ixQuestion := rapid.Bool().Draw(t, "question-kind")
 		canCancel := rapid.Bool().Draw(t, "can-cancel")
+		hasAllow := rapid.Bool().Draw(t, "has-allow")
+		allow := rapid.Bool().Draw(t, "allow")
+		action := rapid.SampledFrom([]string{"", "accept", "decline", "cancel", "unknown"}).Draw(t, "action")
+		declineSupported := rapid.Bool().Draw(t, "decline-supported")
 
 		res := proto.Resolution{
 			Dismiss:    dismiss,
 			Remembered: remembered,
 			Late:       late,
 			Cancel:     cancel,
+			Action:     action,
 			AnsweredBy: "",
+		}
+		if hasAllow {
+			res.Allow = &allow
 		}
 		if answeredByAssistant {
 			res.AnsweredBy = proto.AnsweredByAssistant
@@ -148,10 +157,23 @@ func TestRapidValidRemoteResolution(t *testing.T) {
 			ctxErrV = context.DeadlineExceeded
 		}
 		validCancel := ix.Kind != proto.IxQuestion || (ix.CanCancel && res.IsQuestionCancel())
+		validSupervisor := true
+		if fromSupervisor {
+			validAction := false
+			if ix.Kind == proto.IxPermission && res.AnsweredBy == proto.AnsweredByAssistant && res.Allow != nil {
+				switch action {
+				case "", "accept":
+					validAction = allow
+				case "decline":
+					validAction = !allow && declineSupported
+				}
+			}
+			validSupervisor = validAction
+		}
 		want := reqErrV == nil && ctxErrV == nil && !dismiss && !remembered &&
-			(res.AnsweredBy == "" || fromSupervisor) && !late && (!cancel || validCancel)
+			(res.AnsweredBy == "" || fromSupervisor) && !late && (!cancel || validCancel) && validSupervisor
 
-		if got := ValidRemoteResolution(reqErrV, ctxErrV, res, fromSupervisor, ix); got != want {
+		if got := ValidRemoteResolution(reqErrV, ctxErrV, res, fromSupervisor, ix, declineSupported); got != want {
 			t.Fatalf("ValidRemoteResolution = %v want %v (res=%+v ix=%+v)", got, want, res, ix)
 		}
 	})
@@ -192,4 +214,110 @@ func TestRapidRefusedFollowUp(t *testing.T) {
 			t.Fatalf("RefusedFollowUp(%s) = %v want %v", method, got, want)
 		}
 	})
+}
+
+func TestSupervisorAnswerableRequestExcludesExpandedPermissions(t *testing.T) {
+	const method = "item/commandExecution/requestApproval"
+	for _, tc := range []struct {
+		name, params      string
+		want, wantDecline bool
+	}{
+		// Protocol vectors from Codex rust-v0.179.0 and rust-v0.180.0:
+		// default_available_decisions ends in Abort, serialized as cancel.
+		{"default ordinary command", `{"kind":"command","environmentId":"local","availableDecisions":["accept","cancel"]}`, true, false},
+		{"execpolicy command", `{"kind":"command","environmentId":"local","proposedExecpolicyAmendment":["go","test"],"availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["go","test"]}},"cancel"]}`, true, false},
+		{"explicit non-interrupting decline", `{"kind":"command","environmentId":"local","availableDecisions":["accept","decline","cancel"]}`, true, true},
+		{"empty environment legacy", `{"kind":"command","availableDecisions":["accept","decline"]}`, true, true},
+		{"human checkpoint", `{"kind":"humanCommand","environmentId":"local","availableDecisions":["accept","decline","cancel"]}`, false, true},
+		{"terminal input", `{"kind":"writeStdin","environmentId":"local","availableDecisions":["accept","decline","cancel"]}`, false, true},
+		{"extra permissions", `{"additionalPermissions":{"network":{"enabled":true}}}`, false, false},
+		{"managed network", `{"networkApprovalContext":{"host":"example.com"}}`, false, false},
+		{"network amendments", `{"proposedNetworkPolicyAmendments":[]}`, false, false},
+		{"separate environment", `{"environmentId":"env-remote","availableDecisions":["accept","decline"]}`, false, false},
+		{"missing accept", `{"availableDecisions":["decline"]}`, false, false},
+		{"empty decision list", `{"availableDecisions":[]}`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := approvalRequestFromJSON(t, tc.params)
+			allow, decline := r.SupervisorDecisionPolicy(method)
+			if allow != tc.want || decline != tc.wantDecline {
+				t.Fatalf("SupervisorDecisionPolicy = (%v, %v), want (%v, %v)", allow, decline, tc.want, tc.wantDecline)
+			}
+		})
+	}
+	for _, params := range []string{`{}`, `{"environmentId":"local","availableDecisions":["accept","decline","cancel"]}`} {
+		r := approvalRequestFromJSON(t, params)
+		if allow, decline := r.SupervisorDecisionPolicy("item/fileChange/requestApproval"); !allow || !decline {
+			t.Fatalf("file approval %s = (%v, %v), want (true, true)", params, allow, decline)
+		}
+	}
+	restrictedFile := approvalRequestFromJSON(t, `{"availableDecisions":["accept","cancel"]}`)
+	if allow, decline := restrictedFile.SupervisorDecisionPolicy("item/fileChange/requestApproval"); !allow || decline {
+		t.Fatalf("explicit file decisions = (%v, %v), want (true, false)", allow, decline)
+	}
+	if allow, decline := (remoteRequest{}).SupervisorDecisionPolicy("execCommandApproval"); allow || !decline {
+		t.Fatalf("legacy command approval = (%v, %v), want (false, true)", allow, decline)
+	}
+}
+
+func TestSupervisorPermissionActionValidation(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		name             string
+		res              proto.Resolution
+		declineSupported bool
+		want             bool
+	}{
+		{"allow", proto.Resolution{Allow: &yes}, false, true},
+		{"explicit accept", proto.Resolution{Allow: &yes, Action: "accept"}, false, true},
+		{"decline offered", proto.Resolution{Allow: &no}, true, true},
+		{"explicit decline offered", proto.Resolution{Allow: &no, Action: "decline"}, true, true},
+		{"decline unavailable", proto.Resolution{Allow: &no}, false, false},
+		{"explicit decline unavailable", proto.Resolution{Allow: &no, Action: "decline"}, false, false},
+		{"cancel action", proto.Resolution{Allow: &no, Action: "cancel"}, true, false},
+		{"cancel flag", proto.Resolution{Allow: &no, Cancel: true}, true, false},
+		{"unknown action", proto.Resolution{Allow: &yes, Action: "approve"}, true, false},
+		{"feedback payload", proto.Resolution{Allow: &no, Feedback: "extra"}, true, false},
+		{"answer payload", proto.Resolution{Allow: &yes, Answers: map[string]string{"q": "a"}}, true, false},
+		{"always", proto.Resolution{Allow: &yes, Always: true}, true, false},
+		{"remembered", proto.Resolution{Allow: &yes, Remembered: true}, true, false},
+		{"missing allow", proto.Resolution{Action: "accept"}, true, false},
+		{"allow with decline action", proto.Resolution{Allow: &yes, Action: "decline"}, true, false},
+		{"assistant provenance required", proto.Resolution{Allow: &yes}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "assistant provenance required" {
+				tc.res.AnsweredBy = ""
+				if tc.res.ValidSupervisorPermissionDecision(tc.declineSupported) {
+					t.Fatal("missing assistant provenance was accepted by the provenance-independent decision predicate")
+				}
+				tc.res.AnsweredBy = proto.AnsweredByAssistant
+			}
+			tc.res.AnsweredBy = proto.AnsweredByAssistant
+			if got := tc.res.ValidSupervisorPermissionDecision(tc.declineSupported); got != tc.want {
+				t.Fatalf("ValidSupervisorPermissionDecision = %v, want %v (%+v)", got, tc.want, tc.res)
+			}
+			ix := proto.Interaction{Kind: proto.IxPermission}
+			if got := ValidRemoteResolution(nil, nil, tc.res, true, ix, tc.declineSupported); got != tc.want {
+				t.Fatalf("ValidRemoteResolution = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRemoteAskArgsCarrySupervisorCapabilities(t *testing.T) {
+	raw, err := json.Marshal(NewRemoteAskArgs(proto.Interaction{ID: "codex-synthetic"}, "origin", "parent", true, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var args map[string]json.RawMessage
+	if json.Unmarshal(raw, &args) != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]bool{"codex_supervisor_answers": true, "codex_supervisor_decline": false} {
+		var got bool
+		if json.Unmarshal(args[key], &got) != nil || got != want {
+			t.Fatalf("%s = %s, want %v", key, args[key], want)
+		}
+	}
 }

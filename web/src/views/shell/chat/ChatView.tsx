@@ -187,7 +187,7 @@ import type { CommentMarks as CommentMarksComponent } from "../../chat/CommentMa
 import { isWorker, recordTeam, shownWorker, teamPanelOf, teamWorkers, useTeamReveal, workerCount } from "../../../lib/team";
 import { hubSides, isSide, sidesAmong, SESSIONS_SIDE_FOLD_FEATURE } from "../../../lib/side-fold";
 import { doneSideAsk, shownSide, showSide, sidesPanelOf, toggleSides, useSideAsk } from "../../../lib/side-panel";
-import { ASSISTANT_ASIDE_FEATURE, askOnTheSide, btwQuestion, canAskOnTheSide, isAside, openSideQuestion } from "../../../lib/side-chat";
+import { ASSISTANT_ASIDE_FEATURE, askOnTheSide, btwQuestion, canAskOnTheSide, canAskOnTheSideWithImages, isAside, openSideQuestion, restoreSideDraft } from "../../../lib/side-chat";
 import { statusWords } from "../../chat/running-status-words";
 import { TurnStatusCapsule } from "../../chat/TurnStatusCapsule";
 import { useAssistantTokenSpeed } from "../../../lib/assistant-token-speed";
@@ -3121,14 +3121,18 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [mid, sid, cancelCompactResend]);
 
   const sendMessage = async (out: Outgoing): Promise<boolean> => {
-    const sideQuestion = !out.edit && !out.images.length ? btwQuestion(out.text) : undefined;
+    const sideQuestion = !out.edit ? btwQuestion(out.text) : undefined;
     if (!embedded && session && sideQuestion !== undefined && canSideQuestion) {
-      if (!sideQuestion) { await openSideQuestion(session); return true; }
+      if (!sideQuestion && !out.images.length) { await openSideQuestion(session); return true; }
+      if (out.images.length && !canAskOnTheSideWithImages(session, hubFeatures)) {
+        toast(t("side-question.text_only"), "error");
+        return false;
+      }
       try {
-        const result = await askOnTheSide(session, sideQuestion, currentLanguage());
+        const result = await askOnTheSide(session, sideQuestion, currentLanguage(), undefined, out.images);
         showSide(mid, session.folded_under || sid, result.session_id);
         if (result.send_error) {
-          sendDraft(`${mid}/${result.session_id}`, { type: "replace", text: sideQuestion });
+          restoreSideDraft(`${mid}/${result.session_id}`, sideQuestion, out.images);
           toast(t("chat-sessiondialogs.side_not_sent", { error: result.send_error }), "error");
         }
         return true;

@@ -508,7 +508,8 @@ private struct SendingClockTaskKey: Equatable {
 
 /// A message just sent from this phone, before the transcript has it: drawn like a sent bubble right away, with a
 /// quiet delayed clock while sending (hidden once the hub accepts the message), the clock and "Sends when connected"
-/// immediately while waiting for the network (Outbox.swift), and a red "Resend" immediately when it failed. A long
+/// immediately while waiting for the network (Outbox.swift), and a red "Resend" immediately when it failed, with why
+/// under the bubble for as long as it stays. A long
 /// press gives an action bar like a sent message's, with Copy, Select Text and Share (#6427): one that never went out
 /// can be copied rather than typed again. One only on this phone (failed or waiting) ends the bar in Delete / Don't
 /// Send, as its mark's menu does (#4626).
@@ -529,6 +530,14 @@ struct PendingBubble: View {
         phase: ChatSendFeedback.Phase?
     ) -> ChatSendFeedback.Phase? {
         feedbackID == messageID ? phase : nil
+    }
+
+    /// Why a failed one did not go, as its notice said (`PendingMessage.failure`); nil while it is going out or waits, and
+    /// for a failed edit, whose line has it beside its Retry.
+    nonisolated static func shownReason(_ msg: PendingMessage) -> String? {
+        guard msg.state == .failed, msg.editGroupID == nil,
+              let reason = msg.failure?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty else { return nil }
+        return reason
     }
 
     var msg: PendingMessage
@@ -643,6 +652,9 @@ struct PendingBubble: View {
                     .themedButton()
                     .accessibilityIdentifier("chat.editRetrySend")
                 }
+            } else if let reason = Self.shownReason(msg) {
+                Text(reason).font(Theme.Font.label).foregroundStyle(Theme.danger).multilineTextAlignment(.trailing).lineLimit(4)
+                    .accessibilityIdentifier("chat.sendFailure")
             }
             if cardSource != nil {
                 Text("From a card").font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)

@@ -132,7 +132,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 	modelLed := s.modelLedOrchestration(ctx)
 	c := prompts.AssistantContext{ScheduledWorkPlan: cleanRound && s.settings(ctx).workGuideOn(), ModelLed: modelLed, Autonomous: s.autonomousOrchestration(ctx), Snapshot: snapshot, Owner: s.owner(ctx),
 		Main: s.isMain(ctx, p.SessionID), Leader: s.isLeader(ctx, p.SessionID), Background: background, Direct: direct || leaderDirect, Language: answerLanguage(s.hello(ctx).Locale)}
-	_, c.ToneCard, _ = s.toneSessionBlock(ctx, p.MachineID, p.SessionID, nil, true) // its own section, sent again only when it changes (H4)
+	_, toneOwner, _, toneOwnerCleared := s.toneSessionBlock(ctx, p.MachineID, p.SessionID, nil, true) // its own section, sent again only when it changes (H4)
 	switch {
 	case c.Main:
 		cfg := s.settings(ctx)
@@ -162,9 +162,8 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 	if (c.Main || c.Leader) && !background && !cleanRound {
 		c.Snapshot = appendSnapshotSection(c.Snapshot, s.rulebooks().Correction(ctx, p.MachineID, p.SessionID, time.Now()))
 	}
-	if (c.Leader || s.hasActiveConversationNotes(ctx, p.SessionID)) && !background && !cleanRound {
-		c.Snapshot = appendSnapshotSection(c.Snapshot, prompts.RenderDirectionNotes(s.directionPrompt(ctx, p.SessionID)))
-	}
+	_, hasDirection, directionsLoaded := s.directionSnapshot(ctx, p.SessionID)
+	livesnapshot.ApplyLiveOverrides(&c, background, cleanRound, toneOwner, toneOwnerCleared, directionsLoaded, hasDirection, s.hasActiveConversationNotes(ctx, p.SessionID), s.directionPrompt(ctx, p.SessionID))
 	s.notePromptProfile(p.SessionID, c)
 	text := prompts.RenderAssistantContext(c)
 	if modelLed && (cleanRound || s.runsScheduledTask(ctx, p.SessionID)) && s.visitor(ctx, p.MachineID, p.SessionID) == "" { // not the owner's queue

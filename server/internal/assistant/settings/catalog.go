@@ -243,7 +243,8 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "off (the default): Agents dispatched by Persona conversations appear both under their owning conversation/task " +
 				"and in the Agents list. on: conversation-dispatched Agents stay attached under their owning conversation and task " +
 				"(directions tree, related tasks, conversation cards, and direct session links) and are hidden from the Agents list " +
-				"and its counts; standalone manually opened Agents are unaffected. Syncs across devices and applies immediately",
+				"and its counts; standalone manually opened Agents are unaffected. Syncs across devices and applies immediately. " +
+				"Every change requires the user's own approval",
 			Value: "true or false (default false)",
 		},
 		"modules": {

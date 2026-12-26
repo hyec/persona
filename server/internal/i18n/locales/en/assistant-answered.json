@@ -32,5 +32,6 @@
   "ended_stale": "Not applied (request is no longer current)",
   "ended_not_applied": "Not applied",
   "ended_caller_gone": "Not applied (caller stopped waiting)",
+  "ended_unreadable": "Put away for now: this computer's terminal can't be read. It comes back if it is still being asked",
   "ended_failed": "Execution outcome uncertain — check current state before retrying"
 }

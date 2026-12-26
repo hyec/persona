@@ -325,6 +325,102 @@ describe("planned role, runtime, model, and reasoning effort on unstarted tasks 
     expect(glanceWhoEngine(whoPlaceholders!)).toBe("Codex");
   });
 
+  const planOf = (over: Omit<Partial<PlanTask>, "dispatch"> & { dispatch?: Partial<NonNullable<PlanTask["dispatch"]>> }) =>
+    ({ title: "Refund API", prompt: "", machine: "m1", cwd: "/srv/order-service", ...over }) as PlanTask;
+
+  it("does not infer a role from requested_preset, dispatch.tier, or tier when planned.resolved omits preset", () => {
+    const whoNoRole = panel({ plan_id: "p1" }, {
+      planned: planOf({ tier: "dev", launcher: "claude", dispatch: { tier: "dev", launcher: "claude" }, resolved: { runtime: "codex", requested_preset: "requested" } }),
+    }).who;
+    expect(whoNoRole?.role).toBeUndefined();
+    expect(whoNoRole?.runtime).toBe("Codex");
+    expect(glanceWhoEngine(whoNoRole!)).toBe("Codex");
+
+    const blankRole = planOf({ tier: "fast", dispatch: { tier: "dev" }, resolved: { runtime: "codex", preset: "   ", requested_preset: "requested" } });
+    expect(panel({ plan_id: "p1" }, { planned: blankRole }).who?.role).toBeUndefined();
+  });
+
+  it("does not resurrect stale dispatch or plan models when planned.resolved uses launcher_default or omits model", () => {
+    const whoDefaultModel = panel({ plan_id: "p1" }, {
+      planned: planOf({
+        launcher: "codex",
+        model: "claude-opus-4-6",
+        dispatch: { model: "claude-opus-4-6", actual_model: "claude-opus-4-6" },
+        resolved: { runtime: "codex", model: "gpt-5.4", wire_model: "gpt-5.4", actual_model: "gpt-5.4", sources: { model: "launcher_default" } },
+      }),
+    }).who;
+    expect(whoDefaultModel?.model).toBeUndefined();
+    expect(glanceWhoEngine(whoDefaultModel!)).toBe("Codex");
+
+    const whoOmittedModel = panel({ plan_id: "p1" }, {
+      planned: planOf({
+        launcher: "codex",
+        model: "claude-opus-4-6",
+        dispatch: { model: "claude-opus-4-6", actual_model: "claude-opus-4-6" },
+        resolved: { runtime: "codex", preset: "dev" },
+      }),
+    }).who;
+    expect(whoOmittedModel?.model).toBeUndefined();
+    expect(glanceWhoEngine(whoOmittedModel!)).toBe("@dev · Codex");
+
+    const explicitWire = planOf({ launcher: "codex", resolved: { runtime: "codex", wire_model: "gpt-5.4", sources: { model: "explicit" } } });
+    expect(panel({ plan_id: "p1" }, { planned: explicitWire }).who?.model).toBe("GPT-5.4");
+  });
+
+  it("does not resurrect dropped or launcher_default efforts from dispatch or plan fields", () => {
+    const whoDefaultEffort = panel({ plan_id: "p1" }, {
+      planned: planOf({
+        launcher: "codex",
+        effort: "high",
+        dispatch: { effort: "high" },
+        resolved: { runtime: "codex", effort: "high", wire_effort: "high", sources: { effort: "launcher_default" } },
+      }),
+    }).who;
+    expect(whoDefaultEffort?.effort).toBeUndefined();
+    expect(glanceWhoEngine(whoDefaultEffort!)).toBe("Codex");
+
+    const whoDroppedEffort = panel({ plan_id: "p1" }, {
+      planned: planOf({
+        launcher: "codex",
+        effort: "high",
+        dispatch: { effort: "high" },
+        resolved: { runtime: "codex", model: "gpt-5.4", sources: { model: "preset" } },
+      }),
+    }).who;
+    expect(whoDroppedEffort?.model).toBe("GPT-5.4");
+    expect(whoDroppedEffort?.effort).toBeUndefined();
+    expect(glanceWhoEngine(whoDroppedEffort!)).toBe("Codex · GPT-5.4");
+  });
+
+  it("keeps planned.resolved authoritative for runtime and avoids falling back to stale launchers", () => {
+    const unknownRuntime = planOf({ launcher: "claude", dispatch: { launcher: "claude" }, resolved: { runtime: "unknown", legacy_launcher: "codex" } });
+    expect(panel({ plan_id: "p1" }, { planned: unknownRuntime }).who?.runtime).toBe("Codex");
+
+    const whoOmittedRuntime = panel({ plan_id: "p1" }, {
+      planned: planOf({ launcher: "claude", dispatch: { launcher: "claude" }, resolved: { preset: "dev" } }),
+    }).who;
+    expect(whoOmittedRuntime?.runtime).toBe("");
+    expect(whoOmittedRuntime?.role).toBe("@dev");
+    expect(glanceWhoEngine(whoOmittedRuntime!)).toBe("@dev");
+  });
+
+  it("falls back to dispatch and plan fields for older plans without a resolved snapshot", () => {
+    const whoDispatch = panel({ plan_id: "p1" }, {
+      planned: planOf({
+        tier: "fast", launcher: "claude", model: "claude-sonnet-4-5", effort: "low",
+        dispatch: { tier: "dev", launcher: "codex", model: "gpt-5.4", effort: "medium" },
+      }),
+    }).who;
+    expect(whoDispatch).toMatchObject({ role: "@dev", runtime: "Codex", model: "GPT-5.4", effort: "Medium" });
+    expect(glanceWhoEngine(whoDispatch!)).toBe("@dev · Codex · GPT-5.4 (Medium)");
+
+    const whoPlanOnly = panel({ plan_id: "p1" }, {
+      planned: planOf({ tier: "fast", launcher: "claude", model: "claude-sonnet-4-5", effort: "low" }),
+    }).who;
+    expect(whoPlanOnly).toMatchObject({ role: "@fast", runtime: "Claude Code", model: "Sonnet 4.5", effort: "Low" });
+    expect(glanceWhoEngine(whoPlanOnly!)).toBe("@fast · Claude Code · Sonnet 4.5 (Low)");
+  });
+
   it("merges cached plan details with planned_run on Core task detail and falls back cleanly for older hubs", () => {
     const rich = {
       title: "Refund API",

@@ -151,10 +151,11 @@ type Asks interface {
 	// AskEnded: ix is over (answered anywhere, withdrawn, expired) and how says how; inChat: it was taken back
 	// because the user wrote in the conversation, so their next words are no late answer to it.
 	AskEnded(ix proto.Interaction, how string, inChat bool)
-	// AskDetached: the interactions ids are about to end because their node went away; AskBack: ix is back after its
-	// node reconnected. grace is how long a card outlives its node (the core's resumeGrace).
-	AskDetached(ids []string, grace time.Duration)
-	AskBack(ix proto.Interaction, grace time.Duration)
+	// AskDetached: the interactions ids are about to end because their node went away (reason ""), or are put away while
+	// their terminal cannot be read (proto.DismissedUnreadable); AskBack: ix is back. grace is how long a card outlives
+	// that (for a node the core's resumeGrace).
+	AskDetached(ids []string, grace time.Duration, reason string)
+	AskBack(ix proto.Interaction)
 	// AsksCatchUp closes the cards whose interaction is over for good, as the hub's history says; pending are the
 	// interactions up now (after a reconnection).
 	AsksCatchUp(ctx context.Context, pending map[string]proto.Interaction)
@@ -564,8 +565,8 @@ func (None) AskAnnounced(proto.Interaction)                            {}
 func (None) AskPost(context.Context, proto.Interaction) error          { return nil }
 func (None) AskWanted(context.Context, proto.Interaction) bool         { return false }
 func (None) AskEnded(proto.Interaction, string, bool)                  {}
-func (None) AskDetached([]string, time.Duration)                       {}
-func (None) AskBack(proto.Interaction, time.Duration)                  {}
+func (None) AskDetached([]string, time.Duration, string)               {}
+func (None) AskBack(proto.Interaction)                                 {}
 func (None) AsksCatchUp(context.Context, map[string]proto.Interaction) {}
 func (None) AskSessionVerified(string, []string)                       {}
 

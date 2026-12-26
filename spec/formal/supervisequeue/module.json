@@ -1,0 +1,781 @@
+{
+  "name": "SuperviseHoldU1",
+  "spec": "SuperviseHoldU1.tla",
+  "configs": {
+    "normal": "cfg/normal.cfg",
+    "fault": "cfg/fault.cfg",
+    "deadlock": "cfg/deadlock.cfg",
+    "graph": "cfg/graph.cfg"
+  },
+  "invariants": [
+    "TypeOK",
+    "HoldSafe",
+    "GateSafe",
+    "TimerSafe",
+    "QueueSafe",
+    "DrainSafe",
+    "ParkedSafe",
+    "SelectSafe",
+    "DeliveredSafe",
+    "TimeoutSafe",
+    "OfflineSafe"
+  ],
+  "required_actions": [
+    "HoldDefer",
+    "HoldDeferSooner",
+    "HoldTick",
+    "RecipientFree",
+    "HoldRelease",
+    "HoldExpire",
+    "EvaluateHoldGate",
+    "AttemptDispatch",
+    "TimerSchedule",
+    "TimerReschedule",
+    "TimerStopLocked",
+    "TimerFire",
+    "TimerDrain",
+    "TimerClose",
+    "TimerStaleCallback",
+    "QueueInsert",
+    "QueueReorder",
+    "DrainBegin",
+    "DrainSettling",
+    "DrainSettlingExpire",
+    "DrainObserveWorking",
+    "DrainObserveWaitingWorking",
+    "DrainObserveFinished",
+    "DrainEnd",
+    "DrainEndWithoutWait",
+    "DrainEndWaiting",
+    "DrainWaitExpired",
+    "HeldBackAdd",
+    "HeldBackTake",
+    "ClassifyParkedSession",
+    "ComputeRecheckWait",
+    "SelectParkedIndex",
+    "PickRelay",
+    "RecordDeliveredK1",
+    "RecordDeliveredK2",
+    "AgeDeliveredPastRetention",
+    "AdvanceLookQueued",
+    "LookTick",
+    "AdvanceLookExpired",
+    "RestStart",
+    "RestTick",
+    "RestDue",
+    "RestWorkReset",
+    "RestWorkResetTold",
+    "WakeQueue",
+    "WakeConfirm",
+    "WakeDeliver",
+    "WakeUnknownDecode",
+    "OfflineRecordLogged",
+    "OfflineRecordSuppressed",
+    "OfflineClockElapse",
+    "OfflineRemainingElapse",
+    "OfflineClear"
+  ],
+  "probes": [
+    {
+      "name": "HoldDeferred",
+      "cfg": "cfg/probe_HoldDeferred.cfg",
+      "invariant": "ProbeHoldDeferred",
+      "target": {
+        "component": "hold",
+        "clock": 0,
+        "holdPhase": "active",
+        "holdCount": 1,
+        "holdUntil": 1,
+        "holdTo": "none",
+        "recipient": "idle",
+        "listed": false,
+        "releaseRecipientFree": false,
+        "expiredWhenDue": false
+      }
+    },
+    {
+      "name": "HoldRelease",
+      "cfg": "cfg/probe_HoldRelease.cfg",
+      "invariant": "ProbeHoldRelease",
+      "target": {
+        "component": "hold",
+        "clock": 0,
+        "holdPhase": "released",
+        "holdCount": 1,
+        "holdUntil": 0,
+        "holdTo": "none",
+        "releaseRecipientFree": true,
+        "expiredWhenDue": false
+      }
+    },
+    {
+      "name": "HoldExpired",
+      "cfg": "cfg/probe_HoldExpired.cfg",
+      "invariant": "ProbeHoldExpired",
+      "target": {
+        "component": "hold",
+        "clock": 1,
+        "holdPhase": "expired",
+        "holdCount": 1,
+        "holdUntil": 0,
+        "holdTo": "none",
+        "expiredWhenDue": true
+      }
+    },
+    {
+      "name": "HoldSoonerRetry",
+      "cfg": "cfg/probe_HoldSoonerRetry.cfg",
+      "invariant": "ProbeHoldSoonerRetry",
+      "target": {
+        "component": "hold",
+        "clock": 0,
+        "holdPhase": "active",
+        "holdCount": 2,
+        "holdUntil": 1,
+        "holdTo": "none",
+        "expiredWhenDue": false
+      }
+    },
+    {
+      "name": "GateStalled",
+      "cfg": "cfg/probe_GateStalled.cfg",
+      "invariant": "ProbeGateStalled",
+      "target": {
+        "component": "gate",
+        "stalled": true,
+        "supervision": true,
+        "usageHold": false,
+        "blocked": false,
+        "continuation": false,
+        "gated": true,
+        "evaluated": true
+      }
+    },
+    {
+      "name": "GateUsageLimit",
+      "cfg": "cfg/probe_GateUsageLimit.cfg",
+      "invariant": "ProbeGateUsageLimit",
+      "target": {
+        "component": "gate",
+        "usageHold": true,
+        "supervision": true,
+        "stalled": false,
+        "blocked": false,
+        "continuation": false,
+        "gated": true,
+        "evaluated": true
+      }
+    },
+    {
+      "name": "GateBlockedContinuation",
+      "cfg": "cfg/probe_GateBlockedContinuation.cfg",
+      "invariant": "ProbeGateBlockedContinuation",
+      "target": {
+        "component": "gate",
+        "blocked": true,
+        "continuation": true,
+        "supervision": false,
+        "stalled": false,
+        "usageHold": false,
+        "gated": true,
+        "evaluated": true
+      }
+    },
+    {
+      "name": "GateUngatedDispatch",
+      "cfg": "cfg/probe_GateUngatedDispatch.cfg",
+      "invariant": "ProbeGateUngatedDispatch",
+      "target": {
+        "component": "gate",
+        "supervision": true,
+        "stalled": false,
+        "usageHold": false,
+        "blocked": false,
+        "continuation": false,
+        "gated": false,
+        "evaluated": true,
+        "dispatched": true,
+        "dispatchedWhileGated": false
+      }
+    },
+    {
+      "name": "TimerDrained",
+      "cfg": "cfg/probe_TimerDrained.cfg",
+      "invariant": "ProbeTimerDrained",
+      "target": {
+        "component": "timer",
+        "timerPhase": "done",
+        "timerDrains": 1,
+        "drainInFlight": false,
+        "timerReplaced": false,
+        "timerStaleFired": false,
+        "everClosed": false,
+        "staleDrained": false
+      }
+    },
+    {
+      "name": "TimerStaleIgnored",
+      "cfg": "cfg/probe_TimerStaleIgnored.cfg",
+      "invariant": "ProbeTimerStaleIgnored",
+      "target": {
+        "component": "timer",
+        "timerPhase": "scheduled",
+        "timerReplaced": true,
+        "timerStaleFired": true,
+        "timerDrains": 0,
+        "drainInFlight": false,
+        "everClosed": false,
+        "staleDrained": false
+      }
+    },
+    {
+      "name": "TimerClosed",
+      "cfg": "cfg/probe_TimerClosed.cfg",
+      "invariant": "ProbeTimerClosed",
+      "target": {
+        "component": "timer",
+        "timerPhase": "closed",
+        "everClosed": true,
+        "timerDrains": 0,
+        "drainInFlight": false
+      }
+    },
+    {
+      "name": "QueueTierOrder",
+      "cfg": "cfg/probe_QueueTierOrder.cfg",
+      "invariant": "ProbeQueueTierOrder",
+      "target": {
+        "component": "queue",
+        "queueSeq": [
+          20,
+          11
+        ],
+        "pinHead": false,
+        "pinnedHeadId": 0,
+        "queueReorders": 0
+      }
+    },
+    {
+      "name": "QueuePinnedHead",
+      "cfg": "cfg/probe_QueuePinnedHead.cfg",
+      "invariant": "ProbeQueuePinnedHead",
+      "target": {
+        "component": "queue",
+        "queueSeq": [
+          11,
+          20
+        ],
+        "pinHead": true,
+        "pinnedHeadId": 1,
+        "queueReorders": 0
+      }
+    },
+    {
+      "name": "QueueReorder",
+      "cfg": "cfg/probe_QueueReorder.cfg",
+      "invariant": "ProbeQueueReorder",
+      "target": {
+        "component": "queue",
+        "queueSeq": [
+          12,
+          22
+        ],
+        "pinHead": false,
+        "pinnedHeadId": 0,
+        "queueReorders": 1
+      }
+    },
+    {
+      "name": "DrainFinished",
+      "cfg": "cfg/probe_DrainFinished.cfg",
+      "invariant": "ProbeDrainFinished",
+      "target": {
+        "component": "drain",
+        "drainPhase": "finished",
+        "drainRetry": "none",
+        "settling": false,
+        "drainStarted": true,
+        "drainWaitSettled": false,
+        "drainRegressed": false,
+        "drainSettlingExpired": false
+      }
+    },
+    {
+      "name": "DrainWaitExpired",
+      "cfg": "cfg/probe_DrainWaitExpired.cfg",
+      "invariant": "ProbeDrainWaitExpired",
+      "target": {
+        "component": "drain",
+        "drainPhase": "idle",
+        "drainRetry": "expired",
+        "settling": false,
+        "drainStarted": false,
+        "drainWaitSettled": false,
+        "drainRegressed": false,
+        "drainSettlingExpired": false
+      }
+    },
+    {
+      "name": "HeldBackTaken",
+      "cfg": "cfg/probe_HeldBackTaken.cfg",
+      "invariant": "ProbeHeldBackTaken",
+      "target": {
+        "component": "drain",
+        "heldBackState": "empty",
+        "heldBackIssued": 1,
+        "heldBackReturned": 1,
+        "drainPhase": "idle",
+        "drainRetry": "none"
+      }
+    },
+    {
+      "name": "ParkedClassified",
+      "cfg": "cfg/probe_ParkedClassified.cfg",
+      "invariant": "ProbeParkedClassified",
+      "target": {
+        "component": "parked",
+        "parkedMode": "classify",
+        "sessionStatus": "idle",
+        "starting": false,
+        "queueSendNow": true,
+        "waitingQueued": true,
+        "parkedSession": true
+      }
+    },
+    {
+      "name": "ParkedHeldWait",
+      "cfg": "cfg/probe_ParkedHeldWait.cfg",
+      "invariant": "ProbeParkedHeldWait",
+      "target": {
+        "component": "parked",
+        "parkedMode": "select",
+        "parkedPickKind": "held_wait",
+        "parkedIndex": -1,
+        "parkedWaitStep": 1
+      }
+    },
+    {
+      "name": "ParkedRecheckCap",
+      "cfg": "cfg/probe_ParkedRecheckCap.cfg",
+      "invariant": "ProbeParkedRecheckCap",
+      "target": {
+        "component": "parked",
+        "parkedMode": "recheck",
+        "lookGap": 1,
+        "maxWait": 1,
+        "recheckWait": 1
+      }
+    },
+    {
+      "name": "SelectAnswerWins",
+      "cfg": "cfg/probe_SelectAnswerWins.cfg",
+      "invariant": "ProbeSelectAnswerWins",
+      "target": {
+        "component": "select",
+        "selectMode": "answer_over_report",
+        "selectDone": true,
+        "selectIdx": 1,
+        "selectWait": 0
+      }
+    },
+    {
+      "name": "SelectHeldWait",
+      "cfg": "cfg/probe_SelectHeldWait.cfg",
+      "invariant": "ProbeSelectHeldWait",
+      "target": {
+        "component": "select",
+        "selectMode": "held_wait",
+        "selectDone": true,
+        "selectIdx": -1,
+        "selectWait": 1
+      }
+    },
+    {
+      "name": "DeliveredBoth",
+      "cfg": "cfg/probe_DeliveredBoth.cfg",
+      "invariant": "ProbeDeliveredBoth",
+      "target": {
+        "component": "delivered",
+        "deliveredState": "both",
+        "deliveredLiveK1": true,
+        "deliveredLiveK2": true,
+        "deliveredAged": false,
+        "deliveredPruned": false,
+        "deliveredFresh": true
+      }
+    },
+    {
+      "name": "DeliveredPruned",
+      "cfg": "cfg/probe_DeliveredPruned.cfg",
+      "invariant": "ProbeDeliveredPruned",
+      "target": {
+        "component": "delivered",
+        "deliveredState": "k2",
+        "deliveredAged": false,
+        "deliveredPruned": true,
+        "deliveredLiveK1": false,
+        "deliveredLiveK2": true,
+        "deliveredFresh": true
+      }
+    },
+    {
+      "name": "LookReleased",
+      "cfg": "cfg/probe_LookReleased.cfg",
+      "invariant": "ProbeLookReleased",
+      "target": {
+        "component": "timeout",
+        "lookPhase": "released",
+        "lookElapsed": 4,
+        "restState": "none",
+        "wakePhase": "none"
+      }
+    },
+    {
+      "name": "RestTold",
+      "cfg": "cfg/probe_RestTold.cfg",
+      "invariant": "ProbeRestTold",
+      "target": {
+        "component": "timeout",
+        "restState": "told",
+        "restTicks": 2,
+        "restEverTold": true,
+        "restDueWhenReady": true,
+        "lookPhase": "none",
+        "wakePhase": "none"
+      }
+    },
+    {
+      "name": "WakeDelivered",
+      "cfg": "cfg/probe_WakeDelivered.cfg",
+      "invariant": "ProbeWakeDelivered",
+      "target": {
+        "component": "timeout",
+        "wakePhase": "delivered",
+        "wakeEverDelivered": true,
+        "lookPhase": "none",
+        "restState": "none"
+      }
+    },
+    {
+      "name": "OfflineBackoffCapped",
+      "cfg": "cfg/probe_OfflineBackoffCapped.cfg",
+      "invariant": "ProbeOfflineBackoffCapped",
+      "target": {
+        "component": "offline",
+        "offlineFails": 4,
+        "offlineBackoffStep": 3,
+        "offlineRemaining": 3,
+        "offlineLogState": "logged",
+        "offlineLogCount": 1,
+        "offlineSuppressed": 0,
+        "offlineClock": 0
+      }
+    },
+    {
+      "name": "OfflineSuppressed",
+      "cfg": "cfg/probe_OfflineSuppressed.cfg",
+      "invariant": "ProbeOfflineSuppressed",
+      "target": {
+        "component": "offline",
+        "offlineFails": 2,
+        "offlineBackoffStep": 2,
+        "offlineRemaining": 2,
+        "offlineLogState": "suppressed",
+        "offlineLogCount": 1,
+        "offlineSuppressed": 1,
+        "offlineClock": 0
+      }
+    },
+    {
+      "name": "OfflineCleared",
+      "cfg": "cfg/probe_OfflineCleared.cfg",
+      "invariant": "ProbeOfflineCleared",
+      "target": {
+        "component": "offline",
+        "offlineFails": 0,
+        "offlineBackoffStep": 0,
+        "offlineRemaining": 0,
+        "offlineLogState": "never",
+        "offlineLogCount": 0,
+        "offlineSuppressed": 0,
+        "offlineClock": 0,
+        "offlineCleared": true
+      }
+    },
+    {
+      "name": "DrainWaitingWorkingRegressed",
+      "cfg": "cfg/probe_DrainWaitingWorkingRegressed.cfg",
+      "invariant": "ProbeDrainWaitingWorkingRegressed",
+      "target": {
+        "component": "drain",
+        "drainPhase": "idle",
+        "drainRetry": "none",
+        "settling": false,
+        "drainStarted": false,
+        "drainWaitSettled": false,
+        "drainRegressed": true,
+        "drainSettlingExpired": false
+      }
+    },
+    {
+      "name": "DrainSettlingExpired",
+      "cfg": "cfg/probe_DrainSettlingExpired.cfg",
+      "invariant": "ProbeDrainSettlingExpired",
+      "target": {
+        "component": "drain",
+        "drainPhase": "accepted",
+        "drainRetry": "none",
+        "settling": false,
+        "drainStarted": false,
+        "drainWaitSettled": false,
+        "drainRegressed": false,
+        "drainSettlingExpired": true
+      }
+    },
+    {
+      "name": "DeliveredPostPruneSecondKey",
+      "cfg": "cfg/probe_DeliveredPostPruneSecondKey.cfg",
+      "invariant": "ProbeDeliveredPostPruneSecondKey",
+      "target": {
+        "component": "delivered",
+        "deliveredState": "both",
+        "deliveredAged": false,
+        "deliveredPruned": true,
+        "deliveredLiveK1": true,
+        "deliveredLiveK2": true,
+        "deliveredFresh": true
+      }
+    }
+  ],
+  "ablation": {
+    "cfg": "cfg/ablate.cfg",
+    "expect_invariant": "AllSafe"
+  },
+  "invariant_cfg": "CONSTANTS Strict = TRUE\nINIT Init\nNEXT Next\nINVARIANT {invariant}\nCHECK_DEADLOCK FALSE\n",
+  "mutants": [
+    {
+      "id": "M1_hold_release_ignores_busy",
+      "old": "  /\\ recipient \\notin {\"working\", \"starting\"} \\* release only when recipient is out of its turn",
+      "new": "  /\\ TRUE \\* release only when recipient is out of its turn",
+      "target": "HoldSafe"
+    },
+    {
+      "id": "M2_hold_expire_before_due",
+      "old": "  /\\ clock >= holdUntil \\* expiry waits for the due time",
+      "new": "  /\\ TRUE \\* expiry waits for the due time",
+      "target": "HoldSafe"
+    },
+    {
+      "id": "M3_hold_defer_skips_count",
+      "old": "  /\\ holdCount' = Min(4, holdCount + 1) \\* defer advances put-back count",
+      "new": "  /\\ holdCount' = holdCount \\* defer advances put-back count",
+      "target": "HoldSafe"
+    },
+    {
+      "id": "M4_gate_dispatch_when_gated",
+      "old": "  /\\ (~gated \\/ ~Strict) \\* strict guard: never dispatch while gated",
+      "new": "  /\\ TRUE \\* strict guard: never dispatch while gated",
+      "target": "GateSafe"
+    },
+    {
+      "id": "M5_gate_ignores_stalled",
+      "old": "    /\\ gated' = ((sup /\\ (s \\/ u)) \\/ (cont /\\ b)) \\* HoldForSessionAt formula",
+      "new": "    /\\ gated' = ((sup /\\ u) \\/ (cont /\\ b)) \\* HoldForSessionAt formula",
+      "target": "GateSafe"
+    },
+    {
+      "id": "M6_timer_rearm_after_close",
+      "old": "  /\\ timerPhase \\in {\"idle\", \"scheduled\"}",
+      "new": "  /\\ timerPhase \\in {\"idle\", \"scheduled\", \"closed\"}",
+      "target": "TimerSafe"
+    },
+    {
+      "id": "M7_timer_stale_callback_drains",
+      "old": "  /\\ timerDrains' = timerDrains \\* stale callback never drains",
+      "new": "  /\\ timerDrains' = Min(2, timerDrains + 1) \\* stale callback never drains",
+      "target": "TimerSafe"
+    },
+    {
+      "id": "M8_queue_ignores_tier_order",
+      "old": "  ELSE IF TierOf(item) < TierOf(q[1]) THEN <<item>> \\o q",
+      "new": "  ELSE IF TierOf(item) > TierOf(q[1]) THEN <<item>> \\o q",
+      "target": "QueueSafe"
+    },
+    {
+      "id": "M9_queue_breaks_fifo_tie",
+      "old": "  ELSE IF TierOf(item) < TierOf(q[1]) THEN <<item>> \\o q",
+      "new": "  ELSE IF TierOf(item) <= TierOf(q[1]) THEN <<item>> \\o q",
+      "target": "QueueSafe"
+    },
+    {
+      "id": "M10_queue_pin_displaces_head",
+      "old": "  THEN <<q[1]>> \\o InsertSorted(SubSeq(q, 2, Len(q)), item)",
+      "new": "  THEN InsertSorted(q, item)",
+      "target": "QueueSafe"
+    },
+    {
+      "id": "M11_drain_finish_without_start",
+      "old": "  /\\ drainPhase = \"working\" \\* only a started turn can finish",
+      "new": "  /\\ drainPhase \\in {\"accepted\", \"working\"} \\* only a started turn can finish",
+      "target": "DrainSafe"
+    },
+    {
+      "id": "M12_heldback_take_drops_item",
+      "old": "  /\\ heldBackReturned' = heldBackIssued \\* take returns every held item",
+      "new": "  /\\ heldBackReturned' = 0 \\* take returns every held item",
+      "target": "DrainSafe"
+    },
+    {
+      "id": "M13_parked_ignores_waiting_queue",
+      "old": "  /\\ parkedSession' = ((sessionStatus \\in {\"idle\", \"done\"}) /\\ ~starting /\\ waitingQueued /\\ queueSendNow)",
+      "new": "  /\\ parkedSession' = ((sessionStatus \\in {\"idle\", \"done\"}) /\\ ~starting /\\ TRUE /\\ queueSendNow)",
+      "target": "ParkedSafe"
+    },
+    {
+      "id": "M14_parked_select_alt_withdrawn",
+      "old": "                      [] parkedPickKind = \"alt_withdrawn\" -> 1",
+      "new": "                      [] parkedPickKind = \"alt_withdrawn\" -> -1",
+      "target": "ParkedSafe"
+    },
+    {
+      "id": "M15_select_ignores_priority",
+      "old": "  /\\ selectIdx' = SelectIdxOf(selectMode)",
+      "new": "  /\\ selectIdx' = 0",
+      "target": "SelectSafe"
+    },
+    {
+      "id": "M16_delivered_drops_earlier_key",
+      "old": "  /\\ deliveredState' = IF deliveredAged THEN \"k2\" ELSE IF deliveredState \\in {\"k1\", \"both\"} THEN \"both\" ELSE \"k2\"",
+      "new": "  /\\ deliveredState' = \"k2\"",
+      "target": "DeliveredSafe"
+    },
+    {
+      "id": "M17_timeout_look_releases_early",
+      "old": "  /\\ lookElapsed >= 4 \\* delivery queued wait expires only at the maxWait cap",
+      "new": "  /\\ TRUE \\* delivery queued wait expires only at the maxWait cap",
+      "target": "TimeoutSafe"
+    },
+    {
+      "id": "M18_rest_tells_before_threshold",
+      "old": "  /\\ restTicks >= 2 \\* rest must reach the threshold before telling",
+      "new": "  /\\ TRUE \\* rest must reach the threshold before telling",
+      "target": "TimeoutSafe"
+    },
+    {
+      "id": "M19_timeout_wake_reopens_delivered",
+      "old": "  /\\ wakePhase = \"none\" \\* wake queue starts undelivered",
+      "new": "  /\\ wakePhase \\in {\"none\", \"delivered\"} \\* wake queue starts undelivered",
+      "target": "TimeoutSafe"
+    },
+    {
+      "id": "M20_offline_no_doubling",
+      "old": "     /\\ offlineBackoffStep' = OfflineBackoffStep(next) \\* logged record backoff",
+      "new": "     /\\ offlineBackoffStep' = 1 \\* logged record backoff",
+      "target": "OfflineSafe"
+    },
+    {
+      "id": "M21_offline_suppressed_not_counted",
+      "old": "     /\\ offlineSuppressed' = Min(2, offlineSuppressed + 1) \\* suppressed count",
+      "new": "     /\\ offlineSuppressed' = 0 \\* suppressed count",
+      "target": "OfflineSafe"
+    },
+    {
+      "id": "M22_offline_logs_within_interval",
+      "old": "     /\\ offlineLogCount' = offlineLogCount \\* rate limited: no log line",
+      "new": "     /\\ offlineLogCount' = Min(2, offlineLogCount + 1) \\* rate limited: no log line",
+      "target": "OfflineSafe"
+    },
+    {
+      "id": "M23_offline_clear_keeps_log_count",
+      "old": "  /\\ offlineLogCount' = 0 \\* clear resets log count",
+      "new": "  /\\ offlineLogCount' = offlineLogCount \\* clear resets log count",
+      "target": "OfflineSafe"
+    },
+    {
+      "id": "M24_offline_clear_keeps_clock",
+      "old": "  /\\ offlineClock' = 0 \\* clear resets the log interval clock",
+      "new": "  /\\ offlineClock' = offlineClock \\* clear resets the log interval clock",
+      "target": "OfflineSafe"
+    },
+    {
+      "id": "M25_delivered_aged_not_reset",
+      "old": "  /\\ deliveredAged' = FALSE \\* fresh k2 record restarts retention window",
+      "new": "  /\\ deliveredAged' = deliveredAged \\* fresh k2 record restarts retention window",
+      "target": "DeliveredSafe"
+    },
+    {
+      "id": "M26_drain_observe_working_when_waiting",
+      "old": "  /\\ drainRetry = \"none\" \\* working observation only before any wait",
+      "new": "  /\\ TRUE \\* working observation only before any wait",
+      "target": "DrainSafe"
+    },
+    {
+      "id": "M27_drain_waiting_working_marks_started",
+      "old": "  /\\ drainStarted' = FALSE \\* waiting regression clears the tracked turn",
+      "new": "  /\\ drainStarted' = TRUE \\* waiting regression clears the tracked turn",
+      "target": "DrainSafe"
+    },
+    {
+      "id": "M28_drain_end_waiting_keeps_settling",
+      "old": "  /\\ settling' = FALSE \\* End wait branch clears the active settling entry",
+      "new": "  /\\ settling' = settling \\* End wait branch clears the active settling entry",
+      "target": "DrainSafe"
+    },
+    {
+      "id": "M29_drain_settling_expire_keeps_settling",
+      "old": "  /\\ settling' = FALSE \\* Observe at the settling limit clears the active entry",
+      "new": "  /\\ settling' = settling \\* Observe at the settling limit clears the active entry",
+      "target": "DrainSafe"
+    }
+  ],
+  "traces": [
+    "traces/delivered_both.jsonl",
+    "traces/delivered_post_prune_second_key.jsonl",
+    "traces/delivered_pruned.jsonl",
+    "traces/drain_finish.jsonl",
+    "traces/drain_settling_expired.jsonl",
+    "traces/drain_wait_expired.jsonl",
+    "traces/drain_wait_working_regressed.jsonl",
+    "traces/gate_blocked_continuation.jsonl",
+    "traces/gate_stalled_context.jsonl",
+    "traces/gate_ungated_dispatch.jsonl",
+    "traces/gate_usage_limit.jsonl",
+    "traces/heldback_take.jsonl",
+    "traces/hold_defer_release.jsonl",
+    "traces/hold_expire.jsonl",
+    "traces/hold_expire_redefer.jsonl",
+    "traces/hold_sooner_retry.jsonl",
+    "traces/offline_backoff_capped.jsonl",
+    "traces/offline_cleared.jsonl",
+    "traces/offline_suppressed.jsonl",
+    "traces/parked_alt_withdrawn.jsonl",
+    "traces/parked_classified.jsonl",
+    "traces/parked_held_wait.jsonl",
+    "traces/parked_recheck_cap.jsonl",
+    "traces/parked_working_not_classified.jsonl",
+    "traces/queue_fifo_tie.jsonl",
+    "traces/queue_pinned_head.jsonl",
+    "traces/queue_reorder.jsonl",
+    "traces/queue_tier_order.jsonl",
+    "traces/select_aged_oldest.jsonl",
+    "traces/select_answer_over_report.jsonl",
+    "traces/select_held_wait.jsonl",
+    "traces/select_owner_over_answer.jsonl",
+    "traces/select_stuck_after_held.jsonl",
+    "traces/timeout_look_released.jsonl",
+    "traces/timeout_rest_reset_told.jsonl",
+    "traces/timeout_rest_told.jsonl",
+    "traces/timeout_wake_delivered.jsonl",
+    "traces/timeout_wake_unknown.jsonl",
+    "traces/timer_close.jsonl",
+    "traces/timer_drain.jsonl",
+    "traces/timer_reschedule_stale.jsonl",
+    "traces/timer_stop_locked.jsonl"
+  ],
+  "workers": 1,
+  "timeout": 60,
+  "java_args": [
+    "-XX:+UseParallelGC",
+    "-XX:TieredStopAtLevel=1"
+  ]
+}

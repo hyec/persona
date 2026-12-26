@@ -46,6 +46,13 @@ func TestAssistantAsideGolden(t *testing.T) {
 	}
 }
 
+func TestAssistantAsideEmptyMessageEndsCleanly(t *testing.T) {
+	got := RenderAssistantAside(AssistantAside{SourceID: "source-main", Language: "en", Parent: "Main chat", Forked: true, Message: ""})
+	if !strings.HasSuffix(got, "</persona-context>") {
+		t.Fatalf("image-only assistant aside prompt should end right at </persona-context>, got %q", got)
+	}
+}
+
 func TestAssistantConversationRelayToolGuidance(t *testing.T) {
 	for _, tc := range []struct {
 		name string

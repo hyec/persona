@@ -102,8 +102,8 @@ func TestDirectPromptProfilePrepareAndContext(t *testing.T) {
 	if logged, _ := s.live.profiles.Load("main-1"); logged != "direct main" {
 		t.Fatalf("logged prompt profile %v", logged)
 	}
-	if p, md := prepared(orchestrationAutonomous, &off); md != slim || p["prompt_profile"] != nil || p["supervision_reference"] != nil {
-		t.Fatal("prompt_direct = false under autonomous did not prepare the standard profile")
+	if p, md := prepared(orchestrationAutonomous, &off); md != slim || p["prompt_profile"] != settings.PromptProfileStandard || p["supervision_reference"] != ref {
+		t.Fatalf("prompt_direct = false under autonomous did not prepare standard profile with reference: profile=%v ref=%v", p["prompt_profile"], p["supervision_reference"] != nil)
 	}
 	if p, md := prepared(orchestrationGuided, nil); md != guided || p["prompt_profile"] != nil || p["supervision_reference"] != guidedRef {
 		t.Fatal("stepping down to guided did not restore the standard instructions")

@@ -145,7 +145,7 @@ While the assistant process is restarting or disconnected from hub, **receivers 
 3. **Commands**: treat a leading `/` as a command first; the pipeline implements `/help`, `/new [first message]`, `/main`, `/stop`, `/status` uniformly. Channels can add their own (the Lark bot's `/list`, `/agents`, `/start`).
    Send unknown commands into the chat unchanged (they might belong to the chat, such as `/compact`).
    On a routed thread or topic, `/new` starts it over (its next message opens a new chat) and `/stop` and `/status` act on its chat. The channel keeps its `target`.
-4. **Answer a question**: if this channel has a pending text question (`asks: text`) still in hub's pending list (`interactions.list`), this message is its answer. Drop questions already answered elsewhere and treat this as an ordinary message.
+4. **Answer a question**: if this channel has a pending text question (`asks: text`) still in hub's pending list (`interactions.list`), this message is its answer. Drop questions already answered elsewhere and treat this as an ordinary message; a terminal's question whose card is put away while its screen cannot be read stays for the card to come back. A reply that reads as its answer is told so meanwhile, and goes to no earlier question.
 5. **Target**: if replying to a target-bound message (`threads`), send to that target; otherwise send to the channel's `target`. If main chat doesn't exist yet, create a chat and set it as main chat; a chat created by `new` becomes the target afterward.
    With no saved mode, a thread-capable channel accepts its opaque `thread` key or a complete structured topic.
    The thread's first message starts a conversation. A saved `thread_mode` selects the routing policy, and

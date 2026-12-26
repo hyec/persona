@@ -186,6 +186,10 @@ internal fun PlacedComposerToolbar(
     }
 }
 
+internal fun ChatActionPlacement.combinesReferences(tools: List<ComposerTool>): Boolean =
+    ComposerTool.ReferenceFile in tools && ComposerTool.ReferenceSession in tools &&
+        !orders(ComposerTool.ReferenceFile.id) && !orders(ComposerTool.ReferenceSession.id)
+
 @Composable
 internal fun placedComposerMenuActions(
     layout: ChatActionPlacement, attachments: List<JAction>, mentionLabel: String?, otherReferences: Boolean,
@@ -194,8 +198,7 @@ internal fun placedComposerMenuActions(
 ): List<JAction> {
     val tools = layout.order(ComposerTool.entries.filter { layout.choice(it) == UIPlacementVisibility.More }) { it.id }
     // The pre-existing picker combines files, sessions and, where available, roles and tasks.
-    val combineReferences = ComposerTool.ReferenceFile in tools && ComposerTool.ReferenceSession in tools &&
-        !layout.orders(ComposerTool.ReferenceFile.id) && !layout.orders(ComposerTool.ReferenceSession.id)
+    val combineReferences = layout.combinesReferences(tools)
     return buildList {
         for (tool in tools) {
             when (tool) {

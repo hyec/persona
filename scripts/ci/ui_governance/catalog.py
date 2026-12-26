@@ -42,6 +42,7 @@ class RegionScopeState(NamedTuple):
     limit: int | None = None
     variant: str | None = None
     order: tuple[str, ...] = ()
+    entries: tuple[str, ...] = ()
 
 
 class ParsedCatalog(NamedTuple):
@@ -250,11 +251,18 @@ def parse(text, path=GENERATED_PATH, *, key_type, default_type, unsupported, sco
                     region_count_rule, known_entry_ids)
 
         if is_core:
-            for host, size in scopes:
-                scope_name = f"{host}:{size}"
+            region_scopes = {f"{host}:{size}" for host, size in scopes}
+            for scope_name in region_scopes:
                 released_regions.setdefault(
                     (region_id, scope_name),
                     RegionScopeState(region_count_rule, None, None, ()),
+                )
+            for scope_name in region_scopes | {s for s, b in raw_region_scopes.items() if "released" in b}:
+                scoped_entries = tuple(
+                    entry_id for entry_id, _, parsed_scopes in entry_rows if scope_name in parsed_scopes
+                )
+                released_regions[(region_id, scope_name)] = released_regions[(region_id, scope_name)]._replace(
+                    entries=scoped_entries
                 )
             for entry_id, protected, parsed_scopes in entry_rows:
                 for host, size in scopes:

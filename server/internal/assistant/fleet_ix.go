@@ -744,7 +744,7 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 			return r, nil
 		}
 	}
-	if screencard.NativePermission(ix) && s.nativeCodexParent(ctx, ix) == "" {
+	if screencard.NativePermission(ix) && func() bool { parent, _ := s.nativeCodexRoute(ctx, ix); return parent == "" }() {
 		return s.waitInteraction(ctx, ix) // The observer cannot apply an autonomous or remembered answer.
 	}
 	if r, ok := s.tryAutonomousAgentCard(ctx, ix, confirms); ok {
@@ -1651,13 +1651,13 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 	var codexSkipOlder []*pending
 	s.fleet.withLock(func() {
 		cur := s.fleet.cardByIDLocked(id)
-		if cur != nil && (cur.ix.TerminalOnly || cur.nativeTerminalOnly) {
+		if cur != nil && (cur.ix.TerminalOnly || cur.nativeTerminalOnly) && !cardanswer.HandsBack(cur.ix, r) {
 			earlyErr = cardanswer.ReadOnly(cur.ix)
 			return
 		}
 
 		// A custody-chain denial can bypass routing. Reject it before claiming an owner-only observer request.
-		if cur != nil && r.AnsweredBy == proto.AnsweredByAssistant && (cur.handedToOwner || cur.nativeCodex == nil && screencard.NativePermission(cur.ix)) {
+		if cur != nil && r.AnsweredBy == proto.AnsweredByAssistant && (cur.handedToOwner || cur.nativeCodex == nil && screencard.NativePermission(cur.ix) || expected != nil && expected.supervisorDecision && cur.nativeCodex != nil && !r.ValidSupervisorPermissionDecision(cur.nativeCodex.declineOkay)) {
 			earlyErr = errCardHandedToOwner
 			return
 		}
@@ -1930,8 +1930,8 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 	return nil
 }
 
-// channelsEnded tells the channels a card is over: r is how it was answered (nil: withdrawn, expired, or over after
-// the answer that was told already).
+// channelsEnded tells the channels a card is over: r is how it was answered, or that it was put away (nil: withdrawn,
+// expired, or over after the answer that was told already).
 func (s *Service) channelsEnded(ix proto.Interaction, r *proto.Resolution) {
 	if f := s.fleetEnded; f != nil {
 		f(ix, r)
@@ -2190,6 +2190,7 @@ func (s *Service) expireLoop(ctx context.Context) {
 // The tick supplies one cutoff for the whole pass.
 func (s *Service) expireLocalInteractions(now time.Time) {
 	var expired, withdrawn []*pending
+	terminals := map[[2]string]bool{}
 	s.fleet.withLock(func() {
 		for id, p := range s.fleet.interactions {
 			if p.screen.Expired(now) {
@@ -2197,9 +2198,14 @@ func (s *Service) expireLocalInteractions(now time.Time) {
 				withdrawn = append(withdrawn, p)
 			} else if p.local != nil && !p.ix.ExpiresAt.IsZero() && now.After(p.ix.ExpiresAt) {
 				expired = append(expired, p)
+			} else if p.ix.Kind == proto.IxScreen {
+				terminals[[2]string{p.ix.MachineID, p.ix.SessionID}] = true
 			}
 		}
 	})
+	for at := range s.fleet.screenProbes.Due(terminals, now) {
+		s.syncScreenAfterHookExpiry(at[0], at[1]) // the row can stay as it is while its dialog goes (screencard.Look)
+	}
 	for _, p := range withdrawn {
 		s.finishScreen(p)
 	}
@@ -2553,7 +2559,7 @@ func (s *Service) cancelMachineInteractions(machineID string) {
 			}
 			if p.ix.MachineID == machineID && !p.ix.Resumable {
 				ids = append(ids, id)
-				if p.ix.Kind == proto.IxScreen { // its dialog may still be there when the node is back (screenBackLocked)
+				if p.ix.Kind == proto.IxScreen { // its dialog may still be there when the node is back (screencard.Back)
 					if s.fleet.screenDetached == nil {
 						s.fleet.screenDetached = map[string]screencard.Gone{}
 					}
@@ -2565,7 +2571,7 @@ func (s *Service) cancelMachineInteractions(machineID string) {
 	for _, p := range unknown {
 		s.showCodexAnswer(p)
 	}
-	s.larkModule().AskDetached(ids, resumeGrace)
+	s.larkModule().AskDetached(ids, resumeGrace, "")
 	for _, id := range ids {
 		if resolveFlow.EndPreparedByID(resolvePortFor(s), id, "cancelled", "The computer that owned this approval disconnected; nothing changed.", "") {
 			continue
@@ -2587,7 +2593,7 @@ func (s *Service) cancelSessionInteractions(machineID, sessionID string) {
 	if len(ids) == 0 {
 		return
 	}
-	s.larkModule().AskDetached(ids, resumeGrace)
+	s.larkModule().AskDetached(ids, resumeGrace, "")
 	for _, id := range ids {
 		if resolveFlow.EndPreparedByID(resolvePortFor(s), id, "cancelled", "The superseded Agent was released during node recovery; nothing changed.", "") {
 			continue

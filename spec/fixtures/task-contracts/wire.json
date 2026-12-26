@@ -347,6 +347,20 @@
       }
     },
     {
+      "name": "a planned run carrying resolved preset and effort",
+      "schema": "task-core",
+      "expected": {
+        "definition": "TaskPlannedRun",
+        "value": {
+          "machine_id": "example-computer",
+          "runtime": "codex",
+          "model": "example-model",
+          "preset": "dev",
+          "effort": "medium"
+        }
+      }
+    },
+    {
       "name": "a planned run whose launch names no model",
       "schema": "task-core",
       "expected": {

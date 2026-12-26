@@ -71,13 +71,16 @@ func Watch(s proto.Session) *Presence {
 	return &Presence{pane: s.PaneID, rev: s.Rev}
 }
 
-// Gone is a screen occurrence remembered after a disconnect or hand-back.
+// Gone is a screen occurrence remembered after a disconnect or hand-back, or while its terminal cannot be read.
 type Gone struct {
 	screen           *Presence
 	machine, session string
 	at               time.Time
 	announced        bool
 	told             bool
+	putAway          bool      // its terminal could not be read (PutAway)
+	progress         progress  // of a put-away card's terminal
+	elsewhere        time.Time // the first of the reads in a row that showed another screen, after a hand-back
 }
 
 func NewGone(machine, session string, at time.Time, screen *Presence, announced, told bool) Gone {
@@ -90,19 +93,43 @@ func (g Gone) Matches(machine, session string) bool {
 
 func (g Gone) On(machine string) bool { return g.machine == machine }
 
-func (g Gone) Session() string { return g.session }
-
 func (g Gone) Absent(rows map[string]proto.Session, now time.Time) bool {
 	return g.screen.Gone(rows[g.session], now)
 }
 
 func (g Gone) Expired(now time.Time, lifetime time.Duration) bool {
+	if g.putAway {
+		lifetime = lookFor // as long as its terminal is read on
+	}
 	return now.Sub(g.at) > lifetime
 }
 
-func (g *Gone) Refresh(at time.Time) { g.at = at }
+// PutAway remembers card, taken down because its terminal cannot be read, with whether it rang and was the user's: read
+// again off the same dialog, it is this card, and nobody hears of it twice (Back).
+func PutAway(entries map[string]Gone, card proto.Interaction, announced, told bool, now time.Time) map[string]Gone {
+	if entries == nil {
+		entries = map[string]Gone{}
+	}
+	g := NewGone(card.MachineID, card.SessionID, now, nil, announced, told)
+	g.putAway = true
+	entries[card.ID] = g
+	return entries
+}
 
-// Back consumes a detached occurrence when its card returns to the same session.
+// PutAwayIDs names the cards in entries that are put away.
+func PutAwayIDs(entries map[string]Gone) map[string]bool {
+	ids := map[string]bool{}
+	for id, g := range entries {
+		if g.putAway {
+			ids[id] = true
+		}
+	}
+	return ids
+}
+
+// Back consumes a detached or put-away occurrence when its card returns to the same session: the card inherits the
+// earlier ring, and whether it was the user's. A placeholder (dialog false) inherits the ring but leaves the mark, for its
+// dialog once it is drawn (#4252, #4979). The caller holds the fleet lock.
 func Back(entries map[string]Gone, machine, session, id string, dialog bool, now time.Time, grace time.Duration) (back, announced, told bool) {
 	for k, g := range entries {
 		if g.Expired(now, grace) {
@@ -124,18 +151,39 @@ func Back(entries map[string]Gone, machine, session, id string, dialog bool, now
 	return false, false, false
 }
 
-// HandedBack suppresses the same dialog until the terminal moves on.
-func HandedBack(entries map[string]Gone, machine, session, id string, dialog bool, now time.Time) bool {
+// HandedBack suppresses the same dialog until the terminal moves on: shows another dialog, its input box or a screen of
+// an Agent whose dialogs no read may name, or, for Codex on reads absentFor apart, another whole screen, of which no card
+// is made. A read that shows nothing, a screen the dialog can be under, or part of a dialog, which its owner may be
+// scrolling, changes nothing. The caller holds the fleet lock.
+func (p *Probes) HandedBack(entries map[string]Gone, machine string, s proto.Session, text string, d *screen.Dialog, now time.Time) bool {
+	return p.handedBack(entries, machine, s.SessionID, cardID(machine, s.SessionID, d), shownBy(s.Agent, text, d, nil), now)
+}
+
+func (p *Probes) handedBack(entries map[string]Gone, machine, session, id string, shown shown, now time.Time) bool {
 	bare := "scr_" + machine + "_" + session
 	for k, g := range entries {
 		if !g.Matches(machine, session) {
 			continue
 		}
+		if k != id && k != bare {
+			switch shown {
+			case showsNothing, showsHidden, showsPart, showsElsewhere:
+				gone := inARow(&g.elsewhere, shown == showsElsewhere, now)
+				if entries[k] = g; gone {
+					delete(entries, k)
+					p.mu.Lock()
+					p.keep([2]string{machine, session}, looks{since: now, absent: g.elsewhere, lost: true})
+					p.mu.Unlock()
+				}
+				return true
+			}
+		}
 		delete(entries, k)
 		switch {
 		case k == id:
-		case k == bare && dialog:
-			g.Refresh(now)
+			g.elsewhere = time.Time{}
+		case k == bare && shown == showsDialog:
+			g.at = now
 		default:
 			continue
 		}
@@ -184,6 +232,7 @@ func (p *Presence) Expired(now time.Time) bool {
 type Probes struct {
 	mu     sync.Mutex
 	active map[[2]string]*probe
+	looks  map[[2]string]looks // the terminals whose last reads did not show their dialog (looks.go)
 }
 
 type probe struct {

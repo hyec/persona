@@ -62,6 +62,9 @@ func (h handlerHost) EndedLark(ix proto.Interaction, how string, inChat bool) {
 func (h handlerHost) EndedChannel(ix proto.Interaction, inChat bool) {
 	h.s.channelInteractionEnded(ix, inChat)
 }
+func (h handlerHost) AwayChannel(ix proto.Interaction) {
+	channelpace.InteractionAway(context.Background(), channelPorts{h.s}, ix)
+}
 func (h handlerHost) BoardChanged()             { h.s.boardChanged() }
 func (h handlerHost) Canonical(m string) string { return h.s.canonical(m) }
 func (h handlerHost) SessionRestricted(ctx context.Context, m, sid string) bool {

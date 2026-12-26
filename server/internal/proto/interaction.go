@@ -58,6 +58,10 @@ const DismissedWithdrawn = "withdrawn"
 // (Resolution.Outcome). Only the manager sets it.
 const DismissedCleared = "cleared"
 
+// DismissedUnreadable is the Reason of a Dismiss for a terminal's card taken down because that terminal cannot be read:
+// nobody answered it, and it may still be asked there. Only the manager sets it.
+const DismissedUnreadable = "unreadable"
+
 // AskedWithoutWaiting: ix is the assistant's ask_user raised with wait false (#4928, docs/assistant/assistant.md
 // "Asking without holding the turn"): its turn ended when the card went up, so no turn is held behind it. It is the
 // one ask_user card that is Resumable (a waiting one lives in the manager's memory and is not).
@@ -739,4 +743,27 @@ type Resolution struct {
 	ApprovalID string `json:"approval_id,omitempty"`
 	// Values are the card's Fields as filled in on the phone, by key.
 	Values map[string]string `json:"values,omitempty"`
+}
+
+// ValidSupervisorPermissionDecision reports whether an attributed assistant
+// answer is a one-shot allow or a non-interrupting decline. In particular, a
+// cancel action is never a decline, and a decline is valid only when the
+// runtime explicitly offered that decision.
+func (r Resolution) ValidSupervisorPermissionDecision(declineSupported bool) bool {
+	if r.AnsweredBy != AnsweredByAssistant || r.Allow == nil || r.Always || r.AlwaysAllow != nil ||
+		r.Remembered || r.Cancel || r.Dismiss || r.Late || r.Feedback != "" || len(r.Values) != 0 ||
+		len(r.Answers) != 0 || len(r.Content) != 0 || len(r.Keys) != 0 || len(r.Options) != 0 ||
+		r.Option != "" || r.Text != "" || r.EditedText != "" || r.SelectedSender != "" || r.Approve != nil {
+		return false
+	}
+	switch r.Action {
+	case "":
+		return *r.Allow || declineSupported
+	case "accept":
+		return *r.Allow
+	case "decline":
+		return !*r.Allow && declineSupported
+	default:
+		return false
+	}
 }

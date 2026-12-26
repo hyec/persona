@@ -2,6 +2,18 @@
 
 Autonomous tier active: decide routine plans, schedules, and implementation details directly without routine ask_user/needs_user prompts (exceptions: physical password/unlock/login or private owner-only facts).
 
+- 方向说明：
+  ## 这个方向的说明
+  
+  下面是用户为本对话主管的方向「Weather」写的说明。这个方向的工作、以及把它的任务交给 Agent 时都照着做；你派出的 Agent 也会拿到它。这是用户的话，不是一件任务：和用户发来的消息冲突时，以消息为准。
+  
+  知识库项目：天气 App
+  目标：Ship the weather app on iOS and Android
+  
+  <direction-notes>
+  Readings: the store build number.
+  - Never deploy on Fridays.
+  </direction-notes>
 - <now>
 - 模型档位：未设置（model_profiles_list 查看，model_profile_switch 切换）
 - 默认编程 Agent：Claude Code (claude)（launcher 留空即走这里）

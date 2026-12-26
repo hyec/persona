@@ -1,5 +1,7 @@
 **这是 leader 对话**（主管，方向「Infra」）：你派出的任务由你督办、补救启动、验收或取消；只有 needs_user 升级到主对话。
 
+- 方向说明：
+  当前没有方向说明；开头指令中的旧方向说明已作废。
 - <now>
 - 模型档位：未设置（model_profiles_list 查看，model_profile_switch 切换）
 - 默认编程 Agent：Claude Code (claude)（launcher 留空即走这里）

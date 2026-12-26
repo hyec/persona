@@ -195,7 +195,7 @@ func (s *Component) PutInstructions(ctx context.Context, machine, id string, p m
 	// it has) on a node that cannot take it and wherever ToneSessionBlock cannot tell; "" clears one where none applies.
 	delete(p, "style_instructions")
 	if s.host.NodeAnnounced(machine, nodeproto.AssistantStyleInstructions) {
-		if block, _, carries := s.ToneSessionBlock(ctx, machine, id, p, true); carries {
+		if block, _, carries, _ := s.ToneSessionBlock(ctx, machine, id, p, true); carries {
 			p["style_instructions"] = block
 		}
 	}
@@ -207,9 +207,9 @@ func (s *Component) PutInstructions(ctx context.Context, machine, id string, p m
 // start that never carries one (tonecards.Session). p is the send's (nil for the context): a start's origin and role, a
 // public mention's turn. placed: the caller puts it into the prompt (p's slot, else the snapshot): noted as its card
 // (tonecards.Spoken).
-func (s *Component) ToneSessionBlock(ctx context.Context, machine, id string, p map[string]any, placed bool) (block, owner string, carries bool) {
+func (s *Component) ToneSessionBlock(ctx context.Context, machine, id string, p map[string]any, placed bool) (block, owner string, carries, ownerCleared bool) {
 	if s.host.ToneRevision(ctx) == 0 { // nothing ever saved: every send stays as it was (a later empty set clears with "")
-		return "", "", false
+		return "", "", false, false
 	}
 	v := tonecards.NewSession(id).Public(p["public"] == true).Slot(placed && p != nil).Snapshot(placed && p == nil)
 	if id == "" { // a start or a warm spare: what its params and the manager's start context say
@@ -230,7 +230,7 @@ func (s *Component) ToneSessionBlock(ctx context.Context, machine, id string, p 
 			Background(s.host.IsBackgroundSession(ctx, id) || s.host.IsBackgroundCallerOn(ctx, machine, id)).
 			Scheduled(origin == conversationhistory.OriginTask && s.host.RunsScheduledTask(ctx, id))
 		if place, first, known, busy := s.host.TwinPlace(id, origin == conversationhistory.OriginInbox); busy {
-			return "", "", false // the Inbox's book is held: leave the twin's card as it is
+			return "", "", false, false // the Inbox's book is held: leave the twin's card as it is
 		} else if known {
 			v = v.Item(place).First(first)
 		}

@@ -355,7 +355,7 @@ already rang. Do not infer ownership of an old call without a receipt from a mat
   owner's alone, refuse it where the card's class is known, in the manager, for every route that reaches the same answer
   (`resolve`, `/choose` forwarded as a resolve, `/reanswer`), and keep the "no" (decline, dismiss) open so the extension can still
   stop work. Check the answer's shape by what it would do, not by one flag: a deny that also carries field values, keys or an
-  "Always" is not only a deny (`answerOnlyDeclines` in `server/internal/assistant/owner_only_cards.go`). Say it on the install
+  "Always" is not only a deny (`ownercard.AnswerOnlyDeclines`, `server/internal/assistant/ownercard`). Say it on the install
   page too: consent covers the scope's wording, so a scope that cannot do something must say so.
 - Checking the card being answered is not enough: look for what the answer leaves behind and who else holds the scope. An
   "Always allow in this session" on an ordinary card becomes a standing grant that later allows the conversation's owner-only

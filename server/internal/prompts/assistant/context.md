@@ -12,5 +12,18 @@
 {{end}}{{if and .Autonomous (or .Main .Leader)}}Autonomous tier active: decide routine plans, schedules, and implementation details directly without routine ask_user/needs_user prompts (exceptions: physical password/unlock/login or private owner-only facts).
 
 {{end}}{{if .ScheduledWorkPlan}}{{if .ModelLed}}This scheduled round has its own planning instructions. Call Persona's task_plan directly with title, prompt, machine and cwd from the scheduled request (role defaults to worker when omitted; leave user_requested false). If a read-only <persona-work-queue> block is attached, use it to decide whether to dispatch now or defer while busy. Use the plan result to report whether it started or needs the owner's Start. Skip native skills and file reads in this round.{{else}}This scheduled round has its own planning instructions. Call Persona's task_plan directly. Give each task a title, prompt, role (worker or leader), machine and cwd from the scheduled request, and put its completion criteria in done_when. Leave user_requested false. Use the plan result to report whether it started or needs the owner's Start. Skip native skills and file reads in this round.{{end}}
-{{end}}{{with .ToneCard}}{{if eq $.Language "日本語"}}- トーンカード（言い回しだけを変えます。決まりは下のとおり）：{{else if $.Language}}- Tone card (wording only; its rules follow):{{else}}- 语气卡（只改措辞，规则见下）：{{end}}
-{{indent "  " .}}{{end}}{{.Snapshot}}
+{{end}}{{if .ToneCard}}{{if eq $.Language "日本語"}}- トーンカード（言い回しだけを変えます。決まりは下のとおり）：{{else if $.Language}}- Tone card (wording only; its rules follow):{{else}}- 语气卡（只改措辞，规则见下）：{{end}}
+{{indent "  " .ToneCard}}{{else if .ToneCardCleared}}{{if eq $.Language "日本語"}}- トーンカード（言い回しだけを変えます。決まりは下のとおり）：
+  現在有効なトーンカードはありません。冒頭の指示にある以前のトーンカードは無効です。
+{{else if $.Language}}- Tone card (wording only; its rules follow):
+  No tone card is currently active; disregard any earlier tone card in the opening instructions.
+{{else}}- 语气卡（只改措辞，规则见下）：
+  当前没有生效的语气卡；开头指令中的旧语气卡已作废。
+{{end}}{{end}}{{if .DirectionNotes}}{{if eq $.Language "日本語"}}- 方向のメモ：{{else if $.Language}}- Direction notes:{{else}}- 方向说明：{{end}}
+{{indent "  " .DirectionNotes}}{{else if .DirectionNotesCleared}}{{if eq $.Language "日本語"}}- 方向のメモ：
+  現在、方向のメモはありません。冒頭の指示にある以前の方向のメモは無効です。
+{{else if $.Language}}- Direction notes:
+  No direction notes are currently active; disregard any earlier direction notes in the opening instructions.
+{{else}}- 方向说明：
+  当前没有方向说明；开头指令中的旧方向说明已作废。
+{{end}}{{end}}{{.Snapshot}}

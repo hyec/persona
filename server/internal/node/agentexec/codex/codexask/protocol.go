@@ -62,19 +62,22 @@ type RemoteRequest = remoteRequest
 
 type remoteRequest struct {
 	Request
-	ConversationID     string                     `json:"conversationId"`
-	CallID             string                     `json:"callId"`
-	Command            json.RawMessage            `json:"command"`
-	FileChanges        map[string]json.RawMessage `json:"fileChanges"`
-	ExecAmendment      json.RawMessage            `json:"proposedExecpolicyAmendment"`
-	NetworkAmendments  json.RawMessage            `json:"proposedNetworkPolicyAmendments"`
-	RequestedSchema    json.RawMessage            `json:"requestedSchema"`
-	Title              string                     `json:"title"`
-	Description        string                     `json:"description"`
-	URL                string                     `json:"url"`
-	ElicitationID      string                     `json:"elicitationId"`
-	Questions          []RemoteQuestion           `json:"questions"`
-	AvailableDecisions []json.RawMessage          `json:"availableDecisions"`
+	ConversationID        string                     `json:"conversationId"`
+	CallID                string                     `json:"callId"`
+	Command               json.RawMessage            `json:"command"`
+	FileChanges           map[string]json.RawMessage `json:"fileChanges"`
+	AdditionalPermissions json.RawMessage            `json:"additionalPermissions"`
+	NetworkContext        json.RawMessage            `json:"networkApprovalContext"`
+	EnvironmentID         string                     `json:"environmentId"`
+	ExecAmendment         json.RawMessage            `json:"proposedExecpolicyAmendment"`
+	NetworkAmendments     json.RawMessage            `json:"proposedNetworkPolicyAmendments"`
+	RequestedSchema       json.RawMessage            `json:"requestedSchema"`
+	Title                 string                     `json:"title"`
+	Description           string                     `json:"description"`
+	URL                   string                     `json:"url"`
+	ElicitationID         string                     `json:"elicitationId"`
+	Questions             []RemoteQuestion           `json:"questions"`
+	AvailableDecisions    []json.RawMessage          `json:"availableDecisions"`
 }
 
 // RemoteQuestion is one app-server user-input question.

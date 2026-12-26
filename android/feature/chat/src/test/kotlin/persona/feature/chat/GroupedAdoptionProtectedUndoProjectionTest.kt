@@ -12,6 +12,7 @@ import persona.core.contracts.generated.UIPlacementEntry
 import persona.core.contracts.generated.UIPlacementLayout
 import persona.core.contracts.generated.UIPlacementProtectedUndo
 import persona.core.contracts.generated.UIPlacementRecommendation
+import persona.core.contracts.generated.UIPlacementResolvedSource
 import persona.core.contracts.generated.UIPlacementRevision
 import persona.core.contracts.generated.UIPlacementScope
 import persona.core.contracts.generated.UIPlacementVisibility
@@ -42,9 +43,12 @@ class GroupedAdoptionProtectedUndoProjectionTest {
         val form = UIPlacementFormFactor.Compact
         val find = HeaderAction.Find
 
-        // Before adoption the Web-saved layout has no Android binding for Find, so the host projection excludes it.
+        // Before adoption the Web-saved layout has no Android binding for Find, so Android keeps its released default.
         val beforeProjection = before.project(conversationHeader, form)
-        assertFalse(beforeProjection.entries.any { it.id == find.id })
+        val beforeEntry = beforeProjection.entries.single { it.id == find.id }
+        assertEquals(UIPlacementResolvedSource.Released, beforeProjection.sourceOf(find.id))
+        assertNull(beforeEntry.binding)
+        assertEquals(HeaderAction.Find.defaultVisibility, beforeEntry.visibility)
         val beforeHost = ConversationHeaderPlacement(before, form)
         assertEquals(HeaderAction.Find.defaultVisibility, beforeHost.choice(find))
         // The missing Android binding makes the first edit an explicit grouped adoption.
@@ -59,16 +63,20 @@ class GroupedAdoptionProtectedUndoProjectionTest {
         assertEquals(adopted.layout.revision, adopted.protectedUndo?.revision)
         val adoptedProjection = adopted.project(conversationHeader, form)
         val adoptedEntry = adoptedProjection.entries.single { it.id == find.id }
+        assertEquals(UIPlacementResolvedSource.Override, adoptedProjection.sourceOf(find.id))
         assertEquals(UIPlacementVisibility.Pinned, adoptedEntry.visibility)
         assertTrue("android" in adoptedEntry.binding?.hosts.orEmpty())
         val adoptedHost = ConversationHeaderPlacement(adopted, form)
         assertEquals(UIPlacementVisibility.Pinned, adoptedHost.choice(find))
         assertTrue(adoptedHost.pinned(HeaderAction.entries.toSet()).contains(find))
 
-        // Undo restores the exact pre-image under a fresh revision and clears the marker; Find leaves the projection.
+        // Undo restores the exact pre-image under a fresh revision and clears the marker; Find reverts to released.
         assertNull(undone.protectedUndo)
         val undoneProjection = undone.project(conversationHeader, form)
-        assertFalse(undoneProjection.entries.any { it.id == find.id })
+        val undoneEntry = undoneProjection.entries.single { it.id == find.id }
+        assertEquals(UIPlacementResolvedSource.Released, undoneProjection.sourceOf(find.id))
+        assertNull(undoneEntry.binding)
+        assertEquals(HeaderAction.Find.defaultVisibility, undoneEntry.visibility)
         val undoneHost = ConversationHeaderPlacement(undone, form)
         assertEquals(HeaderAction.Find.defaultVisibility, undoneHost.choice(find))
         assertFalse(undoneHost.pinned(HeaderAction.entries.toSet()).contains(find))
@@ -81,17 +89,27 @@ class GroupedAdoptionProtectedUndoProjectionTest {
         val adopted = footerSnapshot(revision = "adopted", adopted = true)
         val undone = footerSnapshot(revision = "restored", adopted = false)
 
-        assertFalse(before.project(MessageFooterAction.region, form).entries.any { it.id == forward.id })
+        val beforeProjection = before.project(MessageFooterAction.region, form)
+        val beforeEntry = beforeProjection.entries.single { it.id == forward.id }
+        assertEquals(UIPlacementResolvedSource.Released, beforeProjection.sourceOf(forward.id))
+        assertNull(beforeEntry.binding)
+        assertEquals(forward.defaultVisibility, beforeEntry.visibility)
         val beforeHost = ChatActionPlacement(before, form, MessageFooterAction.region)
         assertEquals(forward.defaultVisibility, beforeHost.choice(forward))
 
         val adoptedHost = ChatActionPlacement(adopted, form, MessageFooterAction.region)
-        val adoptedEntry = adopted.project(MessageFooterAction.region, form).entries.single { it.id == forward.id }
+        val adoptedProjection = adopted.project(MessageFooterAction.region, form)
+        val adoptedEntry = adoptedProjection.entries.single { it.id == forward.id }
+        assertEquals(UIPlacementResolvedSource.Override, adoptedProjection.sourceOf(forward.id))
         assertEquals(UIPlacementVisibility.Pinned, adoptedEntry.visibility)
         assertTrue("android" in adoptedEntry.binding?.hosts.orEmpty())
         assertEquals(UIPlacementVisibility.Pinned, adoptedHost.choice(forward))
 
-        assertFalse(undone.project(MessageFooterAction.region, form).entries.any { it.id == forward.id })
+        val undoneProjection = undone.project(MessageFooterAction.region, form)
+        val undoneEntry = undoneProjection.entries.single { it.id == forward.id }
+        assertEquals(UIPlacementResolvedSource.Released, undoneProjection.sourceOf(forward.id))
+        assertNull(undoneEntry.binding)
+        assertEquals(forward.defaultVisibility, undoneEntry.visibility)
         val undoneHost = ChatActionPlacement(undone, form, MessageFooterAction.region)
         assertEquals(forward.defaultVisibility, undoneHost.choice(forward))
     }

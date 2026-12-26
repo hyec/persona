@@ -322,7 +322,9 @@ func TestOriginSendWakeTextMentionsCardAndWithdrawWithoutBody(t *testing.T) {
 func TestInteractionEndedAndUserHandledResult(t *testing.T) {
 	for status, want := range map[string]string{"resolved": "interaction ix_1 was already answered",
 		"dismissed": "interaction ix_1 was dismissed", "expired": "interaction ix_1 expired",
-		"cancelled": "interaction ix_1 was cancelled", "": "no pending interaction ix_1 (use agents_list)"} {
+		"cancelled":  "interaction ix_1 was cancelled",
+		"unreadable": "interaction ix_1 is put away for now: its terminal cannot be read. Nobody answered it, and it comes back by itself if it is still being asked",
+		"":           "no pending interaction ix_1 (use agents_list)"} {
 		if got := InteractionEnded("ix_1", status); got == nil || got.Error() != want {
 			t.Errorf("InteractionEnded(%q) = %v, want %q", status, got, want)
 		}

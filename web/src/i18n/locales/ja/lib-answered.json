@@ -23,6 +23,7 @@
   "ended_dismissed": "このリクエストはコンピューターに戻されたため、回答は届きませんでした",
   "ended_stale": "この承認は失効しているため、実行されませんでした",
   "ended_not_applied": "このリクエストは実行されませんでした",
+  "ended_unreadable": "このコンピューターの画面を読み取れないため、回答は届きませんでした。読み取れたときにまだ質問中なら、また表示します",
   "ended_generic": "このリクエストは終了したため、回答は届きませんでした",
   "elicitation_submitted": "送信済み",
   "elicitation_opened": "リンクを開いて続行",

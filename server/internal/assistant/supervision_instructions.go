@@ -52,7 +52,7 @@ func (s *Service) putSupervisionInstructions(ctx context.Context, machine, id st
 		s.nodeAnnounced(machine, nodeproto.AssistantSystemPrompt), s.sameMachine, s.queryStartOpStatus)
 }
 
-func (s *Service) toneSessionBlock(ctx context.Context, machine, id string, p map[string]any, placed bool) (block, owner string, carries bool) {
+func (s *Service) toneSessionBlock(ctx context.Context, machine, id string, p map[string]any, placed bool) (block, owner string, carries, ownerCleared bool) {
 	return s.supervisionPolicyOf().ToneSessionBlock(ctx, machine, id, p, placed)
 }
 
@@ -170,6 +170,6 @@ func (h *supervisionPolicyHost) ToneRevision(ctx context.Context) assistantwire.
 	return h.s.tonecards().Revision(ctx)
 }
 
-func (h *supervisionPolicyHost) ToneBlock(ctx context.Context, v tonecards.Session) (block, owner string, carries bool) {
-	return h.s.tonecards().SessionBlock(ctx, v)
+func (h *supervisionPolicyHost) ToneBlock(ctx context.Context, v tonecards.Session) (block, owner string, carries, ownerCleared bool) {
+	return h.s.tonecards().SessionBlockCleared(ctx, v)
 }

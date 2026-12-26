@@ -21,7 +21,7 @@ import (
 
 // Verifies default-enabled cross-machine & same-machine cross-harness A2A subagent launches,
 // config opt-outs, permission_mode capping, durable subagent provenance across restarts,
-// peer preservation, and relaypriority.A2ADiscoverable vs a2aTaskEndpointAllowed decoupling without Postgres.
+// peer preservation, and relaypriority.A2ADiscoverable vs A2ATaskEndpointAllowed decoupling without Postgres.
 func TestA2ADefaultSubagentFlowWithoutPostgres(t *testing.T) {
 	s, h, st, parent, peer := memA2AFixture(t)
 	ctx := t.Context()

@@ -1764,6 +1764,303 @@ class DualFormatCatalogGuardTests(unittest.TestCase):
         failures, _, _ = changed_ratchets.check(self.root, base, head_del)
         self.assertTrue(any("removes the generated UI placement catalog" in f for f in failures), failures)
 
+    def test_unverifiable_web_released_defaults_fail_closed(self):
+        # P1 (#42216 follow-up): under catalog.gen.json, replacing a Web literal default with a runtime expression,
+        # omitting defaultVisibility, or using a non-literal compactVisibility / *_COMPACT_DEFAULTS entry must fail
+        # closed instead of yielding None and skipping released-default verification.
+        sources = {p: (ROOT / p).read_text(encoding="utf-8") for p in ratchet.parity_paths(ROOT)}
+        self.assertEqual(parity.snapshot(sources).problems, [])
+
+        # 1. Non-literal / omitted defaultVisibility on a Web binding fails closed in both full and incremental gates.
+        blocks_path = "web/src/views/chat/message-process-blocks-placements.ts"
+        orig_line = '[MESSAGE_WORK_STEPS]: { defaultVisibility: "pinned" as UIPlacementVisibility },'
+        self.assertIn(orig_line, sources[blocks_path])
+        for label, mutated_line in (
+            ("runtime_call", "[MESSAGE_WORK_STEPS]: { defaultVisibility: computeVisibility() },"),
+            ("ternary_expr", '[MESSAGE_WORK_STEPS]: { defaultVisibility: isHidden ? "hidden" : "pinned" },'),
+            ("logical_expr", '[MESSAGE_WORK_STEPS]: { defaultVisibility: "pinned" || "hidden" },'),
+            ("omitted_default", "[MESSAGE_WORK_STEPS]: {},"),
+        ):
+            with self.subTest(case=label):
+                problems = parity.snapshot({
+                    **sources,
+                    blocks_path: sources[blocks_path].replace(orig_line, mutated_line, 1),
+                }).problems
+                for size in ("compact", "regular"):
+                    self.assertIn(
+                        f"web:{size} core/message.process-blocks: core/message.work-steps "
+                        "releases pinned but the client default cannot be verified",
+                        problems,
+                    )
+
+        # 2. Non-literal compactVisibility fails closed on web:compact (never falls back to defaultVisibility).
+        inbox_path = "web/src/views/inbox/inbox-detail-toolbar-placements.ts"
+        compact_target = 'compactVisibility: "more" as UIPlacementVisibility'
+        self.assertIn(compact_target, sources[inbox_path])
+        compact_problems = parity.snapshot({
+            **sources,
+            inbox_path: sources[inbox_path].replace(compact_target, "compactVisibility: computeCompact()", 1),
+        }).problems
+        self.assertIn(
+            "web:compact core/inbox.detail-toolbar: core/inbox.link-task "
+            "releases more but the client default cannot be verified",
+            compact_problems,
+        )
+        self.assertFalse(any("web:regular core/inbox.detail-toolbar: core/inbox.link-task" in p for p in compact_problems))
+
+        # 3. Non-literal entry in *_COMPACT_DEFAULTS fails closed on web:compact (never falls back to base defaults).
+        dir_path = "web/src/views/agents/agents-directory-placements.ts"
+        overlay_target = '[AGENTS_DIR_NEW_AGENT]: "more",'
+        self.assertIn(overlay_target, sources[dir_path])
+        overlay_problems = parity.snapshot({
+            **sources,
+            dir_path: sources[dir_path].replace(overlay_target, "[AGENTS_DIR_NEW_AGENT]: computeCompact(),", 1),
+        }).problems
+        self.assertIn(
+            "web:compact core/agents.directory-actions: core/agents.directory-new-agent "
+            "releases more but the client default cannot be verified",
+            overlay_problems,
+        )
+        self.assertFalse(any("web:regular core/agents.directory-actions: core/agents.directory-new-agent" in p
+                             for p in overlay_problems))
+
+        # 4. Removing bundledHeaderVisibility on core/conversation.header fails closed.
+        header_path = "web/src/views/chat/conversation-header-placements.ts"
+        self.assertIn("function bundledHeaderVisibility", sources[header_path])
+        header_problems = parity.snapshot({
+            **sources,
+            header_path: sources[header_path].replace("function bundledHeaderVisibility", "function removedHeaderHelper", 1),
+        }).problems
+        self.assertTrue(
+            any("core/conversation.header:" in p and "client default cannot be verified" in p for p in header_problems),
+            header_problems,
+        )
+
+        # 5. End-to-end incremental gate catches the Web runtime expression while valid literal changes stay clean.
+        self.write(budgets.PATH, (ROOT / budgets.PATH).read_text(encoding="utf-8"))
+        self.write("web/package-lock.json", (ROOT / "web/package-lock.json").read_text(encoding="utf-8"))
+        self.git("init", "-qb", "main")
+        base = self.commit("Generated catalog baseline")
+        self.write(blocks_path, sources[blocks_path].replace(
+            orig_line, "[MESSAGE_WORK_STEPS]: { defaultVisibility: computeVisibility() },", 1))
+        head_bad = self.commit("Replace Web literal default with runtime expression")
+        failures, _, _ = changed_ratchets.check(self.root, base, head_bad)
+        for size in ("compact", "regular"):
+            self.assertIn(
+                f"web:{size} core/message.process-blocks: core/message.work-steps "
+                "releases pinned but the client default cannot be verified",
+                failures,
+            )
+
+        # Valid literal change (equivalent spelling with satisfies) passes both gates.
+        self.git("reset", "--hard", "-q", base)
+        self.write(blocks_path, sources[blocks_path].replace(
+            orig_line, '[MESSAGE_WORK_STEPS]: { defaultVisibility: "pinned" satisfies UIPlacementVisibility },', 1))
+        head_ok = self.commit("Keep literal pinned default with satisfies annotation")
+        self.assertEqual(self.run_guard()[0], 0)
+        self.assertEqual(changed_ratchets.check(self.root, base, head_ok)[0], [])
+
+    def test_enum_dropping_default_declarations_fails_closed(self):
+        # An enum that previously declared defaultVisibility must never silently stop declaring defaults.
+        sources = {p: (ROOT / p).read_text(encoding="utf-8") for p in ratchet.parity_paths(ROOT)}
+        # 1. Removing defaultVisibility from a declaring Apple enum fails single-tree parity.
+        removed_prop = sources[parity.APPLE_ACTIONS].replace(
+            "public var defaultVisibility: UIPlacementVisibility",
+            "public var removedVisibility: UIPlacementVisibility",
+            1,
+        )
+        with self.assertRaises(parity.PlacementError):
+            parity.snapshot({**sources, parity.APPLE_ACTIONS: removed_prop})
+
+        # 2. Direct policy check: declares_default True -> False fails; False -> True (tightening) passes.
+        key = Key("core/composer.actions", "core/composer.model", "ios", "compact")
+        declared = {key: Default(True, "pinned", False, True)}
+        undeclared = {key: Default(True, "pinned", False, False)}
+        drop_failures = policy.released_failures(declared, undeclared, before_meta=({}, {}), after_meta=({}, {}))
+        self.assertEqual(
+            drop_failures,
+            [f"{key} stopped declaring a client default; released default cannot be verified"],
+        )
+        self.assertEqual(
+            policy.released_failures(undeclared, declared, before_meta=({}, {}), after_meta=({}, {})),
+            [],
+        )
+
+        # 3. End-to-end merge gate: renaming ComposerActionPlacement and dropping defaultVisibility so
+        #    apple_registry flips declares_defaults from True to False is rejected for every entry.
+        self.write(budgets.PATH, (ROOT / budgets.PATH).read_text(encoding="utf-8"))
+        self.git("init", "-qb", "main")
+        base = self.commit("Baseline with ComposerActionPlacement declaring defaults")
+        renamed_actions = (
+            sources[parity.APPLE_ACTIONS]
+            .replace("ComposerActionPlacement", "RenamedComposerPlacement")
+            .replace("public var defaultVisibility: UIPlacementVisibility",
+                     "public var removedVisibility: UIPlacementVisibility", 1)
+        )
+        renamed_hub = sources[parity.APPLE_READERS["ios"]].replace("ComposerActionPlacement", "RenamedComposerPlacement")
+        self.write(parity.APPLE_ACTIONS, renamed_actions)
+        self.write(parity.APPLE_READERS["ios"], renamed_hub)
+        head = self.commit("Drop defaultVisibility by renaming enum into non-declaring branch")
+        failures, _, _ = changed_ratchets.check(self.root, base, head)
+        self.assertIn(
+            "ios:compact core/composer.actions: core/composer.model "
+            "stopped declaring a client default; released default cannot be verified",
+            failures,
+        )
+        self.assertIn(
+            "ios:regular core/composer.actions: core/composer.model "
+            "stopped declaring a client default; released default cannot be verified",
+            failures,
+        )
+
+    def test_released_order_compares_effective_permuted_entries(self):
+        # P2 (#42216 follow-up): deleting an ID from released order while it stays in entries changes the effective
+        # permuted order (view.go:permute) and must be reported, rather than intersecting only order IDs.
+        from ui_governance.catalog import RegionScopeState
+
+        region, scope = "core/test.region", "web:regular"
+        entries = ("core/test.a", "core/test.b", "core/test.c")
+
+        def order_failures(old_state, new_state):
+            return policy.released_failures(
+                {}, {},
+                before_meta=({}, {(region, scope): old_state}),
+                after_meta=({}, {(region, scope): new_state}),
+            )
+
+        # 1. Removing 'c' from order [b, c, a] -> [b, a] while entries stay [a, b, c] changes permute output
+        #    from [b, c, a] to [b, a, c] (previously missed because shared order IDs were [b, a] == [b, a]).
+        old_bca = RegionScopeState("overflow", None, None, ("core/test.b", "core/test.c", "core/test.a"), entries)
+        new_ba = RegionScopeState("overflow", None, None, ("core/test.b", "core/test.a"), entries)
+        problems = order_failures(old_bca, new_ba)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("changes immutable released order", problems[0])
+        self.assertIn("['core/test.b', 'core/test.c', 'core/test.a'] -> ['core/test.b', 'core/test.a', 'core/test.c']",
+                      problems[0])
+
+        # 2. Clearing order completely ([b, c, a] -> ()) falls back to entries [a, b, c] and must be reported.
+        new_empty = RegionScopeState("overflow", None, None, (), entries)
+        problems = order_failures(old_bca, new_empty)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("['core/test.b', 'core/test.c', 'core/test.a'] -> ['core/test.a', 'core/test.b', 'core/test.c']",
+                      problems[0])
+
+        # 3. Reordering entries directly when order is omitted must also be reported.
+        old_plain = RegionScopeState("overflow", None, None, (), entries)
+        new_plain_swapped = RegionScopeState("overflow", None, None, (), ("core/test.c", "core/test.b", "core/test.a"))
+        problems = order_failures(old_plain, new_plain_swapped)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("['core/test.a', 'core/test.b', 'core/test.c'] -> ['core/test.c', 'core/test.b', 'core/test.a']",
+                      problems[0])
+
+        # 4. Valid changes still pass:
+        #    - adding a brand-new entry 'd' (appended or omitted from order)
+        entries_with_d = (*entries, "core/test.d")
+        self.assertEqual(order_failures(
+            old_bca, RegionScopeState("overflow", None, None, ("core/test.b", "core/test.c", "core/test.a", "core/test.d"), entries_with_d)
+        ), [])
+        self.assertEqual(order_failures(
+            old_bca, RegionScopeState("overflow", None, None, ("core/test.b", "core/test.c", "core/test.a"), entries_with_d)
+        ), [])
+        #    - retiring an entry from both entries and order
+        self.assertEqual(order_failures(
+            old_bca, RegionScopeState("overflow", None, None, ("core/test.c", "core/test.a"), ("core/test.a", "core/test.c"))
+        ), [])
+        #    - omitting a trailing entry whose permute position is already unchanged ([b, a, c] -> [b, a] on [a, b, c])
+        old_bac = RegionScopeState("overflow", None, None, ("core/test.b", "core/test.a", "core/test.c"), entries)
+        self.assertEqual(order_failures(old_bac, new_ba), [])
+
+        # 5. End-to-end through catalog.gen.json and changed_ratchets.check:
+        #    removing a middle entry from released.order while keeping it in entries is caught.
+        self.write(budgets.PATH, (ROOT / budgets.PATH).read_text(encoding="utf-8"))
+        doc = json.loads((ROOT / parity.CATALOG_GEN).read_text(encoding="utf-8"))
+        usage_region = next(r for r in doc["regions"] if r["region_id"] == "core/usage.popover")
+        # Entries in catalog.gen.json start with [refresh, view-toggle, scale-toggle, ...]; put scale-toggle first in base.
+        base_order = list(usage_region["scopes"]["web:regular"]["released"]["order"])
+        target_id = base_order[1]
+        reordered = [target_id] + [item for item in base_order if item != target_id]
+        usage_region["scopes"]["web:regular"]["released"]["order"] = reordered
+        self.write(parity.CATALOG_GEN, json.dumps(doc, indent=2) + "\n")
+        self.git("init", "-qb", "main")
+        base = self.commit("Baseline with explicit permuted order")
+
+        # Drop target_id from order while keeping it in entries: permute moves it back to index 1.
+        doc_dropped = json.loads(json.dumps(doc))
+        usage_dropped = next(r for r in doc_dropped["regions"] if r["region_id"] == "core/usage.popover")
+        usage_dropped["scopes"]["web:regular"]["released"]["order"] = [item for item in reordered if item != target_id]
+        self.write(parity.CATALOG_GEN, json.dumps(doc_dropped, indent=2) + "\n")
+        head = self.commit("Remove entry from released order while keeping it in entries")
+        failures, _, _ = changed_ratchets.check(self.root, base, head)
+        self.assertTrue(
+            any("web:regular core/usage.popover changes immutable released order" in f for f in failures),
+            failures,
+        )
+
+    def test_compact_defaults_spread_must_reference_binding_entries_table(self):
+        # P2 (#42365 follow-up): spreading another table (or anything other than the exact identifier
+        # referenced by the binding's entries table, or spreading after an explicit override) in
+        # *_COMPACT_DEFAULTS must fail closed instead of silently falling back to base defaults.
+        sources = {p: (ROOT / p).read_text(encoding="utf-8") for p in ratchet.parity_paths(ROOT)}
+        dir_path = "web/src/views/agents/agents-directory-placements.ts"
+        orig_spread = "...AGENTS_DIRECTORY_DEFAULTS,"
+        self.assertIn(orig_spread, sources[dir_path])
+
+        # 1. Existing syntax (spreading the binding's entries table first) passes.
+        self.assertEqual(parity.snapshot(sources).problems, [])
+
+        # 2. Spreading a different table, a call expression, or spreading after an override fails closed.
+        orig_compact_block = (
+            "export const AGENTS_DIRECTORY_COMPACT_DEFAULTS: Readonly<Record<AgentsDirectoryEntryID, UIPlacementVisibility>> = {\n"
+            "  ...AGENTS_DIRECTORY_DEFAULTS,\n"
+            '  [AGENTS_DIR_NEW_AGENT]: "more",\n'
+            "};"
+        )
+        self.assertIn(orig_compact_block, sources[dir_path])
+        other_table_block = (
+            "const OTHER_DEFAULTS: Readonly<Record<AgentsDirectoryEntryID, UIPlacementVisibility>> = {\n"
+            "  ...AGENTS_DIRECTORY_DEFAULTS,\n"
+            '  [AGENTS_DIR_SEARCH]: "hidden",\n'
+            "};\n\n"
+            + orig_compact_block.replace(orig_spread, "...OTHER_DEFAULTS,", 1)
+        )
+        reordered_spread_block = (
+            "export const AGENTS_DIRECTORY_COMPACT_DEFAULTS: Readonly<Record<AgentsDirectoryEntryID, UIPlacementVisibility>> = {\n"
+            '  [AGENTS_DIR_NEW_AGENT]: "more",\n'
+            "  ...AGENTS_DIRECTORY_DEFAULTS,\n"
+            "};"
+        )
+        for label, mutated_text in (
+            ("different_table", sources[dir_path].replace(orig_compact_block, other_table_block, 1)),
+            ("call_expression", sources[dir_path].replace(orig_spread, "...getCompactDefaults(),", 1)),
+            ("spread_after_override", sources[dir_path].replace(orig_compact_block, reordered_spread_block, 1)),
+            ("inline_entries_binding", sources[dir_path].replace(
+                "entries: AGENTS_DIRECTORY_DEFAULTS,",
+                'entries: { [AGENTS_DIR_SEARCH]: "pinned" },',
+                1,
+            )),
+        ):
+            with self.subTest(case=label), self.assertRaisesRegex(
+                parity.PlacementError, "unsupported compact defaults spread"
+            ):
+                parity.snapshot({**sources, dir_path: mutated_text})
+
+        # 3. End-to-end full ratchet and incremental merge gate both fail closed on a different spread table,
+        #    while the unmodified binding stays clean.
+        self.write(budgets.PATH, (ROOT / budgets.PATH).read_text(encoding="utf-8"))
+        self.write("web/package-lock.json", (ROOT / "web/package-lock.json").read_text(encoding="utf-8"))
+        self.git("init", "-qb", "main")
+        base = self.commit("Baseline with matching compact defaults spread")
+        self.assertEqual(self.run_guard()[0], 0)
+        self.assertEqual(changed_ratchets.check(self.root, base, base)[0], [])
+
+        self.write(dir_path, sources[dir_path].replace(orig_compact_block, other_table_block, 1))
+        head_bad = self.commit("Spread a different table in compact defaults")
+        code, out = self.run_guard()
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("unsupported compact defaults spread", out)
+        with self.assertRaisesRegex(changed_ratchets.CheckError, "unsupported compact defaults spread"):
+            changed_ratchets.check(self.root, base, head_bad)
+
 
 if __name__ == "__main__":
     unittest.main()

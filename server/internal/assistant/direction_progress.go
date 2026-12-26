@@ -165,14 +165,10 @@ func (s *Service) directionNameRoutes() {
 
 // directionOf is a copy of direction id's record, nil when it has none or the records cannot be read.
 func (s *Service) directionOf(id string) *direction {
-	b := &s.directions
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.directionsLocked(context.Background()) || b.m[id] == nil {
-		return nil
+	if d, ok, loaded := s.directionSnapshot(context.Background(), id); loaded && ok {
+		return &d
 	}
-	cp := *b.m[id]
-	return &cp
+	return nil
 }
 
 // directionSessionNames uses the same canonical resolver as the tree without opening

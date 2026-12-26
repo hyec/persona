@@ -34,13 +34,13 @@ func (n *Node) traexThreadIn(id string, pass *codexListPass) (codexAppThread, bo
 	if !ok {
 		return codexAppThread{}, false
 	}
-	t.includeRunning = true
+	t.includeRunning, t.rebuildOnChange = true, true
 	return t, traex.Conversation(traex.Thread{ID: t.ID, Source: t.Source})
 }
 
 func (n *Node) traexThread(id string) (codexAppThread, bool) {
 	t, ok := n.traexThreads()[id]
-	t.includeRunning = true
+	t.includeRunning, t.rebuildOnChange = true, true
 	return t, ok && traex.Conversation(traex.Thread{ID: t.ID, Source: t.Source})
 }
 

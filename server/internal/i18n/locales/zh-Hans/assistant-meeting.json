@@ -19,6 +19,7 @@
   "asks_full": "这场会已经有 {max} 个问题了。",
   "ask_busy": "正在回答两个问题，等其中一个答完再问。",
   "meeting_ended": "这场会议已经结束，请在会后对话里继续。",
+  "room_send_unavailable": "这个会议室的录音还没准备好，消息先没发出去，请稍后再试。",
   "bad_private": "private 只能是 true 或 false。",
   "bad_title": "标题只能是一行，最多 200 个字。",
   "not_meeting": "这条录音不是会议。",

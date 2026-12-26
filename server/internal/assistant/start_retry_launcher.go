@@ -252,9 +252,11 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 	// not carry the old host into the replacement pair.
 	effort, speed, runtime, channel, host := models.RetrySwitchBinding(
 		t.Effort, t.Speed, t.Runtime, t.Channel, t.Host, from, name)
+	var agent models.StartAgent
 	resolved, _, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
 		Draft:   assistantwire.LaunchDraftInput{Machine: m.ID, Host: host, Launcher: name, Model: model, ReadonlyWork: t.Readonly, LegacyPermissionMode: t.Permission, Todo: t.TodoID},
 		DraftFn: launchadapt.DraftFromTaskPlan, SkipModelDefaults: model == "", FailClosedReadonly: true, Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+		OutAgent: &agent,
 	}.WithPlacementHealth())
 	if err != nil {
 		if lr, ok := errors.AsType[*assistantwire.LaunchRefusalError](err); ok && lr.Code == assistantwire.LaunchFailInvalid {
@@ -266,7 +268,9 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 		return retryRefused{i18n.Err("assistant-tasks.retry_launcher_unusable", i18n.Args{
 			"launcher": name, "machine": machine, "reason": r.Error, "launchers": alternatives()})}
 	}
-	agent := models.StartAgent{Agent: resolved.Runtime, AutoAccept: resolved.Runtime == "claude"}
+	if agent.Agent == "" {
+		agent = models.StartAgent{Agent: resolved.Runtime, AutoAccept: resolved.Runtime == "claude"}
+	}
 	if l, ok := s.models().ManagedOn(ctx, m.ID, name); ok {
 		agent.Source, agent.AutoAccept = "persona", agent.AutoAccept || l.AgentType() == "claude"
 	}
@@ -274,7 +278,7 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 	t.Launcher, t.Model, t.Tier = name, model, ""
 	t.LauncherDefaultModel = model == ""
 	t.Effort, t.Speed, t.Runtime, t.Channel, t.Host = effort, speed, runtime, channel, host
-	modes := models.StartTakesModes(agent.Agent)
+	modes := agent.TakesModes()
 	if !models.StartTakesEffort(agent.Agent) {
 		t.Effort = ""
 	}
@@ -282,9 +286,8 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 		if agent.AllowAll() {
 			t.Permission = "bypassPermissions"
 		} else {
-			// Settled again, as task_plan settles it, only for another agent than the one that failed, or when the
-			// mode is what Allow all gave that one (Claude Code's, Auto Accept's): the same agent keeps the task's own.
-			if t.RetryFromAgent != agent.Agent || t.RetryFromAllowAll {
+			// A same-agent retry can switch to a launcher that takes no mode. Keep read-only intent separate.
+			if t.RetryFromAgent != agent.Agent || t.RetryFromAllowAll || !modes && !t.Readonly {
 				t.Permission = ""
 			}
 			t.normalizeReadonlyPermission(readonlyModeOf(s.settings(ctx)))

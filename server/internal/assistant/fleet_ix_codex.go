@@ -129,7 +129,7 @@ type codexPublisher struct{ s *Service }
 func (c codexPublisher) Record(ix proto.Interaction)   { c.s.record(ix) }
 func (c codexPublisher) TellApps(ix proto.Interaction) { c.s.tellApps(ix) }
 func (c codexPublisher) Show(ix proto.Interaction)     { c.s.show(ix) }
-func (c codexPublisher) AskBack(ix proto.Interaction)  { go c.s.larkModule().AskBack(ix, resumeGrace) }
+func (c codexPublisher) AskBack(ix proto.Interaction)  { go c.s.larkModule().AskBack(ix) }
 func (c codexPublisher) Announce(ix proto.Interaction) { c.s.announce(ix) }
 
 func hasOwnedNativeCall(m map[string]*pending, ix proto.Interaction) bool {

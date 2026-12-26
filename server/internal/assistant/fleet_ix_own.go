@@ -76,13 +76,13 @@ func interactionEndedReceipt(s *Service, ctx context.Context, id string) assista
 }
 
 func (s *Service) endedStatus(ctx context.Context, id string, err error) string {
-	return string(endedReceipt(s, ctx, id, err).Status)
+	return endedReceipt(s, ctx, id, err).ToolStatus()
 }
 
 // interactionOutcome is how an interaction that is no longer pending ended, from the history: resolved, dismissed,
-// expired, cancelled; "" when the history has none.
+// expired, cancelled, unreadable; "" when the history has none.
 func (s *Service) interactionOutcome(ctx context.Context, id string) string {
-	return string(interactionEndedReceipt(s, ctx, id).Status)
+	return interactionEndedReceipt(s, ctx, id).ToolStatus()
 }
 
 // ---- the assistant's own questions and cards ----

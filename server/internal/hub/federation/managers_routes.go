@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -92,6 +94,7 @@ type managerInfo struct {
 	AssistantNewSegment     bool `json:"assistant_new_segment"`
 	AssistantSegments       bool `json:"assistant_segments"`
 	AssistantDirectionClear bool `json:"assistant_direction_clear"`
+	AssistantTimelineV1     bool `json:"assistant_timeline_v1"`
 	// UIPlacementsV1 is this manager's private placement read/write support on its current connection.
 	UIPlacementsV1 bool `json:"ui_placements_v1,omitempty"`
 	// TasksContractsV1 is this manager's active Core Task contract.
@@ -118,6 +121,23 @@ type managerInfo struct {
 	// SessionsContentSearch: online and named devicewire.ContentSearchCapability, so this manager's
 	// GET /api/v1/sessions/content-search fans sessions.search out to its own computers (#757 step 2 PR D).
 	SessionsContentSearch bool `json:"sessions_content_search,omitempty"`
+}
+
+// ApplyManagerCapabilities projects an online manager's own reported bus capabilities onto its roster entry.
+// Offline or installing managers skip this step so omitted capability fields stay absent on the wire.
+func ApplyManagerCapabilities(m *ManagerInfo, caps []string) {
+	m.NeedsUpdate = !slices.Contains(caps, assistantwire.CapabilityConfigOwn)
+	m.CountsView = slices.Contains(caps, assistantwire.CapabilityCountsView)
+	m.IntegrationsProjectionV1 = slices.Contains(caps, assistantwire.CapabilityIntegrationsProjection)
+	m.CapabilitiesCatalogV1 = slices.Contains(caps, assistantwire.CapabilityCatalogV1)
+	m.FeedTail = slices.Contains(caps, assistantwire.CapabilityFeedTail)
+	m.ExtensionInfoAccessScoped = slices.Contains(caps, assistantwire.CapabilityExtensionInfoAccessScoped)
+	m.AssistantNewSegment = slices.Contains(caps, assistantwire.CapabilityAssistantNewSegment)
+	m.AssistantSegments = slices.Contains(caps, assistantwire.CapabilityAssistantSegments)
+	m.AssistantDirectionClear = slices.Contains(caps, assistantwire.CapabilityAssistantDirectionClear)
+	m.AssistantTimelineV1 = slices.Contains(caps, assistantwire.CapabilityAssistantTimelineV1)
+	m.UIPlacementsV1 = slices.Contains(caps, assistantwire.CapabilityUIPlacementsV1)
+	m.SessionsContentSearch = slices.Contains(caps, devicewire.ContentSearchCapability)
 }
 
 // ManagerBotConflict identifies the managers sharing a bot, without exposing the bot's account ID to clients.

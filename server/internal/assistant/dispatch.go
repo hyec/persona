@@ -216,12 +216,14 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	callerCeiling, callerCeilingSource := s.callerCapabilityCeiling(ctx, machine, session)
 	launch.CallerCeiling, launch.CallerCeilingSource = callerCeiling, callerCeilingSource
 	var resolved assistantwire.ResolvedLaunchWire
+	var fit models.StartAgent
 	var refused error
 	if !s.dispatchRetry(sctx, source, string(a.MessageID)) {
 		var rerr error
 		resolved, _, rerr = s.models().ResolveLaunch(sctx, models.LaunchResolveReq{
 			Draft:   assistantwire.LaunchDraftInput{Machine: am.ID, Workdir: a.Cwd, Branch: launch.Branch, Preset: launch.Tier, Runtime: launch.Runtime, Channel: launch.Channel, Launcher: launch.Launcher, Model: launch.Model, Effort: launch.Effort, Speed: launch.Speed, Capability: launch.Capability},
 			DraftFn: launchadapt.DraftFromDispatchStart, EntryPoint: "dispatch_start", Target: &am, RequireCompatibleEffort: true,
+			OutAgent:               &fit,
 			Caller:                 assistantwire.LaunchCallerInput{Ceiling: callerCeiling, CeilingSource: callerCeilingSource, ParentMachine: machine, ParentSession: session, Outbound: "allowed"},
 			IgnorePresetPermission: true, AllowUnlistedExplicitLauncher: true, AllowManagedAgyReadonly: true, FailClosedReadonly: true,
 		})
@@ -269,7 +271,7 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	if resolved.Runtime == "" && launch.Resolved != nil {
 		resolved = *launch.Resolved
 	}
-	s.models().ApplyResolvedToParams(sctx, resolved, params)
+	s.models().ApplyResolvedToParams(sctx, resolved, params, fit)
 	if resolved.Capability != "readonly" && resolved.Sources.Capability != "explicit" && dispatchcap.Covers(callerCeiling, "full") {
 		delete(params, "permission_mode")
 		dispatchAllowAll(sctx, s, am, cmp.Or(resolved.LegacyLauncher, a.Launcher), params)
@@ -576,7 +578,7 @@ func dispatchAllowAll(ctx context.Context, s *Service, am Device, launcher strin
 	}
 	probe := maps.Clone(params)
 	_, fit, err := s.models().FitLauncher(ctx, am, models.StartPick{Launcher: strings.TrimSpace(launcher)}, probe)
-	if err != nil || probe["launcher"] != params["launcher"] || !models.StartTakesModes(fit.Agent) || !fit.AllowAll() {
+	if err != nil || probe["launcher"] != params["launcher"] || !fit.AllowAll() || fit.StartMode(proto.ModeBypass) == "" {
 		return
 	}
 	params["permission_mode"] = "bypassPermissions"

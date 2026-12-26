@@ -711,6 +711,56 @@ public nonisolated struct TaskModelName: RawRepresentable, Codable, Hashable, Se
     }
 }
 
+/// A preset or collaboration role handle by its id (dev, fast, review, ...), as the launch names it.
+/// It encodes as the bare string.
+public nonisolated struct TaskPresetName: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// A reasoning effort level (low, medium, high, ...), as the launch names it.
+/// It encodes as the bare string.
+public nonisolated struct TaskEffortName: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
 /// Who the plan names for a task no Agent has worked on: `planned_run` of the task on GET /api/v1/tasks/{id}. The
 /// launch the manager worked out when it made the plan; placement may still move it. Absent once an Agent works on
 /// the task, on a closed task, without a plan, for an extension's token and from older managers.
@@ -720,17 +770,26 @@ public nonisolated struct TaskPlannedRun: Codable, Hashable, Sendable {
     public var runtime: TaskRuntimeName
     /// Absent when the launch names none.
     public var model: TaskModelName?
+    /// The preset or collaboration role handle resolved for the launch; absent when none is resolved.
+    public var preset: TaskPresetName?
+    /// The reasoning effort level chosen or configured for the launch; absent when the launch uses its own default or
+    /// names none.
+    public var effort: TaskEffortName?
 
-    public init(machineId: MachineID = MachineID(""), runtime: TaskRuntimeName = TaskRuntimeName(""), model: TaskModelName? = nil) {
+    public init(machineId: MachineID = MachineID(""), runtime: TaskRuntimeName = TaskRuntimeName(""), model: TaskModelName? = nil, preset: TaskPresetName? = nil, effort: TaskEffortName? = nil) {
         self.machineId = machineId
         self.runtime = runtime
         self.model = model
+        self.preset = preset
+        self.effort = effort
     }
 
     enum CodingKeys: String, CodingKey {
         case machineId = "machine_id"
         case runtime
         case model
+        case preset
+        case effort
     }
 
     public init(from decoder: Decoder) throws {
@@ -738,6 +797,8 @@ public nonisolated struct TaskPlannedRun: Codable, Hashable, Sendable {
         self.machineId = try c.decode(MachineID.self, forKey: .machineId)
         self.runtime = try c.decode(TaskRuntimeName.self, forKey: .runtime)
         self.model = try c.decodeIfPresent(TaskModelName.self, forKey: .model)
+        self.preset = try c.decodeIfPresent(TaskPresetName.self, forKey: .preset)
+        self.effort = try c.decodeIfPresent(TaskEffortName.self, forKey: .effort)
     }
 }
 

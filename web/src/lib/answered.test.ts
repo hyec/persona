@@ -113,6 +113,7 @@ describe("endedText", () => {
     expect(endedText("cancelled")).toContain("撤回");
     expect(endedText("cancelled", "approval_stale")).toContain("失效");
     expect(endedText("cancelled", "approval_not_applied")).toContain("未执行");
+    expect(endedText("cancelled", "terminal_unreadable")).toMatch(/读不到.*还在问会再出现/);
     expect(endedText(undefined)).toContain("已结束");
   });
 });

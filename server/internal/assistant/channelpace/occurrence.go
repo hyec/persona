@@ -187,6 +187,9 @@ func ReconcileCatchUp(
 	}
 	var gone []*channel.Ask
 	for _, a := range asks {
+		if !a.AwayAt.IsZero() {
+			continue // its card is put away, or just back: AnswerAsk sees to it
+		}
 		current, ok := pending[a.ID]
 		replaced := ok && !a.CreatedAt.IsZero() && !current.CreatedAt.IsZero() && a.CreatedAt.Before(current.CreatedAt)
 		if !ok || replaced {

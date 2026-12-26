@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { ApiError, enc, errorText } from "./api";
 import { answerLines, endedText, type Resolution, type ResolveResult } from "./answered";
 import { fields } from "./elicitation";
-import { interactionCanAnswer } from "./answer-target";
+import { handsBackOnly, interactionCanAnswer } from "./answer-target";
 import { apiOp } from "./ops";
 import { endInteraction, markCardAnswerQueued, getSession, keepDelegated, useStore } from "./store";
 import { isSecretHandoff, isSecretRun, secretRunInput } from "./tool-detail";
@@ -109,7 +109,8 @@ function sameAnswer(a: unknown, b: unknown): boolean {
 export function answerCard(ix: Interaction, body: Resolution, from: AnswerFrom = {}): Promise<CardAnswer> {
   // a card a task's supervisor holds is the supervisor's until it passes it up (lib/supervisor-held.ts): no page answers it
   if (supervisorHeld(ix)) return Promise.resolve({ ok: false, error: t("chat-delegate.supervisor_held_refused") });
-  if (!interactionCanAnswer(ix, getSession(ix.machine_id, ix.session_id)) && !workCardLocalResolution(ix, body) && !sessionReviewResolution(ix, body)) {
+  if (!interactionCanAnswer(ix, getSession(ix.machine_id, ix.session_id)) && !workCardLocalResolution(ix, body) && !sessionReviewResolution(ix, body)
+    && !(body.dismiss === true && handsBackOnly(ix))) {
     return Promise.resolve({ ok: false, error: t("chat-interactions.approve_not_allowed") });
   }
   if (isSecretRun(ix) && !isSecretRunAnswer(body)) return Promise.resolve({ ok: false, error: t("chat-interactions.secret_run_card_only") });

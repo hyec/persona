@@ -57,10 +57,10 @@ func TestDirectPromptPrepareTracksTheProfile(t *testing.T) {
 	if n.localSystemLayer(cwd, main) != main.systemLayer() {
 		t.Fatal("a changed guide replaced the manager policy")
 	}
-	delete(params, "supervision_reference")
+	params["prompt_profile"] = "standard"
 	cwd = prepare(params)
-	if _, err := os.Stat(ref); !os.IsNotExist(err) || n.preparedPrompt(cwd).direct || n.localSystemLayer(cwd, main) != main.systemLayer() {
-		t.Fatalf("standard prepare kept the direct profile: %v %v", err, n.preparedPrompt(cwd).direct)
+	if got, err := os.ReadFile(ref); err != nil || string(got) != "the complete policy" || n.preparedPrompt(cwd).direct || n.localSystemLayer(cwd, main) != main.systemLayer() {
+		t.Fatalf("standard prepare failed: %q %v %v", got, err, n.preparedPrompt(cwd).direct)
 	}
 }
 

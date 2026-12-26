@@ -3,7 +3,8 @@
 // history tab switcher, history refresh, and selection actions under Option A per-client scopes
 // (`web:regular` / `web:compact`), while preserving unadopted pre-upgrade baselines with zero surprise.
 import type { PublicPlacements } from "../../lib/ui-placements-client";
-import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
+import type { UIPlacementFormFactor } from "../../lib/ui-placements-projection";
+import { resolveRegionPlacements, type ReleasedRegionSpec } from "../../lib/ui-placements-resolve";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
 import type { UIPlacementVisibility } from "../../lib/ui-placements-wire";
 
@@ -53,7 +54,7 @@ const BUNDLED_LIST_ORDER: readonly InboxListControlID[] = [
 ];
 
 export interface ProjectedInboxListToolbar {
-  /** Adopted visible entries in projected order (capped by Limit when configured), or bundled defaults when absent. */
+  /** Visible entries in projected order (region limit is ignored on Web because Inbox list has no More menu). */
   visible: readonly InboxListToolbarEntryID[];
   /** Visible list-column controls (`search`, `filters`, `folders`) in projected render order. */
   listOrder: readonly InboxListControlID[];
@@ -64,7 +65,6 @@ export interface ProjectedInboxListToolbar {
   showHistory: boolean;
   showHistoryRefresh: boolean;
   showSelectionActions: boolean;
-  limit?: number;
 }
 
 const BUNDLED_FALLBACK: ProjectedInboxListToolbar = {
@@ -79,22 +79,29 @@ const BUNDLED_FALLBACK: ProjectedInboxListToolbar = {
   showSelectionActions: true,
 };
 
+export function releasedInboxListToolbarSpec(): ReleasedRegionSpec<InboxListToolbarEntryID> {
+  return {
+    regionId: INBOX_LIST_TOOLBAR_REGION,
+    countRule: "none",
+    entries: BUNDLED_VISIBLE.map((id) => ({
+      id,
+      visibility: inboxListToolbarPlacementBinding.entries[id].defaultVisibility,
+    })),
+  };
+}
+
 export function projectInboxListToolbar(
   placements: PublicPlacements | undefined,
   formFactor: UIPlacementFormFactor,
 ): ProjectedInboxListToolbar {
   if (!placements) return BUNDLED_FALLBACK;
-  const bucket = projectUIPlacements(
-    placements.layout,
-    placements.recommendation,
-    webUIPlacementScope(formFactor),
-  ).find((item) => item.region_id === INBOX_LIST_TOOLBAR_REGION);
-  if (!bucket) return BUNDLED_FALLBACK;
+  const resolved = resolveRegionPlacements(placements, formFactor, releasedInboxListToolbarSpec());
+  if (!resolved.fromServerResolved && !resolved.hasBucket) return BUNDLED_FALLBACK;
 
   const adoptedIds = new Set<InboxListToolbarEntryID>();
   const rawVisible: InboxListToolbarEntryID[] = [];
-  for (const entry of bucket.entries ?? []) {
-    if (!entry.binding?.hosts.includes("web") || !KNOWN_ENTRIES.has(entry.id)) continue;
+  for (const entry of resolved.entries) {
+    if (!KNOWN_ENTRIES.has(entry.id)) continue;
     const id = entry.id as InboxListToolbarEntryID;
     adoptedIds.add(id);
     if (entry.visibility === "pinned") {
@@ -103,10 +110,9 @@ export function projectInboxListToolbar(
   }
   if (!adoptedIds.size) return BUNDLED_FALLBACK;
 
-  const cap = bucket.limit !== undefined && bucket.limit >= 0 ? bucket.limit : undefined;
-  const visible = cap !== undefined ? rawVisible.slice(0, cap) : rawVisible;
+  // Inbox list toolbar has no More/overflow menu on Web, so region limits never remove controls.
+  const visible = rawVisible;
   const visibleSet = new Set<InboxListToolbarEntryID>(visible);
-  // Entries absent from an older frozen baseline keep their bundled default (`pinned`) until adopted.
   const isShown = (id: InboxListToolbarEntryID) => (adoptedIds.has(id) ? visibleSet.has(id) : true);
 
   const listOrder = visible.filter((id): id is InboxListControlID => LIST_CONTROL_IDS.has(id));
@@ -126,6 +132,5 @@ export function projectInboxListToolbar(
     showHistory: isShown(INBOX_HISTORY),
     showHistoryRefresh: isShown(INBOX_HISTORY_REFRESH),
     showSelectionActions: isShown(INBOX_SELECTION_ACTIONS),
-    limit: bucket.limit,
   };
 }

@@ -225,7 +225,6 @@ func (s *Service) wasEscalated(ctx context.Context, ix proto.Interaction) bool {
 func userApproval(ix proto.Interaction) string                 { return ownercard.Approval(ix) }
 func permissionClass(ix proto.Interaction) proto.DecisionClass { return ownercard.PermissionClass(ix) }
 func readOnlyCommand(ix proto.Interaction) bool                { return shellread.PermissionCard(ix) }
-func userScreen(ix proto.Interaction) string                   { return ownercard.Screen(ix) }
 func supervisedScreen(ix proto.Interaction) bool               { return ownercard.SupervisedScreen(ix) }
 func safeScreenDialog(ix proto.Interaction) bool               { return ownercard.SafeScreenDialog(ix) }
 

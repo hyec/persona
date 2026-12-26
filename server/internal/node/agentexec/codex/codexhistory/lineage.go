@@ -90,8 +90,9 @@ func Segments(home string, t Thread, open RolloutOpener) ([]Segment, error) {
 			f, err = os.Open(p + ".zst")
 		}
 		if err != nil {
-			// App-only histories may have already discarded the rollout.
-			if len(out) == 1 && os.IsNotExist(err) {
+			// App-only histories may have already discarded a plain rollout,
+			// but a missing continuation must fail closed so untruncated base turns never leak.
+			if len(out) == 1 && os.IsNotExist(err) && !codexdesktop.IsContinuationPath(p) {
 				return []Segment{{ID: t.ID}}, nil
 			}
 			return nil, err

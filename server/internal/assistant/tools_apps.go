@@ -256,7 +256,7 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 	if c.Assistant || c.SessionID == self {
 		// The card may already be gone because the user resolved it. Say so, with the result, instead of telling the
 		// reviewer that only the user can answer it.
-		if err := s.reviewerClosedCard(strings.TrimSpace(a.InteractionID)); err != nil {
+		if err := s.reviewerClosedCard(ctx, strings.TrimSpace(a.InteractionID)); err != nil {
 			return "", err
 		}
 		return "", errors.New("that interaction belongs to an assistant conversation; only the user answers it")
@@ -264,14 +264,13 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 	id := strings.TrimSpace(a.InteractionID)
 	var got struct {
 		Interaction proto.Interaction `json:"interaction"`
-		OK          bool              `json:"ok"`
-		Status      string            `json:"status"`
+		assistantwire.InteractionResolveReceipt
 	}
 	if err := s.appCall(ctx, AppInteractions, assistantwire.InteractionsGet, map[string]any{"interaction_id": id}, &got); err != nil {
 		return "", err
 	}
 	if !got.OK {
-		return "", interactionEnded(id, got.Status)
+		return "", interactionEnded(id, got.ToolStatus())
 	}
 	ix := got.Interaction
 	approval := ix.Kind == proto.IxPermission || ix.Kind == proto.IxPlan
@@ -401,7 +400,7 @@ func (s *Service) answerApprovalCard(ctx context.Context, self string, ix proto.
 
 // answerScreenCard is interaction_answer on terminal dialog ix (a screen card): only the conversation supervising its
 // task that it was handed to (or the main conversation) may pick its option, as it allows a permission
-// (answerApprovalCard), and not one that is the user's (userScreen). The option is named as a question's is (answers:
+// (answerApprovalCard), and not one that is the user's (ownercard.Screen). The option is named as a question's is (answers:
 // the dialog's question → an option's label, or its number), or with allow for a yes/no dialog (its first option
 // starting "Yes", or "No").
 func (s *Service) answerScreenCard(ctx context.Context, self string, ix proto.Interaction, answers json.RawMessage, allow *bool, reason string) (string, error) {
@@ -433,7 +432,7 @@ func (s *Service) answerScreenCard(ctx context.Context, self string, ix proto.In
 // A user resolution names the user and the result. Any other recorded ending uses
 // interactionEnded. nil when the history has no ending, so a still-pending card keeps
 // the assistant-conversation refusal.
-func (s *Service) reviewerClosedCard(id string) error {
+func (s *Service) reviewerClosedCard(ctx context.Context, id string) error {
 	status, res, ended := s.outcome(id)
 	if !ended {
 		return nil
@@ -441,7 +440,7 @@ func (s *Service) reviewerClosedCard(id string) error {
 	if status == "resolved" && res.AnsweredBy == "" && !res.Dismiss && !res.Cancel {
 		return fmt.Errorf("interaction %s was already handled by the user: %s", id, cardpolicy.UserHandledResult(res))
 	}
-	return interactionEnded(id, status)
+	return interactionEnded(id, s.interactionOutcome(ctx, id))
 }
 
 var (

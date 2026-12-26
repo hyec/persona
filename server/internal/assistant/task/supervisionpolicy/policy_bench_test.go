@@ -84,8 +84,8 @@ func (rapidPolicyBenchHost) TwinPlace(string, bool) (assistantwire.TonePlace, pr
 
 func (rapidPolicyBenchHost) ToneRevision(context.Context) assistantwire.ToneRevision { return 0 }
 
-func (rapidPolicyBenchHost) ToneBlock(context.Context, tonecards.Session) (string, string, bool) {
-	return "", "", false
+func (rapidPolicyBenchHost) ToneBlock(context.Context, tonecards.Session) (string, string, bool, bool) {
+	return "", "", false, false
 }
 
 var (

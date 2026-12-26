@@ -93,7 +93,7 @@ func codexPaginatedThreadsMode(home string, fresh bool) map[string]codexAppThrea
 		return last // older schemas retain their existing rollout and App-history paths
 	}
 	for id, row := range rows {
-		row.Paginated = true
+		row.Paginated, row.includeRunning = true, true
 		rows[id] = row
 	}
 	archived := readCodexArchivedIDs(context.Background(), db)

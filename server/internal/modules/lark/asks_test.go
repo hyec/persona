@@ -3,6 +3,7 @@ package lark
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -488,7 +489,7 @@ func TestAskDetachedCardComesBack(t *testing.T) {
 	s.ch().now = func() time.Time { return now }
 	ix := askQuestion("ix_q")
 	s.layer.AskPost(context.Background(), ix)
-	s.layer.AskDetached([]string{"ix_q", "ix_unknown"}, time.Minute)
+	s.layer.AskDetached([]string{"ix_q", "ix_unknown"}, time.Minute, "")
 	updates := func() []map[string]any {
 		var out []map[string]any
 		for _, p := range f.appParams(AppFeishu, FeishuUpdateCard) {
@@ -500,7 +501,7 @@ func TestAskDetachedCardComesBack(t *testing.T) {
 	if card, _ := updates()[0]["card"].(string); strings.Contains(card, `"callback"`) || s.layer.CardsWaiting() != 0 {
 		t.Fatalf("the detached card still asks: %s", card)
 	}
-	s.layer.AskBack(ix, time.Minute)
+	s.layer.AskBack(ix)
 	if got := updates(); len(got) != 2 || got[1]["message_id"] != "om_card" || !strings.Contains(got[1]["card"].(string), `"callback"`) {
 		t.Fatalf("the card did not ask again: %v", got)
 	}
@@ -508,12 +509,48 @@ func TestAskDetachedCardComesBack(t *testing.T) {
 		t.Fatalf("cards %d, posts %v", s.layer.CardsWaiting(), *posts)
 	}
 	// Away past the grace: the card stays closed.
-	s.layer.AskDetached([]string{"ix_q"}, time.Minute)
+	s.layer.AskDetached([]string{"ix_q"}, time.Minute, "")
 	waitFor(t, "the card to close again", func() bool { return len(updates()) == 3 })
 	now = now.Add(2 * time.Minute)
-	s.layer.AskBack(ix, time.Minute)
+	s.layer.AskBack(ix)
 	if len(updates()) != 3 || s.layer.CardsWaiting() != 0 {
 		t.Fatalf("a card away past the grace asked again: %v", updates())
+	}
+}
+
+// A card taken down because its terminal cannot be read says that, not "Ended", and asks again in the same message.
+func TestAskPutAwaySaysWhyAndComesBack(t *testing.T) {
+	f, _ := feishuHub("ou_a", time.Unix(100, 0))
+	posts := 0
+	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
+		posts++
+		return map[string]any{"message_id": fmt.Sprintf("om_%d", posts)}, nil
+	})
+	s := newTestService(t, f)
+	now := time.Unix(1000, 0)
+	s.ch().now = func() time.Time { return now }
+	ix, other := askQuestion("ix_q"), askQuestion("ix_other")
+	s.layer.AskPost(context.Background(), ix)
+	s.layer.AskPost(context.Background(), other)
+	updates := func() []map[string]any { return f.appParams(AppFeishu, FeishuUpdateCard) }
+	s.layer.AskDetached([]string{ix.ID}, time.Hour, proto.DismissedUnreadable)
+	waitFor(t, "the card to say so", func() bool { return len(updates()) == 1 })
+	why := i18n.T(s.chat().botLang(context.Background()), "assistant-answered.ended_unreadable")
+	if card, _ := updates()[0]["card"].(string); !strings.Contains(card, why) || strings.Contains(card, "✓") || strings.Contains(card, `"callback"`) {
+		t.Fatalf("the card put away: %s", card)
+	}
+	// Another computer going away, with less time to come back, leaves this card its own.
+	now = now.Add(10 * time.Minute)
+	s.layer.AskDetached([]string{other.ID}, time.Minute, "")
+	waitFor(t, "the other card to close", func() bool { return len(updates()) == 2 })
+	s.layer.AskBack(ix)
+	if got := updates(); len(got) != 3 || got[2]["message_id"] != "om_1" || !strings.Contains(got[2]["card"].(string), `"callback"`) || posts != 2 {
+		t.Fatalf("not asked again in its message: %d updates, %d posts", len(got), posts)
+	}
+	now = now.Add(10 * time.Minute)
+	s.layer.AskBack(other)
+	if got := updates(); len(got) != 3 {
+		t.Fatalf("a card back after its own time was asked again: %d updates", len(got))
 	}
 }
 
@@ -551,7 +588,7 @@ func TestAskDetachedWhilePostingComesBackForTheSameGeneration(t *testing.T) {
 				s.layer.AskPost(context.Background(), first)
 			}()
 			<-received
-			s.layer.AskDetached([]string{"ix_q"}, time.Minute)
+			s.layer.AskDetached([]string{"ix_q"}, time.Minute, "")
 			close(release)
 			<-posted
 			updates := func() []map[string]any { return f.appParams(AppFeishu, FeishuUpdateCard) }
@@ -559,20 +596,20 @@ func TestAskDetachedWhilePostingComesBackForTheSameGeneration(t *testing.T) {
 			if got := updates()[0]; got["message_id"] != "om_card" || strings.Contains(got["card"].(string), `"callback"`) {
 				t.Fatalf("the card was not closed: %v", got)
 			}
-			s.layer.AskBack(other, time.Minute)
+			s.layer.AskBack(other)
 			if len(updates()) != 1 || s.layer.CardsWaiting() != 0 {
 				t.Fatalf("another session took the card: %v", updates())
 			}
-			s.layer.AskBack(next, time.Minute) // while the id is up for the other session
+			s.layer.AskBack(next) // while the id is up for the other session
 			if len(updates()) != 1 || s.layer.CardsWaiting() != 0 {
 				t.Fatalf("the card came back while its id is up for another session: %v", updates())
 			}
 			up = next
-			s.layer.AskBack(first, time.Minute) // an earlier generation's
+			s.layer.AskBack(first) // an earlier generation's
 			if len(updates()) != 1 || s.layer.CardsWaiting() != 0 {
 				t.Fatalf("an earlier generation took the card: %v", updates())
 			}
-			s.layer.AskBack(next, time.Minute)
+			s.layer.AskBack(next)
 			want := 1
 			if c.up {
 				want = 2
@@ -649,13 +686,13 @@ func TestAskCardBackOccurrenceAndSessionSafety(t *testing.T) {
 		})
 
 		s.layer.AskPost(context.Background(), ix1)
-		s.layer.AskDetached([]string{"ix_q"}, time.Minute)
+		s.layer.AskDetached([]string{"ix_q"}, time.Minute, "")
 		<-detachClosed
 
 		backDone := make(chan struct{})
 		go func() {
 			defer close(backDone)
-			s.layer.AskBack(ix1, time.Minute)
+			s.layer.AskBack(ix1)
 		}()
 		<-reopenStarted
 
@@ -729,13 +766,13 @@ func TestAskCardBackOccurrenceAndSessionSafety(t *testing.T) {
 		})
 
 		s.layer.AskPost(context.Background(), ix1)
-		s.layer.AskDetached([]string{"ix_q"}, time.Minute)
+		s.layer.AskDetached([]string{"ix_q"}, time.Minute, "")
 		<-detachClosed
 
 		backDone := make(chan struct{})
 		go func() {
 			defer close(backDone)
-			s.layer.AskBack(ix1, time.Minute)
+			s.layer.AskBack(ix1)
 		}()
 		<-reopenStarted
 
@@ -804,13 +841,13 @@ func TestAskCardBackOccurrenceAndSessionSafety(t *testing.T) {
 		})
 
 		s.layer.AskPost(context.Background(), ix1)
-		s.layer.AskDetached([]string{"ix_q"}, time.Minute)
+		s.layer.AskDetached([]string{"ix_q"}, time.Minute, "")
 		<-detachClosed
 
 		backDone := make(chan struct{})
 		go func() {
 			defer close(backDone)
-			s.layer.AskBack(ix1, time.Minute)
+			s.layer.AskBack(ix1)
 		}()
 		<-reopenStarted
 
@@ -851,21 +888,21 @@ func TestAskCardBackOccurrenceAndSessionSafety(t *testing.T) {
 		reconnected.CreatedAt = time.Unix(950, 0)
 
 		s.layer.AskPost(context.Background(), ix1)
-		s.layer.AskDetached([]string{"ix_q"}, time.Minute)
+		s.layer.AskDetached([]string{"ix_q"}, time.Minute, "")
 		updates := func() []map[string]any { return f.appParams(AppFeishu, FeishuUpdateCard) }
 		waitFor(t, "detached card to close", func() bool { return len(updates()) == 1 })
 
-		s.layer.AskBack(foreign, time.Minute)
+		s.layer.AskBack(foreign)
 		if len(updates()) != 1 || s.layer.CardsWaiting() != 0 {
 			t.Fatalf("foreign session hijacked detached card: updates=%d waiting=%d", len(updates()), s.layer.CardsWaiting())
 		}
-		s.layer.AskBack(older, time.Minute)
+		s.layer.AskBack(older)
 		if len(updates()) != 1 || s.layer.CardsWaiting() != 0 {
 			t.Fatalf("older generation hijacked detached card: updates=%d waiting=%d", len(updates()), s.layer.CardsWaiting())
 		}
 
 		// The detached card must still be preserved for its real owner session.
-		s.layer.AskBack(reconnected, time.Minute)
+		s.layer.AskBack(reconnected)
 		if got := updates(); len(got) != 2 || !strings.Contains(got[1]["card"].(string), `"callback"`) || s.layer.CardsWaiting() != 1 {
 			t.Fatalf("owner session could not reopen its detached card: updates=%v waiting=%d", got, s.layer.CardsWaiting())
 		}
@@ -921,12 +958,12 @@ func TestAskBackPreservesDeadlineNudge(t *testing.T) {
 	}
 
 	// Brief node disconnect + reconnect within resumeGrace reopens the detached card.
-	s.layer.AskDetached([]string{ix.ID}, time.Minute)
+	s.layer.AskDetached([]string{ix.ID}, time.Minute, "")
 	updates := func() []map[string]any { return f.appParams(AppFeishu, FeishuUpdateCard) }
 	waitFor(t, "detached card to close", func() bool { return len(updates()) == 1 })
 
 	setNow(ix.CreatedAt.Add(11*time.Minute + 30*time.Second))
-	s.layer.AskBack(ix, time.Minute)
+	s.layer.AskBack(ix)
 	if len(updates()) != 2 {
 		t.Fatalf("reopen updates = %d, want 2", len(updates()))
 	}

@@ -279,7 +279,7 @@ func (s *Engine) DispatchRetry(ctx context.Context, from a2aRef, messageID strin
 // Persona binds callers to Node-attested sessions and keeps discovery and delivery
 // within the owning manager's confirmed computers. Peer discovery and unsolicited
 // peer sends exclude subagents; A2A-launched subagents remain eligible as the target
-// endpoint of their own launch task (a2aTaskEndpointAllowed / a2aToolAllowed).
+// endpoint of their own launch task (A2ATaskEndpointAllowed / a2aToolAllowed).
 func (s *Engine) A2AAllowed(ctx context.Context, cfg assistantwire.A2AConfig, ref a2aRef) bool {
 	return s.A2AEndpointAllowed(ctx, cfg, ref, false)
 }
@@ -310,7 +310,7 @@ func (s *Engine) A2AEndpointAllowed(ctx context.Context, cfg assistantwire.A2ACo
 	return err == nil && !guest
 }
 
-// a2aTaskEndpointAllowed permits an A2A-launched subagent to act as the target endpoint
+// A2ATaskEndpointAllowed permits an A2A-launched subagent to act as the target endpoint
 // of its own launch task, while keeping peer discovery closed to subagents.
 func (s *Engine) A2ATaskEndpointAllowed(ctx context.Context, cfg assistantwire.A2AConfig, ref a2aRef, t *a2aTask) bool {
 	allowSubagent := t != nil && t.Launch != nil && t.Target() == ref

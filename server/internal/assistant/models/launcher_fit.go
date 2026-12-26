@@ -110,6 +110,28 @@ func (a StartAgent) SupportsPermissionMode(mode string) bool {
 	return PermissionModeSupported(a.Agent, a.PermissionModes, mode)
 }
 
+func (a StartAgent) TakesModes() bool {
+	return StartTakesModesFor(a.Agent, a.PermissionModes)
+}
+
+// StartMode returns only modes the selected launcher can take at session start.
+func (a StartAgent) StartMode(mode string) string {
+	if a.TakesModes() && a.SupportsPermissionMode(mode) {
+		return mode
+	}
+	return ""
+}
+
+// StartAgentForResolved restores launcher facts for a replay or failover without an OutAgent.
+func (c *Component) StartAgentForResolved(ctx context.Context, r assistantwire.ResolvedLaunchWire) StartAgent {
+	machine, launcher := string(r.Machine), cmp.Or(r.LegacyLauncher, r.Runtime)
+	agent := cmp.Or(r.Agent, r.Runtime)
+	if l, ok := c.TargetMachineLauncher(ctx, machine, launcher); ok && cmp.Or(l.AgentType, l.Agent) == agent {
+		return LauncherStartAgent(l)
+	}
+	return StartAgent{Agent: agent}
+}
+
 // launcherKindSnapshot is the kind the launcher metadata actually names, before sessionLaunchers applies its Claude
 // compatibility default to an arbitrary wrapper. Explicit hub configuration wins over the node's answer, as it does
 // for the start itself. Recognized built-in names are evidence; a guessed wrapper type is not.
@@ -193,7 +215,7 @@ func (c *Component) FitLauncher(ctx context.Context, m assistantwire.Device, own
 	if err != nil {
 		return "", StartAgent{}, err
 	}
-	c.ApplyResolvedToParams(ctx, resolved, params)
+	c.ApplyResolvedToParams(ctx, resolved, params, agent)
 	return FormatLaunchNotices(resolved, c.host.Lang(ctx)), agent, nil
 }
 

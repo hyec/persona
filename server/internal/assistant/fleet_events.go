@@ -423,9 +423,11 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		return out, true, err
 	case "interaction.create":
 		var p struct {
-			Interaction proto.Interaction `json:"interaction"`
-			Origin      string            `json:"origin"`
-			CodexParent string            `json:"codex_parent_session_id"`
+			Interaction       proto.Interaction `json:"interaction"`
+			Origin            string            `json:"origin"`
+			CodexParent       string            `json:"codex_parent_session_id"`
+			SupervisorAnswers bool              `json:"codex_supervisor_answers"`
+			SupervisorDecline *bool             `json:"codex_supervisor_decline"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, true, err
@@ -433,7 +435,6 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		p.Interaction.MachineID = machine
 		s.resetIdleObservation(machine, p.Interaction.SessionID)
 		s.placeCard(&p.Interaction)
-		// A write through a skill's gated command (node/larkgate.go): its plugin names what the ids are.
 		if sum, ok := s.assistantSummary(ctx, p.Interaction.ToolName, p.Interaction.Summary); ok {
 			p.Interaction.Summary = sum
 		}
@@ -441,9 +442,9 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 			ctx = withInteractionOrigin(ctx, p.Origin)
 		}
 		var native *nativeCodexCard
-		if p.CodexParent != "" && p.CodexParent != p.Interaction.SessionID && p.Interaction.Agent == "codex" &&
-			p.Interaction.Kind == proto.IxPermission && strings.HasPrefix(p.Interaction.ID, "codex-") {
-			native = &nativeCodexCard{parent: p.CodexParent}
+		if (p.CodexParent != "" && p.CodexParent != p.Interaction.SessionID || p.SupervisorAnswers) &&
+			p.Interaction.Agent == "codex" && p.Interaction.Kind == proto.IxPermission && strings.HasPrefix(p.Interaction.ID, "codex-") {
+			native = &nativeCodexCard{parent: p.CodexParent, answerable: p.SupervisorAnswers, declineOkay: p.SupervisorDecline == nil || *p.SupervisorDecline}
 			ctx = context.WithValue(ctx, nativeCodexCardKey{}, native)
 		}
 		r, err := s.nodeInteraction(ctx, p.Interaction)

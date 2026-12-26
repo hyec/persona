@@ -164,6 +164,8 @@
     },
     "TaskRuntimeName": {"type": "string", "x-text": "TaskRuntimeName", "description": "The engine an Agent runs on, by its id (claude, codex, …); an id a client does not know is shown as it came."},
     "TaskModelName": {"type": "string", "x-text": "TaskModelName", "description": "A model by its id, as the launch names it."},
+    "TaskPresetName": {"type": "string", "x-text": "TaskPresetName", "description": "A preset or collaboration role handle by its id (dev, fast, review, ...), as the launch names it."},
+    "TaskEffortName": {"type": "string", "x-text": "TaskEffortName", "description": "A reasoning effort level (low, medium, high, ...), as the launch names it."},
     "TaskPlannedRun": {
       "type": "object",
       "additionalProperties": false,
@@ -171,7 +173,9 @@
       "properties": {
         "machine_id": {"type": "string", "x-id": "MachineID", "description": "The computer it will run on."},
         "runtime": {"$ref": "#/$defs/TaskRuntimeName"},
-        "model": {"$ref": "#/$defs/TaskModelName", "description": "Absent when the launch names none."}
+        "model": {"$ref": "#/$defs/TaskModelName", "description": "Absent when the launch names none."},
+        "preset": {"$ref": "#/$defs/TaskPresetName", "description": "The preset or collaboration role handle resolved for the launch; absent when none is resolved."},
+        "effort": {"$ref": "#/$defs/TaskEffortName", "description": "The reasoning effort level chosen or configured for the launch; absent when the launch uses its own default or names none."}
       },
       "description": "Who the plan names for a task no Agent has worked on: `planned_run` of the task on GET /api/v1/tasks/{id}. The launch the manager worked out when it made the plan; placement may still move it. Absent once an Agent works on the task, on a closed task, without a plan, for an extension's token and from older managers."
     },
