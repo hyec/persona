@@ -23,6 +23,8 @@ export interface GoToHubDeps {
   buildSwitchURL?: (target: string, list: SavedHub[]) => string;
   /** Custom navigation callback (defaults to the desktop bridge or assigning `location.href`). */
   navigateTo?: (url: string, hub: SavedHub) => void | Promise<unknown>;
+  /** Optional error handler for fire-and-forget menu callers; omitted lets callers await or catch failures. */
+  onError?: (error: unknown) => void;
 }
 
 export interface HubMenuItemsDeps extends GoToHubDeps {
@@ -67,24 +69,40 @@ export function useHubs(deps?: UseHubsDeps): SavedHub[] {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
+function reportHubSwitchError(error: unknown) {
+  toast(errorText(error) || t("lib-api.hub_unavailable", { detail: t("hubs.switch") }), "error");
+}
+
+async function containHubSwitch(run: () => void | Promise<unknown>, onError: (error: unknown) => void): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    onError(error);
+  }
+}
+
 /** Open another hub's page, handing it the list. */
 export function goToHub(h: SavedHub, deps?: GoToHubDeps) {
-  const list = deps?.hubs !== undefined
-    ? ([...(typeof deps.hubs === "function" ? deps.hubs() : deps.hubs)] as SavedHub[])
-    : loadHubs();
-  const targetUrl = (deps?.buildSwitchURL ?? switchURL)(h.url, list);
-  if (deps?.navigateTo) return deps.navigateTo(targetUrl, h);
-  if (typeof window !== "undefined" && window.personaDesktop?.switchHub) {
-    return window.personaDesktop.switchHub(targetUrl).then((result: DesktopSwitchHubResult) => {
-      if (!result.ok && !result.cancelled) throw new Error(result.error?.trim() || t("lib-api.hub_unavailable", { detail: t("hubs.switch") }));
-    });
-  }
-  location.href = targetUrl;
+  const run = () => {
+    const list = deps?.hubs !== undefined
+      ? ([...(typeof deps.hubs === "function" ? deps.hubs() : deps.hubs)] as SavedHub[])
+      : loadHubs();
+    const targetUrl = (deps?.buildSwitchURL ?? switchURL)(h.url, list);
+    if (deps?.navigateTo) return deps.navigateTo(targetUrl, h);
+    if (typeof window !== "undefined" && window.personaDesktop?.switchHub) {
+      return window.personaDesktop.switchHub(targetUrl).then((result: DesktopSwitchHubResult) => {
+        if (!result.ok && !result.cancelled) throw new Error(result.error?.trim() || t("lib-api.hub_unavailable", { detail: t("hubs.switch") }));
+      });
+    }
+    location.href = targetUrl;
+  };
+  return deps?.onError ? containHubSwitch(run, deps.onError) : run();
 }
 
 /** The account menu's rows for the other hubs (none when there is no other one). */
 export function hubMenuItems(list: readonly SavedHub[], deps?: HubMenuItemsDeps): MenuItem[] {
   const cur = deps?.current !== undefined ? (typeof deps.current === "function" ? deps.current() : deps.current) : here();
+  const onError = deps?.onError ?? reportHubSwitchError;
   return list
     .filter((h) => h.url !== cur)
     .map((h, i) => ({
@@ -93,13 +111,9 @@ export function hubMenuItems(list: readonly SavedHub[], deps?: HubMenuItemsDeps)
       hint: t("hubs.switch"),
       icon: "hub" as const,
       divider: i === 0,
-      onSelect: async () => {
-        try {
-          if (deps?.onSwitch) await deps.onSwitch(h);
-          else await goToHub(h, deps);
-        } catch (error) {
-          toast(errorText(error) || t("lib-api.hub_unavailable", { detail: t("hubs.switch") }), "error");
-        }
+      onSelect: () => {
+        if (deps?.onSwitch) return containHubSwitch(() => deps.onSwitch!(h), onError);
+        return goToHub(h, { ...deps, onError });
       },
     }));
 }
