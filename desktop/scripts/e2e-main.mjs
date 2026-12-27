@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BaseWindow, BrowserWindow, ipcMain, dialog, nativeTheme, Notification, powerMonitor, shell, Tray } from "electron";
+import { app, BaseWindow, BrowserWindow, ipcMain, dialog, nativeTheme, Notification, powerMonitor, powerSaveBlocker, shell, Tray } from "electron";
 import { buildViewportProbeScript, waitForTargetInViewport } from "./e2e-viewport.mjs";
 
 /**
@@ -117,6 +117,17 @@ app.on("web-contents-created", (_event, contents) => {
 });
 const notifyRequests = []; // what the renderer asked for over the production IPC
 const badges = []; // every count the renderer sent
+const shellBadges = new Map();
+let latestShellBadge;
+const setBadgeCount = app.setBadgeCount.bind(app);
+app.setBadgeCount = count => {
+  latestShellBadge = count;
+  shellBadges.set(shellBadges.size, count);
+  return setBadgeCount(count);
+};
+let liveBlocker;
+const startBlocking = powerSaveBlocker.start.bind(powerSaveBlocker);
+powerSaveBlocker.start = kind => { liveBlocker = startBlocking(kind); return liveBlocker; };
 const hubSwitchResults = [];
 const productionHandle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (channel, handler) => productionHandle(channel, async (...args) => {
@@ -446,23 +457,6 @@ async function revealDesktopOptions() {
 async function hubChangeScenario() {
   await signIn();
   const originalSession = win.webContents.session;
-  await step("calls and meeting recordings can cancel a bridge switch without closing the window", async () => {
-    const show = dialog.showMessageBoxSync;
-    const prompts = [];
-    dialog.showMessageBoxSync = options => { prompts.push(options); return 1; };
-    try {
-      for (const live of [{ call: { name: "Smoke call", muted: false } }, { recording: { name: "Smoke meeting", paused: false } }]) {
-        await page(`window.personaDesktop.setLive(${JSON.stringify({ ...live, offers: { call: false, meeting: false } })}); true`);
-        const cancelled = await page(`window.personaDesktop.switchHub(${JSON.stringify(otherHub.href)})`);
-        if (cancelled.ok || !cancelled.cancelled || win.isDestroyed()) throw new Error("a cancelled live switch changed the hub window");
-      }
-      if (prompts.length !== 2 || prompts.some(prompt => prompt.defaultId !== 1 || prompt.cancelId !== 1 || !prompt.detail)) throw new Error("live switch confirmation did not default to Cancel");
-      return { callCancelled: true, recordingCancelled: true, windowPreserved: true, prompts: prompts.map(({ message, detail, buttons }) => ({ message, detail, buttons })) };
-    } finally {
-      await page("window.personaDesktop.setLive({offers: {call: false, meeting: false}}); true");
-      dialog.showMessageBoxSync = show;
-    }
-  });
   await step("changing the hub replaces its window, session and IPC authorization together", async () => {
     if (!otherHub || !otherToken) throw new Error("the second synthetic hub is missing");
     // The island on (#7669), with the first hub's agents in it: none of them may stay once that hub's window is gone.
@@ -543,6 +537,15 @@ async function hubChangeScenario() {
       await page("window.__hubViewMarker = document.createElement('span'); window.__hubViewMarker.id = 'hub-view-retained'; document.body.append(window.__hubViewMarker); sessionStorage.setItem('hub-view-retained', String(performance.timeOrigin)); true");
     };
     await mark();
+    const liveHub = win;
+    const prompts = [];
+    const showDialog = dialog.showMessageBoxSync;
+    await page(`(() => {
+      window.__smokeLiveActions = [];
+      window.personaDesktop.onLiveAction(action => window.__smokeLiveActions.push(action));
+      window.personaDesktop.setLive({ call: { name: "Smoke call" }, recording: { name: "Smoke meeting" }, offers: {} });
+      return true;
+    })()`);
     const staleHubURL = "https://stale-handoff.example";
     const addedHubURL = "https://added-handoff.example";
     let handoffVerified = false;
@@ -557,10 +560,18 @@ async function hubChangeScenario() {
             { url: addedHubURL, name: "Third Handoff Hub", added: 2000 },
             { removed: staleHubURL, at: 3000 },
           ]
-        : [];
+        : [
+            { url: hub.href, name: "First Hub" },
+            { url: otherHub.href, name: "Second Hub", label: "Work" },
+          ];
       const initial = `${target.href}?token=discard#${new URLSearchParams({ hubs: JSON.stringify(handoffPayload) })}&token=discard&other=discard`;
-      await page(`void window.personaDesktop.switchHub(${JSON.stringify(initial)}).catch(() => {}); true`);
-      await until("the switch transaction committed", () => hubSwitchResults.length > completed, 45_000);
+      dialog.showMessageBoxSync = options => { prompts.push(options.message); return 1; };
+      try {
+        await page(`void window.personaDesktop.switchHub(${JSON.stringify(initial)}).catch(() => {}); true`);
+        await until("the switch transaction committed", () => hubSwitchResults.length > completed, 45_000);
+      } finally {
+        dialog.showMessageBoxSync = showDialog;
+      }
       if (!hubSwitchResults.at(-1)?.ok) throw new Error(`switchHub failed: ${JSON.stringify(hubSwitchResults.at(-1))}`);
       win = await until("a foreground Hub view", () => allWindows().find(candidate =>
         candidate !== retired && !candidate.isDestroyed() && candidate.isVisible() &&
@@ -616,7 +627,100 @@ async function hubChangeScenario() {
     }
     if (!handoffVerified) throw new Error("cached #hubs= handoff verification did not run");
     if (originalSession === secondSession || originalSession.storagePath === secondSession.storagePath) throw new Error("Hub login partitions overlap");
-    return { switches, externalCalls: external.length - handed, sanitized: true, isolatedPartitions: true, cachedHubsHandoff: true };
+    if (prompts.length) throw new Error(`live switch opened a dialog: ${prompts.join(", ")}`);
+    await until("background call and recording remain in the island", () =>
+      island?.live.call?.name === "[Work] Smoke call" && island.live.recording?.name === "[Work] Smoke meeting");
+    island.onLive("mute");
+    island.onLive("pause-recording");
+    const backgroundLiveActions = await until("live controls reach the background Hub without hang-up or stop", async () => {
+      const actions = await liveHub.webContents.executeJavaScript("window.__smokeLiveActions");
+      return JSON.stringify(actions) === '["mute","pause-recording"]' && actions;
+    });
+    if (liveBlocker === undefined || !powerSaveBlocker.isStarted(liveBlocker)) throw new Error("the background call and recording lost their power blocker");
+    let quitPrompt;
+    dialog.showMessageBoxSync = options => { quitPrompt = options; return 1; };
+    try {
+      app.quit();
+      await until("quit confirmation while the background Hub is live", () => quitPrompt?.type === "warning" && quitPrompt.cancelId === 1);
+    } finally {
+      dialog.showMessageBoxSync = showDialog;
+    }
+    if (liveHub.isDestroyed() || win.isDestroyed()) throw new Error("cancelling quit closed a Hub");
+    await liveHub.webContents.executeJavaScript("window.personaDesktop.setLive({offers: {}}); true");
+    await until("the power blocker is released when no Hub is live", () => !powerSaveBlocker.isStarted(liveBlocker));
+    return { switches, externalCalls: external.length - handed, sanitized: true, isolatedPartitions: true, cachedHubsHandoff: true, switchPrompts: prompts.length, quitCancelled: true, powerBlockerReleased: true, backgroundLiveActions };
+  });
+  await step("retained Hubs share badges and island counts, and background clicks open the owning Hub", async () => {
+    const first = win;
+    const second = allWindows().find(candidate => candidate !== first && candidate.webContents.getURL().startsWith(otherHub.href));
+    if (!second) throw new Error("the background Hub is unavailable");
+    const firstRoute = `${new URL("inbox", hub).pathname}?source=desktop-smoke`;
+    const secondRoute = `${new URL("inbox", otherHub).pathname}?source=desktop-smoke`;
+    const sendState = (window, route, title, count) => window.webContents.executeJavaScript(`(() => {
+      window.personaDesktop.setBadge(${count});
+      window.personaDesktop.setIslandState({ needsYou: ${count}, working: 1, unread: 2,
+        rows: [{ title: ${JSON.stringify(title)}, state: "needs_you", route: ${JSON.stringify(route)} }] });
+      window.__smokeOpened = [];
+      window.personaDesktop.onOpenNotification(route => window.__smokeOpened.push(route));
+      return true;
+    })()`);
+    await sendState(first, firstRoute, "First item", 17);
+    await sendState(second, secondRoute, "Second item", 23);
+    await until("combined badge and island state", () => latestShellBadge === 40 &&
+      island?.state.needsYou === 40 && island.state.working === 2 && island.state.unread === 4 &&
+      island.state.rows.map(row => row.title).join("|") === "[First Hub] First item|[Work] Second item");
+    const loads = new Map([[first, 0], [second, 0]]);
+    for (const window of loads.keys()) window.webContents.on("did-finish-load", () => loads.set(window, loads.get(window) + 1));
+    const click = async (window, route, activate) => {
+      const start = Date.now();
+      activate();
+      await until("click opens the original route in the owning Hub", async () => window.isVisible() &&
+        await window.webContents.executeJavaScript(`(() => {
+          const route = ${JSON.stringify(route)};
+          return window.__smokeOpened?.includes(route) && location.pathname + location.search === route;
+        })()`));
+      const elapsed = Date.now() - start;
+      if (elapsed >= 1000 || loads.get(window) !== 0) throw new Error(`click took ${elapsed} ms with ${loads.get(window)} reloads`);
+      return elapsed;
+    };
+    const request = { title: "Background item", body: "Smoke test", tag: "background-item", route: secondRoute };
+    if (!await second.webContents.executeJavaScript(`window.personaDesktop.notify(${JSON.stringify(request)})`)) throw new Error("background notification was refused");
+    const notification = shown.findLast(item => item.title === "[Work] Background item");
+    if (!notification) throw new Error("background notification has no Hub prefix");
+    const notificationMs = await click(second, secondRoute, () => notification.notification.emit("click"));
+    const row = island.state.rows.find(row => row.title === "[First Hub] First item");
+    if (!row || (firstRoute === secondRoute && row.route === firstRoute)) throw new Error("the island did not disambiguate its Hub routes");
+    // The island window is Mac-only. Invoke the same production callback on every runner.
+    const islandMs = await click(first, firstRoute, () => island.openRoute(row.route));
+
+    const ringRequest = { id: "smoke-ring", title: "Incoming", body: "Smoke test", answer: "Answer", decline: "Decline" };
+    const ringFromSecond = () => second.webContents.executeJavaScript(`(() => {
+      window.__smokeRingActions = [];
+      window.__stopSmokeRingListener?.();
+      window.__stopSmokeRingListener = window.personaDesktop.onRingAction((id, action) => window.__smokeRingActions.push([id, action]));
+      window.personaDesktop.ring(${JSON.stringify(ringRequest)});
+      return true;
+    })()`);
+    await ringFromSecond();
+    const firstRing = await until("background ring appears with its Hub label", () => island.live.ring?.title === "[Work] Incoming" && island.live.ring);
+    if (!shown.some(item => item.title === "[Work] Incoming")) throw new Error("the native ring notification is missing its Hub label");
+    island.onLive("decline", firstRing.id);
+    await until("decline reaches the background Hub without switching", async () => first.isVisible() &&
+      JSON.stringify(await second.webContents.executeJavaScript("window.__smokeRingActions")) === '[["smoke-ring","decline"]]');
+    await ringFromSecond();
+    const secondRing = await until("second background ring", () => island.live.ring);
+    island.onLive("answer", secondRing.id);
+    await until("answer reaches its Hub and switches foreground", async () => second.isVisible() &&
+      JSON.stringify(await second.webContents.executeJavaScript("window.__smokeRingActions")) === '[["smoke-ring","answer"]]');
+    win = second;
+    activeMock = otherMock;
+    await first.webContents.executeJavaScript("window.personaDesktop.setBadge(17); true");
+    await second.webContents.executeJavaScript("window.personaDesktop.setBadge(23); true");
+    await until("both badge counts are set before navigating", () => latestShellBadge === 40);
+    const badgeStart = shellBadges.size;
+    await first.webContents.loadURL(new URL("inbox", hub).href);
+    await until("navigation clears only the retired page's badge", () => [...shellBadges.values()].slice(badgeStart).includes(23));
+    return { combinedBadge: 40, afterNavigation: 23, notificationMs, islandMs, routeCollision: firstRoute === secondRoute, clickReloads: 0, backgroundRing: ["decline", "answer"] };
   });
   await step("a failed bridge load restores the previous signed-in hub without saving the failed connection", async () => {
     const statePath = join(app.getPath("userData"), "desktop-state.json");
@@ -627,6 +731,8 @@ async function hubChangeScenario() {
     let failed = false;
     const completed = hubSwitchResults.length;
     const retired = win;
+    const previousSession = retired.webContents.session;
+    const previousURL = retired.webContents.getURL();
     const failNewContents = (_event, contents) => {
       const load = contents.loadURL.bind(contents);
       contents.loadURL = (url, ...args) => {
@@ -641,12 +747,15 @@ async function hubChangeScenario() {
       await until("failed switch rollback completed", () => hubSwitchResults.length > completed, 45_000);
       await until("restored hub stays signed in", signedIn);
       const result = hubSwitchResults.at(-1);
-      if (result?.ok || !result?.error || errors.length !== 1) throw new Error("the failed switch did not explain its rollback");
+      if (!failed || result?.ok || !result?.error || errors.length !== 1) throw new Error("the failed switch did not explain its rollback");
       const nextState = JSON.parse(await readFile(statePath, "utf8"));
       for (const key of ["hub", "hubRoute", "hubRoutes"]) {
         if (JSON.stringify(previousState[key]) !== JSON.stringify(nextState[key])) throw new Error(`rollback changed saved ${key}`);
       }
-      if (win !== retired || win.webContents.session !== originalSession || retired.isDestroyed()) throw new Error("rollback disturbed the foreground page or its session");
+      if (retired.isDestroyed() || !retired.isVisible() || retired.webContents.session !== previousSession ||
+          retired.webContents.getURL() !== previousURL || allWindows().some(window => safeURL(window.webContents.getURL()) === failURL)) {
+        throw new Error("rollback disturbed the foreground page, its session or the retained view pool");
+      }
       return { failedLoad: failed, signedIn: true, savedConnectionUnchanged: true, errorShown: true };
     } finally {
       app.removeListener("web-contents-created", failNewContents);

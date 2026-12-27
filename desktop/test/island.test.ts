@@ -5,6 +5,7 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import { ISLAND_ROWS, ISLAND_SIDE, ISLAND_WINDOW, LIST_WIDTH, NOTCH_WIDTH, ROW_HEIGHT, hasNotch, islandDisplay, islandRect, islandSides, islandState } from "../src/island-model.js";
 import { ISLAND_URL, islandFile } from "../src/island-page.js";
+import { MultiHubShellAggregator } from "../src/multi-hub.js";
 
 const row = (n: number, extra: Record<string, unknown> = {}) => ({ title: `Example agent ${n}`, state: "working", label: "Working", line: "", route: `/s/computer/session-${n}`, ...extra });
 
@@ -344,6 +345,28 @@ test("NotchIsland cancels a pending hover-close timer when a row is clicked", as
   ipcMain.emit("island:open", ownEvent(w), "/s/computer/session-1");
   assert.equal(timers[0]?.cleared, true, "clicking a row must cancel any pending hover-close timer");
   assert.deepEqual(opened, ["/s/computer/session-1"]);
+});
+
+test("NotchIsland accepts a displayed collision route and rejects the ambiguous original", async t => {
+  const { island, ipcMain, windows, opened, ownEvent } = await createIslandHarness(t);
+  const shell = new MultiHubShellAggregator();
+  const route = "/inbox?filter=unread";
+  for (const key of ["a", "b"]) {
+    shell.setHubLabel(key, key);
+    shell.setIsland(key, { needsYou: 1, rows: [row(1, { route })] });
+  }
+  shell.setForeground("a");
+  const state = shell.islandSnapshot();
+  island.setState(state, 1);
+  island.applyPreference(islandChoice(true));
+  const window = windows[0];
+  const background = state.rows[1];
+  assert.ok(window && background);
+  ipcMain.emit("island:open", ownEvent(window), route);
+  assert.deepEqual(opened, []);
+  ipcMain.emit("island:open", ownEvent(window), background.route);
+  assert.deepEqual(opened, [background.route]);
+  assert.deepEqual(shell.resolveIslandRoute(background.route), { hubKey: "b", route });
 });
 
 test("NotchIsland rejects null and detached senderFrame on IPC channels", async (t) => {

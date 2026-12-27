@@ -53,6 +53,8 @@ import { installAutoUpdate } from "./updater.js";
 import { HubWindowLifecycle, installHubBadgeReset } from "./hub-window-lifecycle.js";
 import { desktopPresence } from "./presence.js";
 import { NotchIsland, installIslandProtocol } from "./island.js";
+import { EMPTY_ISLAND } from "./island-model.js";
+import { deriveHubLabel, formatHubPrefix, MultiHubShellAggregator } from "./multi-hub.js";
 import { SHORTCUTS, LIVE } from "./shell-actions.js";
 import { DesktopLiveState, liveMenu, startsLive } from "./live.js";
 import { DesktopRinger } from "./ring.js";
@@ -77,15 +79,46 @@ interface KeptHub {
   readonly owner: HubAddress;
   route: SavedHubRoute | undefined;
   crashed: boolean;
-  liveValue: unknown;
-  badge: number;
-  islandValue: unknown;
+  readonly ringer: DesktopRinger;
   setForeground(active: boolean): void;
   protected(): boolean;
   usable(): boolean;
   dispose(): void;
 }
 const hubViews = new HubViewManager<KeptHub>(3);
+const multiHub = new MultiHubShellAggregator(({ needsYou, working, unread }) =>
+  (desktopStrings.island_counts ?? "{needsYou} need you, {working} working, {unread} unread")
+    .replace("{needsYou}", String(needsYou)).replace("{working}", String(working)).replace("{unread}", String(unread)));
+const hubLabels = new Map<string, string>();
+const shellOwners = new Map<string, KeptHub>();
+
+function syncBadge(): void {
+  setBadge(mainWindow, multiHub.totalBadge());
+}
+
+function syncHubShell(): void {
+  const owners = [...shellOwners.values()].map(kept => kept.owner);
+  for (const kept of shellOwners.values()) {
+    multiHub.setHubLabel(kept.key, deriveHubLabel(kept.owner, hubLabels, owners, kept.key));
+  }
+  multiHub.setForeground(hubViews.active?.key);
+  syncBadge();
+  live.set(multiHub.liveSnapshot());
+  island.setState(multiHub.islandSnapshot(), hubViews.active?.window.webContents.id);
+  island.setRings(multiHub.ringsSnapshot());
+}
+
+async function focusHub(kept: KeptHub, route?: string): Promise<void> {
+  if (!kept.usable() || (route && !inHub(kept.owner, new URL(route, kept.owner.url)))) return;
+  if (hubViews.active !== kept) {
+    if (hubViews.get(kept.key) !== kept || !(await switchHub(kept.key)).ok) return;
+  }
+  if (hubViews.active !== kept || !kept.usable()) return;
+  kept.window.show();
+  kept.window.focus();
+  kept.window.webContents.focus();
+  if (route) openRoute(kept.window, route);
+}
 const sessionOwners = new SessionHandlerOwners<Electron.Session>();
 let pendingHubView: { view: KeptHub; fresh: boolean } | undefined;
 let pendingHubHandoff: readonly HubHandoffEntry[] | undefined;
@@ -140,8 +173,10 @@ let quitWords: { call: string; recording: string; detail: string; quit: string; 
 
 /** The tray's choice goes to the page; Call Persona and Start Meeting bring the window forward too. */
 function liveAction(action: DesktopLiveAction): void {
-  const window = mainWindow;
-  if (!window || window.isDestroyed()) return;
+  const key = multiHub.liveActionTarget(action);
+  const target = key === undefined ? undefined : hubViews.get(key);
+  if (!target?.usable()) return;
+  const window = target.window;
   if (startsLive(action)) {
     // An open native menu can outlive the offer or the user's choice.
     if (!liveLabels || !liveMenu(live.get(), liveLabels, entries).some(item => item.action === action)) return;
@@ -240,20 +275,20 @@ function locateInSidebar() {
 // The island at the MacBook notch (#7669): off until the person turns it on; a clicked row opens as a notification does.
 // Its calls and meetings (#21418): Answer and Decline go to the window's ringer as the notification's buttons do, a
 // live row's words bring the window forward, and the rest go to the page as the tray's choices do.
-let currentRinger: DesktopRinger | undefined;
 const island = new NotchIsland(route => {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.show();
-    mainWindow.focus();
-    openRoute(mainWindow, route);
-  } else void showMain();
+  const target = multiHub.resolveIslandRoute(route);
+  const kept = target && hubViews.get(target.hubKey);
+  if (kept) void focusHub(kept, target.route);
 }, (action, ringId) => {
   if (action === "answer" || action === "decline") {
-    if (ringId) currentRinger?.act(ringId, action);
+    const target = ringId ? multiHub.resolveRingTarget(ringId) : undefined;
+    if (target) hubViews.get(target.hubKey)?.ringer.act(target.ringId, action);
     return;
   }
   if (action === "open") {
-    if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); }
+    const key = multiHub.liveActionTarget(action);
+    const kept = key === undefined ? undefined : hubViews.get(key);
+    if (kept) void focusHub(kept);
     return;
   }
   liveAction(action);
@@ -316,23 +351,15 @@ async function openSwitchedHub(target: HubConnection, initialURL?: string): Prom
 const hubSwitcher = new HubSwitcher({
   current: () => hub ? { hub, route: hubRoute } : undefined,
   available: () => !quitting && (!setupWindow || setupWindow.isDestroyed()),
-  confirm: () => {
-    if (!live.busy()) return true;
-    return dialog.showMessageBoxSync({
-      type: "warning",
-      message: live.get().call ? desktopStrings.switch_hub_live_call! : desktopStrings.switch_hub_live_recording!,
-      detail: desktopStrings.switch_hub_live_detail!,
-      buttons: [desktopStrings.switch_hub_live_switch!, desktopStrings.quit_live_cancel!],
-      defaultId: 1,
-      cancelId: 1,
-    }) === 0;
-  },
+  confirm: () => true,
   active: value => {
     switchingHub = value;
     if (value) stopRouteController();
     else syncRouteController();
   },
   resolve: async target => {
+    const cached = hubViews.get(target.url.href);
+    if (cached?.usable()) return { hub: cached.owner, route: cached.route };
     const targetRoute = parseSavedHubRoute(hubRoutes[target.url.href], {
       expectedPrimary: target, allowLoopbackHTTP: allowLoopbackVia(),
     });
@@ -349,22 +376,24 @@ const hubSwitcher = new HubSwitcher({
   },
   commit: () => {
     const pending = pendingHubView;
-    const handoff = pendingHubHandoff;
     if (!pending) throw new Error("Missing Hub candidate");
+    if (!pending.view.usable()) throw new Error("Hub view crashed before commit");
+    const handoff = pendingHubHandoff;
+    hubViews.commit(pending.view);
     pendingHubView = undefined;
     pendingHubHandoff = undefined;
     hub = pending.view.owner;
     hubRoute = pending.view.route;
-    const previous = hubViews.active;
-    if (previous && previous !== pending.view) {
-      const value = previous.liveValue as DesktopLive | undefined;
-      if (value?.call) previous.window.webContents.send("desktop:live-action", "hang-up");
-      if (value?.recording) previous.window.webContents.send("desktop:live-action", "stop-recording");
-      if (value?.call || value?.recording) previous.liveValue = undefined;
-    }
     mainWindow = pending.view.window;
     hubWindow.replace();
-    hubViews.commit(pending.view);
+    for (const entry of handoff ?? []) {
+      if ("removed" in entry) hubLabels.delete(entry.removed);
+      else {
+        const label = entry.label?.trim() || entry.name?.trim();
+        if (label) hubLabels.set(entry.url, label);
+      }
+    }
+    syncHubShell();
     if (!pending.fresh && handoff?.length && !pending.view.window.isDestroyed() && inHub(pending.view.owner, pending.view.window.webContents.getURL())) {
       pending.view.window.webContents.send("desktop:hubs-handoff", handoff);
     }
@@ -686,7 +715,6 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
   }
   if (!provisional) mainWindow = current;
   windowZoom.attach(current.webContents);
-  installHubBadgeReset(current, () => mainWindow, setBadge);
   let surfaceStyle: DesktopSurfaceStyle = initialStyle;
   if (process.platform === "darwin") {
     seedMacSurfaceState(current, {
@@ -717,7 +745,6 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
   pageRoutes.set(current, routes);
   const hubSession = current.webContents.session;
   const sessionOwner = sessionOwners.claim(hubSession);
-  const page = current.webContents.id; // whose island state is whose (NotchIsland.forget)
   if (!app.isPackaged && process.env.PERSONA_DESKTOP_DEBUG === "1") {
     const log = (value: unknown) => {
       const line = `${typeof value === "string" ? value : JSON.stringify(value)}\n`;
@@ -750,7 +777,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
   // (the taskbar flashing elsewhere), and the window shown in front without taking the keyboard.
   const ringer = new DesktopRinger({
     notify: (n, on) => {
-      const note = new Notification({ title: n.title, body: n.body, actions: n.buttons.map(text => ({ type: "button" as const, text })), timeoutType: "never", urgency: "critical" });
+      const note = new Notification({ title: formatHubPrefix(notificationPrefix(), n.title, 200), body: n.body, actions: n.buttons.map(text => ({ type: "button" as const, text })), timeoutType: "never", urgency: "critical" });
       note.on("action", (details, index) => on.action(typeof details?.actionIndex === "number" ? details.actionIndex : index));
       note.on("click", on.click);
       note.show();
@@ -764,29 +791,38 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
       if (!current.isDestroyed()) current.flashFrame(true);
       return () => { if (!current.isDestroyed()) current.flashFrame(false); };
     },
-    showInactive: () => { if (!current.isDestroyed()) current.showInactive(); },
-    focus: () => { if (!current.isDestroyed()) { current.show(); current.focus(); } },
-    send: (id, action) => { if (!current.isDestroyed()) current.webContents.send("desktop:ring-action", id, action); },
-  }, rings => island.setRings(rings));
+    showInactive: () => { if (current === mainWindow && !current.isDestroyed()) current.showInactive(); },
+    focus: () => { void focusHub(kept); },
+    send: (id, action) => { if (kept.usable()) current.webContents.send("desktop:ring-action", id, action); },
+  }, rings => {
+    if (shellOwners.get(kept.key) !== kept) return;
+    multiHub.setRings(kept.key, rings);
+    island.setRings(multiHub.ringsSnapshot());
+  });
+  const notificationPrefix = () => multiHub.multiHub ? multiHub.labelFor(kept.key) : undefined;
+  let initialLive: unknown;
+  let initialIsland: unknown;
+  let initialBadge = 0;
+  const ownsShellState = () => shellOwners.get(kept.key) === kept;
   const kept: KeptHub = {
-    key: route?.primary ?? owner.url.href, window: current, view, owner, route,
+    key: route?.primary ?? owner.url.href, window: current, view, owner, route, ringer,
     crashed: false,
-    liveValue: undefined, badge: 0, islandValue: undefined,
-    protected: () => {
-      const value = kept.liveValue as DesktopLive | undefined;
-      return Boolean(value?.call || value?.recording);
-    },
+    protected: () => multiHub.hubBusy(kept.key) || ringer.size > 0,
     usable: () => !kept.crashed && !current.isDestroyed(),
     setForeground: active => {
       view.setVisible(active);
       htmlSandbox.setForeground(active);
-      if (!active) { current.emit("desktop-background"); ringer.stopAll(); island.forget(page); return; }
-      currentRinger = ringer;
-      live.clear();
-      if (kept.liveValue) live.set(kept.liveValue);
-      setBadge(current, kept.badge);
-      island.forget(page);
-      if (kept.islandValue) island.setState(kept.islandValue, page);
+      if (!active) { current.emit("desktop-background"); return; }
+      if (!ownsShellState()) {
+        if (shellOwners.has(kept.key)) multiHub.removeHub(kept.key);
+        shellOwners.set(kept.key, kept);
+        multiHub.setHubLabel(kept.key, deriveHubLabel(owner, hubLabels, undefined, kept.key));
+        multiHub.setBadge(kept.key, initialBadge);
+        multiHub.setIsland(kept.key, initialIsland);
+        multiHub.setLive(kept.key, initialLive);
+        initialBadge = 0;
+        initialIsland = initialLive = undefined;
+      }
       refreshSurfaces(sharedSurfaceStyle);
       layoutHubViews();
       publishChrome();
@@ -794,8 +830,29 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     dispose: () => { htmlSandbox.dispose(); current.destroy(); },
   };
   keptWindows.set(current, kept);
-  current.webContents.on("did-navigate", () => { kept.badge = 0; });
+  // Each retained page owns its badge regardless of which Hub is foreground.
+  installHubBadgeReset(current, () => undefined, () => {
+    initialBadge = 0;
+    if (ownsShellState()) {
+      multiHub.resetBadge(kept.key);
+      syncBadge();
+    }
+  });
+  current.webContents.on("did-navigate", () => {
+    initialIsland = EMPTY_ISLAND;
+    setLive(undefined);
+    ringer.stopAll();
+    if (ownsShellState()) {
+      multiHub.setIsland(kept.key, EMPTY_ISLAND);
+      syncHubShell();
+    }
+  });
   current.webContents.on("did-finish-load", () => { kept.crashed = false; });
+  function setLive(value: unknown): void {
+    if (!ownsShellState()) { initialLive = value; return; }
+    multiHub.setLive(kept.key, value);
+    live.set(multiHub.liveSnapshot());
+  }
   const removeIPC = installDesktopIPC(current, {
     // The partition is immutable, so derive authorization from this window's actual origin, never a later global hub.
     hub: () => {
@@ -806,7 +863,11 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     foreground: () => current === mainWindow,
     presence: () => desktopPresence(powerMonitor.getSystemIdleTime(), screenLocked, Notification.isSupported()),
     openLocalSettings: () => { if (!switchingHub) void showSetup(); },
-    badge: value => { kept.badge = value; if (current === mainWindow) setBadge(current, value); },
+    badge: value => {
+      if (!ownsShellState()) { initialBadge = value; return; }
+      multiHub.setBadge(kept.key, value);
+      syncBadge();
+    },
     switchHub: raw => current === mainWindow && !current.isDestroyed() ? switchHub(raw) : Promise.resolve({ ok: false, error: desktopStrings.switch_hub_unavailable! }),
     routes,
     island: {
@@ -815,26 +876,19 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
         await entries.setIsland(enabled);
         return island.applyPreference(entries);
       },
-      state: value => { kept.islandValue = value; if (current === mainWindow) island.setState(value, page); },
+      state: value => {
+        if (!ownsShellState()) { initialIsland = value; return; }
+        multiHub.setIsland(kept.key, value);
+        island.setState(multiHub.islandSnapshot(), mainWindow?.webContents.id);
+      },
     },
-    notifications: new DesktopNotifications(route => {
-      if (current.isDestroyed()) return;
-      if (current !== mainWindow) {
-        void switchHub(kept.key).then(res => {
-          if (!res.ok || current.isDestroyed()) return;
-          current.show();
-          current.focus();
-          routes.open(route);
-        });
-        return;
-      }
-      current.show();
-      current.focus();
-      routes.open(route);
-    }),
+    notifications: new DesktopNotifications(route => { void focusHub(kept, route); }, notificationPrefix),
     windowChrome: readWindowChrome,
-    live: { set: value => { kept.liveValue = value; if (current === mainWindow) live.set(value); }, clear: () => { kept.liveValue = undefined; if (current === mainWindow) live.clear(); } },
-    ring: { ring: value => { if (current === mainWindow) ringer.ring(value); }, stop: id => ringer.stop(id), stopAll: () => ringer.stopAll() },
+    live: {
+      set: setLive,
+      clear: () => setLive(undefined),
+    },
+    ring: { ring: value => { if (ownsShellState() && kept.usable()) ringer.ring(value); }, stop: id => ringer.stop(id), stopAll: () => ringer.stopAll() },
     setSurfaceStyle: style => {
       surfaceStyle = style;
       refreshSurfaces(style);
@@ -864,26 +918,38 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     if (pendingDeepLink) navigateFromDeepLink(pendingDeepLink);
     pendingDeepLink = undefined;
   });
-  // The island's state is this page's (#7669): once the page is gone (a hub change destroys this window, its renderer
-  // crashed), the island forgets it, so nothing of this hub stays at the notch; a newer page's state stays.
   current.webContents.on("render-process-gone", () => {
-    kept.badge = 0;
-    kept.liveValue = undefined;
-    kept.islandValue = undefined;
-    island.forget(page);
-    if (quitting || current.isDestroyed()) return;
     kept.crashed = true;
-    if (current !== mainWindow) {
+    initialIsland = EMPTY_ISLAND;
+    if (ownsShellState()) {
+      multiHub.setIsland(kept.key, EMPTY_ISLAND);
+      multiHub.setLive(kept.key, undefined);
+      ringer.stopAll();
+    }
+    if (!quitting && !current.isDestroyed() && current !== mainWindow) {
       hubViews.forget(kept);
       kept.dispose();
       return;
     }
-    live.clear();
-    setBadge(current, 0);
+    syncHubShell();
   });
-  current.once("closed", () => { nativeTheme.removeListener("updated", onThemeUpdated); removeIPC(); removeTerminalIPC(); activeRouteController.windowClosed(current); hubViews.forget(kept);
+  current.once("closed", () => {
+    nativeTheme.removeListener("updated", onThemeUpdated);
+    removeIPC();
+    removeTerminalIPC();
+    activeRouteController.windowClosed(current);
+    hubViews.forget(kept);
     sessionOwners.release(hubSession, sessionOwner);
-    htmlSandbox.dispose(); island.forget(page); admin.close(); if (mainWindow === current) mainWindow = undefined; if (!hubViews.active && hostWindow && !hostWindow.isDestroyed()) hostWindow.hide(); });
+    htmlSandbox.dispose();
+    admin.close();
+    if (mainWindow === current) mainWindow = undefined;
+    if (ownsShellState()) {
+      shellOwners.delete(kept.key);
+      multiHub.removeHub(kept.key);
+      syncHubShell();
+    }
+    if (!hubViews.active && hostWindow && !hostWindow.isDestroyed()) hostWindow.hide();
+  });
   if (owner) {
     await applySessionPin(current, owner);
     const targetURL = pendingInitialURL && pendingInitialURL.origin === owner.url.origin && inHub(owner, pendingInitialURL.href)
@@ -909,7 +975,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
       if (!current.isDestroyed()) current.destroy();
       return undefined;
     }
-    if (!provisional) { connectionFailed = false; hubViews.commit(kept); if (state.maximized) current.maximize(); current.show(); layoutHubViews(); current.emit("ready-to-show"); }
+    if (!provisional) { connectionFailed = false; hubViews.commit(kept); syncHubShell(); if (state.maximized) current.maximize(); current.show(); layoutHubViews(); current.emit("ready-to-show"); }
     attachFailoverWatch(current, owner);
     if (!provisional) syncRouteController();
     return current;
@@ -921,7 +987,7 @@ async function showSetup(): Promise<void> {
   // A second instance can queue a link during startup. Let startup open the window once its preferences are ready.
   if (quitting || !entries) return;
   const isSettings = Boolean(mainWindow && !mainWindow.isDestroyed());
-  if (!isSettings) setBadge(undefined, 0);
+  if (!isSettings) syncBadge();
   if (setupWindow && !setupWindow.isDestroyed()) { setupWindow.show(); setupWindow.focus(); return; }
   const isRecovery = !isSettings && connectionFailed && Boolean(hub);
   const bounds = isSettings

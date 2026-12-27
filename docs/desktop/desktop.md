@@ -68,14 +68,21 @@ default surfaces use opaque theme colors. No new controls or single-Hub layout c
 A new Hub loads in a hidden provisional view. Only a successful load and save commits it to the foreground;
 failure disposes the candidate and leaves the current page and saved connection untouched. At capacity, the
 least recently foreground idle background view is suspended. The foreground and pages reporting live calls or
-recordings are protected; if no idle slot exists the switch is refused. Suspension closes in-memory resources
+recordings or incoming calls are protected; if no idle slot exists the switch is refused. Suspension closes in-memory resources
 without deleting the persistent login partition, so returning loads the Hub with its saved sign-in.
 
 Hub bridge channels bind to each `webContents.ipc`, with exact sender, attached main-frame and Hub path checks.
-Foreground pages own focus-bound actions, dictation, local transcription, file menus and display capture.
-Presence, theme, surface style, zoom and fullscreen changes reach retained views. Dock badges, notch island,
-tray live state and ringing remain foreground-owned in this first step; aggregation and background call
-continuation belong to later steps. The existing active-call/recording switch warning remains.
+Foreground pages own focus-bound actions, dictation, starting local meeting transcription, file menus and display
+capture. Switching Hubs cancels dictation. Calls, recordings, incoming calls and transcription already in progress
+continue in the background without a confirmation prompt. The tray and island send controls to the Hub that owns
+the call or recording, and new calls and meetings start from the foreground Hub. Answering or opening a ringing call
+brings its Hub forward. Declining leaves the foreground where it is.
+
+The Dock or taskbar badge sums the Needs-you counts of retained Hubs. Navigating, closing or losing a Hub's
+renderer clears its contribution. With multiple retained Hubs, notifications and island rows show the Hub name in
+brackets. Clicking one brings its Hub forward and opens the original page without reloading the retained view.
+The island adds the counts across Hubs and shows up to five rows in urgency order, with the foreground Hub first
+among equally urgent rows. Presence, theme, surface style, zoom and fullscreen changes reach retained views.
 
 Saved multi-address candidates are indexed by primary address in `desktop-state.json`'s optional `hubRoutes`
 map; legacy `hub` and active `hubRoute` fields remain readable and writable. Setup updates both, and switching
@@ -274,6 +281,8 @@ Four scenarios run, each in its own profile:
 - **Origin root**, against a hub that lists `desktop_unregister`: the hub's sign-in page, sign-in, then the main chat (light and dark), the Agents list, an Agent session with a waiting card, Inbox and To-dos, each captured once the hub's data is in the page's DOM. With the window closed to the tray, a new Needs-you item from the hub must produce a notification request with the session's title, tag and route, the badge the web's own count, and a click must show the window on that session. Locking withdraws the desktop registration with `unregister_desktop`; unlocking registers again.
 - **Reverse-proxy prefix**, against an older hub: the gateway answers only below the prefix and rewrites `<base>` as the hub does, and any request of the page outside the prefix fails the run. Sign-in, the chat and the Agents list load; an in-hub link meant for a new window stays in the window; an off-hub link, an off-hub navigation and the same origin outside the prefix are refused and handed to the system browser. Locking withdraws the registration by closing the socket.
 - **Hub change**, against two independent hub origins, plus **same-origin prefix to parent**, against a prefixed hub and its origin-root parent: the signed-in local window submits Continue for the second hub; the old window is destroyed before the new one loads, its desktop registration is withdrawn, and the new origin-isolated session signs in. Notification permission, presence, a native notification request and both public login-item methods cross the production preload and IPC on the new hub. With the island on, none of the first hub's agents stay in it after its window is gone, and the second hub's arrive once it signs in (observed on every runner; only a Mac draws it, and there the island's page, loaded from its scheme, shows the first hub's count on its black pill). Closing the original local window in the root scenario also leaves those login-item methods working.
+  The bridge switch also checks a retained round trip without reload, a call and recording continuing across the
+  switch, badge totals before and after navigation, and background notification and island clicks opening the right Hub.
 
 The driver, `desktop/scripts/e2e-main.mjs`, is Electron's entry point for the run and then loads the unmodified production main module. It is not part of `dist/`, so it is never packaged; it refuses to run packaged or without its switch, gives the hub renderer nothing and adds no IPC channel. It only watches or replaces the outer edge of the main process:
 

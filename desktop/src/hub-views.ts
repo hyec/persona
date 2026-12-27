@@ -56,43 +56,26 @@ export class HubViewManager<T extends HubViewLease> {
   }
 
   commit(view: T): void {
-    const toDispose: T[] = [];
-    const previousForeground = this.foreground;
-    if (previousForeground && previousForeground !== view) {
-      previousForeground.setForeground(false);
-      if (!this.isUsable(previousForeground)) {
-        if (this.pool.get(previousForeground.key) === previousForeground) {
-          this.pool.delete(previousForeground.key);
-        }
-        toDispose.push(previousForeground);
-      }
-    }
-    const replaced = this.pool.get(view.key);
-    if (replaced && replaced !== view) {
-      this.pool.delete(view.key);
-      if (!toDispose.includes(replaced)) toDispose.push(replaced);
-    } else {
-      this.pool.delete(view.key);
-    }
+    if (!this.isUsable(view)) throw new Error("Hub view crashed before commit");
+    // Protection can change while the candidate loads or preferences are being saved.
+    const obsolete = this.views.filter(existing => existing !== view &&
+      (existing.key === view.key || !this.isUsable(existing)));
+    const retained = this.views.filter(existing => existing !== view && !obsolete.includes(existing));
+    const needsSlot = retained.length >= this.limit;
+    const victim = needsSlot ? retained.find(existing => !existing.protected()) : undefined;
+    if (needsSlot && !victim) throw new Error("No idle Hub view to suspend");
+    const retiring = victim ? [...obsolete, victim] : obsolete;
+    if (this.foreground !== view) this.foreground?.setForeground(false);
+    for (const existing of retiring) this.pool.delete(existing.key);
+    this.pool.delete(view.key);
     this.pool.set(view.key, view); // insertion order is foreground-use order, never background activity
     this.foreground = view;
     view.setForeground(true);
-    for (const retiring of toDispose) retiring.dispose();
-    this.trim();
+    for (const existing of retiring) existing.dispose();
   }
 
   discard(candidate: { view: T; fresh: boolean }): void {
     if (candidate.fresh && this.pool.get(candidate.view.key) !== candidate.view) candidate.view.dispose();
-  }
-
-  private trim(): void {
-    this.evictUnusableBackground();
-    while (this.pool.size > this.limit) {
-      const idle = this.views.find(view => view !== this.foreground && !view.protected());
-      if (!idle) throw new Error("No idle Hub view to suspend");
-      this.pool.delete(idle.key);
-      idle.dispose();
-    }
   }
 
   forget(view: T): void {

@@ -601,7 +601,7 @@ test("foreground gating preserves authorized background Hub traffic and follows 
   cleanup();
 });
 
-test("desktop-background cancels dictation and meeting transcription without clearing live, rings, routes or htmlSandbox", async t => {
+test("desktop-background cancels dictation and preserves meeting transcription without clearing live, rings, routes or htmlSandbox", async t => {
   const { state, installDesktopIPC, DesktopNotifications } = await loadIPCWithStubs(t);
   const hubUrl = "https://hub.example/";
   const win = createFakeWindow(hubUrl);
@@ -610,9 +610,11 @@ test("desktop-background cancels dictation and meeting transcription without cle
   const openedRoutes: string[] = [];
   const routes = new PageRoutes(route => openedRoutes.push(route));
   let sandboxClosed = 0;
+  let foreground = true;
   const cleanup = installDesktopIPC(win as unknown as BrowserWindow, {
     ...makeDeps(hubUrl, new DesktopNotifications(() => {}), live, rings),
     routes,
+    foreground: () => foreground,
     htmlSandbox: {
       status: () => ({ mode: "electron-webrequest", verified: true, frameMarker: "m", partition: "persona-assistant-html" }),
       openDetached: async () => ({ ok: true }),
@@ -630,9 +632,20 @@ test("desktop-background cancels dictation and meeting transcription without cle
   sendSync(state, win, "desktop:live", { call: { name: "Persona", muted: false } });
   sendSync(state, win, "desktop:ring", { id: "r1", title: "Call", body: "x", answer: "A", decline: "D" });
 
+  foreground = false;
   win.emit("desktop-background");
   assert.equal(dictationChild!.killed, true, "desktop-background must cancel active dictation");
-  assert.equal(meetingChild!.killed, true, "desktop-background must cancel active meeting transcription");
+  assert.equal(meetingChild!.killed, false);
+  assert.deepEqual(await invoke(state, win, "desktop:meeting-transcribe-start"), { ok: false, error: "unavailable" });
+  const commands: string[] = [];
+  meetingChild!.stdin.on("data", chunk => commands.push(String(chunk).trim()));
+  sendSync(state, win, "desktop:meeting-transcribe-pause", true);
+  sendSync(state, win, "desktop:meeting-transcribe-pause", false);
+  sendSync(state, win, "desktop:meeting-transcribe-stop");
+  sendSync(state, win, "desktop:meeting-transcribe-cancel");
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(commands.slice(-4), ["pause", "resume", "stop", "cancel"]);
+  assert.equal(meetingChild!.killed, true);
   assert.deepEqual(live, [{ call: { name: "Persona", muted: false } }], "desktop-background must not clear live state");
   assert.deepEqual(rings, [{ id: "r1", title: "Call", body: "x", answer: "A", decline: "D" }], "desktop-background must not clear rings in ipc.ts");
   assert.equal(sandboxClosed, 0, "desktop-background must not close detached HTML sandboxes");

@@ -33,7 +33,7 @@ export function installIslandProtocol(): void {
 export class NotchIsland {
   private window: BrowserWindow | undefined;
   private state: IslandState = EMPTY_ISLAND;
-  /** The webContents id of the page that sent `state`. */
+  /** The source used by callers that retire state with `forget`. */
   private source: number | undefined;
   private open = false;
   private closing: ReturnType<typeof setTimeout> | undefined;
@@ -81,8 +81,7 @@ export class NotchIsland {
     return this.status();
   }
 
-  /** The web's latest state, from page `source`; kept while the island is off, so turning it on shows the current
-   *  counts at once. */
+  /** The latest shell snapshot, kept while the island is off so turning it on shows the current counts at once. */
   setState(value: unknown, source?: number): void {
     const next = islandState(value);
     if (!next) return;

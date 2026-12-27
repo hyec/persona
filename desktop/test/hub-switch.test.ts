@@ -368,3 +368,40 @@ test("preload.cts applies desktop:hubs-handoff in mainFrame without reload, resp
   ]);
   assert.equal(sub.events.length, 0);
 });
+
+test("a candidate crash during persistence restores the previous saved Hub before discarding the candidate", async () => {
+  const previous = { hub: first, route };
+  const candidate = { hub: second, route: undefined };
+  let saved: HubConnection = previous;
+  let usable = true;
+  let committed = false;
+  let rolledBack = false;
+  const switcher = new HubSwitcher({
+    current: () => previous,
+    available: () => true,
+    confirm: () => true,
+    active: () => {},
+    resolve: async () => candidate,
+    open: async () => {},
+    persist: async target => {
+      saved = target;
+      await Promise.resolve();
+      if (target === candidate) usable = false;
+    },
+    commit: () => {
+      if (!usable) throw new Error("Hub view crashed before commit");
+      committed = true;
+    },
+    rollback: () => {
+      assert.equal(saved, previous);
+      rolledBack = true;
+    },
+    recovery: async () => { assert.fail("the foreground remains usable"); },
+    error: kind => kind,
+    report: () => {},
+  });
+  assert.deepEqual(await switcher.switchHub(second.url.href), { ok: false, error: "restored" });
+  assert.equal(committed, false);
+  assert.equal(rolledBack, true);
+  assert.equal(saved, previous);
+});
