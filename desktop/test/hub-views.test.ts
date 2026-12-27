@@ -9,6 +9,7 @@ import type { BaseWindow } from "electron";
 import { ActiveRouteController, HubViewManager, SessionHandlerOwners, type HubSessionHandlers } from "../src/hub-views.js";
 import { HubRouteController, HubRoutePreferences, buildSavedHubRoute, type CandidateInspector } from "../src/hub-route.js";
 import { parseHubAddress } from "../src/urls.js";
+import { MultiHubShellAggregator } from "../src/multi-hub.js";
 
 function lease(key: string) {
   return { key, visible: false, disposed: false, live: false, sandboxVisible: false, alive: true,
@@ -767,4 +768,22 @@ test("HubViewManager allows switching from an idle foreground Hub when backgroun
   assert.equal(a.visible, true);
   assert.equal(candidateD.view.visible, false);
   assert.equal(manager.views.length, 3);
+});
+
+test("latency recheck guards use the active Hub even while a retained Hub has a call", async () => {
+  const views = new HubViewManager<ReturnType<typeof lease>>(3);
+  const shell = new MultiHubShellAggregator();
+  const background = await add(views, "background");
+  const foreground = await add(views, "foreground");
+  for (const view of [background, foreground]) shell.setHubLabel(view.key, view.key);
+  shell.setLive(background.key, { call: { name: "Call" }, offers: {} });
+  const foregroundBusy = () => Boolean(views.active && shell.hubBusy(views.active.key));
+  assert.ok(shell.liveSnapshot().call);
+  assert.equal(foregroundBusy(), false);
+  views.commit(background);
+  assert.equal(foregroundBusy(), true);
+
+  const main = await readFile(new URL("../../src/main.ts", import.meta.url), "utf8");
+  assert.match(main, /canRecheck: [^\n]*multiHub\.hubBusy\(hubViews\.active\.key\)/);
+  assert.match(main, /reason === "latency"[\s\S]*?hubViews\.active\?\.window !== owner[\s\S]*?multiHub\.hubBusy\(hubViews\.active\.key\)/);
 });

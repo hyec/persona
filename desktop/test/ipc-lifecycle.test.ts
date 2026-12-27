@@ -442,11 +442,17 @@ test("IPC authorization rejects null or detached senderFrame without throwing", 
   const { state, installDesktopIPC, DesktopNotifications } = await loadIPCWithStubs(t);
   const hubUrl = "https://hub.example/";
   const win = createFakeWindow(hubUrl);
-  const cleanup = installDesktopIPC(win as unknown as BrowserWindow, makeDeps(hubUrl, new DesktopNotifications(() => {})));
+  const badges = { "https://other.example": 3 };
+  const cleanup = installDesktopIPC(win as unknown as BrowserWindow, {
+    ...makeDeps(hubUrl, new DesktopNotifications(() => {})),
+    hubBadges: () => badges,
+  });
+  assert.deepEqual(sendSync(state, win, "desktop:hub-badges"), badges);
 
   // Both senderFrame and mainFrame can be null when an IPC races with frame destruction/navigation.
   win.webContents.mainFrame = null;
   assert.deepEqual(sendSync(state, win, "desktop:presence"), { active: false, notifies: false });
+  assert.deepEqual(sendSync(state, win, "desktop:hub-badges"), {});
   assert.equal(sendSync(state, win, "desktop:notify", { title: "Alert", body: "b", tag: "t", route: "/s/1" }), false);
   assert.deepEqual(await invoke(state, win, "desktop:dictation-start", { lang: "en-US" }), { ok: false, error: "unavailable" });
   assert.deepEqual(await invoke(state, win, "desktop:island-get"), { supported: false, enabled: false });
@@ -454,6 +460,7 @@ test("IPC authorization rejects null or detached senderFrame without throwing", 
   // A detached main frame must not be authorized even if its last URL was on the hub origin.
   win.webContents.mainFrame = { url: hubUrl, detached: true };
   assert.deepEqual(sendSync(state, win, "desktop:presence"), { active: false, notifies: false });
+  assert.deepEqual(sendSync(state, win, "desktop:hub-badges"), {});
   assert.equal(sendSync(state, win, "desktop:notify", { title: "Alert", body: "b", tag: "t", route: "/s/1" }), false);
   assert.deepEqual(await invoke(state, win, "desktop:dictation-start", { lang: "en-US" }), { ok: false, error: "unavailable" });
   assert.equal(state.children.length, 0);

@@ -212,6 +212,12 @@ const terminalLocal = Object.freeze({
   },
 } satisfies DesktopTerminalLocal);
 const api = Object.freeze({
+  hubBadges(): Readonly<Record<string, number>> { return ipcRenderer.sendSync("desktop:hub-badges") ?? {}; },
+  onHubBadgesChange(callback: (badges: Readonly<Record<string, number>>) => void): () => void {
+    const listener = (_event: Electron.IpcRendererEvent, badges: Readonly<Record<string, number>>) => callback(badges);
+    ipcRenderer.on("desktop:hub-badges-changed", listener);
+    return () => ipcRenderer.removeListener("desktop:hub-badges-changed", listener);
+  },
   version: 1,
   switchHub(url: string) { return ipcRenderer.invoke("desktop:switch-hub", url); },
   dictationSupported() { return ipcRenderer.sendSync("desktop:dictation-supported") === true; },

@@ -666,6 +666,26 @@ async function hubChangeScenario() {
     })()`);
     await sendState(first, firstRoute, "First item", 17);
     await sendState(second, secondRoute, "Second item", 23);
+    const firstKey = hub.href.replace(/\/+$/, "");
+    const secondKey = otherHub.href.replace(/\/+$/, "");
+    const readBadges = () => first.webContents.executeJavaScript("window.personaDesktop.hubBadges()");
+    await until("retained Hub badge snapshot", async () => {
+      const badges = await readBadges();
+      return badges[firstKey] === 17 && badges[secondKey] === 23;
+    });
+    await first.webContents.executeJavaScript("window.__hubBadgeEvents = []; window.personaDesktop.onHubBadgesChange(value => window.__hubBadgeEvents.push(value)); true");
+    await second.webContents.executeJavaScript("window.personaDesktop.setBadge(23); window.personaDesktop.setBadge(0); true");
+    await until("background Hub badge clears in the live subscription", async () => {
+      const state = await first.webContents.executeJavaScript("window.__hubBadgeEvents.at(-1)");
+      return state && Object.keys(state).length === 1 && state[firstKey] === 17 && !(secondKey in state);
+    });
+    await second.webContents.executeJavaScript("window.personaDesktop.setBadge(23); true");
+    await until("background Hub badge returns", async () => {
+      const last = await first.webContents.executeJavaScript("window.__hubBadgeEvents.at(-1)");
+      return last?.[secondKey] === 23 && (await readBadges())[secondKey] === 23;
+    });
+    const eventCount = await first.webContents.executeJavaScript("window.__hubBadgeEvents.length");
+    if (eventCount !== 2) throw new Error(`expected two distinct badge events, got ${eventCount}`);
     await until("combined badge and island state", () => latestShellBadge === 40 &&
       island?.state.needsYou === 40 && island.state.working === 2 && island.state.unread === 4 &&
       island.state.rows.map(row => row.title).join("|") === "[First Hub] First item|[Work] Second item");
@@ -692,6 +712,18 @@ async function hubChangeScenario() {
     if (!row || (firstRoute === secondRoute && row.route === firstRoute)) throw new Error("the island did not disambiguate its Hub routes");
     // The island window is Mac-only. Invoke the same production callback on every runner.
     const islandMs = await click(first, firstRoute, () => island.openRoute(row.route));
+
+    await first.webContents.executeJavaScript('window.personaDesktop.setLive({call: {name: "Smoke call"}, offers: {}}); true');
+    await second.webContents.executeJavaScript('window.personaDesktop.setLive({recording: {name: "Smoke recording"}, offers: {}}); true');
+    await until("separate Hubs own the call and recording", () =>
+      island.live.call?.name === "[First Hub] Smoke call" && island.live.recording?.name === "[Work] Smoke recording");
+    island.onLive("open", "recording");
+    await until("recording row opens the recording Hub", () => second.isVisible());
+    island.onLive("open", "call");
+    await until("call row returns to the calling Hub", () => first.isVisible());
+    for (const window of [first, second]) {
+      await window.webContents.executeJavaScript("window.personaDesktop.setLive({offers: {}}); true");
+    }
 
     const ringRequest = { id: "smoke-ring", title: "Incoming", body: "Smoke test", answer: "Answer", decline: "Decline" };
     const ringFromSecond = () => second.webContents.executeJavaScript(`(() => {
@@ -720,7 +752,7 @@ async function hubChangeScenario() {
     const badgeStart = shellBadges.size;
     await first.webContents.loadURL(new URL("inbox", hub).href);
     await until("navigation clears only the retired page's badge", () => [...shellBadges.values()].slice(badgeStart).includes(23));
-    return { combinedBadge: 40, afterNavigation: 23, notificationMs, islandMs, routeCollision: firstRoute === secondRoute, clickReloads: 0, backgroundRing: ["decline", "answer"] };
+    return { bridgeBadges: true, liveRowOwners: true, combinedBadge: 40, afterNavigation: 23, notificationMs, islandMs, routeCollision: firstRoute === secondRoute, clickReloads: 0, backgroundRing: ["decline", "answer"] };
   });
   await step("a failed bridge load restores the previous signed-in hub without saving the failed connection", async () => {
     const statePath = join(app.getPath("userData"), "desktop-state.json");

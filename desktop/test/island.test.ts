@@ -489,3 +489,16 @@ test("island clicks use current session controls even with every shortcut off", 
   island.applyPreference(islandChoice(false));
   assert.equal(click("open"), false);
 });
+
+test("open live rows forward only a currently present row kind", async t => {
+  const { island, windows, ipcMain, ownEvent, actions } = await createIslandHarness(t);
+  island.setLiveWords(liveWords);
+  island.setLive({ offers: { call: true, meeting: true }, call: { name: "Persona", muted: false }, recording: { name: "Meeting", paused: false } });
+  island.applyPreference(islandChoice(true));
+  const event = ownEvent(windows[0]!);
+  ipcMain.emit("island:live", event, "open", "recording");
+  ipcMain.emit("island:live", event, "open", "ring");
+  ipcMain.emit("island:live", event, "open", "unknown");
+  ipcMain.emit("island:live", event, "open");
+  assert.deepEqual(actions, [["open", "recording"], ["open", undefined]]);
+});

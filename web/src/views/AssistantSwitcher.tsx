@@ -23,7 +23,7 @@ import { cx, Spinner, toast, useNow } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { useDeferredMenu } from "../ui/useDeferredMenu";
 import { lazyPage } from "../lib/lazy-page";
-import { hubMenuItems, useHubs } from "./hub-menu";
+import { hubMenuItems, useHubBadges, useHubs } from "./hub-menu";
 import { lazyDialog, lazyOverlay, OverlayBoundary } from "./LazyOverlay";
 import type { ShownCode } from "./ManagerInstall";
 // Theme's system and cross-tab listeners are startup side effects; only the appearance rows move into the lazy chunk.
@@ -150,7 +150,8 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
   const roster = useRoster();
   const current = useShownManager();
   const hubs = useHubs();
-  const otherHubs = hubMenuItems(hubs);
+  const hubBadges = useHubBadges({ enabled: hubs.length > 1 });
+  const otherHubs = hubMenuItems(hubs, { badges: hubBadges });
   const [disconnectTrigger, setDisconnectTrigger] = useState(0);
   const [disconnectBusy, setDisconnectBusy] = useState(false);
   const startDisconnect = useCallback(() => setDisconnectTrigger((n) => n + 1), []);
@@ -166,7 +167,8 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
   const me = useAssistantIdentity();
   const hasAssistant = me !== null;
   const linked = phase === "online";
-  const othersWaiting = Object.entries(badges).some(([id, n]) => id !== current && n > 0);
+  const othersWaiting = Object.entries(badges).some(([id, n]) => id !== current && n > 0) ||
+    otherHubs.some((item) => (item.badge ?? 0) > 0);
 
   const name = me?.name ?? "Persona";
   const tone = known ? statusLine(known, now).tone : me?.tone;

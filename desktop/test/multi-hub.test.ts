@@ -26,6 +26,17 @@ test("labels prefer the saved primary address while a Hub uses an alternate", ()
   assert.equal(deriveHubLabel(alternate, labels, [alternate], "https://unknown.example/"), "Alternate Hub");
 });
 
+test("badge snapshots normalize Hub keys and omit zero or removed entries", () => {
+  const shell = new MultiHubShellAggregator();
+  shell.setHubLabel("https://one.example/base///", "One");
+  shell.setHubLabel("https://two.example", "Two");
+  shell.setBadge("https://one.example/base///", 1_500_000);
+  shell.setBadge("https://two.example", 0);
+  assert.deepEqual(shell.badgeSnapshot(), { "https://one.example/base": 1_000_000 });
+  shell.removeHub("https://one.example/base///");
+  assert.deepEqual(shell.badgeSnapshot(), {});
+});
+
 test("island ranks by urgency and foreground and maps collisions around existing query parameters", () => {
   const shell = new MultiHubShellAggregator(({ needsYou, working, unread }) => `${needsYou} need you, ${working} working, ${unread} unread`);
   const row = (title: string, route: string, state = "needs_you") => ({ title, route, state });
@@ -107,6 +118,7 @@ test("seeded shell transitions preserve counts, live owners, display identity an
       const current = foreground === undefined ? undefined : hubs.get(foreground);
       const cap = (sum: number) => Math.min(1_000_000, sum);
       assert.equal(shell.totalBadge(), cap(entries.reduce((sum, [, h]) => sum + h.badge, 0)), msg);
+      assert.deepEqual(shell.badgeSnapshot(), Object.fromEntries(entries.filter(([, h]) => h.badge > 0).map(([k, h]) => [k.replace(/\/+$/, ""), h.badge])), msg);
       const island = shell.islandSnapshot();
       const total = entries.reduce((sum, [, h]) => sum + h.count, 0);
       assert.deepEqual([island.needsYou, island.working, island.unread], [total, total, total], msg);
@@ -132,6 +144,9 @@ test("seeded shell transitions preserve counts, live owners, display identity an
       assert.ok(rings.every(r => /^[A-Za-z0-9_-]{1,100}$/.test(r.id)), msg);
       assert.deepEqual(rings.map(r => shell.resolveRingTarget(r.id)), ringOwners.map(hubKey => ({ hubKey, ringId: ring.id })), msg);
       assert.equal(shell.liveActionTarget("open"), ringOwners.at(-1) ?? callOwner ?? recordingOwner ?? foreground, msg);
+      assert.equal(shell.liveActionTarget("open", "ring"), ringOwners.at(-1), msg);
+      assert.equal(shell.liveActionTarget("open", "call"), callOwner, msg);
+      assert.equal(shell.liveActionTarget("open", "recording"), recordingOwner, msg);
     }
   }
 });

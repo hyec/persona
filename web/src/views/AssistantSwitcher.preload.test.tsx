@@ -69,9 +69,13 @@ it("fetches its menu's code when the button is reached, not only on the click", 
   expect(fetched.count).toBe(1);
   // DisconnectBrowser stays unloaded until Disconnect is actually picked from the menu (#34740)
   expect(fetched.disconnect).toBe(0);
-  const disconnectItem = [...document.body.querySelectorAll<HTMLElement>("[role=menuitem]")].find((el) => el.textContent?.includes(t("sidebar.disconnect")));
-  expect(disconnectItem).toBeDefined();
-  await act(async () => disconnectItem!.click());
+  const disconnectItem = await vi.waitFor(async () => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const item = [...document.body.querySelectorAll<HTMLElement>("[role=menuitem]")].find((el) => el.textContent?.includes(t("sidebar.disconnect")));
+    expect(item).toBeDefined();
+    return item!;
+  }, { timeout: 5000 });
+  await act(async () => disconnectItem.click());
   await vi.waitFor(async () => {
     await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
     expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();

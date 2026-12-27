@@ -83,6 +83,14 @@ export class MultiHubShellAggregator {
     return Math.min(MAX_COUNT, [...this.hubs.values()].reduce((sum, hub) => sum + hub.badge, 0));
   }
 
+  badgeSnapshot(): Readonly<Record<string, number>> {
+    const badges: Record<string, number> = {};
+    for (const [key, hub] of this.hubs) {
+      if (hub.badge > 0) badges[key.replace(/\/+$/, "")] = Math.min(MAX_COUNT, Math.max(1, hub.badge));
+    }
+    return badges;
+  }
+
   setIsland(key: string, value: unknown): void {
     const hub = this.hubs.get(key);
     const state = islandState(value);
@@ -148,13 +156,17 @@ export class MultiHubShellAggregator {
     };
   }
 
-  liveActionTarget(action: IslandLiveAction | "call" | "start-meeting"): string | undefined {
+  liveActionTarget(action: IslandLiveAction | "call" | "start-meeting", target?: string): string | undefined {
     const { callOwnerKey, recordingOwnerKey } = this.liveSnapshot();
     switch (action) {
       case "mute": case "unmute": case "hang-up": return callOwnerKey;
       case "pause-recording": case "resume-recording": case "stop-recording": return recordingOwnerKey;
       case "call": case "start-meeting": return this.foregroundKey;
-      case "open": return this.orderedRings().at(-1)?.hubKey ?? callOwnerKey ?? recordingOwnerKey ?? this.foregroundKey;
+      case "open":
+        if (target === "ring") return this.orderedRings().at(-1)?.hubKey;
+        if (target === "call") return callOwnerKey;
+        if (target === "recording") return recordingOwnerKey;
+        return this.orderedRings().at(-1)?.hubKey ?? callOwnerKey ?? recordingOwnerKey ?? this.foregroundKey;
       case "answer": case "decline": return undefined;
     }
   }
