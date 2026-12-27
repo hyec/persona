@@ -53,41 +53,40 @@ function normalizeHandoffHubUrl(raw: unknown): string | undefined {
 
 function cleanHandoffHubs(list: unknown): HandoffSavedHub[] {
   if (!Array.isArray(list)) return [];
-  const out: HandoffSavedHub[] = [];
+  const byUrl = new Map<string, HandoffSavedHub>();
   for (const item of list) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const r = item as Record<string, unknown>;
     const url = normalizeHandoffHubUrl(r.url);
-    if (!url || out.some(h => h.url === url)) continue;
+    if (!url || byUrl.has(url)) continue;
     const h: HandoffSavedHub = { url };
     if (typeof r.name === "string" && r.name.trim()) h.name = r.name.trim().slice(0, 80);
     if (typeof r.label === "string" && r.label.trim()) h.label = r.label.trim().slice(0, 80);
     if (typeof r.added === "number" && Number.isFinite(r.added) && r.added > 0) h.added = r.added;
-    out.push(h);
-    if (out.length >= MAX_HANDOFF_HUBS) break;
+    byUrl.set(url, h);
+    if (byUrl.size >= MAX_HANDOFF_HUBS) break;
   }
-  return out;
+  return Array.from(byUrl.values());
 }
 
 function newestHandoffRemoved(list: HandoffRemovedHub[]): HandoffRemovedHub[] {
-  const out: HandoffRemovedHub[] = [];
+  const byUrl = new Map<string, HandoffRemovedHub>();
   for (const r of [...list].sort((a, b) => b.at - a.at)) {
-    if (!out.some(x => x.url === r.url)) out.push(r);
+    if (!byUrl.has(r.url)) byUrl.set(r.url, r);
   }
-  return out.slice(0, MAX_HANDOFF_REMOVED);
+  return Array.from(byUrl.values()).slice(0, MAX_HANDOFF_REMOVED);
 }
 
 function cleanHandoffRemoved(list: unknown, field: "url" | "removed"): HandoffRemovedHub[] {
   if (!Array.isArray(list)) return [];
-  const out: HandoffRemovedHub[] = [];
-  for (const item of list) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+  const entries = list.flatMap((item): HandoffRemovedHub[] => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return [];
     const r = item as Record<string, unknown>;
     const url = normalizeHandoffHubUrl(r[field]);
-    if (!url || typeof r.at !== "number" || !Number.isFinite(r.at) || r.at <= 0) continue;
-    out.push({ url, at: r.at });
-  }
-  return newestHandoffRemoved(out);
+    if (!url || typeof r.at !== "number" || !Number.isFinite(r.at) || r.at <= 0) return [];
+    return [{ url, at: r.at }];
+  });
+  return newestHandoffRemoved(entries);
 }
 
 function applyHubsHandoff(raw: unknown): void {
@@ -113,21 +112,24 @@ function applyHubsHandoff(raw: unknown): void {
   const withoutRemoved = (list: HandoffSavedHub[]) =>
     list.filter(h => !removed.some(r => r.url === h.url && r.at >= (h.added ?? 0)));
 
-  const merged = withoutRemoved(localHubs).map(h => ({ ...h }));
+  const mergedByUrl = new Map<string, HandoffSavedHub>(
+    withoutRemoved(localHubs).map(h => [h.url, { ...h }]),
+  );
   for (const h of withoutRemoved(incoming)) {
-    const mine = merged.find(x => x.url === h.url);
+    const mine = mergedByUrl.get(h.url);
     if (mine) {
       if (!mine.name && h.name) mine.name = h.name;
       if (!mine.label && h.label) mine.label = h.label;
       if ((h.added ?? 0) > (mine.added ?? 0)) {
         if (h.added !== undefined) mine.added = h.added;
       }
-    } else if (merged.length < MAX_HANDOFF_HUBS) {
-      merged.push({ ...h });
+    } else if (mergedByUrl.size < MAX_HANDOFF_HUBS) {
+      mergedByUrl.set(h.url, { ...h });
     }
   }
 
-  const keptRemoved = newestHandoffRemoved(removed.filter(r => !merged.some(h => h.url === r.url)));
+  const merged = Array.from(mergedByUrl.values());
+  const keptRemoved = newestHandoffRemoved(removed.filter(r => !mergedByUrl.has(r.url)));
   const keptHubs = cleanHandoffHubs(merged);
   try {
     if (keptRemoved.length) localStorage.setItem(HUBS_REMOVED_KEY, JSON.stringify(keptRemoved));
