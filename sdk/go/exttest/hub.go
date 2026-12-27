@@ -185,6 +185,8 @@ func (h *hub) answerOf(f func(json.RawMessage) (any, error), method string, para
 		h.mu.Lock()
 		h.received = append(h.received, p)
 		h.mu.Unlock()
+	case ext.ChannelNamespace + ".press": // nothing asked here: a test answers it with Host.Answer
+		return wire.ChannelPressResult{Status: wire.ChannelPressStatusOver, Text: "exttest: no question here"}, nil
 	case ext.SentNamespace + ".record":
 		var p wire.ConnectorSentRecordParams
 		if err := json.Unmarshal(params, &p); err != nil {

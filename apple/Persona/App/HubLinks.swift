@@ -140,7 +140,8 @@ final class HubLink: Identifiable {
         let client = placementAPI
         let host = Self.placementScope.wireHost
         let placements = UIPlacementHello(features: hello.features, owner: hello.readOnly ? nil : hello.uiPlacementsOwner)
-        uiPlacements.hello(placements, write: { try await client.requestUIPlacements($0, hello: placements) }) {
+        uiPlacements.hello(placements, write: { try await client.requestUIPlacements($0, hello: placements) },
+                           readPlan: { try await client.requestUIPlacementPlan(scope: $0, source: $1, hello: placements) }) {
             try await client.requestUIPlacements(hello: placements, resolvedHost: host)
         }
     }
@@ -431,18 +432,22 @@ extension APIClient {
                              resolvedHost: UIPlacementHost? = nil) async throws -> Data {
         do {
             let path = try privateManager.map(UIPlacementHello.privatePath) ?? UIPlacementHello.path
-            var query: [String: String] = [:]
-            if privateManager == nil {
-                if let view = hello?.publicView { query["view"] = view }
-                if patch == nil, hello?.advertisesResolved == true, let resolvedHost {
-                    query["resolved"] = resolvedHost.rawValue
-                }
-                if patch == nil, hello?.advertisesTimeline == true {
-                    query["timeline"] = "1"
-                }
-            }
+            let query = privateManager == nil
+                ? UIPlacementHello.publicQuery(hello: hello, resolvedHost: resolvedHost, isPatch: patch != nil)
+                : [:]
             return try await request(patch == nil ? "GET" : "PATCH", path, query: query,
                                      body: patch, followRedirects: false)
+        } catch let error as APIError {
+            throw UIPlacementReader.HTTPFailure(status: error.status, code: error.code)
+        }
+    }
+
+    func requestUIPlacementPlan(scope: AppleUIPlacementScope, source: UIPlacementPlanSource,
+                                hello: UIPlacementHello?) async throws -> Data {
+        do {
+            return try await request("GET", UIPlacementHello.planPath,
+                                     query: UIPlacementHello.planQuery(scope: scope, source: source, hello: hello),
+                                     followRedirects: false)
         } catch let error as APIError {
             throw UIPlacementReader.HTTPFailure(status: error.status, code: error.code)
         }

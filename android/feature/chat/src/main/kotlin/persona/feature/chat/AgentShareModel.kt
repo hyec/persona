@@ -131,6 +131,21 @@ class AgentShareModel(
     private val assistantSharing: Boolean get() = targetKind == ShareTargetKind.Assistant
     private val effectiveShowTools: Boolean get() = if (assistantSharing) false else showTools
 
+    /**
+     * The `show_tools` value carried by an update PATCH. Assistant shares always suppress work details and send an
+     * explicit `false` on every update, so a link an older client stored with `show_tools=true` is corrected instead of
+     * being left at its stored value when the field is omitted. Agent shares keep toggle-only diffing.
+     */
+    private fun updateShowTools(current: ShareMetadata): Boolean? = when {
+        assistantSharing -> false
+        showTools != current.showTools -> showTools
+        else -> null
+    }
+
+    /** Whether `show_tools` itself differs from the stored link; keeps the no-change gate free of a redundant field. */
+    private fun showToolsChanged(current: ShareMetadata): Boolean =
+        if (assistantSharing) current.showTools else showTools != current.showTools
+
     var phase by mutableStateOf(SharePhase.Checking); private set
     var stage by mutableStateOf(ShareStage.Home); private set
     var busy by mutableStateOf(false); private set
@@ -307,8 +322,8 @@ class AgentShareModel(
         } else {
             null
         }
-        // Assistant shares never change show_tools; keep it out of the widening/update payload.
-        val nextShowTools = if (assistantSharing) null else if (showTools != current.showTools) showTools else null
+        // Assistant updates always carry explicit show_tools=false so legacy true is not retained by omission.
+        val nextShowTools = updateShowTools(current)
         val targetOpenAt = ShareOpenAt.fromWire(current.openAt)
         val nextOpenAt = if (openAt != targetOpenAt) openAt.wire else null
         val oldExpiry = parseInstantOrNull(current.expiresAt)
@@ -320,7 +335,7 @@ class AgentShareModel(
         if (widening && (!canWiden || removed.isNotEmpty())) return null
 
         val hasAnyChange = nextIncludeFuture != null ||
-            nextShowTools != null ||
+            showToolsChanged(current) ||
             nextOpenAt != null ||
             nextExpiresAt != null ||
             hasNewSelection ||
@@ -370,8 +385,8 @@ class AgentShareModel(
         } else {
             null
         }
-        // Assistant shares never change show_tools; keep it out of the widening/update payload.
-        val nextShowTools = if (assistantSharing) null else if (showTools != current.showTools) showTools else null
+        // Assistant updates always carry explicit show_tools=false; only true would count as widening.
+        val nextShowTools = updateShowTools(current)
         val oldExpiry = parseInstantOrNull(current.expiresAt)
         val nextExpiresAt = if (expiry != ShareExpiryChoice.Keep && proposedExpiry != oldExpiry) proposedExpiry else null
         val hasNewSelection = replacing && currentCatalog?.snapshotId != null && currentCatalog.snapshotVersion != null
@@ -855,7 +870,8 @@ class AgentShareModel(
         canWiden = result.canWiden
         widenReason = result.reason
         includeFuture = share.includeFuture
-        showTools = share.showTools
+        // The assistant work-details switch is hidden; normalize a legacy true so edit state matches the explicit false PATCH.
+        showTools = if (assistantSharing) false else share.showTools
         openAt = ShareOpenAt.fromWire(share.openAt)
         expiry = ShareExpiryChoice.Keep
         replacing = false

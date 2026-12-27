@@ -181,6 +181,29 @@ func TestArchiveToolDenialsNeverEchoStorageErrors(t *testing.T) {
 	}
 }
 
+func TestArchiveEmptyIndexWithExplicitEndWeekReturnsNoHistory(t *testing.T) {
+	f := testService(t, friday)
+	for _, tc := range []struct {
+		tool historyTool
+		args string
+	}{
+		{compareTool, `{"end_week":"2026-W49","against":"2026-W48"}`},
+		{trendsTool, `{"end_week":"2026-W49","weeks":4}`},
+		{followupTool, `{"end_week":"2026-W49","weeks":4}`},
+		{projectTool, `{"end_week":"2026-W49","against":"2026-W48"}`},
+	} {
+		out := callHistory(t, f, tc.tool, tc.args)
+		if out.Text != textFor("en", "history_empty") {
+			t.Errorf("%s %s: got %q, want %q", tc.tool, tc.args, out.Text, textFor("en", "history_empty"))
+		}
+	}
+	// Invalid week bounds on an empty archive must still fail with invalid_params.
+	raw := json.RawMessage(`{"contribution":"weeklyreview_trends","args":{"end_week":"0001-W01","weeks":2}}`)
+	if _, err := f.historyCall(t.Context(), "call", raw); rpcCode(err) != "invalid_params" {
+		t.Fatalf("expected invalid_params for 0001-W01 on empty archive, got %v", err)
+	}
+}
+
 func TestArchiveMessagesTranslateAllHistoryKeys(t *testing.T) {
 	for _, locale := range []string{"en", "zh-Hans", "ja"} {
 		for key, value := range messages["en"] {

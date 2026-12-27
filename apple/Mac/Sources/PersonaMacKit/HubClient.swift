@@ -228,19 +228,35 @@ public final class HubClient {
                            privateManager: UIPlacementManagerID? = nil) async throws -> Data {
         do {
             let body = try patch.map { try JSON.encoder.encode($0) }
-            var params: [String] = []
-            if privateManager == nil {
-                if let view = hello?.publicView { params.append("view=\(view)") }
-                if patch == nil, hello?.advertisesResolved == true {
-                    params.append("resolved=\(UIPlacementHost.macos.rawValue)")
-                }
-                if patch == nil, hello?.advertisesTimeline == true {
-                    params.append("timeline=1")
-                }
+            let path: String
+            if let privateManager {
+                path = try UIPlacementHello.privatePath(privateManager)
+            } else {
+                var comps = URLComponents()
+                comps.path = UIPlacementHello.path
+                let items = UIPlacementHello.publicQuery(hello: hello, resolvedHost: .macos, isPatch: patch != nil)
+                    .sorted { $0.key < $1.key }
+                    .map { URLQueryItem(name: $0.key, value: $0.value) }
+                if !items.isEmpty { comps.queryItems = items }
+                guard let built = comps.string else { throw CocoaError(.coderInvalidValue) }
+                path = built
             }
-            let query = params.isEmpty ? "" : "?" + params.joined(separator: "&")
-            let path = try privateManager.map(UIPlacementHello.privatePath) ?? (UIPlacementHello.path + query)
             return try await call(patch == nil ? .get : .patch, path, body: body)
+        } catch let HubError.http(status, code, _) {
+            throw UIPlacementReader.HTTPFailure(status: status, code: code)
+        }
+    }
+
+    public func placementPlan(scope: AppleUIPlacementScope, source: UIPlacementPlanSource,
+                              hello: UIPlacementHello?) async throws -> Data {
+        do {
+            var comps = URLComponents()
+            comps.path = UIPlacementHello.planPath
+            comps.queryItems = UIPlacementHello.planQuery(scope: scope, source: source, hello: hello)
+                .sorted { $0.key < $1.key }
+                .map { URLQueryItem(name: $0.key, value: $0.value) }
+            guard let path = comps.string else { throw CocoaError(.coderInvalidValue) }
+            return try await call(.get, path)
         } catch let HubError.http(status, code, _) {
             throw UIPlacementReader.HTTPFailure(status: status, code: code)
         }

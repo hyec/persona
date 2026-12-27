@@ -391,6 +391,124 @@ class AgentShareModelTest {
         model.close()
     }
 
+    private fun legacyAssistantShareModel(
+        scope: kotlinx.coroutines.CoroutineScope,
+        storedShowTools: Boolean = true,
+        configure: ShareModelApi.() -> Unit = {},
+    ): Pair<ShareModelApi, AgentShareModel> {
+        val fixedNow = Instant.parse("2026-12-10T12:00:00Z")
+        val legacyShare = syntheticShare().copy(
+            shareId = "assistant-legacy",
+            revision = 2L,
+            contentVersion = 3L,
+            showTools = storedShowTools,
+            createdAt = fixedNow.minus(1, ChronoUnit.DAYS).toString(),
+            expiresAt = fixedNow.plus(2, ChronoUnit.DAYS).toString(),
+        )
+        val api = ShareModelApi().apply {
+            targetKind = ShareTargetKind.Assistant
+            share = legacyShare
+            liveShares = listOf(legacyShare)
+            siteResponse = SharingSite(origin = "https://persona.example.com", ready = true)
+            catalogResponse = ShareCatalog(
+                canShare = true,
+                canIncludeFuture = true,
+                snapshotId = "snapshot-legacy",
+                snapshotVersion = "version-legacy",
+                expiresAt = "2099-01-01T00:00:00Z",
+                complete = true,
+                totalMessages = 2,
+            )
+            configure()
+        }
+        val model = AgentShareModel(
+            api,
+            SessionKey("machine", "assistant-session"),
+            scope,
+            nowProvider = { fixedNow },
+        )
+        return api to model
+    }
+
+    @Test fun assistantLegacyEditNormalizesShowToolsAndPreviewSendsFalse() = runTest {
+        val (api, model) = legacyAssistantShareModel(this)
+        model.open()
+        runCurrent()
+
+        // An older client stored show_tools=true; entering edit normalizes the hidden policy off.
+        model.edit("assistant-legacy")
+        runCurrent()
+        assertFalse(model.showTools)
+
+        // The update preview keeps hiding work details.
+        model.preparePreview()
+        runCurrent()
+        val previewRequest = api.previewRequests.last()
+        assertEquals("update", previewRequest.operation)
+        assertFalse(previewRequest.showTools)
+        model.close()
+    }
+
+    @Test fun assistantLegacyShowToolsTrueSavePatchesExplicitFalse() = runTest {
+        val (api, model) = legacyAssistantShareModel(this)
+        model.open()
+        runCurrent()
+        model.edit("assistant-legacy")
+        runCurrent()
+
+        // Saving with no other edit still sends the explicit suppression so the stored value is closed.
+        assertTrue(model.canSave)
+        model.save()
+        runCurrent()
+        val patchRequest = requireNotNull(api.updateRequest)
+        assertEquals(2L, patchRequest.expectedRevision)
+        assertFalse("assistant PATCH must explicitly send show_tools=false", requireNotNull(patchRequest.showTools))
+        model.close()
+    }
+
+    @Test fun assistantEditOfAlreadyClosedShareStillPatchesExplicitFalse() = runTest {
+        val (api, model) = legacyAssistantShareModel(this, storedShowTools = false)
+        model.open()
+        runCurrent()
+        model.edit("assistant-legacy")
+        runCurrent()
+        assertFalse(model.showTools)
+
+        // Any real assistant edit carries the same explicit suppression as its preview.
+        model.selectOpenAt(ShareOpenAt.Latest)
+        assertTrue(model.canSave)
+        model.save()
+        runCurrent()
+        val patchRequest = requireNotNull(api.updateRequest)
+        assertEquals("latest", patchRequest.openAt)
+        assertFalse(requireNotNull(patchRequest.showTools))
+        model.close()
+    }
+
+    @Test fun assistantLegacyResealPatchAndPreviewCarryExplicitFalse() = runTest {
+        val (api, model) = legacyAssistantShareModel(this)
+        model.open()
+        runCurrent()
+        model.edit("assistant-legacy")
+        runCurrent()
+        model.replaceSelection()
+        runCurrent()
+
+        model.preparePreview()
+        runCurrent()
+        val resealPreview = api.previewRequests.last()
+        assertFalse(resealPreview.showTools)
+        assertEquals("snapshot-legacy", resealPreview.snapshotId)
+
+        model.save()
+        runCurrent()
+        val resealPatch = requireNotNull(api.updateRequest)
+        assertFalse(requireNotNull(resealPatch.showTools))
+        assertEquals("snapshot-legacy", resealPatch.snapshotId)
+        assertEquals("version-legacy", resealPatch.snapshotVersion)
+        model.close()
+    }
+
     @Test fun selectionBlockersAndEditThirtyDayExpiryCapAreEnforced() = runTest {
         val fixedNow = Instant.parse("2026-12-10T12:00:00Z")
         val oldShare = syntheticShare().copy(

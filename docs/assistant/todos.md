@@ -2395,6 +2395,13 @@ A to-do created for a conversation or a plan now stores `item_type` `task`. One 
 because later work can still make it a task. That includes imports, recording action items and project integration
 to-dos: storing `task` on the last would move new ones from the personal list to the task list before the split.
 
+### One layer for the to-do table
+
+SQL that reads or writes the to-do table lives in `server/internal/db`, and new queries name the table with `todosTable`
+(`server/internal/db/todo_table.go`), so the storage split changes one layer. Other packages call functions of `db`. A
+read of many rows returns `pgx.Rows` when its caller does its own decoding. archguard's `TestTodosTableStaysInDB` fails on
+a query anywhere else in the server module except tests and the soak test's seed (`server/scripts/fleetsoak`).
+
 ## Task Workspace module
 
 Task Workspace serves people coordinating multiple Agent tasks. It starts off. During the Tasks Kernel experiment

@@ -916,6 +916,21 @@ func ResolvedStage(stage assistantwire.RolePipelineStage, r assistantwire.Resolv
 	return StageLaunch{Launcher: r.LegacyLauncher, Runtime: runtime, Model: r.EffectiveModel(), Channel: r.Channel, Effort: r.Effort, Speed: r.Speed, ReadOnly: r.Capability == "readonly", Worktree: stage.Worktree}
 }
 
+// PreviewPlan normalizes a planned task's role pipeline before approval, returning (nil, nil) when
+// collaboration roles are disabled or unavailable.
+func PreviewPlan(spec *assistantwire.RolePipelinePlanSpec, title string, readonly bool, maxRework int, now time.Time, roles []assistantwire.CollaborationRole) (*assistantwire.RolePipeline, error) {
+	if spec == nil || !spec.Enabled || roles == nil {
+		return nil, nil
+	}
+	in, _ := StartRequest(spec, roles, readonly)
+	return Normalize("plan", title, in, maxRework, now, roles)
+}
+
+// PureReadOnly reports whether every stage of p is read-only and requires no worktree.
+func PureReadOnly(p *assistantwire.RolePipeline) bool {
+	return p != nil && !slices.ContainsFunc(p.Stages, func(st assistantwire.RolePipelineStage) bool { return !st.ReadOnly || st.Worktree })
+}
+
 // PreviewDirect checks the entire plan before agent_start creates a terminal.
 func PreviewDirect(a *assistantwire.AgentStartInput, roles []assistantwire.CollaborationRole, maxRework int, now time.Time) (*assistantwire.RolePipelineStartRequest, *assistantwire.RolePipeline, error) {
 	in, ok := StartRequest(a.RolePipeline, roles, dispatchcap.ReadonlyIntent(false, a.PermissionMode, a.Capability))

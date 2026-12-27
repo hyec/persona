@@ -8,10 +8,10 @@ interface ExportedStep {
 }
 
 interface DesktopTail {
-  stepCount?: number | string;
+  stepCount?: number | string | null;
   trajectoryId?: string;
   lastModifiedTime?: string;
-  lastUserInputStepIndex?: number;
+  lastUserInputStepIndex?: number | string | null;
   status?: string;
 }
 
@@ -19,6 +19,12 @@ interface Probe {
   version: string;
   error?: TurnErrorInfo;
   retryAt: number;
+}
+
+function optionalIndex(v: unknown): number | undefined {
+  if (v == null) return undefined;
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+  return Number.isSafeInteger(n) ? n : NaN;
 }
 
 // A single unexported step immediately after an input can be a native failure.
@@ -31,12 +37,13 @@ export function desktopInputTail(step?: ExportedStep) {
 }
 
 type InputTail = ReturnType<typeof desktopInputTail>;
-type NativeStep = NativeErrorStepInput & { stepIndex?: number };
+type NativeStep = NativeErrorStepInput & { stepIndex?: number | string | null };
 
 function errorAtTail(steps: unknown, index: number, after: number) {
   if (!Array.isArray(steps) || steps.length !== 1) return;
   const step: NativeStep | undefined = steps[0];
-  if (!step || (step.stepIndex !== undefined && step.stepIndex !== index)) return;
+  const stepIdx = optionalIndex(step?.stepIndex);
+  if (!step || (stepIdx !== undefined && stepIdx !== index)) return;
   if (!isDoneStepStatus(step.status)) return;
   const at = step.metadata?.createdAt;
   if (typeof at === "string" && Date.parse(at) < after) return;
@@ -56,10 +63,10 @@ export function desktopErrorReader(changed: () => void) {
       id: string, idle: boolean, tail: InputTail, transcript: string, trajectory: DesktopTail | undefined,
       fetch: (stepOffset: number) => Promise<unknown>,
     ): TurnErrorInfo | undefined {
-      const count = Number(trajectory?.stepCount);
-      const lastInput = trajectory?.lastUserInputStepIndex;
+      const count = optionalIndex(trajectory?.stepCount);
+      const lastInput = optionalIndex(trajectory?.lastUserInputStepIndex);
       if (!idle || !tail || trajectory?.status !== "CASCADE_RUN_STATUS_IDLE" || count !== tail.index + 2 ||
-          (lastInput !== undefined && lastInput >= 0 && lastInput !== tail.index)) {
+          (lastInput !== undefined && (Number.isNaN(lastInput) || (lastInput >= 0 && lastInput !== tail.index)))) {
         entries.delete(id);
         return;
       }
@@ -73,17 +80,19 @@ export function desktopErrorReader(changed: () => void) {
       entries.set(id, probe);
       inflight++;
       void (async () => {
+        let notify = false;
         try {
           const steps = await fetch(count - 1);
           if (entries.get(id) !== probe) return;
           probe.error = errorAtTail(steps, count - 1, tail.at);
-          if (probe.error) changed();
+          notify = Boolean(probe.error);
         } catch {
           // Unsupported or unavailable native history is not a turn failure.
         } finally {
           inflight--;
           probe.retryAt = Date.now() + 30_000;
         }
+        if (notify) changed();
       })();
       return;
     },

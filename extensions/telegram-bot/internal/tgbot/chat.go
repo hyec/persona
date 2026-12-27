@@ -222,7 +222,7 @@ func (b *Bot) sendGeneration() uint64 {
 	return b.sendGen
 }
 
-// Send delivers text and optional images to the bound owner's private Telegram chat.
+// Send delivers text, with a question's buttons, and optional images to the bound owner's private Telegram chat.
 func (b *Bot) Send(ctx context.Context, p wire.ChannelSendParams) (wire.ChannelSendResult, error) {
 	b.mu.Lock()
 	creds := b.st.Creds
@@ -240,15 +240,29 @@ func (b *Bot) Send(ctx context.Context, p wire.ChannelSendParams) (wire.ChannelS
 			replyTo = parsed
 		}
 	}
+	var keyboard *Keyboard
+	if p.Ask != nil {
+		if keyboard = keyboardOf(p.Ask); keyboard == nil || !b.opt.Buttons {
+			return wire.ChannelSendResult{}, errNoButtons
+		}
+	}
 	var lastMsgID int64
-	for i, part := range splitText(p.Text, MaxText) {
+	parts := splitText(p.Text, MaxText)
+	for i, part := range parts {
 		r := int64(0)
 		if i == 0 {
 			r = replyTo
 		}
-		id, serr := c.SendMessage(ctx, creds.ChatID, part, r)
+		var under *Keyboard
+		if i == len(parts)-1 {
+			under = keyboard
+		}
+		id, serr := c.SendButtons(ctx, creds.ChatID, part, r, under)
 		if serr != nil {
 			log.Printf("telegram-bot: send message failed: %v", serr)
+			if keyboard != nil && notSent(serr) {
+				return wire.ChannelSendResult{}, errNoButtons
+			}
 			return wire.ChannelSendResult{}, errors.New(t(b.lang(), "chat.send_failed"))
 		}
 		lastMsgID = id

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/textproto"
 	"net/url"
@@ -45,6 +46,11 @@ func (e *APIError) Unauthorized() bool {
 func (e *APIError) Retryable() bool {
 	return e.Code == http.StatusTooManyRequests || e.Code >= http.StatusInternalServerError
 }
+
+// unreachedError is a request that never left: Telegram, or the proxy to it, could not be connected to.
+type unreachedError struct{ message string }
+
+func (e *unreachedError) Error() string { return e.message }
 
 // Client talks to the Telegram Bot API over HTTPS (optionally via an HTTP/HTTPS proxy).
 type Client struct {
@@ -192,12 +198,43 @@ type Message struct {
 	Sticker        json.RawMessage `json:"sticker,omitempty"`
 	Location       json.RawMessage `json:"location,omitempty"`
 	Contact        json.RawMessage `json:"contact,omitempty"`
+	ReplyMarkup    *Keyboard       `json:"reply_markup,omitempty"`
 }
 
 // Update is a Telegram Bot API Update object.
 type Update struct {
-	UpdateID int64    `json:"update_id"`
-	Message  *Message `json:"message"`
+	UpdateID      int64          `json:"update_id"`
+	Message       *Message       `json:"message"`
+	CallbackQuery *CallbackQuery `json:"callback_query"`
+}
+
+// CallbackQuery is a press of an inline keyboard button.
+type CallbackQuery struct {
+	ID      string   `json:"id"`
+	From    User     `json:"from"`
+	Message *Message `json:"message"`
+	Data    string   `json:"data"`
+}
+
+// Keyboard is an inline keyboard; without rows it takes a message's buttons off.
+type Keyboard struct {
+	Rows [][]InlineButton `json:"inline_keyboard"`
+}
+
+// InlineButton is a button that sends Data back when pressed. Style is empty or "danger".
+type InlineButton struct {
+	Text  string `json:"text"`
+	Data  string `json:"callback_data,omitempty"`
+	Style string `json:"style,omitempty"`
+}
+
+// MarshalJSON writes no rows as an empty list, which Telegram needs.
+func (k Keyboard) MarshalJSON() ([]byte, error) {
+	rows := k.Rows
+	if rows == nil {
+		rows = [][]InlineButton{}
+	}
+	return json.Marshal(map[string]any{"inline_keyboard": rows})
 }
 
 // File is returned by getFile.
@@ -246,7 +283,12 @@ func (c *Client) call(ctx context.Context, method string, body any, out any) err
 func (c *Client) doJSON(req *http.Request, out any) error {
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return errors.New(c.scrub(err.Error()))
+		message := c.scrub(err.Error())
+		var oe *net.OpError
+		if errors.As(err, &oe) && (oe.Op == "dial" || oe.Op == "proxyconnect") {
+			return &unreachedError{message}
+		}
+		return errors.New(message)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes+1))
@@ -288,12 +330,12 @@ func (c *Client) GetMe(ctx context.Context) (User, error) {
 	return u, err
 }
 
-// GetUpdates fetches incoming message updates using long polling.
-func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSec int) ([]Update, error) {
+// GetUpdates fetches incoming messages, and updates of the kinds in more, using long polling.
+func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSec int, more ...string) ([]Update, error) {
 	payload := map[string]any{
 		"offset":          offset,
 		"timeout":         timeoutSec,
-		"allowed_updates": []string{"message"},
+		"allowed_updates": append([]string{"message"}, more...),
 	}
 	var updates []Update
 	err := c.call(ctx, "getUpdates", payload, &updates)
@@ -302,6 +344,11 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSec int) (
 
 // SendMessage sends a plain-text message and returns its message_id.
 func (c *Client) SendMessage(ctx context.Context, chatID int64, text string, replyTo int64) (int64, error) {
+	return c.SendButtons(ctx, chatID, text, replyTo, nil)
+}
+
+// SendButtons is SendMessage with buttons under the text (nil: none).
+func (c *Client) SendButtons(ctx context.Context, chatID int64, text string, replyTo int64, keyboard *Keyboard) (int64, error) {
 	payload := map[string]any{
 		"chat_id": chatID,
 		"text":    text,
@@ -312,11 +359,38 @@ func (c *Client) SendMessage(ctx context.Context, chatID int64, text string, rep
 			"allow_sending_without_reply": true,
 		}
 	}
+	if keyboard != nil {
+		payload["reply_markup"] = keyboard
+	}
 	var msg Message
 	if err := c.call(ctx, "sendMessage", payload, &msg); err != nil {
 		return 0, err
 	}
 	return msg.MessageID, nil
+}
+
+// EditText replaces a message's text and takes its buttons off.
+func (c *Client) EditText(ctx context.Context, chatID, messageID int64, text string) error {
+	return c.edit(ctx, "editMessageText", map[string]any{"chat_id": chatID, "message_id": messageID, "text": text, "reply_markup": &Keyboard{}})
+}
+
+// EditKeyboard replaces a message's buttons.
+func (c *Client) EditKeyboard(ctx context.Context, chatID, messageID int64, keyboard *Keyboard) error {
+	return c.edit(ctx, "editMessageReplyMarkup", map[string]any{"chat_id": chatID, "message_id": messageID, "reply_markup": keyboard})
+}
+
+func (c *Client) edit(ctx context.Context, method string, payload map[string]any) error {
+	err := c.call(ctx, method, payload, nil)
+	var ae *APIError
+	if errors.As(err, &ae) && ae.Code == http.StatusBadRequest && strings.Contains(ae.Message, "message is not modified") {
+		return nil // it is that way already
+	}
+	return err
+}
+
+// AnswerCallback ends the wait a press shows and tells the one who pressed text, in a window of its own with alert.
+func (c *Client) AnswerCallback(ctx context.Context, id, text string, alert bool) error {
+	return c.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": id, "text": text, "show_alert": alert}, nil)
 }
 
 // SendPhoto uploads an image via multipart form-data and returns its message_id.

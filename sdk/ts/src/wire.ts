@@ -8925,10 +8925,13 @@ export function channelMachineID(raw: string): ChannelMachineID {
 
 /**
  * error.code a program answers besides the base ErrorCode: cannot_send, nowhere to send to yet (before the owner's
- * first message). Another failure of channel.send is tried again after 1, 2 and 4 seconds with the same ref.
+ * first message); no_buttons, the chat app took no buttons and nothing was sent, so the hub asks in text. no_buttons
+ * is for a send known not to have arrived: with buttons, another failure is not tried again, since the question could
+ * then be there twice. Without buttons, another failure of channel.send is tried again after 1, 2 and 4 seconds with
+ * the same ref.
  */
-export type ChannelErrorCode = "cannot_send" | (string & {});
-export const CHANNEL_ERROR_CODES = ["cannot_send"] as const;
+export type ChannelErrorCode = "cannot_send" | "no_buttons" | (string & {});
+export const CHANNEL_ERROR_CODES = ["cannot_send", "no_buttons"] as const;
 
 /**
  * ChannelStatusParams.state: bound and taking messages, not bound or not set up, or in error (say why in error).
@@ -9167,6 +9170,68 @@ export interface ChannelAsk {
  */
 export interface ChannelSendResult {
   message_id?: string;
+}
+
+/**
+ * What became of a press. answered: it counted. processing: it was taken and its result is not known yet;
+ * channel.edit brings it. confirm: it did not count; text is the sentence to confirm, and the same action pressed
+ * again with confirmed counts. over: the question is over or never had this button; take the buttons off and leave
+ * the text. refused: it did not count now; the buttons stay.
+ */
+export type ChannelPressStatus = "answered" | "processing" | "confirm" | "over" | "refused";
+export const CHANNEL_PRESS_STATUSES: readonly ChannelPressStatus[] = ["answered", "processing", "confirm", "over", "refused"];
+
+/** A ChannelPressStatus this app does not know, kept as it came. */
+export interface UnknownChannelPressStatus {
+  unknown: string;
+}
+
+/** A raw ChannelPressStatus: one this app knows, or UnknownChannelPressStatus with the raw value. */
+export function parseChannelPressStatus(raw: string): ChannelPressStatus | UnknownChannelPressStatus {
+  const known = CHANNEL_PRESS_STATUSES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownChannelPressStatus = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * An ID: ChannelMessageID.
+ */
+export type ChannelMessageID = string & { readonly __brand: "ChannelMessageID" };
+/** A ChannelMessageID from its raw string. */
+export function channelMessageID(raw: string): ChannelMessageID {
+  return raw as ChannelMessageID;
+}
+
+/**
+ * channel.press (capabilities.asks buttons): the owner pressed a button of a question (ChannelAsk). The program only
+ * reports it; the hub decides whether it counts. Send it once: a press that got no answer may have counted.
+ */
+export interface ChannelPressParams {
+  contribution: string;
+  /** The message the button is on (ChannelSendResult.message_id). */
+  message_id: ChannelMessageID;
+  /** ChannelAsk.token of that message. */
+  token: string;
+  /** The id of the action pressed. */
+  action: string;
+  /**
+   * The program's word that the chat app named the bound owner as the one who pressed, in the chat they bound. The
+   * hub refuses a press without it.
+   */
+  owner: boolean;
+  /** The owner pressed again after a confirm answer. */
+  confirmed?: boolean;
+}
+
+/**
+ * What to show the owner about a press, in their language.
+ */
+export interface ChannelPressResult {
+  status: ChannelPressStatus;
+  text: string;
 }
 
 /**
@@ -17042,6 +17107,7 @@ export const CALLS: Record<string, Call> = {
   "sent.record": { from: "program", params: "ConnectorSentRecordParams", result: "Empty" },
   "connector.changed": { from: "program", params: "ConnectorChangedEvent", event: true },
   "channel.receive": { from: "program", params: "ChannelReceiveParams", result: "Empty" },
+  "channel.press": { from: "program", params: "ChannelPressParams", result: "ChannelPressResult" },
   "channel.status": { from: "program", params: "ChannelStatusParams", result: "Empty" },
   "channel.send": { from: "hub", params: "ChannelSendParams", result: "ChannelSendResult" },
   "channel.typing": { from: "hub", params: "ChannelTypingParams", result: "Empty" },

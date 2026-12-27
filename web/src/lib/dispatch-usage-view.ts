@@ -21,6 +21,9 @@ export function rateSample(rate: Rate | null | undefined): string {
 export function durationText(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined) return t("dispatch.tasks.unknown");
   if (seconds < 60) return `${Math.round(seconds)}s`;
+  if (seconds > 48 * 3600) {
+    return t("dispatch.review.days", { days: Math.floor(seconds / 86400), hours: Math.floor(seconds / 3600) % 24 });
+  }
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${minutes}m`;
   const h = Math.floor(minutes / 60);
@@ -84,7 +87,7 @@ export function primaryModelOf(task: OutcomeTask): { short: string; technicalIds
 export const SMALL_SAMPLE_DENOMINATOR = 5;
 
 /** Median (nearest-rank P50, same rule as the page latency metric) of positive durations; null without evidence. */
-function medianSeconds(xs: number[]): number | null {
+export function medianSeconds(xs: number[]): number | null {
   const sorted = xs.filter((x) => x > 0).sort((a, b) => a - b);
   if (!sorted.length) return null;
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.5 * sorted.length) - 1))] ?? null;
@@ -103,7 +106,8 @@ export interface PrimaryModelSummary {
   smallSample: boolean;
   /** Tasks carrying at least one quality rework. */
   reworkTasks: number;
-  /** Sum of quality rework counts across tasks. */
+  /** Entire usage of tasks with quality rework, including the initial work. */
+  reworkTokens: number;
   reworkCount: number;
   netTokens: number;
   /** Aggregated cache-read hit rate across the bucket's task-level prompt tokens; undefined without a denominator. */
@@ -123,6 +127,7 @@ export function summarizeByPrimaryModel(tasks: OutcomeTask[]): PrimaryModelSumma
     judged: number;
     passed: number;
     reworkTasks: number;
+    reworkTokens: number;
     reworkCount: number;
     netTokens: number;
     promptTokens: number;
@@ -136,7 +141,7 @@ export function summarizeByPrimaryModel(tasks: OutcomeTask[]): PrimaryModelSumma
     if (!b) {
       b = {
         model: primary.short, technicalIds: [], tasks: 0, judged: 0, passed: 0,
-        reworkTasks: 0, reworkCount: 0, netTokens: 0, promptTokens: 0, cacheReadTokens: 0, durations: [],
+        reworkTasks: 0, reworkTokens: 0, reworkCount: 0, netTokens: 0, promptTokens: 0, cacheReadTokens: 0, durations: [],
       };
       buckets.set(key, b);
     }
@@ -153,6 +158,7 @@ export function summarizeByPrimaryModel(tasks: OutcomeTask[]): PrimaryModelSumma
     if (reworks > 0) {
       b.reworkTasks += 1;
       b.reworkCount += reworks;
+      b.reworkTokens += taskNetTokens(task);
     }
     b.netTokens += taskNetTokens(task);
     const tok = task.tokens;
@@ -176,6 +182,7 @@ export function summarizeByPrimaryModel(tasks: OutcomeTask[]): PrimaryModelSumma
         smallSample: denominator > 0 && denominator < SMALL_SAMPLE_DENOMINATOR,
         reworkTasks: b.reworkTasks,
         reworkCount: b.reworkCount,
+        reworkTokens: b.reworkTokens,
         netTokens: b.netTokens,
         cacheHit: b.promptTokens > 0 ? b.cacheReadTokens / b.promptTokens : undefined,
         p50Seconds: medianSeconds(b.durations),
@@ -211,6 +218,13 @@ export function shortModelName(model: string): string {
     .replace(DISPATCH_SNAPSHOT_DATE, (m, offset: number) => (offset > 0 ? "" : m))
     .replace(/[-_](?:test|testing)$/i, "")
     .trim() || last;
+}
+
+/** Presentation only. Keep the primary key intact for filtering and preserve variant suffixes. */
+export function outcomeModelLabel(key: string): string {
+  return key.replace(/[-_](?:test[-_])?\d{8}(?=[-_])/gi, "")
+    .replace(/^(claude-)?(opus|sonnet|haiku)-(\d+)-(\d+)/i, "$2 $3.$4")
+    .split(/[-_ ]/).map(part => /^gpt$/i.test(part) ? "GPT" : part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
 }
 
 /** Compact short labels for every distinct route in a task, preserving first-seen order. */

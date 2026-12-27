@@ -22,8 +22,9 @@ const (
 )
 
 // Program constructs the ext.Program for the Telegram Bot extension.
-func Program(version string) ext.Program {
-	p := &program{}
+func Program(version string) ext.Program { return (&program{}).serve(version) }
+
+func (p *program) serve(version string) ext.Program {
 	return ext.Program{
 		ID:      ExtID,
 		Version: version,
@@ -47,7 +48,7 @@ func (p *program) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[str
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.bot == nil {
-		opt := Options{Hub: channelHub{hub}, Lang: in.Hub.Locale}
+		opt := Options{Hub: channelHub{hub}, Lang: in.Hub.Locale, Buttons: Channel().Capabilities.Asks == "buttons"}
 		if p.options != nil {
 			p.options(&opt)
 		}
@@ -120,11 +121,24 @@ func (p *program) channel(ctx context.Context, method string, params json.RawMes
 		switch {
 		case errors.Is(err, errCannotSend):
 			return nil, ext.CannotSend(err.Error())
+		case errors.Is(err, errNoButtons):
+			return nil, ext.NoButtons(err.Error())
 		case errors.Is(err, errStillSending):
 			log.Printf("telegram-bot: send ref=%q timed out waiting for earlier send", sp.Ref)
 			return nil, errors.New(t(b.lang(), "chat.send_failed"))
 		}
 		return res, err
+	case "edit":
+		var ep wire.ChannelEditParams
+		if err := json.Unmarshal(params, &ep); err != nil {
+			return nil, err
+		}
+		if err := b.Edit(ctx, ep); errors.Is(err, errCannotSend) {
+			return nil, ext.CannotSend(err.Error())
+		} else if err != nil {
+			return nil, err
+		}
+		return ext.Empty{}, nil
 	case "typing":
 		var tp wire.ChannelTypingParams
 		if err := json.Unmarshal(params, &tp); err != nil {
@@ -139,6 +153,11 @@ type channelHub struct{ hub *ext.Hub }
 
 func (c channelHub) Receive(ctx context.Context, m wire.ChannelMessage) error {
 	return c.hub.ChannelReceive(ctx, ID, m)
+}
+
+func (c channelHub) Press(ctx context.Context, p wire.ChannelPressParams) (wire.ChannelPressResult, error) {
+	p.Contribution = ID
+	return c.hub.ChannelPress(ctx, p)
 }
 
 type hubSecrets struct{ hub *ext.Hub }
@@ -247,6 +266,11 @@ func sendKey(gen uint64, p wire.ChannelSendParams) string {
 		h.Write([]byte(img.Mime))
 		h.Write([]byte{0})
 		h.Write([]byte(img.Data))
+	}
+	if p.Ask != nil {
+		ask, _ := json.Marshal(p.Ask)
+		h.Write([]byte{0})
+		h.Write(ask)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+var utf8BOM = []byte{0xef, 0xbb, 0xbf}
+
 // SameGroups says whether two lists of groups are the same JSON, whatever their whitespace.
 func SameGroups(a, b []json.RawMessage) bool {
 	if len(a) != len(b) {
@@ -40,9 +42,10 @@ func EditSettings(path string, create bool, edit func(top *JSONObject) (bool, er
 	case err != nil:
 		return false, err
 	}
+	trimmed := bytes.TrimPrefix(orig, utf8BOM)
 	var top JSONObject
-	if len(bytes.TrimSpace(orig)) > 0 {
-		if err := json.Unmarshal(orig, &top); err != nil {
+	if len(bytes.TrimSpace(trimmed)) > 0 {
+		if err := json.Unmarshal(trimmed, &top); err != nil {
 			return false, fmt.Errorf("not a JSON object, left alone: %w", err)
 		}
 	}
@@ -55,17 +58,21 @@ func EditSettings(path string, create bool, edit func(top *JSONObject) (bool, er
 		return false, err
 	}
 	var out bytes.Buffer
-	if err := json.Indent(&out, body, "", IndentOf(orig)); err != nil {
+	if err := json.Indent(&out, body, "", IndentOf(trimmed)); err != nil {
 		return false, err
 	}
-	if len(orig) == 0 || bytes.HasSuffix(orig, []byte("\n")) {
+	if len(trimmed) == 0 || bytes.HasSuffix(trimmed, []byte("\n")) {
 		out.WriteByte('\n')
+	}
+	final := out.Bytes()
+	if bytes.Contains(trimmed, []byte("\r\n")) {
+		final = bytes.ReplaceAll(final, []byte("\n"), []byte("\r\n"))
 	}
 	// An edit callback can report a change after normalising a value without changing
 	// the document that will actually be written. Avoid a backup and atomic rename in
 	// that case too: readers watch the file's identity and replacement is a change even
 	// when its bytes are identical.
-	if bytes.Equal(out.Bytes(), orig) {
+	if bytes.Equal(final, orig) {
 		return false, nil
 	}
 	mode := os.FileMode(0o600)
@@ -83,7 +90,7 @@ func EditSettings(path string, create bool, edit func(top *JSONObject) (bool, er
 		return false, err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(out.Bytes()); err != nil {
+	if _, err := tmp.Write(final); err != nil {
 		tmp.Close()
 		return false, err
 	}
@@ -99,6 +106,7 @@ func EditSettings(path string, create bool, edit func(top *JSONObject) (bool, er
 
 // IndentOf is the file's own indent unit (its first indented line), two spaces when it has none.
 func IndentOf(b []byte) string {
+	b = bytes.TrimPrefix(b, utf8BOM)
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		trimmed := strings.TrimLeft(line, " \t")
@@ -184,7 +192,11 @@ func (o JSONObject) MarshalJSON() ([]byte, error) {
 		}
 		b.Write(k)
 		b.WriteByte(':')
-		b.Write(m.Val)
+		if len(bytes.TrimSpace(m.Val)) == 0 {
+			b.WriteString("null")
+		} else {
+			b.Write(m.Val)
+		}
 	}
 	b.WriteByte('}')
 	return b.Bytes(), nil
@@ -205,7 +217,11 @@ func (o *JSONObject) Set(key string, val any) {
 	var raw json.RawMessage
 	switch v := val.(type) {
 	case json.RawMessage:
-		raw = v
+		if len(bytes.TrimSpace(v)) == 0 {
+			raw = json.RawMessage("null")
+		} else {
+			raw = v
+		}
 	default:
 		b, err := MarshalPlain(val)
 		if err != nil {

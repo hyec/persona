@@ -68,7 +68,7 @@ func TestPaneBookOperations(t *testing.T) {
 		{"promotion", func(b *PaneBook, g PaneGrants) {
 			w := testWait("w", "p1", false)
 			b.AddWait(g, w, "tok")
-			b.Promote(g, w, "c", testBegan)
+			b.Promote(g, w, "c", "", testBegan)
 		}, map[string]string{"p1": "c", "p2": "b"}, []string{"bind tok waiting p1 of w", "rebind w c p1 of c"}},
 		{"waiting row that goes", func(b *PaneBook, g PaneGrants) {
 			w := testWait("w", "p1", false)
@@ -76,6 +76,12 @@ func TestPaneBookOperations(t *testing.T) {
 			b.DropWait(g, w)
 		}, map[string]string{"p2": "b"}, []string{"bind tok waiting p1 of w", "revoke p1 of "}},
 		{"waiting row that goes after its pane moved on", func(b *PaneBook, g PaneGrants) { b.DropWait(g, testWait("w", "p1", false)) }, map[string]string{"p1": "a", "p2": "b"}, nil},
+		{"waiting row that goes after another took its pane's binding", func(b *PaneBook, g PaneGrants) {
+			w := testWait("w", "p3", true)
+			b.AddManualWait(w)
+			b.Bind(g, "p3", "c")
+			b.DropWait(g, w)
+		}, map[string]string{"p1": "a", "p2": "b", "p3": "c"}, []string{"revoke p3 of w"}},
 		{"grant", func(b *PaneBook, g PaneGrants) { b.BindGrant(g, "tok", "p1", "a") }, map[string]string{"p1": "a", "p2": "b"}, []string{"bind tok p1 of a"}},
 		{"grant after the pane moved on", func(b *PaneBook, g PaneGrants) { b.BindGrant(g, "tok", "p1", "b") }, map[string]string{"p1": "a", "p2": "b"}, nil},
 		{"no grant to give", func(b *PaneBook, g PaneGrants) {

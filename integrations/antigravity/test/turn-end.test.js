@@ -170,6 +170,33 @@ test('recordOf ignores stale truncated tails and recognizes CORTEX_STEP_TYPE_PLA
   assert.equal(cortexDoneErr.shown, true, 'CORTEX_STEP_TYPE_PLANNER_RESPONSE done with error')
 })
 
+test('recordOf rejects untimestamped stale tails/turns and ignores non-string created_at', () => {
+  const at = (second, step) => ({ ...step, created_at: `2026-12-01T08:00:${String(second).padStart(2, '0')}Z` })
+  const ms = (second) => Date.parse(at(second, {}).created_at)
+  const started = ms(10) + 400, ended = ms(14) + 300
+
+  // Truncated tail with no valid created_at on real steps must not pass staleness via NaN < startFloor === false.
+  const untimestampedTail = recordOf([{ ...says('Old.'), model: 'old-model' }], started, ended, false)
+  assert.deepEqual([untimestampedTail.shown, untimestampedTail.model], [false, ''], 'untimestamped truncated tail')
+  const untimestampedTailWithNote = recordOf([{ ...says('Old.'), model: 'old-model' }, at(12, { type: 'CHECKPOINT' })], started, ended, false)
+  assert.deepEqual([untimestampedTailWithNote.shown, untimestampedTailWithNote.model], [false, ''], 'untimestamped tail + current note')
+  const nonStringTail = recordOf([{ ...says('Old.'), created_at: 2099, model: 'old-model' }], started, ended, false)
+  assert.deepEqual([nonStringTail.shown, nonStringTail.model], [false, ''], 'non-string numeric created_at in tail')
+
+  // Untimestamped USER_INPUT followed by stale or untimestamped steps must be rejected,
+  // while one followed by current-turn timestamped steps still counts.
+  const untimestampedStaleTurn = recordOf([input, at(2, { ...says('Old.'), model: 'old-model' })], started, ended)
+  assert.deepEqual([untimestampedStaleTurn.shown, untimestampedStaleTurn.model], [false, ''], 'untimestamped input with stale reply')
+  const untimestampedNoTsTurn = recordOf([input, { ...says('Old.'), model: 'old-model' }], started, ended)
+  assert.deepEqual([untimestampedNoTsTurn.shown, untimestampedNoTsTurn.model], [false, ''], 'untimestamped input and reply')
+  const untimestampedCurrentTurn = recordOf([input, at(14, { ...says('Done.'), model: 'new-model' })], started, ended)
+  assert.deepEqual([untimestampedCurrentTurn.shown, untimestampedCurrentTurn.model], [true, 'new-model'], 'untimestamped input with current reply')
+
+  // Non-string created_at on an earlier step must not coerce to a future date and truncate before.
+  const numericTsStep = recordOf([at(10, input), { ...calls('run_command'), created_at: 2099 }, at(13, result), at(14, { ...says('Done.'), model: 'new-model' })], started, ended)
+  assert.deepEqual([numericTsStep.shown, numericTsStep.model, numericTsStep.before.length], [true, 'new-model', 4], 'non-string created_at does not truncate before')
+})
+
 const FAKE = fileURLToPath(new URL('./fake-acp-stream.mjs', import.meta.url))
 const SESSION = `agy-${RAW}`
 

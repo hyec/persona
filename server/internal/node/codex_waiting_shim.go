@@ -543,11 +543,13 @@ func (n *Node) codexWaitGone(ctx context.Context, w *panes.Wait) bool {
 		return false
 	}
 	n.mu.Lock()
-	n.panes.DropWait(n.paneGrantsLocked(), w)
+	dropped := n.panes.DropWait(n.paneGrantsLocked(), w)
 	n.mu.Unlock()
-	n.state.setPane(w.ID(), "")
-	n.logf("codex %s: left its pane before it had a thread; row %s goes", w.Pane(), w.ID())
-	n.notifySessions()
+	if dropped { // else it went before, and the record under its id may be another row's now
+		n.state.setPane(w.ID(), "")
+		n.logf("codex %s: left its pane before it had a thread; row %s goes", w.Pane(), w.ID())
+		n.notifySessions()
+	}
 	return true
 }
 
@@ -619,7 +621,7 @@ func (n *Node) codexWaitNote(w *panes.Wait, note string) {
 	}
 }
 
-// attachCodexWait binds w's pane to the thread and forwards requests that still name the waiting row.
+// attachCodexWait binds w's pane to the thread and forwards requests that still name the waiting row; false: no change.
 func (n *Node) attachCodexWait(ctx context.Context, w *panes.Wait, thread, how string) bool {
 	thread = readonlyreport.NormalizeCodexThread(w.Pane(), thread, n.codexPublicForPane)
 	if thread == "" || thread == w.Excluded() || thread == w.ID() {
@@ -630,8 +632,7 @@ func (n *Node) attachCodexWait(ctx context.Context, w *panes.Wait, thread, how s
 		state.persistMu.Lock()
 	}
 	n.mu.Lock()
-	occupied := n.agents[thread].PaneID
-	if occupied != "" && occupied != w.Pane() || !n.panes.CanPromote(w, thread) {
+	if !n.panes.Promote(n.paneGrantsLocked(), w, thread, n.agents[thread].PaneID, time.Now()) {
 		n.mu.Unlock()
 		if state != nil {
 			state.persistMu.Unlock()
@@ -642,7 +643,6 @@ func (n *Node) attachCodexWait(ctx context.Context, w *panes.Wait, thread, how s
 	if state != nil {
 		persists = state.stageCodexWaitPromotion(w.ID(), thread, w.Pane(), w.Manual())
 	}
-	n.panes.Promote(n.paneGrantsLocked(), w, thread, time.Now())
 	if row, ok := n.agents[w.ID()]; ok && row.PaneID == w.Pane() {
 		delete(n.agents, w.ID())
 		if _, exists := n.agents[thread]; !exists {
@@ -656,7 +656,7 @@ func (n *Node) attachCodexWait(ctx context.Context, w *panes.Wait, thread, how s
 	}
 	n.mu.Unlock()
 	if state != nil {
-		for _, persist := range persists {
+		for _, persist := range persists { // the thread's record, then the row's, with no other write between
 			persist()
 		}
 		state.persistMu.Unlock()

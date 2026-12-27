@@ -26,7 +26,7 @@ import (
 //   - Persona opened it for an Agent: herdr's persona_tab mark, Orca's live mark or the original Orca terminal
 //     identity saved with the session (personatab.go);
 //   - no Agent is in it: the engine lists none there, no session the node tracks is bound to it, no failed start keeps
-//     it for a retry and no Codex waits for its thread there;
+//     it for a retry, and no Codex is starting or waits for its thread there;
 //   - only a shell is in front (herdr: pane.process_info), or, on Orca, Orca proves the shell at rest with nothing
 //     else in the terminal (terminal.inspectProcess, restingShell); an engine that cannot say has nothing closed;
 //   - no client has its terminal open;
@@ -324,7 +324,7 @@ func (n *Node) finishedAgentPaneLocked(h host.Host, p host.Agent, inUse map[stri
 			otherLive = true // the session moved to another pane; watching or starting it there does not hold this old shell
 		}
 	}
-	if _, kept := n.keptStarts[p.PaneID]; kept || n.panes.Wait(p.PaneID) != nil {
+	if _, kept := n.keptStarts[p.PaneID]; kept || n.panes.Wait(p.PaneID) != nil || n.panes.Starting(p.PaneID) {
 		return finishedPane{}, false
 	}
 	if n.terms[panePrefix+p.PaneID] != nil || (!otherLive && validID(id) && n.terms[id] != nil) {
@@ -344,7 +344,7 @@ func (n *Node) worktreeShellLocked(p host.Agent, marks bool, inUse map[string]bo
 	if p.Agent != "" || inUse[p.PaneID] || n.panes.Session(p.PaneID) != "" || n.terms[panePrefix+p.PaneID] != nil {
 		return false
 	}
-	if _, kept := n.keptStarts[p.PaneID]; kept || n.panes.Wait(p.PaneID) != nil {
+	if _, kept := n.keptStarts[p.PaneID]; kept || n.panes.Wait(p.PaneID) != nil || n.panes.Starting(p.PaneID) {
 		return false
 	}
 	if marks {
@@ -420,7 +420,7 @@ func (n *Node) closeFinishedPane(ctx context.Context, c finishedPane, screen [32
 		}
 		defer unlock()
 		closed, err := n.closeStoppedOrca(ctx, h, c.id, c.p.PaneID, st, func() error {
-			if current, ok := n.finishedOrcaScreen(ctx, h, c.id, c.p.PaneID, st); !ok || current != screen {
+			if current, ok := n.finishedOrcaScreen(ctx, h, c.id, c.p.PaneID, st); !ok || current != screen || len(n.finishedPanes(time.Time{}, c.p.PaneID, nil)) != 1 {
 				return orca.TerminalChangedRefusal()
 			}
 			return nil

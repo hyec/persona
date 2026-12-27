@@ -57,7 +57,7 @@ var (
 	ErrAudioRangeAlignment  = recordingwire.ErrBadAudio
 	ErrAudioRangeFrameLarge = errors.New("audio range: append frame exceeds 64 KiB")
 	ErrAudioRangePutLarge   = errors.New("audio range: gap backfill exceeds 10 MiB")
-	ErrAudioRangeReadLimit  = errors.New("audio range: read limit must be positive")
+	ErrAudioRangeReadLimit  = errors.New("audio range: read limit must be at least 2 bytes")
 	ErrAudioRangeTooFar     = recordingwire.ErrAudioFull
 	ErrAudioRangeFinal      = recordingwire.ErrTranscriptionFinal
 	ErrAudioRangeExpired    = recordingwire.ErrTranscriptExpired
@@ -934,7 +934,7 @@ func (s *Store) AudioReadRange(id string, from, maxBytes int64) (AudioRangeRead,
 	if from < 0 {
 		return AudioRangeRead{}, ErrAudioRangeOffset
 	}
-	if maxBytes <= 0 {
+	if maxBytes < 2 {
 		return AudioRangeRead{}, ErrAudioRangeReadLimit
 	}
 	if maxBytes > audioRangeReadMost {
@@ -965,7 +965,7 @@ func (s *Store) AudioReadRange(id string, from, maxBytes int64) (AudioRangeRead,
 		return AudioRangeRead{from: from, next: from, eof: true}, nil
 	}
 	want := maxBytes / 2
-	buf := make([]byte, maxBytes)
+	buf := make([]byte, want*2)
 	read, at := int64(0), from
 	for read < want {
 		i := slices.IndexFunc(rec.chunks, func(c audioChunk) bool { return c.From <= at && at < c.From+c.N })

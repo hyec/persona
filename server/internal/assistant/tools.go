@@ -1354,6 +1354,12 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if !ok {
 			return "", fmt.Errorf("unknown machine %q (machines: %s)", a.Machine, s.machineIDs(ctx))
 		}
+		if preview != nil {
+			req := models.LaunchResolveReq{Draft: assistantwire.LaunchDraftInput{Machine: am.ID, Workdir: a.Cwd, Host: a.Host}, EntryPoint: "agent_start", Lang: s.lang(ctx)}
+			if err := s.models().PipelineStageCompatibility(ctx, req, preview.Stages, am.ID, false, false); err != nil {
+				return "", fmt.Errorf("%w; no agent was started", err)
+			}
+		}
 		atts, err := cleanAttachments(a.Attachments)
 		if err == nil {
 			atts, err = s.checkAttachments(ctx, machine, self, atts)

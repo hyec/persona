@@ -209,6 +209,7 @@
   "placement_hit_directory_unknown": "ディレクトリを確認できない",
   "placement_hit_launcher_missing": "ランチャー {launcher} が未インストール",
   "placement_hit_launcher_unhealthy": "ランチャー {launcher} が利用不可（{kind}）",
+  "placement_hit_pipeline_stage_incompatible": "パイプラインステージ {stage}（{role}）は利用できません：{reason}",
   "placement_hit_no_resources": "リソース指標が未報告",
   "inbox_link_removed": "受信トレイの話題が変わったため、自動リンクを解除しました。タスクは開始できます。",
   "inbox_candidates": "関連する可能性のある受信トレイの項目：{items}。自動リンクは行っていません。リンクする前に送信元を確認してください。",

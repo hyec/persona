@@ -62,7 +62,7 @@ func (n *Node) assistantInterruptAt(id string, hubAt time.Time) error {
 	defer n.execution().Writes().Take(id)()
 	n.cancelAssistantRecovery(id)
 	if n.runtimeAssistant(id) {
-		return n.assistantInterruptRuntime(context.Background(), id)
+		return n.assistantInterruptRuntime(context.Background(), id, "user_interrupt", "assistant_stop")
 	}
 	n.mu.Lock()
 	p := n.processes.Session(id)

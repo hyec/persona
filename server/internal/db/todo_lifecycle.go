@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Observation states stored in todos.lifecycle_state. These are deliberately separate from the FSM lifecycle and
@@ -154,4 +156,28 @@ func (d *DB) ListAgedLifecycleAskTodos(ctx context.Context) ([]TodoRow, error) {
 		out = append(out, row)
 	}
 	return out, rows.Err()
+}
+
+// ListNonClosedCanonicalLifecycles returns persisted canonical lifecycle values for to-dos whose
+// lifecycle column is populated and neither "closed" nor "cancelled" (for example "delivered",
+// "open", or "someday"). Callers combine this with legacy closed-for-good checks so lightweight
+// recounts never prune non-closed canonical rows as cold history.
+func (d *DB) ListNonClosedCanonicalLifecycles(ctx context.Context) (map[string]string, error) {
+	out := map[string]string{}
+	err := d.Transaction(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id, lifecycle FROM `+todosTable+` WHERE lifecycle IS NOT NULL AND lifecycle <> '' AND lifecycle NOT IN ('closed', 'cancelled')`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, lifecycle string
+			if err := rows.Scan(&id, &lifecycle); err != nil {
+				return err
+			}
+			out[id] = lifecycle
+		}
+		return rows.Err()
+	})
+	return out, err
 }

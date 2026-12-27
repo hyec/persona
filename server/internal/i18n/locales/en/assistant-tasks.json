@@ -211,6 +211,7 @@
   "placement_hit_directory_unknown": "could not verify directory",
   "placement_hit_launcher_missing": "launcher {launcher} not installed",
   "placement_hit_launcher_unhealthy": "launcher {launcher} unhealthy ({kind})",
+  "placement_hit_pipeline_stage_incompatible": "pipeline stage {stage} ({role}) unavailable: {reason}",
   "placement_hit_no_resources": "resource metrics unavailable",
   "inbox_link_removed": "The Inbox topic changed. Its automatic link was removed; the task can still start.",
   "inbox_candidates": "Possible Inbox items: {items}. No automatic link was made; confirm the source before linking.",

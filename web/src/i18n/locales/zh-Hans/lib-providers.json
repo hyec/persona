@@ -2,6 +2,8 @@
   "url_required": "请输入地址",
   "url_scheme": "地址必须以 http(s):// 开头",
   "url_extras": "地址不能包含账号、凭据、查询参数或片段",
+  "machine_url_pick_machine": "请选择一台电脑",
+  "machine_url_duplicate": "每台电脑只能配置一条地址",
   "header_line": "请求头第 {line} 行格式须为「名称: 值」",
   "header_reserved": "请求头 {name} 由 Persona 或 HTTP 自动管理，请移除它并改用对应字段，或更换名称。",
   "env_line": "环境变量第 {line} 行格式须为「NAME=值」，名称仅支持字母、数字和下划线",

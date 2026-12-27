@@ -123,6 +123,10 @@ enum TimelineLayoutText {
             return UIPlacementReader.Editor(status: .ready, visibility: nil, hasOverride: false,
                                             visibilities: [], variants: [], hasVariantOverride: false,
                                             feedback: .saveFailed)
+        case .tooLarge:
+            return UIPlacementReader.Editor(status: .ready, visibility: nil, hasOverride: false,
+                                            visibilities: [], variants: [], hasVariantOverride: false,
+                                            feedback: .tooLarge)
         }
     }
 
@@ -161,14 +165,12 @@ struct TimelineLayoutEntryRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Theme.Space.s)
                 ThemedIcon(Theme.Icon.disclosure)
-                    .font(Theme.Font.caption)
-                    .foregroundStyle(.tertiary)
+                    .font(Theme.Font.captionStrong)
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
                     .accessibilityHidden(true)
             }
-            .tapTargetHeight()
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
         .accessibilityIdentifier("conversation-layout-timeline")
     }
 
@@ -180,25 +182,15 @@ struct TimelineLayoutEntryRow: View {
 struct TimelineLayoutSettingsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let reader: UIPlacementReader
     @State private var pendingTakeover: UIPlacementReader.TimelineTakeoverSession?
     @State private var keepInactiveChoices = UIPlacementReader.TimelineTakeoverSession.defaultKeepInactiveChoices
     @State private var submittingTakeover = false
     @State private var takeoverNotice: UIPlacementReader.TimelineTakeoverSession.Notice?
 
-    private var activeTakeoverScope: UIPlacementScope {
-        switch horizontalSizeClass {
-        case .compact: UIPlacementScope("ios:compact")
-        case .regular: UIPlacementScope("ios:regular")
-        case nil: reader.timelineEditor.scope
-        @unknown default: reader.timelineEditor.scope
-        }
-    }
-
     private var takeoverGuardStamp: String {
         let state = reader.timelineEditor
-        return "\(activeTakeoverScope.rawValue)|\(state.revision?.rawValue ?? "")|\(state.recommendationDigest ?? "")|\(state.adopted)"
+        return "\(state.scope.rawValue)|\(state.revision?.rawValue ?? "")|\(state.recommendationDigest ?? "")|\(state.adopted)"
     }
 
     var body: some View {
@@ -293,7 +285,6 @@ struct TimelineLayoutSettingsSheet: View {
                     reader: reader,
                     state: reader.timelineEditor,
                     session: session,
-                    currentScope: activeTakeoverScope,
                     keepInactiveChoices: $keepInactiveChoices,
                     submitting: $submittingTakeover,
                     notice: $takeoverNotice
@@ -304,7 +295,7 @@ struct TimelineLayoutSettingsSheet: View {
         }
         .onChange(of: takeoverGuardStamp) { _, _ in
             guard let session = pendingTakeover, !submittingTakeover else { return }
-            if !session.isStillCurrent(state: reader.timelineEditor, currentScope: activeTakeoverScope) {
+            if !session.isStillCurrent(state: reader.timelineEditor) {
                 clearPendingTakeover()
             }
         }
@@ -430,9 +421,7 @@ struct TimelineLayoutSettingsSheet: View {
         if !state.adopted {
             keepInactiveChoices = UIPlacementReader.TimelineTakeoverSession.defaultKeepInactiveChoices
             takeoverNotice = nil
-            pendingTakeover = UIPlacementReader.TimelineTakeoverSession.open(
-                from: state, edits: edits, scope: activeTakeoverScope
-            )
+            pendingTakeover = UIPlacementReader.TimelineTakeoverSession.open(from: state, edits: edits)
             return
         }
         Task {
@@ -447,7 +436,6 @@ private struct TimelineTakeoverSheet: View {
     let reader: UIPlacementReader
     let state: UIPlacementReader.TimelineEditorState
     let session: UIPlacementReader.TimelineTakeoverSession
-    let currentScope: UIPlacementScope
     @Binding var keepInactiveChoices: Bool
     @Binding var submitting: Bool
     @Binding var notice: UIPlacementReader.TimelineTakeoverSession.Notice?
@@ -579,7 +567,7 @@ private struct TimelineTakeoverSheet: View {
     private func confirm() {
         guard !submitting, model.hub?.uiPlacementEditor === reader else { return }
         let liveState = reader.timelineEditor
-        guard session.isStillCurrent(state: liveState, currentScope: currentScope) else {
+        guard session.isStillCurrent(state: liveState) else {
             onDismiss()
             return
         }
@@ -595,7 +583,7 @@ private struct TimelineTakeoverSheet: View {
         Task {
             let outcome = await reader.editTimeline(session.edits, keepInactiveChoices: keep)
             submitting = false
-            switch session.resolveOutcome(outcome, latestState: reader.timelineEditor, currentScope: currentScope) {
+            switch session.resolveOutcome(outcome, latestState: reader.timelineEditor) {
             case .close:
                 onDismiss()
             case .keepOpen(let nextNotice):

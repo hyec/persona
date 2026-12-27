@@ -246,6 +246,9 @@ func (s *Service) devicePassesPlacementHardConstraints(ctx context.Context, pt P
 		pl.hit(d.ID, "launcher_missing", i18n.Args{"launcher": resolved})
 		return false, false
 	}
+	if err := s.checkRolePipelineMachine(checkCtx, pt, d.ID, checkPresence, false); err != nil {
+		return false, false
+	}
 	if dir != "" && !pt.backendWorkspace() && !pt.scratchWorkspace() && !s.taskDirectoryExists(checkCtx, d.ID, dir) {
 		return false, false
 	}
@@ -649,33 +652,14 @@ type placementHTTPError struct {
 func (e *placementHTTPError) Error() string { return e.err.Error() }
 func (e *placementHTTPError) Unwrap() error { return e.err }
 
-type placementAssignBudgetKey struct{}
-
-type placementAssignBudgetState struct {
-	parent context.Context
-	budget time.Duration
-}
-
 func (s *Service) placementAssignBudgetContext(ctx context.Context) (context.Context, context.CancelFunc, time.Duration) {
-	if state, ok := ctx.Value(placementAssignBudgetKey{}).(placementAssignBudgetState); ok {
-		return ctx, func() {}, state.budget
-	}
 	budget := placementAssignRPCBudgetDefault
 	s.placementSched.mu.Lock()
 	if s.placementSched.assignRPCBudget > 0 {
 		budget = s.placementSched.assignRPCBudget
 	}
 	s.placementSched.mu.Unlock()
-	bounded, cancel := context.WithTimeout(ctx, budget)
-	state := placementAssignBudgetState{parent: ctx, budget: budget}
-	return context.WithValue(bounded, placementAssignBudgetKey{}, state), cancel, budget
-}
-
-func placementAssignRequestContext(ctx context.Context) context.Context {
-	if state, ok := ctx.Value(placementAssignBudgetKey{}).(placementAssignBudgetState); ok {
-		return state.parent
-	}
-	return ctx
+	return placementrank.AssignBudgetContext(ctx, budget)
 }
 
 func placementNodeRPCTimeout(machine string, budget time.Duration) *placementHTTPError {
@@ -716,7 +700,7 @@ func (s *Service) assignPendingPlacement(
 ) (*placementAssignResult, error) {
 	ctx, cancel, budget := s.placementAssignBudgetContext(s.withVisitorOrigin(ctx, conversation))
 	defer cancel()
-	requestCtx := placementAssignRequestContext(ctx)
+	requestCtx := placementrank.AssignRequestContext(ctx)
 	if timeout := placementAssignRPCError(ctx, targetMachine, budget, nil); timeout != nil {
 		return nil, timeout
 	}
@@ -778,6 +762,12 @@ func (s *Service) assignPendingPlacement(
 	own := candidate.launchPick()
 	resolved, _, fit, _, err := s.resolvePlanTask(ctx, &candidate, launchadapt.DraftFromTaskPlan, s.taskKeep(ctx, &candidate))
 	if err != nil {
+		if timeout := placementAssignRPCError(ctx, m.ID, budget, err); timeout != nil {
+			return nil, timeout
+		}
+		return nil, &placementHTTPError{status: http.StatusUnprocessableEntity, code: "launcher_unavailable", err: err}
+	}
+	if err := s.checkRolePipelineMachine(ctx, candidate, m.ID, false, false); err != nil {
 		if timeout := placementAssignRPCError(ctx, m.ID, budget, err); timeout != nil {
 			return nil, timeout
 		}
@@ -1052,17 +1042,7 @@ func (s *Service) findPendingPlacementTask(ctx context.Context, todoID string) (
 
 func (s *Service) deferPendingPlacement(ctx context.Context, planID string, idx int, todoID, reason string, nextAt time.Time, expectedVersion int) (int, time.Time, error) {
 	now := s.placementNow()
-	if nextAt.IsZero() {
-		nextAt = now.Add(placementDeferDefault)
-	} else {
-		nextAt = nextAt.UTC()
-		if minAt := now.Add(placementDeferMin); nextAt.Before(minAt) {
-			nextAt = minAt
-		}
-		if maxAt := now.Add(placementDeferMax); nextAt.After(maxAt) {
-			nextAt = maxAt
-		}
-	}
+	nextAt = placementrank.ClampDeferTime(now, nextAt, placementDeferMin, placementDeferMax, placementDeferDefault)
 	reason = clip(oneLine(reason), placementMaxReasonRunes)
 	fallbackAt := nextAt.Add(pendingPlacementFallbackWait)
 	casResult := "not_pending"
@@ -1210,33 +1190,15 @@ func (s *Service) placementRoutes() {
 			}
 			q := item.pt.Queue
 			pw := q.Placement
-			ver, batchID, batchSize, batchIdx := 1, item.planID, 1, 0
-			fallbackAt := q.NextAt
-			lastReason := ""
+			var ver, batchSize, batchIdx int
+			var batchID, lastReason string
+			var fallbackAt time.Time
 			if pw != nil {
-				if pw.Version > 0 {
-					ver = pw.Version
-				}
-				if pw.BatchID != "" {
-					batchID = pw.BatchID
-				}
-				if pw.BatchSize > 0 {
-					batchSize = pw.BatchSize
-				}
-				batchIdx = pw.BatchIndex
-				if !pw.FallbackAt.IsZero() {
-					fallbackAt = pw.FallbackAt
-				}
-				lastReason = pw.LastReason
+				ver, batchID, batchSize, batchIdx, fallbackAt, lastReason = placementrank.ResolvePendingBatchMetadata(item.planID, q.NextAt, pw.Version, pw.BatchID, pw.BatchSize, pw.BatchIndex, pw.FallbackAt, pw.LastReason, true)
+			} else {
+				ver, batchID, batchSize, batchIdx, fallbackAt, lastReason = placementrank.ResolvePendingBatchMetadata(item.planID, q.NextAt, 0, "", 0, 0, time.Time{}, "", false)
 			}
-			var constraints *assistantwire.PlacementConstraints
-			if item.pt.PlacementConstraints != nil {
-				cp := *item.pt.PlacementConstraints
-				cp.Capabilities = slices.Clone(cp.Capabilities)
-				cp.CandidateMachines = slices.Clone(cp.CandidateMachines)
-				cp.RequiredCLIs = slices.Clone(cp.RequiredCLIs)
-				constraints = &cp
-			}
+			constraints := placementrank.CloneConstraints(item.pt.PlacementConstraints)
 			tasks = append(tasks, assistantwire.PlacementPendingTask{
 				PlanID:               assistantwire.PlanID(item.planID),
 				TodoID:               wireids.TodoID(item.pt.TodoID),

@@ -68,33 +68,38 @@ func (t *Tracker) ApplySnapshot(raw json.RawMessage, prev []proto.BackgroundTask
 		return nil, nil, errors.New("explicit background task list unavailable")
 	}
 	incoming := make([]proto.BackgroundTask, 0, len(*event))
-	seenIDs := make(map[proto.BackgroundTaskID]bool, len(*event))
+	seenByID := make(map[proto.BackgroundTaskID]proto.BackgroundTask, len(*event))
 	for _, item := range *event {
 		if item == nil {
 			return nil, nil, errors.New("background task entry is not an object")
 		}
 		id := normalizeTaskID(item.TaskID, item.ID)
-		incoming = append(incoming, proto.BackgroundTask{
+		task := proto.BackgroundTask{
 			ID:          id,
 			Kind:        TaskKind(item.TaskType),
 			Description: item.Description,
 			StartedAt:   parseStartedAt(item.StartedAt),
-		})
-		if id != "" {
-			seenIDs[id] = true
+		}
+		incoming = append(incoming, task)
+	}
+	fillStartTimes(incoming, prev, t.stream, now)
+	for _, task := range incoming {
+		if task.ID != "" {
+			seenByID[task.ID] = task
 		}
 	}
-	fillStartTimes(incoming, prev, now)
 	t.snapshotSeen = true
 	t.snapshot = incoming
 
 	// Keep stream-tracked tasks that either still appear in this snapshot (now
-	// marked authoritative via inSnapshot) or never appeared in any snapshot
-	// (so a shell-only snapshot cannot wipe out a running background subagent).
+	// marked authoritative via inSnapshot and synced to the snapshot's fields)
+	// or never appeared in any snapshot (so a shell-only snapshot cannot wipe
+	// out a running background subagent).
 	kept := t.stream[:0]
 	for _, st := range t.stream {
-		if st.task.ID != "" && seenIDs[st.task.ID] {
+		if snapTask, ok := seenByID[st.task.ID]; st.task.ID != "" && ok {
 			st.inSnapshot = true
+			st.task = snapTask
 			kept = append(kept, st)
 		} else if !st.inSnapshot {
 			kept = append(kept, st)
@@ -182,11 +187,22 @@ func (t *Tracker) ApplyStreamEvent(subtype string, line []byte, prev []proto.Bac
 			tasks, details = t.combine(prev, id)
 			return tasks, details, true, !sameTasks(prev, details)
 		}
-		if ev.OwnedBySubagent || ev.Patch.IsBackgrounded == nil || !*ev.Patch.IsBackgrounded {
+		if ev.OwnedBySubagent {
 			return nil, nil, false, false
 		}
 		desc := cmp.Or(ev.Patch.Description, ev.Description)
-		kind := TaskKind(ev.TaskType)
+		hasTaskType := strings.TrimSpace(ev.TaskType) != ""
+		if ev.Patch.IsBackgrounded != nil {
+			if !*ev.Patch.IsBackgrounded {
+				return nil, nil, false, false
+			}
+		} else if !t.hasTrackedID(id, prev) || (desc == "" && !hasTaskType) {
+			return nil, nil, false, false
+		}
+		kind := existingTaskKind(id, t.stream, t.snapshot, prev)
+		if hasTaskType {
+			kind = TaskKind(ev.TaskType)
+		}
 		started := existingStartTime(id, desc, t.stream, t.snapshot, prev, now)
 		t.upsertStream(streamTask{
 			task: proto.BackgroundTask{
@@ -197,6 +213,7 @@ func (t *Tracker) ApplyStreamEvent(subtype string, line []byte, prev []proto.Bac
 			},
 			inSnapshot: hasTaskID(t.snapshot, id),
 		})
+		t.updateSnapshotTask(id, kind, desc, hasTaskType)
 		tasks, details = t.combine(prev, "")
 		return tasks, details, true, !sameTasks(prev, details)
 
@@ -226,9 +243,41 @@ func (t *Tracker) ApplyStreamEvent(subtype string, line []byte, prev []proto.Bac
 	return nil, nil, false, false
 }
 
+func (t *Tracker) hasTrackedID(id proto.BackgroundTaskID, prev []proto.BackgroundTask) bool {
+	if id == "" {
+		return false
+	}
+	for _, st := range t.stream {
+		if st.task.ID == id {
+			return true
+		}
+	}
+	if hasTaskID(t.snapshot, id) {
+		return true
+	}
+	return !t.snapshotSeen && hasTaskID(prev, id)
+}
+
+func (t *Tracker) updateSnapshotTask(id proto.BackgroundTaskID, kind proto.BackgroundTaskKind, desc string, hasTaskType bool) {
+	for i := range t.snapshot {
+		if t.snapshot[i].ID != id {
+			continue
+		}
+		if desc != "" {
+			t.snapshot[i].Description = desc
+		}
+		if hasTaskType {
+			t.snapshot[i].Kind = kind
+		}
+	}
+}
+
 func (t *Tracker) upsertStream(next streamTask) {
 	for i := range t.stream {
 		if t.stream[i].task.ID == next.task.ID {
+			if next.task.Kind == "" {
+				next.task.Kind = t.stream[i].task.Kind
+			}
 			if next.task.Description == "" {
 				next.task.Description = t.stream[i].task.Description
 			}
@@ -269,6 +318,12 @@ func (t *Tracker) removeByID(id proto.BackgroundTaskID) bool {
 func (t *Tracker) combine(prev []proto.BackgroundTask, removedID proto.BackgroundTaskID) ([]string, []proto.BackgroundTask) {
 	var details []proto.BackgroundTask
 	seen := map[proto.BackgroundTaskID]bool{}
+	streamByID := make(map[proto.BackgroundTaskID]proto.BackgroundTask, len(t.stream))
+	for _, st := range t.stream {
+		if st.task.ID != "" {
+			streamByID[st.task.ID] = st.task
+		}
+	}
 	base := t.snapshot
 	if !t.snapshotSeen {
 		base = prev
@@ -282,6 +337,17 @@ func (t *Tracker) combine(prev []proto.BackgroundTask, removedID proto.Backgroun
 				continue
 			}
 			seen[item.ID] = true
+			if st, ok := streamByID[item.ID]; ok {
+				if st.Description != "" {
+					item.Description = st.Description
+				}
+				if st.Kind != "" {
+					item.Kind = st.Kind
+				}
+				if !st.StartedAt.IsZero() && item.StartedAt.IsZero() {
+					item.StartedAt = st.StartedAt
+				}
+			}
 		}
 		details = append(details, item)
 	}
@@ -317,7 +383,7 @@ func parseStartedAt(raw string) time.Time {
 	return parsed.UTC()
 }
 
-func fillStartTimes(incoming, prev []proto.BackgroundTask, now time.Time) {
+func fillStartTimes(incoming, prev []proto.BackgroundTask, stream []streamTask, now time.Time) {
 	used := make([]bool, len(prev))
 	for i := range incoming {
 		if !incoming[i].StartedAt.IsZero() {
@@ -333,6 +399,15 @@ func fillStartTimes(incoming, prev []proto.BackgroundTask, now time.Time) {
 					}
 					matched = true
 					break
+				}
+			}
+			if incoming[i].StartedAt.IsZero() {
+				for _, st := range stream {
+					if st.task.ID == incoming[i].ID && !st.task.StartedAt.IsZero() {
+						incoming[i].StartedAt = st.task.StartedAt
+						matched = true
+						break
+					}
 				}
 			}
 		}
@@ -351,6 +426,22 @@ func fillStartTimes(incoming, prev []proto.BackgroundTask, now time.Time) {
 			incoming[i].StartedAt = now
 		}
 	}
+}
+
+func existingTaskKind(id proto.BackgroundTaskID, stream []streamTask, snap, prev []proto.BackgroundTask) proto.BackgroundTaskKind {
+	for _, st := range stream {
+		if st.task.ID == id && st.task.Kind != "" {
+			return st.task.Kind
+		}
+	}
+	for _, list := range [][]proto.BackgroundTask{snap, prev} {
+		for _, old := range list {
+			if old.ID == id && old.Kind != "" {
+				return old.Kind
+			}
+		}
+	}
+	return proto.BackgroundTaskKindShell
 }
 
 func existingStartTime(id proto.BackgroundTaskID, desc string, stream []streamTask, snap, prev []proto.BackgroundTask, now time.Time) time.Time {

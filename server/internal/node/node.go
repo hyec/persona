@@ -4616,7 +4616,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				}
 			}
 			if s, _, listed := n.runtimes.rowOf(p.SessionID); listed && s.Status == proto.StatusWorking {
-				_ = n.assistantInterruptRuntime(ctx, p.SessionID)
+				_ = n.assistantInterruptRuntime(ctx, p.SessionID, "session_close", "assistant_session_close")
 			}
 			return ok(nil)
 		}
@@ -4907,7 +4907,7 @@ func (n *Node) interruptStopLossMatches() []string {
 	return n.stopLoss.SweepAndInterrupt(active, rtSessions, n.lookupStopLossSession, n.stopLossProtected, n.assistantInterrupt, func(id string) error {
 		ictx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return n.assistantInterruptRuntime(ictx, id)
+		return n.assistantInterruptRuntime(ictx, id, "stop_loss", "stop_loss_sweep")
 	})
 }
 func interactiveShell() (string, error) {

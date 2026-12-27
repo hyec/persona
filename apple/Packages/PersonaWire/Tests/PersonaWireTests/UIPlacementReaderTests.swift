@@ -181,7 +181,6 @@ import Testing
         #expect(reader.editor(for: entry).status == .ready)
         #expect(reader.projection?.visibility(of: entry) == .pinned)
         #expect(reader.currentProjection(in: regionID)?.visibility(of: entry) == .pinned)
-        #expect(reader.recommendationUpdatePlan.recommendationDigest == "digest-2")
     }
 
     @Test func generationChangeDuringPostWriteRereadStillReportsSavedAndDiscardsStaleReread() async throws {
@@ -206,13 +205,26 @@ import Testing
         var staleAuthoritative = committed
         staleAuthoritative.overrides = [UIPlacementBucket(scope: UIPlacementScope("ios:compact"), regionId: regionID,
                                                           entries: [UIPlacementEntry(id: entry, visibility: .hidden)])]
+        let plan = UIPlacementPlan(
+            owner: owner, revision: initial.revision, scope: UIPlacementScope("ios:compact"),
+            source: UIPlacementPlanSource(kind: .recommendation), planDigest: "plan-digest-1",
+            changes: [UIPlacementPlanChange(
+                key: "opaque-key-1", regionId: regionID, id: entry, leaf: .visibility,
+                writeScope: UIPlacementScope("ios:compact"),
+                current: UIPlacementPlanValue(visibility: .more),
+                target: UIPlacementPlanValue(visibility: .pinned),
+                state: .update
+            )]
+        )
 
         var reads = 0
         let (rereadStarts, rereadStarted) = AsyncStream.makeStream(of: Void.self)
         var finishReread: CheckedContinuation<Data, Error>?
-        let hello = UIPlacementHello(features: [UIPlacementHello.feature], owner: owner)
+        let hello = UIPlacementHello(features: [UIPlacementHello.feature, UIPlacementHello.planFeature], owner: owner)
         await reader.hello(hello, write: { _ in
             try JSON.encoder.encode(UIPlacementReceipt(layout: committed))
+        }, readPlan: { _, _ in
+            try JSON.encoder.encode(plan)
         }) {
             reads += 1
             if reads == 1 { return try answer(initial, recommendation) }
@@ -221,7 +233,8 @@ import Testing
                 rereadStarted.yield()
             }
         }?.value
-        let keys = Set(reader.recommendationUpdatePlan.changes.map(\.id))
+        _ = await reader.refreshRecommendationPlan()
+        let keys = Set(try #require(reader.recommendationPlan).changes.map(\.key))
         #expect(!keys.isEmpty)
 
         let applyTask = Task { await reader.applyRecommendationUpdate(selecting: keys) }

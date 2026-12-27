@@ -431,3 +431,108 @@ func TestRapidTrackerReconciliationInvariants(t *testing.T) {
 		}
 	})
 }
+
+func TestTrackerTaskUpdatedPreservesKindAndUpdatesTrackedDescriptions(t *testing.T) {
+	t0 := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+
+	t.Run("task_updated_without_task_type_preserves_agent_kind", func(t *testing.T) {
+		var tr subagentlife.Tracker
+		start := []byte(`{"type":"system","subtype":"task_started","task_id":"ag1","task_type":"local_agent","description":"initial","is_backgrounded":true}`)
+		_, details, handled, _ := tr.ApplyStreamEvent("task_started", start, nil, t0)
+		if !handled || len(details) != 1 || details[0].Kind != proto.BackgroundTaskKindAgent {
+			t.Fatalf("after start: handled=%v details=%+v", handled, details)
+		}
+
+		// Patch repeating is_backgrounded without task_type must keep BackgroundTaskKindAgent.
+		patch := []byte(`{"type":"system","subtype":"task_updated","task_id":"ag1","patch":{"is_backgrounded":true,"description":"step 2"}}`)
+		tasks, details, handled, changed := tr.ApplyStreamEvent("task_updated", patch, details, t0.Add(time.Second))
+		if !handled || !changed || !slices.Equal(tasks, []string{"step 2"}) || len(details) != 1 || details[0].Kind != proto.BackgroundTaskKindAgent {
+			t.Fatalf("after patch: handled=%v changed=%v tasks=%v details=%+v", handled, changed, tasks, details)
+		}
+	})
+
+	t.Run("description_patch_without_is_backgrounded_updates_stream_and_snapshot_tasks", func(t *testing.T) {
+		var tr subagentlife.Tracker
+		snap := json.RawMessage(`[{"task_id":"ag1","task_type":"local_agent","description":"worker v1"}]`)
+		tasks, details, err := tr.ApplySnapshot(snap, nil, t0)
+		if err != nil || !slices.Equal(tasks, []string{"worker v1"}) {
+			t.Fatalf("snapshot: tasks=%v err=%v", tasks, err)
+		}
+
+		// Untracked task without is_backgrounded:true must still be ignored.
+		untracked := []byte(`{"type":"system","subtype":"task_updated","task_id":"fg9","patch":{"description":"foreground step"}}`)
+		if _, _, handled, _ := tr.ApplyStreamEvent("task_updated", untracked, details, t0.Add(time.Second)); handled {
+			t.Fatal("untracked task_updated without is_backgrounded=true must not be tracked")
+		}
+
+		// Already-tracked snapshot task patched with a new description (and no is_backgrounded/task_type).
+		patch := []byte(`{"type":"system","subtype":"task_updated","task_id":"ag1","patch":{"description":"worker v2"}}`)
+		tasks, details, handled, changed := tr.ApplyStreamEvent("task_updated", patch, details, t0.Add(2*time.Second))
+		if !handled || !changed || !slices.Equal(tasks, []string{"worker v2"}) || len(details) != 1 || details[0].Kind != proto.BackgroundTaskKindAgent {
+			t.Fatalf("snapshot-backed patch: handled=%v changed=%v tasks=%v details=%+v", handled, changed, tasks, details)
+		}
+	})
+
+	t.Run("apply_snapshot_preserves_stream_started_at_when_prev_empty", func(t *testing.T) {
+		var tr subagentlife.Tracker
+		start := []byte(`{"type":"system","subtype":"task_started","task_id":"ag1","task_type":"local_agent","description":"worker","is_backgrounded":true}`)
+		_, _, handled, _ := tr.ApplyStreamEvent("task_started", start, nil, t0)
+		if !handled {
+			t.Fatal("expected task_started handled")
+		}
+		_, details, err := tr.ApplySnapshot(json.RawMessage(`[{"task_id":"ag1","task_type":"local_agent","description":"worker"}]`), nil, t0.Add(5*time.Minute))
+		if err != nil || len(details) != 1 || !details[0].StartedAt.Equal(t0) {
+			t.Fatalf("snapshot StartedAt = %+v (err=%v), want %v", details, err, t0)
+		}
+	})
+}
+
+func TestRapidTrackerTaskUpdatedPreservesKindAndReflectsPatch(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		var tr subagentlife.Tracker
+		t0 := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+
+		taskType := rapid.SampledFrom([]string{"local_agent", "workflow", "monitor", "local_bash"}).Draw(rt, "taskType")
+		wantKind := subagentlife.TaskKind(taskType)
+		fromSnapshot := rapid.Bool().Draw(rt, "fromSnapshot")
+		repeatBg := rapid.Bool().Draw(rt, "repeatBg")
+		newDesc := rapid.StringMatching(`[a-z0-9][a-z0-9 ]{0,18}[a-z0-9]`).Draw(rt, "newDesc")
+
+		var details []proto.BackgroundTask
+		if fromSnapshot {
+			raw, _ := json.Marshal([]map[string]string{{"task_id": "t1", "task_type": taskType, "description": "initial"}})
+			var err error
+			_, details, err = tr.ApplySnapshot(raw, nil, t0)
+			if err != nil {
+				rt.Fatal(err)
+			}
+		} else {
+			ev, _ := json.Marshal(map[string]any{
+				"type": "system", "subtype": "task_started", "task_id": "t1",
+				"task_type": taskType, "description": "initial", "is_backgrounded": true,
+			})
+			_, details, _, _ = tr.ApplyStreamEvent("task_started", ev, nil, t0)
+		}
+
+		patchObj := map[string]any{"description": newDesc}
+		if repeatBg {
+			patchObj["is_backgrounded"] = true
+		}
+		updEv, _ := json.Marshal(map[string]any{
+			"type": "system", "subtype": "task_updated", "task_id": "t1", "patch": patchObj,
+		})
+		tasks, details, handled, _ := tr.ApplyStreamEvent("task_updated", updEv, details, t0.Add(time.Second))
+		if !handled || len(details) != 1 || len(tasks) != 1 {
+			rt.Fatalf("expected tracked patch handled: handled=%v tasks=%v details=%+v", handled, tasks, details)
+		}
+		if details[0].Kind != wantKind {
+			rt.Fatalf("kind clobbered: got=%q want=%q", details[0].Kind, wantKind)
+		}
+		if details[0].Description != newDesc || tasks[0] != newDesc {
+			rt.Fatalf("description not applied: tasks=%v details=%+v want=%q", tasks, details, newDesc)
+		}
+		if !details[0].StartedAt.Equal(t0) {
+			rt.Fatalf("StartedAt changed: got=%v want=%v", details[0].StartedAt, t0)
+		}
+	})
+}

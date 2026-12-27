@@ -51,7 +51,7 @@ func (svc *service) schedule(ctx context.Context) error {
 	now := svc.now().In(svc.loc)
 	due := dueIn(now, svc.loc, settings.Weekday, minutes)
 	if now.Before(due) {
-		due = dueIn(now.AddDate(0, 0, -7), svc.loc, settings.Weekday, minutes)
+		due = dueIn(dayStart(now.Year(), now.Month(), now.Day()-7, svc.loc), svc.loc, settings.Weekday, minutes)
 	}
 	if now.Before(due) || now.Sub(due) > scheduledLate {
 		return nil
@@ -203,7 +203,9 @@ func (svc *service) gather(ctx context.Context, sources reviewSettingsSources, f
 func messageCount(hours []wire.ActivityHour) int {
 	total := 0
 	for _, hour := range hours {
-		total += hour.Count
+		if hour.Hour >= 0 && hour.Hour < 24 && hour.Count > 0 {
+			total += hour.Count
+		}
 	}
 	return total
 }

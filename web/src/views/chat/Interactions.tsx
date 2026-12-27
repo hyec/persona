@@ -1151,9 +1151,11 @@ const SecretRunCard = lazyPage(() => import("./SecretCards").then((m) => m.Secre
 const SecretHandoffCard = lazyPage(() => import("./SecretCards").then((m) => m.SecretHandoffCard));
 const ElicitationCard = lazyPage(() => import("./ElicitationCard").then((m) => m.ElicitationCard));
 const MultiScreenCard = lazyPage(() => import("./MultiScreenCard").then((m) => m.MultiScreenCard));
+// The generic card reuses the command card's warning and live countdown (#23311); its chunk stays lazy.
+const ScreenDeadlineNotice = lazyPage(() => import("./CommandScreenCard").then((m) => m.ScreenDeadlineNotice));
 const ArtifactDraftCard = lazyPage(() => import("../artifacts/ArtifactDraftCard").then((m) => m.ArtifactDraftCard));
 /** Their chunks loaded, so a card draws at once (tests). */
-export const preloadInteractionCards = () => Promise.all([SecretRunCard.preload(), SecretHandoffCard.preload(), ElicitationCard.preload(), MultiScreenCard.preload()]);
+export const preloadInteractionCards = () => Promise.all([SecretRunCard.preload(), SecretHandoffCard.preload(), ElicitationCard.preload(), MultiScreenCard.preload(), ScreenDeadlineNotice.preload()]);
 
 /** An MCP server's form or link while its card loads: its own kicker and title, as ElicitationCard draws them. */
 function ElicitationLoading({ ix }: { ix: Interaction }) {
@@ -1542,6 +1544,10 @@ function PlainScreenCard({ ix, closeBelow, answersOff }: { ix: Interaction; clos
       {/* long words (a command the hub did not read as one, #6638) fold to their first lines, so the choices under them
           are in view; Details shows them whole beside the chat (#24195) */}
       {d?.detail && <CardText id={`${ix.id}:detail`} title={d?.question || t("chat-interactions.screen_title")} text={d.detail} look="mono" className="mb-2" data-screen-detail="" />}
+      {/* the same risk warning and running countdown a command card shows, for a dialog not read as a command (#23311) */}
+      <Suspense fallback={null}>
+        <ScreenDeadlineNotice dialog={d} />
+      </Suspense>
       {d?.options?.length ? (
         <div className="flex flex-col gap-0.5">
           {d.options.map((o, i) =>

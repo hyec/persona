@@ -60,17 +60,6 @@ func TestOwnerActionCallNeedsChannelAndKind(t *testing.T) {
 	if err := call(map[string]any{"interaction_id": "ix_q", "action": a, "channel": channel.Feishu, "kind": proto.IxQuestion}); err != nil {
 		t.Fatalf("with them: %v", err)
 	}
-	// A press on a card with buttons also needs when it was asked.
-	at := time.Date(2026, 1, 2, 3, 4, 5, 678, time.UTC)
-	press := map[string]any{"interaction_id": "ix_card", "channel": "examplechat", "kind": proto.IxPermission,
-		"action": h.chans.in.actions.CardPress("examplechat", channel.AskToken("examplechat", "ix_card", at))}
-	if err := call(press); !errors.Is(err, owneraction.ErrNone) {
-		t.Fatalf("a press without its time: %v", err)
-	}
-	press["created_at"] = at.Format(time.RFC3339Nano)
-	if err := call(press); err != nil {
-		t.Fatalf("a press with its time: %v", err)
-	}
 }
 
 // End to end through a plugin channel's real inbound path: the owner action handed over with a received message

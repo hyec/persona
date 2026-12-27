@@ -1134,18 +1134,12 @@ func (s *Service) previewRolePlan(ctx context.Context, t PlanTask) (*assistantwi
 	if t.RolePipeline == nil || !t.RolePipeline.Enabled || !s.rolePipelineOn(ctx) {
 		return nil, nil
 	}
-	roles := s.collaborationRoles(ctx)
-	if roles == nil {
-		// Defer validation to Start. An unavailable catalog cannot prove read-only intent.
-		return nil, nil
-	}
-	in, _ := rolepipeline.StartRequest(t.RolePipeline, roles, dispatchcap.ReadonlyIntent(t.Readonly, t.Permission, t.Capability))
-	return rolepipeline.Normalize("plan", t.Title, in, maxReworkRoundsOf(s.settings(ctx)), time.Now(), roles)
+	return rolepipeline.PreviewPlan(t.RolePipeline, t.Title, dispatchcap.ReadonlyIntent(t.Readonly, t.Permission, t.Capability), maxReworkRoundsOf(s.settings(ctx)), time.Now(), s.collaborationRoles(ctx))
 }
 
 func (s *Service) pureReadOnlyRolePipeline(ctx context.Context, t PlanTask) bool {
 	p, err := s.previewRolePlan(ctx, t)
-	return err == nil && p != nil && !slices.ContainsFunc(p.Stages, func(st assistantwire.RolePipelineStage) bool { return !st.ReadOnly || st.Worktree })
+	return err == nil && rolepipeline.PureReadOnly(p)
 }
 
 // planAutoStartReasons gives each task's reason in plan order, or nil if the whole plan must wait. A scheduled

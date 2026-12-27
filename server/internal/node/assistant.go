@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
@@ -117,6 +118,7 @@ type assistantProc struct {
 	// personaMCPOnly is fixed at a Claude or Codex process start. A warm spare must still match
 	// the hub's current capability before it becomes a new conversation.
 	personaMCPOnly bool
+	mcpStartup     mcpcatalog.ClaudeStartup
 	startNotice    mcpcatalog.TurnNotice
 	codexRoutine   string // immutable read-only routine tool scope of this app-server
 	// writeLaunchPolicy is immutable for the process, like its registered hooks and sandbox.
@@ -2187,6 +2189,23 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		if controlErr == nil {
 			if err := preDeliveryErr(); err != nil {
 				return "", err
+			}
+			space := mcpcatalog.RequiresSpaceTools(identity.InSpace(p.cwd), p.origin == originInbox, p.guest || p.visitor, execution.Source.Routine, p.toolSet)
+			if err := p.mcpStartup.EnsureReady(ctx, space, p.controlAnswer); err != nil {
+				if fresh && errors.Is(err, io.EOF) && ctx.Err() == nil {
+					controlErr = err
+				} else {
+					if ctx.Err() != nil {
+						err = nodekit.PreStartContextError(ctx, timing.Start())
+					} else if errors.Is(err, io.EOF) {
+						err = host.Mark(errors.New(i18n.T(i18n.From(ctx), "node-assistant-start.not_delivered")), err)
+					}
+					n.stopAssistantProcess(id)
+					n.notifySessionsSoon()
+					tuisubmit.ReleaseOwner(p.inputJournal, in.recoverID)
+					n.restorePendingRewindReset(id, rewindOrigPath, rewindBackupPath)
+					return "", assistantStartupRefusal(err)
+				}
 			}
 		} else if proto.IsExternalLauncher(launcher) && ctx.Err() != nil {
 			return "", externalAdapterError(ctx, ctx.Err())

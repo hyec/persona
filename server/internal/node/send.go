@@ -131,7 +131,7 @@ func (n *Node) isLiveHeadlessClaudeAssistant(id string) bool {
 // session stays eligible for immediate urgent A2A delivery once it settles.
 func (n *Node) a2aInterruptBusy(ctx context.Context, id, kind string) error {
 	if h, _, ok := n.runtimes.belongs(id); ok && h != nil {
-		return n.assistantInterruptRuntime(ctx, id)
+		return n.assistantInterruptRuntime(ctx, id, "a2a_urgent", "urgent_delivery")
 	}
 	if n.codexJoined(id) || n.externalCodex(id) {
 		return n.interruptCodex(ctx, id)

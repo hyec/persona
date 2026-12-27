@@ -3,7 +3,6 @@ package node
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,12 +12,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -223,63 +220,23 @@ func (n *Node) claudeAssistantMCPFlags(id, cwd string, legacyMCP bool, toolSet s
 	if n.isVisitorSession(id) {
 		return n.visitorMCPAndTools(id, legacyMCP), false
 	}
-	// Per-process MCP config: the assistant-only tools (ask_user, agents_*, lark_*…) and the conversation they act for.
-	env := nodekit.AssistantMCPEnv(id, n.dir)
-	if toolSet != "" {
-		env["PERSONA_TOOL_SET"] = toolSet
-	}
-	servers := map[string]any{"persona": map[string]any{
-		"command": n.bin, "args": []string{"mcp"}, "env": env,
-	}}
-	// The extensions' MCP servers whose command is on this machine (assistant_mcp.go).
-	var allow, deny []string
-	var privateConfig bool
-	builtins := assistantBuiltinTools
 	inbox = toolSet == "" && inbox
+	builtins := assistantBuiltinTools
+	var extensions []proto.AssistantMCPServer
+	var inboxRead, inboxDeny []string
 	if toolSet == "" {
 		if inbox {
 			builtins = assistantInboxBuiltinTools
+			inboxRead, inboxDeny = n.inboxReadRules(), n.inboxSecretDenyRules() // inbox_policy.go
 		} else if direct {
 			builtins = directBuiltinTools
 		}
-		extensions := n.assistantLark(context.Background()).MCPServers
-		var extra map[string]any
-		extra, allow, deny = nodeassistant.MCPServers(nodeassistant.ExtensionMCPMounts(extensions, mounts.ExtensionPins))
-		for name, s := range extra {
-			servers[name] = s
-		}
-		if !inbox {
-			privateConfig = nodeassistant.AddCustomMCPMounts(servers, mounts.Servers, extensions)
-		}
+		extensions = n.assistantLark(context.Background()).MCPServers // assistant_mcp.go
 	} else {
 		builtins = roundBuiltinTools
 	}
-	builtins = claudeShellBuiltins(runtime.GOOS, builtins)
-	mcp, _ := json.Marshal(map[string]any{"mcpServers": compat.MCPRegistrationServers(servers, legacyMCP)})
-	if inbox {
-		// Local Read is investigation. Network, shell and mutation tools keep their normal permission flow. Credential
-		// denies are appended below as individual arguments, after the legacy comma-joined MCP rules.
-		allow = append(allow, "Read")
-		allow = append(allow, n.inboxReadRules()...) // inbox_policy.go
-	}
-	allow = append(allow, nodeassistant.HealthReportRules(cwd)...)
-	toolFlags := []string{"--mcp-config", string(mcp), "--allowedTools", strings.Join(append([]string{n.assistantTools(legacyMCP)}, allow...), ","), "--tools", builtins}
-	if toolSet != "" {
-		toolFlags = append(toolFlags, "--strict-mcp-config")
-	}
-	// One --disallowedTools with a word per rule (it takes several, up to the next flag): a path may hold a comma.
-	if len(deny) > 0 {
-		deny = []string{strings.Join(deny, ",")}
-	}
-	if inbox {
-		deny = append(deny, n.inboxSecretDenyRules()...)
-	}
-	deny = append(deny, n.healthDenyRules(cwd)...)                  // healthdeny.go
-	deny = append(deny, nodeassistant.SpaceSystemDenyRules(cwd)...) // Space system files stay manager-owned (#29846)
-	if len(deny) > 0 {
-		toolFlags = append(toolFlags, append([]string{"--disallowedTools"}, deny...)...)
-	}
-	return toolFlags, privateConfig
+	return nodeassistant.BuildClaudeMCPFlags(n.bin, n.dir, id, cwd, legacyMCP, toolSet, inbox, mounts,
+		builtins, n.assistantTools(legacyMCP), extensions, inboxRead, inboxDeny, n.healthDenyRules(cwd)) // healthdeny.go
 }
 
 func claudeShellBuiltins(goos, tools string) string { return nodekit.ClaudeShellBuiltins(goos, tools) }
@@ -709,6 +666,9 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 	}
 	if tui {
 		p.mode, p.effort = tuiMode, tuiEffort // its start flags: nothing to set by control request (syncAssistantModes)
+	}
+	if !guest && !legacyMCP && !execution.TurnResumeToolsDisabled && !tui && !proto.IsExternalLauncher(launcher) {
+		p.mcpStartup.Arm(n.logf)
 	}
 	local, isLocal := n.managedLauncher(launcher)
 	isLocal = isLocal && local.Local && !tui

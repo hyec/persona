@@ -56,12 +56,8 @@ func writeTaskWorkspace(ctx context.Context, tx pgx.Tx, r *taskworkspace.Record)
 	return err
 }
 func lockWorkspaceTodo(ctx context.Context, tx pgx.Tx, todo string) (bool, error) {
-	var done bool
-	err := tx.QueryRow(ctx, `SELECT done_at IS NOT NULL FROM todos WHERE id=$1 FOR UPDATE`, todo).Scan(&done)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, db.ErrTodoNotFound
-	}
-	return done, err
+	doneAt, err := db.LockTodoDoneAtTx(ctx, tx, todo)
+	return doneAt != nil, err
 }
 
 // BeginTaskWorkspace atomically adopts the saved T2 plan and selected T1 inputs.

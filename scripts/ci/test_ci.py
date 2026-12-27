@@ -464,6 +464,15 @@ class ManualWorkflowTests(unittest.TestCase):
                 'sdk/go/**',
                 'sdk/ts/**',
                 '.github/workflows/extensions-ci.yml',
+                '.github/workflows/extensions-publish.yml',
+            ]}},
+            # #40557: extensions are published from this repository when their sources change on main.
+            'extensions-publish.yml': {'push': {'branches': ['main'], 'paths': [
+                'extensions/**',
+                'pluginkit/**',
+                'catalog/l10n.json',
+                'scripts/extensions/**',
+                '.github/workflows/extensions-publish.yml',
             ]}},
         }
         for workflow in workflows:
@@ -1209,9 +1218,9 @@ class ServerTestGoFlagsTests(unittest.TestCase):
         fixtures = self.root / "fixtures"
         fixtures.mkdir()
         # The module and standard-extension directories the optional steps look for.
-        for module in ("recording", "voice", "lark"):
+        for module in ("voice", "lark"):
             (self.root / "server/internal/modules" / module).mkdir(parents=True)
-        for extension in ("github", "imessage"):
+        for extension in ("recording", "github", "imessage"):
             (self.root / "server/extensions" / extension).mkdir(parents=True)
         self.environment = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
                                 TMPDIR=str(fixtures), FIXTURE_STEPS=str(self.steps), GOFLAGS="-mod=readonly")

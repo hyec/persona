@@ -2509,6 +2509,7 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     expect(filePreviewResolved.items.find((e) => e.item.id === "core/files.preview-port")?.visibility).toBe("pinned");
     const taskOutcomesDef = WORKBENCH_REGIONS.find((r) => r.id === "core/usage.task-outcomes")!;
     const taskOutcomesResolved = resolveWorkbenchRegion(taskOutcomesDef, upgradedSnap, uIPlacementScope("web:regular"), "regular");
+    expect(taskOutcomesResolved.items).toHaveLength(16);
     expect(taskOutcomesResolved.items.every((e) => e.visibility === "hidden")).toBe(true);
 
     // Mount full page with upgraded pre-Phase-5 snapshot
@@ -2531,8 +2532,8 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     // The per-chat context window presets and apply-global button (#41052) add two.
     // The question outline pinned above conversations (core/conversation.question-outline, #38708) adds one.
     // Message reactions add one opt-in footer entry.
-    // Unadopted core/usage.task-outcomes entries (7) ship hidden in WEB_UI_PLACEMENTS_RELEASED.
-    expect(hiddenToggle.querySelector('[data-testid="uil-hud-hidden-count"]')?.textContent).toBe("54");
+    // Unadopted core/usage.task-outcomes entries (7 existing and 9 review controls) ship hidden in WEB_UI_PLACEMENTS_RELEASED.
+    expect(hiddenToggle.querySelector('[data-testid="uil-hud-hidden-count"]')?.textContent).toBe("63");
     expect(host.querySelector('[data-vis-btn="core/conversation.new-segment:more"]')?.getAttribute("aria-pressed")).toBe("true");
     // Auto Rename, the row direction badge, the direction view switcher, inbox hand-off images, Keep in Unread, and Select are all opt-in.
     expect(host.querySelector('[data-vis-btn="core/agents.row-promote-unread:hidden"]')?.getAttribute("aria-pressed")).toBe("true");

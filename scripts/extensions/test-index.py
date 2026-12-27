@@ -696,5 +696,80 @@ class CheckEnvelopeHardeningTests(CatalogFixture, unittest.TestCase):
         self.assertFalse(self._check(wrapper, signatures=base_signatures))
 
 
+class IndexHardeningRegressionTests(CatalogFixture, unittest.TestCase):
+    def test_extension_named_test_is_not_filtered_out_by_test_path_regex(self):
+        fake = subprocess.CompletedProcess(
+            ["git"], 0, stdout=b"extensions/test/main.go\0extensions/test/main_test.go\0extensions/tests/app.py\0", stderr=b"",
+        )
+        with mock.patch.object(index.subprocess, "run", return_value=fake):
+            changed = index.publishable_changed_ids(PREDECESSOR_SHA, SOURCE_SHA)
+        self.assertEqual(changed, {"test", "tests"})
+
+    def test_check_rejects_oversized_base_catalog_without_unbounded_read(self):
+        oversized = self.directory / "oversized-base.json"
+        oversized.write_bytes(b"x" * 64)
+        with mock.patch.object(catalog, "verified", return_value=(b"{}", {"extensions": []})), \
+                mock.patch.object(catalog, "MAX_CATALOG_BYTES", 16):
+            self.assertFalse(index.check(
+                self.catalog_path,
+                base_catalog=oversized,
+                base_ref=BASE_SHA,
+                repository_id=catalog.SOURCE_REPOSITORY_ID,
+            ))
+
+    def test_deferred_entry_preserves_signed_icon_url_and_releases_and_rejects_tampering(self):
+        old_icon_url = catalog.icon_url("demo", "assets/icon.png", PREDECESSOR_SHA)
+        baseline_manifest = dict(self.entry["manifest"], version="1.0.0", engines={"persona": ">=202611230000"})
+        release_manifest = dict(self.entry["manifest"], version="2.0.0", engines={"persona": ">=202612141557"})
+        prior_entry = {
+            "manifest": baseline_manifest,
+            "packages": self.entry["packages"],
+            "releases": [{"manifest": release_manifest, "packages": self.entry["packages"]}],
+            "tags": [],
+            "icon": "assets/icon.png",
+            "icon_url": old_icon_url,
+        }
+        prior_body = {
+            "market_version": 1,
+            "signing_key": self.public,
+            "extensions": [prior_entry],
+            "generation": {
+                "repository": catalog.SOURCE_REPOSITORY,
+                "repository_id": catalog.SOURCE_REPOSITORY_ID,
+                "base_catalog_hash": "sha256:" + "0" * 64,
+                "source_commit": PREDECESSOR_SHA,
+                "source_inventory_hash": "sha256:" + "1" * 64,
+                "mode": "versions",
+            },
+        }
+        prior_payload = catalog.encode(prior_body)
+        source_inventory = [{"manifest": dict(release_manifest, version="2.1.0"), "tags": [], "icon": "assets/icon.png"}]
+        generation = {
+            "repository": catalog.SOURCE_REPOSITORY,
+            "repository_id": catalog.SOURCE_REPOSITORY_ID,
+            "base_catalog_hash": catalog.payload_hash(prior_payload),
+            "source_commit": SOURCE_SHA,
+            "source_inventory_hash": catalog.inventory_hash(source_inventory),
+            "mode": "versions",
+            "deferred_extensions": {"demo": PREDECESSOR_SHA},
+        }
+        current_body = copy.deepcopy(prior_body)
+        current_body["generation"] = generation
+        with mock.patch.object(index, "git"), \
+                mock.patch.object(index, "tree_inventory", return_value=source_inventory), \
+                mock.patch.object(index, "effective_changed_ids", return_value={"demo"}):
+            index.check_source(generation, BASE_SHA, current_body, prior_payload=prior_payload)
+
+            tampered_icon = copy.deepcopy(current_body)
+            tampered_icon["extensions"][0]["icon_url"] = catalog.icon_url("demo", "assets/icon.png", SOURCE_SHA)
+            with self.assertRaisesRegex(ValueError, "icon_url differs"):
+                index.check_source(generation, BASE_SHA, tampered_icon, prior_payload=prior_payload)
+
+            tampered_top = copy.deepcopy(current_body)
+            tampered_top["extensions"][0]["manifest"]["name"] = "Tampered"
+            with self.assertRaisesRegex(ValueError, "top-level compatibility release differs"):
+                index.check_source(generation, BASE_SHA, tampered_top, prior_payload=prior_payload)
+
+
 if __name__ == "__main__":
     unittest.main()

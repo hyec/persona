@@ -421,6 +421,64 @@ class ValidationBoundsAndTypeTests(unittest.TestCase):
             with self.subTest(equal_bounds=field):
                 self.assertEqual(refused({"type": "object", "properties": {"x": field}}), "")
 
+    def test_model_and_effort_forbid_enum_oneof_and_validate_defaults(self):
+        base = {
+            "launcher": {"type": "string", "format": "launcher"},
+            "model": {"type": "string", "format": "model", "x-launcher-field": "launcher"},
+            "effort": {"type": "string", "format": "effort", "x-model-field": "model"},
+        }
+        # enum and oneOf are forbidden on format model and format effort (server/internal/extension/schema.go).
+        for field_name in ("model", "effort"):
+            for extra in ({"enum": ["high"]}, {"oneOf": [{"const": "high", "title": "High"}]}):
+                props = json.loads(json.dumps(base))
+                props[field_name].update(extra)
+                with self.subTest(field=field_name, extra=extra):
+                    self.assertIn("cannot be combined with enum or oneOf",
+                                  refused({"type": "object", "properties": props}))
+
+        # Valid model and effort defaults pass.
+        for model_default in ("opus", "~vendor/model-latest", "qwen3:32b", "opus[1m]", "claude-x@20250101"):
+            props = json.loads(json.dumps(base))
+            props["model"]["default"] = model_default
+            with self.subTest(valid_model=model_default):
+                self.assertEqual(refused({"type": "object", "properties": props}), "")
+        for effort_default in ("auto", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"):
+            props = json.loads(json.dumps(base))
+            props["effort"]["default"] = effort_default
+            with self.subTest(valid_effort=effort_default):
+                self.assertEqual(refused({"type": "object", "properties": props}), "")
+
+        # Invalid model and effort defaults fail like the Hub.
+        for bad_model in ("", " opus", "-flag", "~", "~-bad", "bad model", "a" * 257):
+            props = json.loads(json.dumps(base))
+            props["model"]["default"] = bad_model
+            with self.subTest(bad_model=bad_model):
+                self.assertIn("not a model name", refused({"type": "object", "properties": props}))
+        for bad_effort in ("", "bogus", "HIGH", " high"):
+            props = json.loads(json.dumps(base))
+            props["effort"]["default"] = bad_effort
+            with self.subTest(bad_effort=bad_effort):
+                self.assertIn("not an effort level", refused({"type": "object", "properties": props}))
+
+    def test_object_list_refuses_reserved_id_property(self):
+        schema = {"type": "object", "properties": {"rows": {
+            "type": "array", "maxItems": 4,
+            "items": {"type": "object", "properties": {"_id": {"type": "string"}, "name": {"type": "string"}}},
+        }}}
+        self.assertIn("_id: reserved", refused(schema))
+
+    def test_check_configured_refuses_malformed_permissions_and_secrets_containers(self):
+        schema = {"type": "object", "properties": {"url": {"type": "string", "format": "uri"}}}
+        for manifest_extra, needle in (
+            ({"permissions": ["config:url"]}, "permissions: an object"),
+            ({"permissions": {"network": "config:url"}}, "permissions.network"),
+            ({"secrets": {"key": "bad"}}, "secrets: a list"),
+            ({"secrets": ["not-an-object"]}, "each entry must be an object"),
+            ({"secrets": [{"name": "key", "hint": 123}]}, "hint"),
+        ):
+            with self.subTest(manifest_extra=manifest_extra):
+                self.assertIn(needle, refused(schema, manifest_extra))
+
 
 if __name__ == '__main__':
     unittest.main()

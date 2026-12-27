@@ -50,9 +50,12 @@ type Ask struct {
 	// Text is what was sent to ask it, to say it again. Empty on an ask kept from before.
 	Text string `json:"text,omitempty"`
 	// Refused: the core takes no yes to its card from a channel (ReplyRefused), so it is answered elsewhere: refusedInApp
-	// or refusedInTerminal. It waits all the same, with Later, so that a yes, a no or a number meant for it reaches no
+	// or refusedInTerminal, or in the channel but by its buttons alone (RefusedTyped). It waits all the same, with Later, so that a yes, a no or a number meant for it reaches no
 	// earlier question; ReadAnswer then says where to go. Empty: a reply answers it.
 	Refused string `json:"refused,omitempty"`
+	// MessageID is the message with this ask's buttons, which says how the question ended once it is over. Empty: it was
+	// asked in text alone.
+	MessageID string `json:"message_id,omitempty"`
 }
 
 // NewAsk is ix as something to ask in channel.
@@ -96,6 +99,12 @@ func AskHead(l i18n.Lang, a *Ask) string {
 // (the text then says where it is answered). A card ReplyRefused also says where, but waits (Ask.Refused).
 func AskText(l i18n.Lang, ix proto.Interaction, a *Ask) (string, bool) {
 	head := AskHead(l, a)
+	reply := func(key string) string { // how to answer, unless the buttons under the text say it
+		if a.Refused == RefusedTyped {
+			return ""
+		}
+		return i18n.T(l, "channel-asks."+key)
+	}
 	switch {
 	case ix.AnswerIn == proto.AnswerAppOrca: // a card to read: what it asks, without the words that say how to reply
 		return head + ToReadText(ix) + "\n\n" + i18n.T(l, "card-answer_in.orca"), false
@@ -111,9 +120,9 @@ func AskText(l i18n.Lang, ix proto.Interaction, a *Ask) (string, bool) {
 		if ix.Reason != "" {
 			what += i18n.T(l, "channel-asks.reason", i18n.Args{"reason": ix.Reason})
 		}
-		return head + i18n.T(l, "channel-asks.permission", i18n.Args{"tool": toolName(l, ix), "what": Clip(what, maxPermissionText)}), true
+		return head + i18n.T(l, "channel-asks.permission", i18n.Args{"tool": toolName(l, ix), "what": Clip(what, maxPermissionText)}) + reply("reply_permission"), true
 	case ix.Kind == proto.IxPlan:
-		return head + i18n.T(l, "channel-asks.plan", i18n.Args{"plan": Clip(ix.Plan, 3000)}), true
+		return head + i18n.T(l, "channel-asks.plan", i18n.Args{"plan": Clip(ix.Plan, 3000)}) + reply("reply_plan"), true
 	case ix.Kind == proto.IxQuestion && len(ix.Questions) > 0:
 		return head + QuestionText(l, a, 0), true
 	case ix.Kind == proto.IxScreen && ix.Dialog != nil && len(ix.Dialog.Options) > 0 && !ix.Dialog.Multi:
@@ -126,7 +135,7 @@ func AskText(l i18n.Lang, ix proto.Interaction, a *Ask) (string, bool) {
 		if ix.Dialog.Detail != "" {
 			q = strings.TrimSpace(ix.Dialog.Detail) + "\n" + q
 		}
-		return head + i18n.T(l, "channel-asks.screen", i18n.Args{"question": Clip(q, 1500), "options": strings.Join(lines, "\n")}), true
+		return head + i18n.T(l, "channel-asks.screen", i18n.Args{"question": Clip(q, 1500), "options": strings.Join(lines, "\n")}) + reply("reply_screen"), true
 	}
 	return head + i18n.T(l, "channel-asks.other", i18n.Args{"summary": FirstLine(ix.Summary)}), false
 }

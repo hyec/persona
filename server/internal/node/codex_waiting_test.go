@@ -28,13 +28,9 @@ func TestCodexBlankStartWithMachineRules(t *testing.T) {
 	withCodexLaunchers(t, map[string][]string{"cx": {"codex"}})
 	n, f, _, _ := codexStartHerdr(t, 0)
 	f.setScreen("w1:p2", cxReady)
-	if err := os.WriteFile(filepath.Join(n.dir, agentRulesFile), []byte("Use concise replies."), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(n.dir, agentRulesFile), []byte("Use concise replies."), 0600))
 	res, err := request(t, n, "session.start", map[string]any{"cwd": "~/proj", "launcher": "cx", "prompt": "  "})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s := decodeSessions(t, []any{res["session"]})[0]
 	if !s.AwaitingFirstMessage || !isCodexWaitID(s.SessionID) {
 		t.Fatalf("expected a waiting session, got id=%q status=%q", s.SessionID, s.Status)
@@ -91,11 +87,27 @@ func TestCodexFirstMessageFromTheApp(t *testing.T) {
 	var mu sync.Mutex
 	var pasted string
 	var saved sessionState
+	var wrote []string // since the promotion
+	queued := make(chan struct{})
 	n.state.persist = func(id string, v sessionState) {
-		if mu.Lock(); id == startThread {
+		mu.Lock()
+		defer mu.Unlock()
+		if id == startThread {
 			saved = v
 		}
-		mu.Unlock()
+		if n.codexAttachedThread(s.SessionID) == "" { // takes n.mu, which no write holds
+			return
+		}
+		if wrote = append(wrote, id); len(wrote) == 1 { // another writer comes while the promotion writes
+			go func() {
+				n.state.updateOrCreate("other", sessionState{}, func(v *sessionState) bool { v.Cwd = cwd; return true })
+				close(queued)
+			}()
+		}
+		if len(wrote) <= 2 && n.state.persistMu.TryLock() {
+			n.state.persistMu.Unlock()
+			t.Errorf("the write of %s lets others in", id)
+		}
 	}
 	f.after(func(c herdrCall) {
 		if str(c.Params["pane_id"]) != "w1:p2" {
@@ -113,9 +125,7 @@ func TestCodexFirstMessageFromTheApp(t *testing.T) {
 		}
 	})
 	res, err := request(t, n, "session.send", map[string]any{"session_id": s.SessionID, "text": specialPrompt, "client_msg_id": "m1"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got := decodeSessions(t, []any{res["session"]})[0]
 	if got.SessionID != startThread || got.Agent != "codex" || got.PaneID != "w1:p2" {
 		t.Fatalf("answered %+v", got)
@@ -128,6 +138,12 @@ func TestCodexFirstMessageFromTheApp(t *testing.T) {
 	if n.codexWaitByID(s.SessionID) != nil || n.codexAttachedThread(s.SessionID) != startThread {
 		t.Fatal("the row did not become the thread")
 	}
+	<-queued
+	mu.Lock()
+	if len(wrote) < 3 || !slices.Equal(wrote[:2], []string{startThread, s.SessionID}) || !slices.Contains(wrote[2:], "other") {
+		t.Errorf("wrote %q, want the thread, its row, then the others", wrote)
+	}
+	mu.Unlock()
 	st, ok := n.state.get(startThread)
 	if !ok || st.Launcher != "codex" || st.Cwd != cwd || st.Pane != "w1:p2" {
 		t.Errorf("thread's record %+v", st)
@@ -146,9 +162,8 @@ func TestCodexFirstMessageFromTheApp(t *testing.T) {
 	}
 	// A client that still names the row reaches the thread.
 	f.reset()
-	if _, err := request(t, n, "session.keys", map[string]any{"session_id": s.SessionID, "keys": []string{"escape"}}); err != nil {
-		t.Fatal(err)
-	}
+	_, err = request(t, n, "session.keys", map[string]any{"session_id": s.SessionID, "keys": []string{"escape"}})
+	mustNoErr(t, err)
 	if keys := f.trace("pane.send_keys"); len(keys) != 1 || !strings.Contains(keys[0], "w1:p2") {
 		t.Errorf("keys %q", keys)
 	}
@@ -208,9 +223,7 @@ func TestCodexFirstMessageWaitsForTheBox(t *testing.T) {
 	})
 	f.reset()
 	res, err := request(t, n, "session.send", map[string]any{"session_id": s.SessionID, "text": "hello"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if got := decodeSessions(t, []any{res["session"]})[0]; got.SessionID != startThread {
 		t.Fatalf("answered %+v", got)
 	}
@@ -238,11 +251,10 @@ func codexWaitNode(t *testing.T) (n *Node, f *fakeHerdr, home, cwd string) {
 	return n, f, home, mkdir(t, filepath.Join(home, "proj"))
 }
 
-// Two Codex panes waiting in one directory each get their own thread: the one whose own codex process holds a
-// rollout gets that; the other gets the one new thread left when its first message shows on its screen alone. An
-// app-server a pane started (it carries that pane's HERDR_PANE_ID) holding a thread says nothing about the pane.
-func TestCodexWaitingRowsInOneDirectory(t *testing.T) {
-	n, f, home, cwd := codexWaitNode(t)
+// twoCodexWaits is codexWaitNode with two Codex panes that began to wait a minute ago in its directory.
+func twoCodexWaits(t *testing.T) (n *Node, f *fakeHerdr, home, cwd string, w2, w3 *panes.Wait) {
+	t.Helper()
+	n, f, home, cwd = codexWaitNode(t)
 	f.reply("session.snapshot", snapshot(nil, nil, []any{
 		agentOf("codex", "", proto.StatusIdle, "w1:p2", "w1:t2", "w1", cwd, ""),
 		agentOf("codex", "", proto.StatusIdle, "w1:p3", "w1:t3", "w1", cwd, ""),
@@ -250,7 +262,14 @@ func TestCodexWaitingRowsInOneDirectory(t *testing.T) {
 	began := time.Now().Add(-time.Minute)
 	n.openCodexWait(context.Background(), "w1:p2", cwd, "codex", "", modelExecution{}, began, "")
 	n.openCodexWait(context.Background(), "w1:p3", cwd, "codex", "", modelExecution{}, began, "")
-	w2, w3 := n.codexWaitOf("w1:p2"), n.codexWaitOf("w1:p3")
+	return n, f, home, cwd, n.codexWaitOf("w1:p2"), n.codexWaitOf("w1:p3")
+}
+
+// Two Codex panes waiting in one directory each get their own thread: the one whose own codex process holds a
+// rollout gets that; the other gets the one new thread left when its first message shows on its screen alone. An
+// app-server a pane started (it carries that pane's HERDR_PANE_ID) holding a thread says nothing about the pane.
+func TestCodexWaitingRowsInOneDirectory(t *testing.T) {
+	n, f, home, cwd, w2, w3 := twoCodexWaits(t)
 	if w2 == nil || w3 == nil || w2.ID() == w3.ID() {
 		t.Fatal("no rows")
 	}
@@ -316,9 +335,7 @@ func TestCodexWaitingRowHerdrCoreAndOtherEngines(t *testing.T) {
 			began := time.Now().Add(-time.Minute)
 			path := writeWaitRollout(t, home, cwd, thread, began.Add(time.Second), "make the tests pass")
 			path, err := filepath.EvalSymlinks(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			codexHome = canonicalCodexHome(codexHome, home)
 			proc := tt.proc
 			proc.pid, proc.home = holdOpenPID(t, path), codexHome
@@ -363,15 +380,7 @@ func TestCodexWaitingRowHerdrCoreAndOtherEngines(t *testing.T) {
 
 // Rule 4 is strict: two new threads in the directory, or a first message shown on two waiting panes, attach none.
 func TestCodexWaitingRowsAmbiguousScreens(t *testing.T) {
-	n, f, home, cwd := codexWaitNode(t)
-	f.reply("session.snapshot", snapshot(nil, nil, []any{
-		agentOf("codex", "", proto.StatusIdle, "w1:p2", "w1:t2", "w1", cwd, ""),
-		agentOf("codex", "", proto.StatusIdle, "w1:p3", "w1:t3", "w1", cwd, ""),
-	}, nil))
-	began := time.Now().Add(-time.Minute)
-	n.openCodexWait(context.Background(), "w1:p2", cwd, "codex", "", modelExecution{}, began, "")
-	n.openCodexWait(context.Background(), "w1:p3", cwd, "codex", "", modelExecution{}, began, "")
-	w2, w3 := n.codexWaitOf("w1:p2"), n.codexWaitOf("w1:p3")
+	n, f, home, cwd, w2, w3 := twoCodexWaits(t)
 	writeWaitRollout(t, home, cwd, "01a19a00-0000-7000-8000-00000000000a", time.Now().Add(-5*time.Second), "same words")
 	shown := "› same words\n\n› Ask Codex to do anything\n"
 	f.setScreen("w1:p2", shown)
@@ -449,29 +458,20 @@ func TestCodexWaitingRowTakesTheThreadItsTitleNames(t *testing.T) {
 	writeWaitRollout(t, home, cwd, twin, time.Now().Add(-72*time.Hour), "older work")
 	index := `{"id":"` + old + `","thread_name":"Fix the scheduler"}` + "\n" + `{"id":"` + twin + `","thread_name":"Same name"}` + "\n" +
 		`{"id":"01a19a00-0000-7000-8000-0000000000c3","thread_name":"Same name"}` + "\n"
-	if err := os.WriteFile(filepath.Join(home, ".codex", "session_index.jsonl"), []byte(index), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(home, ".codex", "session_index.jsonl"), []byte(index), 0o644))
 	list := func(title string) {
 		f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("codex", "", proto.StatusWorking, "w1:p2", "w1:t2", "w1", cwd, title)}, nil))
 		_ = n.refreshHosts(context.Background())
 	}
 	n.openCodexWait(context.Background(), "w1:p2", cwd, "codex", "", modelExecution{}, time.Now(), "")
 	w := n.codexWaitOf("w1:p2")
-	list("Same name | proj") // two threads have that name: none is taken
-	n.lookForCodexThreadsOnce(context.Background(), []*panes.Wait{w}, false)
-	if n.codexWaitByID(w.ID()) == nil {
-		t.Fatal("attached a name two threads share")
-	}
-	list("Fix the sched... | proj") // cut short
-	n.lookForCodexThreadsOnce(context.Background(), []*panes.Wait{w}, false)
-	if n.codexWaitByID(w.ID()) == nil {
-		t.Fatal("attached a name cut short")
-	}
-	list("[ ! ] Action Required | proj") // bare Action Required prefix names no thread
-	n.lookForCodexThreadsOnce(context.Background(), []*panes.Wait{w}, false)
-	if n.codexWaitByID(w.ID()) == nil {
-		t.Fatal("attached a bare Action Required title")
+	// A name two threads share, one cut short, and the bare prefix, which names no thread: none is taken.
+	for _, title := range []string{"Same name | proj", "Fix the sched... | proj", "[ ! ] Action Required | proj"} {
+		list(title)
+		n.lookForCodexThreadsOnce(context.Background(), []*panes.Wait{w}, false)
+		if n.codexWaitByID(w.ID()) == nil {
+			t.Fatalf("attached the title %q", title)
+		}
 	}
 	list("[ ! ] Action Required |   Fix the scheduler | proj")
 	n.lookForCodexThreadsOnce(context.Background(), []*panes.Wait{w}, false)
@@ -513,9 +513,8 @@ func TestCodexFirstMessageExit(t *testing.T) {
 			f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
 		}
 	})
-	if _, err := request(t, n, "session.send", map[string]any{"session_id": s.SessionID, "text": "/exit"}); err != nil {
-		t.Fatal(err)
-	}
+	_, err := request(t, n, "session.send", map[string]any{"session_id": s.SessionID, "text": "/exit"})
+	mustNoErr(t, err)
 	if pasted := f.trace("pane.send_text"); len(pasted) != 0 {
 		t.Errorf("pasted %q", pasted)
 	}
@@ -548,9 +547,7 @@ func TestWaitCodexBox0174(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f.setScreen("w1:p2", tc.screen)
-			if err := n.waitCodexBox(context.Background(), "w1:p2", time.Second); err != nil {
-				t.Fatalf("waitCodexBox failed: %v", err)
-			}
+			mustNoErr(t, n.waitCodexBox(context.Background(), "w1:p2", time.Second))
 		})
 	}
 }
@@ -563,17 +560,31 @@ func holdOpenPID(t *testing.T, path string) int {
 		return windowsHoldOpen(t, path)
 	}
 	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer f.Close()
 	cmd := exec.Command("sleep", "60")
 	cmd.ExtraFiles = []*os.File{f}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, cmd.Start())
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	return cmd.Process.Pid
+}
+
+// A revoked guest's record is not written, yet its thread takes the pane, with the grant.
+func TestCodexWaitPromotionToARevokedGuest(t *testing.T) {
+	n, _, _, _ := codexWaitHerdr(t)
+	w := n.codexWaitByID(startWaiting(t, n).SessionID)
+	n.state.revokeGuest(startThread, guestMeeting)
+	saved := map[string]sessionState{}
+	n.state.persist = func(id string, v sessionState) { saved[id] = v }
+	tok := bindReadonlyReport(t, n, "w1:p2", w.ID())
+	attached := n.attachCodexWait(t.Context(), w, startThread, "revoked target")
+	g, _ := n.readonlyRegistry().Grant(tok)
+	if row, wrote := saved[w.ID()]; !attached || boundTo(n, "w1:p2") != startThread || g.Session() != startThread || len(saved) != 1 || !wrote || row.Pane != "" {
+		t.Errorf("attached %v, pane bound to %q, grant for %q, wrote %+v", attached, boundTo(n, "w1:p2"), g.Session(), saved)
+	}
+	if st, kept := n.state.get(startThread); kept {
+		t.Errorf("the revoked guest has a record again: %+v", st)
+	}
 }
 
 func TestCodexWaitPromotionPreservesExistingTargetAndGrant(t *testing.T) {

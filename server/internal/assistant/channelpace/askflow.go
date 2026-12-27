@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -21,7 +22,7 @@ type AskFlowPort interface {
 	EndedForLocked(ix proto.Interaction) bool
 }
 
-// AskInChannel sends one interaction card as a text ask to id unless that
+// AskInChannel asks one interaction card in id, with its buttons or as text, unless that
 // occurrence is already known. A send failure means the channel is not there
 // yet, so the ask is not remembered (the app still has the card). An
 // answerable ask is appended only when the binding generation and the
@@ -33,21 +34,19 @@ func AskInChannel(ctx context.Context, p AskFlowPort, id string, ix proto.Intera
 		return a.Channel == id && SameAskOccurrence(a, ix)
 	})
 	generation := p.GenerationLocked(id)
-	now := p.Now()
 	p.Unlock()
 	if known {
 		return
 	}
-	a := channel.NewAsk(id, ix, now)
-	text, answerable := channel.AskText(p.BotLang(ctx), ix, a)
-	a.Text = text
-	reply := channel.ApprovalReplyTo(p.Runs(id), ix.MachineID, ix.SessionID)
-	if err := p.Send(ctx, id, "ask:"+ix.ID, text, channel.OutAsk, reply); err != nil {
+	a, answerable, err := sendAsk(ctx, p, id, ix)
+	if err != nil {
 		return // not asked there (nowhere to send to yet): the app has it
 	}
 	if !answerable {
 		return
 	}
+	over := false
+	var past []channel.Ask
 	p.Lock()
 	a.At = p.Now() // the chat has it now: several can be on their way at once
 	switch {
@@ -56,14 +55,25 @@ func AskInChannel(ctx context.Context, p AskFlowPort, id string, ix proto.Intera
 	}):
 	case p.EndedForLocked(ix): // while its text was on its way: a reply to that is late
 		p.NoteEndedLocked(a)
+		over = true
 	default:
 		// The card asks anew: what is left of the time before it was put away is past.
 		p.SetAsks(append(slices.DeleteFunc(p.Asks(), func(x *channel.Ask) bool {
-			return x.Channel == id && x.ID == ix.ID && !x.AwayAt.IsZero()
+			replaced := x.Channel == id && x.ID == ix.ID && !x.AwayAt.IsZero()
+			if replaced {
+				past = append(past, *x)
+			}
+			return replaced
 		}), a))
 		_ = p.SaveStateLocked(ctx)
 	}
 	p.Unlock()
+	if over {
+		takeDown(p, *a, overText(p.BotLang(ctx)))
+	}
+	for _, x := range past {
+		takeDown(p, x, i18n.T(p.BotLang(ctx), "channel-asks.press_asked_again"))
+	}
 }
 
 // awayAskFor is how long an ask waits for its put-away card (screencard reads such a terminal on for as long).
@@ -82,15 +92,32 @@ func InteractionAway(ctx context.Context, b AskBook, ix proto.Interaction) {
 }
 
 // InteractionBack has the asks of a card that went and is back as the same question (ix) wait for its answer again,
-// without sending it a second time.
-func InteractionBack(ctx context.Context, b AskBook, ix proto.Interaction) {
-	updateAsks(ctx, b, func(a *channel.Ask) bool {
-		if a.ID != ix.ID || a.AwayAt.IsZero() {
+// without sending it a second time. Buttons name the asking they are for, so those are asked anew: the old message says
+// so.
+func InteractionBack(ctx context.Context, p AskFlowPort, ix proto.Interaction) {
+	var anew []*channel.Ask
+	updateAsks(ctx, p, func(a *channel.Ask) bool {
+		switch {
+		case a.ID != ix.ID || a.AwayAt.IsZero():
+			return false
+		case a.MessageID != "":
+			anew = append(anew, a)
 			return false
 		}
 		a.AwayAt, a.CreatedAt = time.Time{}, ix.CreatedAt
 		return true
 	})
+	if len(anew) == 0 {
+		return
+	}
+	p.Lock()
+	p.SetAsks(slices.DeleteFunc(p.Asks(), func(a *channel.Ask) bool { return slices.Contains(anew, a) }))
+	_ = p.SaveStateLocked(ctx)
+	p.Unlock()
+	for _, a := range anew {
+		takeDown(p, *a, i18n.T(p.BotLang(ctx), "channel-asks.press_asked_again"))
+		AskInChannel(ctx, p, a.Channel, ix)
+	}
 }
 
 func updateAsks(ctx context.Context, b AskBook, change func(*channel.Ask) bool) {
@@ -112,20 +139,26 @@ func updateAsks(ctx context.Context, b AskBook, change func(*channel.Ask) bool) 
 // conversation, so their next words are not a late answer) only while other
 // asks of the channel wait, which a late answer must not reach. The book is loaded only when the
 // root has loaded its state; a process that never loaded asks has nothing to
-// drop. how says how it ended; text already sent stays as it is, so only a card
-// with buttons (#42421) has a place for it.
+// drop. how says how it ended: a message with buttons says it in their place;
+// text already sent stays as it is.
 func InteractionEnded(ctx context.Context, b AskBook, ix proto.Interaction, how string, inChat bool) {
+	var gone []*channel.Ask
+	var said []channel.Ask
+	defer func() { // after the lock
+		for _, a := range said {
+			takeDown(b, a, how)
+		}
+	}()
 	b.Lock()
 	defer b.Unlock()
 	if !b.StateLoaded() {
 		return
 	}
-	var gone []*channel.Ask
 	b.SetAsks(slices.DeleteFunc(b.Asks(), func(a *channel.Ask) bool {
 		if !SameAskOccurrence(a, ix) {
 			return false
 		}
-		gone = append(gone, a)
+		gone, said = append(gone, a), append(said, *a)
 		return true
 	}))
 	for _, a := range gone {

@@ -80,6 +80,10 @@ export interface ProviderView extends ScopeView {
   agent?: "claude" | "codex" | "agy" | "omp" | string;
   api?: ProviderAPI;
   base_url?: string;
+  /** Base URL computers other than the Persona server's own receive (models_launchers_baseurl.go). */
+  remote_base_url?: string;
+  /** Per-computer Base URL overrides keyed by machine ID (models_launchers_baseurl.go). */
+  machine_base_urls?: Record<string, string>;
   model?: string;
   small_model?: string;
   subagent_model?: string;
@@ -137,6 +141,12 @@ export interface FormModel {
   reported_model_manual?: boolean;
 }
 
+/** One editable per-computer Base URL override row (models_launchers_baseurl.go). */
+export interface MachineBaseUrlRow {
+  machine_id: string;
+  url: string;
+}
+
 export interface ProviderForm {
   kind: "launcher" | "api";
   agent: "claude" | "codex" | "agy" | "omp";
@@ -146,6 +156,10 @@ export interface ProviderForm {
   /** What people see, any language; "" shows the startup ID. */
   display_name: string;
   base_url: string;
+  /** Base URL computers other than the Persona server's own receive; "" clears a stored value. */
+  remote_base_url: string;
+  /** Per-computer Base URL overrides; kept as ordered rows so unknown/offline machine IDs stay preserved. */
+  machine_base_urls: MachineBaseUrlRow[];
   /** "auto" (a hub with `launcher_auth_auto`): the connection check finds the method, `auth_found`. */
   auth: "auto" | AuthMethod;
   /** What the connection check found the gateway signs in with while `auth` is "auto"; "" until then. Cleared whenever
@@ -196,6 +210,8 @@ export function newForm(): ProviderForm {
     name: "",
     display_name: "",
     base_url: "",
+    remote_base_url: "",
+    machine_base_urls: [],
     // the check finds it (a hub without launcher_auth_auto takes Bearer, withoutAutoAuth)
     auth: "auto",
     auth_found: "",
@@ -295,6 +311,11 @@ export function formFromView(v: ProviderView): ProviderForm {
     name: v.name,
     display_name: v.display_name ?? "",
     base_url: v.base_url ?? "",
+    remote_base_url: v.remote_base_url ?? "",
+    machine_base_urls: Object.entries(v.machine_base_urls ?? {})
+      .filter(([, url]) => typeof url === "string" && url.trim() !== "")
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([machine_id, url]) => ({ machine_id, url })),
     auth: storedAuth(v),
     key_by_reference: !!v.key_reference,
     models,
@@ -427,6 +448,93 @@ export function gatewayProblem(raw: string): string {
   return "";
 }
 
+/** True when `raw` is an http(s) address pointing at this computer's own loopback interface
+ *  (localhost, *.localhost, 127.0.0.0/8, ::1), matching server `loopbackBase` in models_launchers_baseurl.go. */
+export function isLoopbackBaseUrl(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return false;
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return false;
+  }
+  if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.host) return false;
+  const host = u.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (!host) return false;
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host === "::1" || /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(host)) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const octets = v4.slice(1).map(Number);
+    if (octets.every((n) => n >= 0 && n <= 255) && octets[0] === 127) return true;
+  }
+  return false;
+}
+
+/** Whether the form has any configured remote URL or per-computer override row (including half-edited rows). */
+export function hasConfiguredRemoteBaseUrls(f: Pick<ProviderForm, "remote_base_url" | "machine_base_urls">): boolean {
+  return !!f.remote_base_url.trim() || f.machine_base_urls.some((row) => !!row.machine_id.trim() || !!row.url.trim());
+}
+
+/** Whether the form provides at least one usable cross-computer address (either remote_base_url or a complete machine row). */
+export function hasEffectiveRemoteBaseUrls(f: Pick<ProviderForm, "remote_base_url" | "machine_base_urls">): boolean {
+  return !!f.remote_base_url.trim() || f.machine_base_urls.some((row) => !!row.machine_id.trim() && !!row.url.trim());
+}
+
+/** Launchers and Messages direct API providers can be delivered to remote computers; Responses/Chat direct APIs run on the server unless already configured. */
+export function supportsRemoteBaseUrls(f: Pick<ProviderForm, "kind" | "api" | "remote_base_url" | "machine_base_urls">): boolean {
+  return f.kind !== "api" || f.api === "messages" || hasConfiguredRemoteBaseUrls(f);
+}
+
+/** True when a loopback main URL still lacks any cross-computer address and warrants plain-language guidance. */
+export function needsLoopbackRemoteHint(f: Pick<ProviderForm, "kind" | "api" | "base_url" | "remote_base_url" | "machine_base_urls">): boolean {
+  return supportsRemoteBaseUrls(f) && isLoopbackBaseUrl(f.base_url) && !hasEffectiveRemoteBaseUrls(f);
+}
+
+export function remoteBaseUrlProblem(raw: string): string {
+  if (!raw.trim()) return "";
+  return gatewayProblem(raw);
+}
+
+export interface MachineBaseUrlRowProblem {
+  machine: string;
+  url: string;
+}
+
+/** Validates per-computer Base URL rows: non-empty computer ID, unique computer IDs, and valid http(s) URLs.
+ *  Emptying the URL of an already-saved machine ID (`savedIds`) is allowed and clears that override on save. */
+export function machineBaseUrlProblems(rows: MachineBaseUrlRow[], savedIds?: ReadonlySet<string>): MachineBaseUrlRowProblem[] {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const id = row.machine_id.trim();
+    if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return rows.map((row) => {
+    const id = row.machine_id.trim();
+    const url = row.url.trim();
+    const machine = !id
+      ? t("lib-providers.machine_url_pick_machine")
+      : (counts.get(id) ?? 0) > 1
+        ? t("lib-providers.machine_url_duplicate")
+        : "";
+    const urlProblem = !url
+      ? id && savedIds?.has(id)
+        ? ""
+        : t("lib-providers.url_required")
+      : gatewayProblem(url);
+    return { machine, url: urlProblem };
+  });
+}
+
+export function machineBaseUrlsProblem(rows: MachineBaseUrlRow[], savedIds?: ReadonlySet<string>): string {
+  for (const p of machineBaseUrlProblems(rows, savedIds)) {
+    if (p.machine) return p.machine;
+    if (p.url) return p.url;
+  }
+  return "";
+}
+
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const RESERVED_HEADERS = new Set([
   "host", "content-length", "content-type", "authorization", "x-api-key", "anthropic-version",
@@ -521,31 +629,33 @@ export interface FormProblems {
 }
 
 /** The Connect step's fields that can keep it from going on. */
-export type ConnectField = "display_name" | "name" | "base_url" | "api_key";
+export type ConnectField = "display_name" | "name" | "base_url" | "api_key" | "remote_base_url" | "machine_base_urls";
 
 /** What is wrong with each of the Connect step's fields, in the order formProblems says them ("" when fine): Next shows
  *  each by its own field (audit item 19), not as one line under the step. */
-export function connectProblems(f: ProviderForm, isNew: boolean, hadKey = false, autoName = false): Record<ConnectField, string> {
+export function connectProblems(f: ProviderForm, isNew: boolean, hadKey = false, autoName = false, savedMachineUrlIds?: ReadonlySet<string>): Record<ConnectField, string> {
   const requiresUrlAndKey = f.kind === "api" || !f.agent || f.agent === "claude";
   return {
     display_name: displayNameProblem(f.display_name),
     name: (!f.name.trim() && !autoName && t("lib-providers.name_required")) || (isNew && launcherNameProblem(f.name)) || "",
     base_url: ((requiresUrlAndKey || f.base_url.trim() !== "") && gatewayProblem(f.base_url)) || "",
     api_key: (requiresUrlAndKey && !f.api_key.trim() && (isNew || !hadKey) && t("lib-providers.key_required")) || "",
+    remote_base_url: remoteBaseUrlProblem(f.remote_base_url),
+    machine_base_urls: machineBaseUrlsProblem(f.machine_base_urls, savedMachineUrlIds),
   };
 }
 
 /** The first of the Connect step's fields with something wrong, the one Next takes the focus to; null: none. */
 export function firstConnectProblem(problems: Record<ConnectField, string>): ConnectField | null {
-  return (["display_name", "name", "base_url", "api_key"] as const).find((k) => problems[k]) ?? null;
+  return (["display_name", "name", "base_url", "api_key", "remote_base_url", "machine_base_urls"] as const).find((k) => problems[k]) ?? null;
 }
 
 /** `autoName`: the hub makes up a new provider's startup ID when none is typed (`launcher_auto_name`, #5029); an older
  *  hub needs one. */
-export function formProblems(f: ProviderForm, isNew: boolean, hadKey = false, autoName = false, hadHeaders = false): FormProblems {
-  const fields = connectProblems(f, isNew, hadKey, autoName);
+export function formProblems(f: ProviderForm, isNew: boolean, hadKey = false, autoName = false, hadHeaders = false, savedMachineUrlIds?: ReadonlySet<string>): FormProblems {
+  const fields = connectProblems(f, isNew, hadKey, autoName, savedMachineUrlIds);
   const reach = fields.base_url || fields.api_key || requestHeaderProblem(f, hadHeaders);
-  const connect = fields.display_name || fields.name || reach;
+  const connect = fields.display_name || fields.name || reach || fields.remote_base_url || fields.machine_base_urls;
 
   const chat = f.kind === "api" && f.api === "chat";
   let models = "";
@@ -711,6 +821,28 @@ export function providerBody(f: ProviderForm, old: ProviderView | null, clearLeg
   // The hub migrates affected purpose aliases in the same transaction as these clears.
   if (chat && clearLegacyChat) Object.assign(body, legacyChatClears(old));
   if (api && f.via_machine !== (old?.via_machine ?? "")) body.via_machine = f.via_machine;
+  const nextRemote = f.remote_base_url.trim();
+  const prevRemote = (old?.remote_base_url ?? "").trim();
+  if (old ? nextRemote !== prevRemote : nextRemote !== "") body.remote_base_url = nextRemote;
+  const nextMachineUrls: Record<string, string> = {};
+  for (const row of f.machine_base_urls) {
+    const id = row.machine_id.trim();
+    const url = row.url.trim();
+    if (id && url) nextMachineUrls[id] = url;
+  }
+  if (old) {
+    const prevMachineUrls = old.machine_base_urls ?? {};
+    const patch: Record<string, string> = {};
+    for (const [id, url] of Object.entries(nextMachineUrls)) {
+      if (url !== (prevMachineUrls[id] ?? "").trim()) patch[id] = url;
+    }
+    for (const [id, prevUrl] of Object.entries(prevMachineUrls)) {
+      if ((prevUrl ?? "").trim() && !(id in nextMachineUrls)) patch[id] = "";
+    }
+    if (Object.keys(patch).length > 0) body.machine_base_urls = patch;
+  } else if (Object.keys(nextMachineUrls).length > 0) {
+    body.machine_base_urls = nextMachineUrls;
+  }
   return body;
 }
 

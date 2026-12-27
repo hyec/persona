@@ -365,9 +365,10 @@ class SigningTests(CatalogFixture, unittest.TestCase):
                         catalog.openssl("pkeyutl", "-verify")
                 self.assertEqual(str(caught.exception), "OpenSSL operation failed: pkeyutl")
         completed = mock.Mock(returncode=1, stdout=b"", stderr=b"secret /tmp/key.pem path")
-        with mock.patch.object(catalog.subprocess, "run", return_value=completed):
+        with mock.patch.object(catalog.subprocess, "run", return_value=completed) as run_mock:
             with self.assertRaises(ValueError) as caught:
                 catalog.openssl("pkeyutl", "-verify")
+        self.assertEqual(run_mock.call_args.kwargs.get("stdin"), subprocess.DEVNULL)
         self.assertEqual(str(caught.exception), "OpenSSL operation failed: pkeyutl")
         self.assertNotIn("key.pem", str(caught.exception))
         self.assertNotIn("/tmp", str(caught.exception))

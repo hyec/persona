@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/channelimages"
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskfiles"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -299,36 +302,12 @@ func (s *Service) lastSeq(ctx context.Context, machine, sid string) int {
 	return s.lastBase(ctx, machine, sid).seq
 }
 
-// uploadBytes saves a file on a machine (its temp directory, like the app's uploads) and returns the path.
-func (s *Service) uploadBytes(ctx context.Context, machine, name string, data []byte) (string, error) {
-	return s.uploadBytesInto(ctx, machine, name, data, "")
-}
-
-// uploadBytesInto is uploadBytes into the node's dest ("": its temp directory; "terminal": uploads/terminal/<date>/,
-// swept after 7 days, node/upload_sweep.go).
+// uploadBytesInto saves a file on a machine and returns the path: in the node's dest ("": its temp directory, like the
+// app's uploads; "terminal": uploads/terminal/<date>/, swept after 7 days, node/upload_sweep.go).
 func (s *Service) uploadBytesInto(ctx context.Context, machine, name string, data []byte, dest string) (string, error) {
-	var begin struct {
-		UploadID string `json:"upload_id"`
-	}
-	params := map[string]any{"name": name, "size": len(data)}
-	if dest != "" {
-		params["dest"] = dest
-	}
-	if err := s.call(ctx, machine, "file.upload.begin", params, &begin); err != nil {
-		return "", err
-	}
-	for off := 0; off < len(data); off += proto.UploadChunkBytes {
-		end := min(off+proto.UploadChunkBytes, len(data))
-		if err := s.call(ctx, machine, "file.upload.chunk", map[string]any{"upload_id": begin.UploadID, "offset": off, "data": data[off:end]}, nil); err != nil {
-			_ = s.call(context.WithoutCancel(ctx), machine, "file.upload.abort", map[string]any{"upload_id": begin.UploadID}, nil)
-			return "", err
-		}
-	}
-	var out proto.UploadedFile
-	if err := s.call(ctx, machine, "file.upload.end", map[string]any{"upload_id": begin.UploadID}, &out); err != nil {
-		return "", err
-	}
-	return out.Path, nil
+	return taskfiles.Upload(ctx, func(ctx context.Context, method string, params, result any) error {
+		return s.call(ctx, machine, method, params, result)
+	}, name, data, dest)
 }
 
 // --- what is asked, in text (asks: text) ---
@@ -342,13 +321,7 @@ func (s *Service) textChannels(ctx context.Context) []channel.View {
 	if err != nil {
 		return nil
 	}
-	var out []channel.View
-	for _, v := range list {
-		if v.Source == channel.SourcePlugin && v.Kind == channel.KindIM && v.State == channel.StateConnected {
-			out = append(out, s.filledChannel(ctx, v))
-		}
-	}
-	return out
+	return channelpace.ConnectedIM(list, func(v channel.View) channel.View { return s.filledChannel(ctx, v) })
 }
 
 // channelDrives: channel id drives this conversation — its target, or a run of it is on it.
@@ -493,7 +466,7 @@ type channelPorts struct{ s *Service }
 var (
 	_ channelpace.NotifyPort  = channelPorts{}
 	_ channelpace.RoutePort   = channelPorts{}
-	_ channelpace.AskBook     = channelPorts{}
+	_ channelpace.PressPort   = channelPorts{}
 	_ channelpace.CommandPort = channelPorts{}
 	_ channelpace.TurnPort    = channelPorts{}
 )
@@ -646,6 +619,31 @@ func (p channelPorts) ResolveAt(ctx context.Context, ch, askID string, r proto.R
 	return p.s.resolveInteractionAt(ctx, ch, askID, r, action, expected)
 }
 
+// --- CardPort and PressPort ---
+func (p channelPorts) DrawsButtons(ctx context.Context, id string) bool {
+	v, _ := p.s.pluginChannel(ctx, id)
+	return v.Capabilities.Asks == channel.AsksButtons
+}
+func (p channelPorts) CardRules(ix proto.Interaction) (bool, string) { return ownerSettingsCardID(ix.ID), extmgr.UIConfirmTool }
+func (p channelPorts) SendCard(ctx context.Context, id, ref, text, replyTo string, ask *wire.ChannelAsk) (string, error) {
+	v, _ := p.s.pluginChannel(ctx, id)
+	return channelroute.SendCard(ctx, p.channelsApp, v, ref, text, replyTo, ask)
+}
+func (p channelPorts) EditCard(id, messageID, text string) {
+	go channelroute.EditCard(p.channelsApp, p.s.logf, id, messageID, text)
+}
+func (p channelPorts) channelsApp(ctx context.Context, method string, params, result any) error {
+	return p.s.appCall(ctx, AppChannels, method, params, result)
+}
+func (p channelPorts) PendingCards(ctx context.Context) ([]proto.Interaction, error) {
+	return handlerHost{p.s}.FetchInteractions(ctx)
+}
+
+// ChannelPress is channels.press: the owner pressed a button of a question in a plugin's channel.
+func (s *Service) ChannelPress(ctx context.Context, decode func(any) error) (any, error) {
+	return channelpace.PressCall(ctx, channelPorts{s}, decode)
+}
+
 // --- CommandPort ---
 func (p channelPorts) ThreadBindingCurrent(b channelpace.Binding) bool {
 	return p.s.threadBindingCurrent(bindingFromChannelpace(b))
@@ -693,7 +691,7 @@ func (p channelPorts) FitImage(ctx context.Context, data []byte, max int) ([]byt
 	return fit.Data, fit.Type, nil
 }
 func (p channelPorts) UploadFile(ctx context.Context, machine, name string, data []byte) (string, error) {
-	return p.s.uploadBytes(ctx, machine, name, data)
+	return p.s.uploadBytesInto(ctx, machine, name, data, "")
 }
 func (p channelPorts) StartModel(ctx context.Context, id, machine, tier string) any {
 	return p.s.channelStartModel(ctx, id, machine, tier)

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -36,6 +37,11 @@ type askChat struct {
 	sending   func()          // happens while a question's text is on its way
 	lost      func()          // happens after an answer got through, whose receipt is lost
 	over      map[string]bool // the cards that ended, by id
+	buttons   bool            // it draws buttons
+	refuses   error           // how sending buttons fails
+	cards     []sentCard      // the messages with buttons it was sent
+	edits     []string        // how they were changed
+	texts     []string        // what it was sent without buttons
 }
 
 func (c *askChat) LoadState(context.Context)                {}
@@ -60,14 +66,38 @@ func (c *askChat) PendingIDs(context.Context) map[string]time.Time {
 	}
 	return up
 }
-func (c *askChat) Send(context.Context, string, string, string, string, string) error {
+func (c *askChat) Send(_ context.Context, _, _, text, _, _ string) error {
 	c.sent++
+	c.texts = append(c.texts, text)
 	if during := c.sending; during != nil {
 		c.sending = nil
 		during()
 	}
 	return nil
 }
+
+// The chat as a channel with buttons, when buttons is set.
+func (c *askChat) DrawsButtons(context.Context, string) bool  { return c.buttons }
+func (c *askChat) CardRules(proto.Interaction) (bool, string) { return false, "extension.ui" }
+func (c *askChat) EditCard(_, messageID, text string)         { c.edits = append(c.edits, messageID+": "+text) }
+func (c *askChat) SendCard(_ context.Context, _, ref, text, _ string, ask *wire.ChannelAsk) (string, error) {
+	c.sent++
+	if during := c.sending; during != nil {
+		c.sending = nil
+		during()
+	}
+	if c.refuses != nil {
+		return "", c.refuses
+	}
+	c.cards = append(c.cards, sentCard{ref, text, ask})
+	return fmt.Sprintf("m%d", len(c.cards)), nil
+}
+
+type sentCard struct {
+	ref, text string
+	ask       *wire.ChannelAsk
+}
+
 func (c *askChat) ResolveAt(_ context.Context, _, id string, r proto.Resolution, _ string, expected *time.Time) (assistantwire.InteractionResolveReceipt, error) {
 	if c.meanwhile != nil {
 		c.meanwhile()

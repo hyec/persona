@@ -23,11 +23,15 @@ func TestWaitIsToldApartByTheObject(t *testing.T) {
 	if previous := b.AddWait(g, again, "tok2"); previous != old || b.WaitByID("w") != again {
 		t.Fatalf("previous row %p, want %p; now %p, want %p", previous, old, b.WaitByID("w"), again)
 	}
-	if b.CanPromote(old, "a") || !b.CanPromote(again, "a") {
-		t.Fatal("the row before may take a thread, or the one that waits may not")
+	said := len(g.log)
+	if b.Promote(g, old, "a", "", testBegan) || b.DropWait(g, old) {
+		t.Fatal("the row before took a thread, or ended")
 	}
-	if b.DropWait(g, old); b.Wait("p") != again {
-		t.Fatal("dropping the row before ended the one that waits")
+	if b.Wait("p") != again || b.Session("p") != "w" || b.Attached("w") != "" || g.held["p"] != "w" || len(g.log) != said {
+		t.Fatalf("the row that waits lost its place to the one before: bound to %q, granted to %q, %q", b.Session("p"), g.held["p"], g.log[said:])
+	}
+	if !b.Promote(g, again, "a", "", testBegan) || b.DropWait(g, again) || b.Session("p") != "a" || g.held["p"] != "a" {
+		t.Fatalf("the row that waits did not take its thread for good: bound to %q, granted to %q", b.Session("p"), g.held["p"])
 	}
 }
 
@@ -49,7 +53,7 @@ func TestPaneBookUnbindingLeavesTheRestOfTheRow(t *testing.T) {
 			g := &paneGrantLog{book: &b, held: map[string]string{}}
 			first := testWait("w0", "p", true)
 			b.AddManualWait(first)
-			b.Promote(g, first, "a", testBegan)
+			b.Promote(g, first, "a", "", testBegan)
 			b.AddWait(g, testWait("w", "p", false), "tok")
 			b.MarkStarting("p")
 			unbind(&b, g)
@@ -63,24 +67,27 @@ func TestPaneBookUnbindingLeavesTheRestOfTheRow(t *testing.T) {
 	}
 }
 
-// The three questions whether a thread is free differ, and must: see CanPromote.
+// The three questions whether a thread is free differ, and must: see Promote.
 func TestThreadIsFreeForAStartAndForEachKindOfRow(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string
 		held                 func(b *PaneBook, g PaneGrants)
+		runsIn               string
 		start, own, manually bool
 	}{
-		{"nobody has it", func(*PaneBook, PaneGrants) {}, true, true, true},
-		{"another pane is bound to it", func(b *PaneBook, g PaneGrants) { b.Bind(g, "p9", "a") }, false, true, true},
+		{"nobody has it", func(*PaneBook, PaneGrants) {}, "", true, true, true},
+		{"it runs in the pane", func(*PaneBook, PaneGrants) {}, "p", true, true, true},
+		{"it runs in another pane", func(*PaneBook, PaneGrants) {}, "p9", true, false, false},
+		{"another pane is bound to it", func(b *PaneBook, g PaneGrants) { b.Bind(g, "p9", "a") }, "", false, true, true},
 		{"another manual pane runs it", func(b *PaneBook, g PaneGrants) {
 			w := testWait("w9", "p9", true)
 			b.AddManualWait(w)
-			b.Promote(g, w, "a", testBegan)
+			b.Promote(g, w, "a", "", testBegan)
 			b.ReleaseIf(g, "p9", "a")
-		}, true, true, false},
-		{"another start claimed it", func(b *PaneBook, _ PaneGrants) { b.Claim("p9", "a") }, false, false, false},
-		{"the pane's own start claimed it", func(b *PaneBook, _ PaneGrants) { b.Claim("p", "a") }, true, true, true},
-		{"its claim ended", func(b *PaneBook, _ PaneGrants) { b.Claim("p9", "a"); b.Unclaim("a") }, true, true, true},
+		}, "", true, true, false},
+		{"another start claimed it", func(b *PaneBook, _ PaneGrants) { b.Claim("p9", "a") }, "", false, false, false},
+		{"the pane's own start claimed it", func(b *PaneBook, _ PaneGrants) { b.Claim("p", "a") }, "", true, true, true},
+		{"its claim ended", func(b *PaneBook, _ PaneGrants) { b.Claim("p9", "a"); b.Unclaim("a") }, "", true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, manual := range []bool{false, true} {
@@ -89,11 +96,11 @@ func TestThreadIsFreeForAStartAndForEachKindOfRow(t *testing.T) {
 				tc.held(&b, g)
 				w := testWait("w", "p", manual)
 				b.AddManualWait(w)
-				if want := manual && tc.manually || !manual && tc.own; b.CanPromote(w, "a") != want {
-					t.Errorf("manual %v: may take it %v, want %v", manual, !want, want)
-				}
 				if got := b.Claim("p", "a"); got != tc.start || got && !b.Claimed("a") {
 					t.Errorf("a start claims it %v (kept %v), want %v", got, b.Claimed("a"), tc.start)
+				}
+				if want := manual && tc.manually || !manual && tc.own; b.Promote(g, w, "a", tc.runsIn, testBegan) != want {
+					t.Errorf("manual %v: took it %v, want %v", manual, !want, want)
 				}
 			}
 		})
@@ -106,7 +113,7 @@ func TestAttachedRowsAreForgottenAfterAnHour(t *testing.T) {
 	promote := func(id string, at time.Time) {
 		w := testWait(id, "p-"+id, false)
 		b.AddWait(g, w, "tok")
-		b.Promote(g, w, "thread-"+id, at)
+		b.Promote(g, w, "thread-"+id, "", at)
 	}
 	promote("w1", testBegan)
 	promote("w2", testBegan.Add(attachedFor)) // not older than an hour yet
@@ -166,8 +173,9 @@ func (m *paneModel) claimed(pane, thread string) bool {
 	return ok && owner != pane
 }
 
-func (m *paneModel) mayPromote(w *Wait, thread string) bool {
-	return m.waits[w.pane] == w && m.bound[w.pane] == w.id && !m.claimed(w.pane, thread) && !(w.manual && m.taken(m.manual, w.pane, thread))
+func (m *paneModel) mayPromote(w *Wait, thread, runsIn string) bool {
+	return m.waits[w.pane] == w && m.bound[w.pane] == w.id && (runsIn == "" || runsIn == w.pane) && !m.claimed(w.pane, thread) &&
+		!(w.manual && m.taken(m.manual, w.pane, thread))
 }
 
 func (m *paneModel) check(t *rapid.T, op string, b *PaneBook, g *paneGrantLog, rows []*Wait) {
@@ -286,15 +294,18 @@ func TestPaneBookMatchesOneMapForEachColumn(t *testing.T) {
 				if w == nil {
 					continue
 				}
-				may := m.mayPromote(w, s)
-				if b.CanPromote(w, s) != may {
-					t.Fatalf("%s (%p) in %s may become %s: %v, want %v", w.id, w, w.pane, s, !may, may)
+				runsIn := rapid.SampledFrom([]string{"", "", "p1", "p2", "p3"}).Draw(t, "runs in")
+				now = now.Add(time.Duration(rapid.IntRange(0, 45).Draw(t, "minutes")) * time.Minute)
+				may, said := m.mayPromote(w, s, runsIn), len(g.log)
+				if b.Promote(g, w, s, runsIn, now) != may {
+					t.Fatalf("%s (%p) in %s became %s, which runs in %q: %v, want %v", w.id, w, w.pane, s, runsIn, !may, may)
 				}
 				if !may {
-					continue
+					if len(g.log) != said {
+						t.Fatalf("a refused promotion changed the grants: %q", g.log[said:])
+					}
+					break // check finds the book as it was
 				}
-				now = now.Add(time.Duration(rapid.IntRange(0, 45).Draw(t, "minutes")) * time.Minute)
-				b.Promote(g, w, s, now)
 				delete(m.waits, w.pane)
 				m.bound[w.pane] = s
 				if m.grants[w.pane] == w.id {
@@ -311,11 +322,15 @@ func TestPaneBookMatchesOneMapForEachColumn(t *testing.T) {
 				}
 				m.thread[w.id], m.at[w.id] = s, now
 			case "drop":
-				if w != nil {
-					b.DropWait(g, w)
-					if m.waits[w.pane] == w {
-						delete(m.waits, w.pane)
-					}
+				if w == nil {
+					continue
+				}
+				waits := m.waits[w.pane] == w
+				if b.DropWait(g, w) != waits {
+					t.Fatalf("%s (%p) in %s ended: %v, want %v", w.id, w, w.pane, !waits, waits)
+				}
+				if waits {
+					delete(m.waits, w.pane)
 					m.unbind(w.pane, w.id)
 				}
 			case "bind":

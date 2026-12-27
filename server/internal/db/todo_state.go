@@ -574,3 +574,12 @@ func (d *DB) SettleTodoWork(ctx context.Context, id string, expected *TodoRun) (
 	})
 	return changed && err == nil, err
 }
+
+// ProjectTodoAfterTx rewrites after_ids from the live legacy prerequisites in todo_blockers, keeping their order.
+func ProjectTodoAfterTx(ctx context.Context, tx pgx.Tx, id string) error {
+	_, err := tx.Exec(ctx, `UPDATE `+todosTable+` AS t SET after_ids = ARRAY(
+		SELECT b.target_ref FROM todo_blockers b WHERE b.todo_id = t.id AND b.legacy_after AND b.state <> 'cancelled'
+		ORDER BY array_position(t.after_ids, b.target_ref) NULLS LAST, b.created_at, b.id
+	) WHERE t.id = $1`, id)
+	return err
+}

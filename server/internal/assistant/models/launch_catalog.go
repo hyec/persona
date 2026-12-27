@@ -1182,7 +1182,7 @@ func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, all
 	}
 	if strict != "" && targetMachine != "" && !hostRuntime {
 		if scopeErr := c.LauncherScopeErr(ctx, targetMachine, strict); scopeErr != nil {
-			c.host.PlacementHit(ctx, targetMachine, "launcher_missing", i18n.Args{"launcher": strict})
+			c.recordPlacementHit(ctx, targetMachine, "launcher_missing", i18n.Args{"launcher": strict})
 			return assistantwire.ResolvedLaunchWire{}, pick, scopeErr
 		}
 		if mr, ok := d.Machines[targetMachine]; ok && mr.Known && !launcherPresent(mr, strict) {
@@ -1193,7 +1193,7 @@ func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, all
 					d.Machines[targetMachine] = mr
 				}
 			} else {
-				c.host.PlacementHit(ctx, targetMachine, "launcher_missing", i18n.Args{"launcher": strict})
+				c.recordPlacementHit(ctx, targetMachine, "launcher_missing", i18n.Args{"launcher": strict})
 				return assistantwire.ResolvedLaunchWire{}, pick, i18n.Err("assistant-tasks.launcher_not_on_machine", i18n.Args{
 					"machine": targetName, "launcher": strict, "launchers": strings.Join(LauncherNamesOn(targetDev, list), ", "),
 				})
@@ -1205,7 +1205,7 @@ func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, all
 		}
 		if mr, ok := d.Machines[targetMachine]; ok && (mr.Known || c.LauncherScopeErr(ctx, targetMachine, defL) != nil) &&
 			(!launcherPresent(mr, defL) || c.LauncherScopeErr(ctx, targetMachine, defL) != nil) {
-			c.host.PlacementHit(ctx, targetMachine, "launcher_missing", i18n.Args{"launcher": defL})
+			c.recordPlacementHit(ctx, targetMachine, "launcher_missing", i18n.Args{"launcher": defL})
 			to := LauncherInsteadForFamily(targetDev, list, c.preferredReplacementKind(ctx, targetMachine, defL))
 			spaceDefs, modelDefs = assistantwire.LaunchDefaultsInput{}, assistantwire.LaunchDefaultsInput{Launcher: to}
 			if targetDev.ClaudeVersion != "" && to == "claude" && !slices.Contains(mr.Channels, proto.NativeChannel("claude")) {

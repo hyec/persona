@@ -502,7 +502,12 @@ def key_id(raw):
 
 def openssl(*args):
     try:
-        result = subprocess.run(["openssl", *map(str, args)], capture_output=True, timeout=30)
+        result = subprocess.run(
+            ["openssl", *map(str, args)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=30,
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
         # Never surface process errors, diagnostics or key paths.
         raise ValueError("OpenSSL operation failed: " + str(args[0])) from error

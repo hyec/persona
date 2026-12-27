@@ -495,6 +495,9 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		if err := models.CheckHostLauncher(params, fit); err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
+		if err := s.checkRolePipelineMachine(ctx, *t, t.Machine, false, false); err != nil {
+			return "", fmt.Errorf("task %d: %w", i+1, err)
+		}
 		t.noteWhy(models.FormatLaunchNotices(resolved, s.lang(ctx)))
 		if resolved.SwappedLauncher() {
 			t.Launcher, t.Model, t.Effort = cmp.Or(resolved.LegacyLauncher, resolved.Runtime), resolved.EffectiveModel(), resolved.Effort
@@ -1364,8 +1367,10 @@ func (s *Service) reviewPlanPermissions(ctx context.Context, p *TaskPlan, edits 
 			}
 			cand := *task
 			var stage *assistantwire.RolePipelineStage
+			var pipe *assistantwire.RolePipeline
 			if task.RolePipeline != nil && task.RolePipeline.Enabled {
-				pipe, err := s.previewRolePlan(ctx, cand)
+				var err error
+				pipe, err = s.previewRolePlan(ctx, cand)
 				if err != nil || pipe == nil || len(pipe.Stages) == 0 || pipe.Stages[0].PersonalAgent != nil || cand.ReuseTodo != "" {
 					return permconfirm.UnverifiedPreview(cand.Title, cand.Prompt, cand.Machine, cand.Cwd, cand.Workspace, cand.Launcher, taskRunDir(cand), requested, cand.RolePipeline), nil, nil
 				}
@@ -1388,6 +1393,11 @@ func (s *Service) reviewPlanPermissions(ctx context.Context, p *TaskPlan, edits 
 				}
 				if cand.Machine == "" {
 					cand.Machine = permconfirm.NoComputerStarts(plain.considered, reason)
+				}
+			}
+			if cand.Machine != "" && pipe != nil {
+				if err := s.checkRolePipelineStages(ctx, *task, pipe.Stages, cand.Machine, false, true); err != nil {
+					return assistantwire.TaskPermissionPreview{}, nil, planInvalid{err}
 				}
 			}
 			if cand.Machine != "" && cand.Pool == "" && !cand.backendWorkspace() && !opts.support && s.placeTask(ctx, &cand) {

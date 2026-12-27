@@ -87,14 +87,15 @@ func assistantCallInDoubt(err error) bool {
 
 // callAssistantWaiting calls the assistant until deadline: while it is not connected it waits, and a call that
 // was not delivered retries within the remaining budget (never exceeding deadline). Idempotent methods also retry
-// after an in-flight cut-off or timeout; non-idempotent feishu.card_action and guest-starting larkx.guest never
-// blind-retry once dispatched, and deterministic application errors are returned immediately without retrying.
+// after an in-flight cut-off or timeout; non-idempotent feishu.card_action and channels.press and guest-starting
+// larkx.guest never blind-retry once dispatched, and deterministic application errors are returned immediately without
+// retrying.
 func (h *Manager) callAssistantWaiting(method string, params, out any, deadline time.Time, per time.Duration) error {
 	return h.callAssistantWaitingCtx(context.Background(), method, params, out, deadline, per)
 }
 
 func (h *Manager) callAssistantWaitingCtx(ctx context.Context, method string, params, out any, deadline time.Time, per time.Duration) error {
-	retryInDoubt := method != assistantwire.MethodFeishuAction && method != assistantwire.MethodLarkxDMGuest && method != assistantwire.MethodGuardedGuest
+	retryInDoubt := method != assistantwire.MethodFeishuAction && method != assistantwire.MethodChannelPress && method != assistantwire.MethodLarkxDMGuest && method != assistantwire.MethodGuardedGuest
 	waitSleep := func(d time.Duration) error {
 		timer := time.NewTimer(d)
 		defer timer.Stop()

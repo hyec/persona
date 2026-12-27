@@ -91,6 +91,9 @@ func TestCodexStartsInSameDirectoryRunConcurrently(t *testing.T) {
 		t.Run(fmt.Sprintf("cleanupFails=%v", cleanupFails), func(t *testing.T) {
 			n, f := stalledCodexNode(t)
 			codexStartWait = time.Minute
+			zshInFront(f) // neither shell has taken its start line yet
+			f.reply("session.snapshot", snapshot(nil, nil, nil, []any{
+				shellPane("w1:p1", "w1:t1", "w1", n.home, "agent"), shellPane("w1:p2", "w1:t2", "w1", n.home, "agent")}))
 			next := 0
 			f.handle("tab.create", func(map[string]any) any {
 				next++
@@ -136,6 +139,7 @@ func TestCodexStartsInSameDirectoryRunConcurrently(t *testing.T) {
 			if len(panes) != 2 {
 				t.Fatalf("starts did not get distinct panes: %v", panes)
 			}
+			staysOpen(t, n, f, time.Now(), 0, testGrace) // only the mark of its pane says that a start is at work there
 			select {
 			case err := <-results:
 				t.Fatalf("start ended before the concurrency barrier: %v", err)

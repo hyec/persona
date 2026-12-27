@@ -563,8 +563,7 @@ test("seeded retained-view operations preserve LRU, protection, and one foregrou
         case 0:
         case 1:
         case 2: {
-          const backgrounds = [...model.values()].filter(v => v !== active);
-          const blocked = !existing && model.size === 3 && backgrounds.every(v => v.live);
+          const blocked = !existing && model.size === 3 && [...model.values()].every(v => v.live);
           if (blocked) {
             await assert.rejects(manager.prepare(key, async () => assert.fail(msg)), /busy/);
             break;
@@ -716,4 +715,56 @@ test("seeded route controller interleavings preserve owner, window and stop-once
     coordinator.stop();
     for (const p of pending) { p.finish(); await p.done; }
   }
+});
+
+test("HubViewManager allows switching from an idle foreground Hub when background slots are protected and keeps commit atomic on overflow", async () => {
+  // Case 1: Two protected background Hubs + one idle foreground Hub (limit=3) -> switching to a 4th Hub evicts the old foreground.
+  const manager = new HubViewManager<ReturnType<typeof lease>>(3);
+  const a = await add(manager, "a");
+  const b = await add(manager, "b");
+  const c = await add(manager, "c");
+  a.live = true;
+  b.live = true;
+  c.live = false;
+
+  const candidateD = await manager.prepare("d", async () => lease("d"));
+  assert.equal(candidateD.fresh, true);
+  manager.commit(candidateD.view);
+  assert.equal(a.disposed, false);
+  assert.equal(b.disposed, false);
+  assert.equal(c.disposed, true, "idle previous foreground must be evicted when background slots are protected");
+  assert.equal(manager.active, candidateD.view);
+  assert.equal(manager.views.length, 3);
+
+  // Case 2: limit=1 allows switching away from an idle foreground Hub, and rejects when the foreground is protected.
+  const single = new HubViewManager<ReturnType<typeof lease>>(1);
+  const onlyA = await add(single, "a");
+  const onlyB = await single.prepare("b", async () => lease("b"));
+  single.commit(onlyB.view);
+  assert.equal(onlyA.disposed, true);
+  assert.equal(single.active, onlyB.view);
+  assert.equal(single.views.length, 1);
+
+  onlyB.view.live = true;
+  await assert.rejects(single.prepare("c", async () => lease("c")));
+  assert.equal(single.active, onlyB.view);
+
+  // Case 3: If the last idle view becomes protected between prepare() and commit(), commit() fails atomically without mutating state.
+  const pendingE = await manager.prepare("e", async () => lease("e"));
+  candidateD.view.live = true;
+  assert.throws(() => manager.commit(pendingE.view), /No idle Hub view to suspend/);
+  assert.equal(manager.active, candidateD.view, "failed commit must keep previous foreground active");
+  assert.equal(candidateD.view.visible, true, "failed commit must keep previous foreground visible");
+  assert.equal(pendingE.view.visible, false, "failed commit must not activate rejected candidate");
+  assert.equal(manager.get("e"), undefined, "failed commit must not insert rejected candidate into pool");
+  assert.equal(manager.views.length, 3);
+  manager.discard(pendingE);
+  assert.equal(pendingE.view.disposed, true);
+
+  // Switching foreground to an already-pooled protected view still succeeds when all slots are protected.
+  manager.commit(a);
+  assert.equal(manager.active, a);
+  assert.equal(a.visible, true);
+  assert.equal(candidateD.view.visible, false);
+  assert.equal(manager.views.length, 3);
 });

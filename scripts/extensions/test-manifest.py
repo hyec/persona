@@ -1187,5 +1187,68 @@ class BaseTests(unittest.TestCase):
         self.assertEqual(manifest.base(side, first), first)
 
 
+class HardeningRegressionTests(unittest.TestCase):
+    def setUp(self):
+        self.old_root = manifest.ROOT
+        self.dir = tempfile.mkdtemp()
+        manifest.ROOT = self.dir
+
+    def tearDown(self):
+        manifest.ROOT = self.old_root
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_check_junk_rejects_packaging_junk_in_l10n(self):
+        l10n_dir = pathlib.Path(self.dir, 'extensions', 'alpha', 'l10n')
+        l10n_dir.mkdir(parents=True)
+        (l10n_dir / '._en.json').write_bytes(b'junk')
+        (l10n_dir / '.DS_Store').write_bytes(b'junk')
+        problems = manifest.check_junk('alpha')
+        self.assertEqual(len(problems), 2)
+        self.assertTrue(any('l10n/._en.json' in item for item in problems))
+        self.assertTrue(any('l10n/.DS_Store' in item for item in problems))
+
+    def test_check_accepts_unchanged_auto_patched_fallback_extension(self):
+        ext_dir = pathlib.Path(self.dir, 'extensions', 'alpha')
+        ext_dir.mkdir(parents=True)
+        source_manifest = {
+            'manifest_version': 1,
+            'id': 'alpha',
+            'version': '1.0.0',
+            'name': 'Alpha',
+            'engines': {'persona': '>=202612141557'},
+            'permissions': {'secrets': {'keys': ['example']}},
+        }
+        (ext_dir / manifest.NEW).write_text(json.dumps(source_manifest))
+        codeowners = pathlib.Path(self.dir, '.github', 'CODEOWNERS')
+        codeowners.parent.mkdir(parents=True)
+        codeowners.write_text(''.join(f'/{entry} @owner\n' for entry in manifest.CODEOWNED))
+        prior_entry = {
+            'manifest': {
+                'manifest_version': 1,
+                'id': 'alpha',
+                'version': '1.0.0',
+                'name': 'Alpha',
+                'engines': {'persona': '>=202611230000'},
+            },
+            'packages': [{'url': 'oci:ghcr.io/nwverse/persona-extensions/alpha@sha256:' + '1' * 64,
+                          'sha256': '2' * 64, 'size': 10}],
+            'releases': [{
+                'manifest': dict(source_manifest, version='1.0.1'),
+                'packages': [{'url': 'oci:ghcr.io/nwverse/persona-extensions/alpha@sha256:' + '3' * 64,
+                              'sha256': '4' * 64, 'size': 10}],
+            }],
+            'tags': [],
+        }
+        fake_catalog = pathlib.Path(self.dir, 'persona-extensions.json')
+        fake_catalog.write_text('{}')
+        stderr = io.StringIO()
+        with mock.patch.object(manifest, 'CODEOWNERS', str(codeowners)), \
+                mock.patch.object(manifest.catalog, 'CATALOG', fake_catalog), \
+                mock.patch.object(manifest.catalog, 'verified', return_value=(b'{}', {'extensions': [prior_entry]})), \
+                redirect_stderr(stderr):
+            ok = manifest.check()
+        self.assertTrue(ok, stderr.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -42,6 +42,8 @@ func ReplyRefused(ix proto.Interaction) bool {
 const (
 	refusedInApp      = "app"
 	refusedInTerminal = "terminal"
+	// RefusedTyped: its buttons in this channel answer it, a typed reply does not.
+	RefusedTyped = "typed"
 )
 
 // refuse has a wait as the refused card ix, and is what a channel says of it: where it is answered, never how to reply.
@@ -65,6 +67,8 @@ func refuse(l i18n.Lang, ix proto.Interaction, a *Ask) string {
 // refusedWhere says where the refused card a waits for is answered.
 func refusedWhere(l i18n.Lang, a *Ask) string {
 	switch {
+	case a.Refused == RefusedTyped:
+		return i18n.T(l, "channel-asks.again_button")
 	case a.Refused != refusedInTerminal:
 		return i18n.T(l, "channel-asks.again_app")
 	case a.Kind == proto.IxScreen:

@@ -90,7 +90,7 @@ whose comments say the rules follow the Lark bot), and Siri (in the App). `/agen
 | `voice_in` | Boolean | Receive voice (the channel supplies transcribed text) |
 | `format` | `markdown` / `plain` | The format of answers delivered to the user. The hub always sends Markdown; the channel converts it to what the IM understands (WeChat removes images, strikethrough… keeps bold and code; Lark cards unchanged); for `plain` channels, the hub's instructions to Persona request "plain text, conclusion first" |
 | `max_text` | Character count; 0 is unlimited | The hub splits the answer accordingly, never in the middle of a code block (`channel.Split`) |
-| `asks` | `none` / `text` / `buttons` | Agent questions and approvals: for `text`, the hub renders text and reads the user's next message as an answer (`channel.AskText`, `channel.ReadAnswer`; rules in "Questions and approvals"); for `buttons`, the channel draws them itself (Lark cards), and the hub tells it what to ask and when to withdraw. An extension channel gets the buttons in `channel.send`'s `ask` ("Questions with buttons"); that is the interface only, and the hub does not send questions to extension channels that declare `buttons` yet |
+| `asks` | `none` / `text` / `buttons` | Agent questions and approvals: for `text`, the hub renders text and reads the user's next message as an answer (`channel.AskText`, `channel.ReadAnswer`; rules in "Questions and approvals"); for `buttons`, the channel draws them itself (Lark cards), and the hub tells it what to ask and when to withdraw. An extension channel gets the buttons in `channel.send`'s `ask` ("Questions with buttons") and reports each press with `channel.press` |
 | `push` | Boolean | Whether it can proactively send to the user (rather than reply to a message): pushes, sync, and questions all need it |
 | `reply_only` | Boolean | Only replies to incoming messages or triggers and cannot send unsolicited proactive messages without `reply_to` (cannot be combined with `push`); `POST /api/v1/channels/{id}/test` checks connectivity instead of calling `channel.send` |
 | `typing` | Boolean | Whether it has "typing": the hub calls it every 5 seconds during a turn |
@@ -188,8 +188,8 @@ While the assistant process is restarting or disconnected from hub, **receivers 
 
 - **Which channel receives them**: a channel "drives" the chat if it is the channel's target, has a run waiting on it, or has a thread binding from the last 24 hours (`threads`), and `asks` is on;
   with `all_asks` on, all Agents' questions are sent. Questions from other Agents on the computers still only appear in the App.
-- **`asks: buttons`** (the Lark bot; extension channels have the interface, "Questions with buttons", and are not sent any yet): the assistant draws cards, and button answers use the same hub `resolve` (`interactions.resolve`).
-- **`asks: text`** (WeChat, future Telegram): the assistant renders text (`channel.AskText`), and the user's next message is the answer (`channel.ReadAnswer`). The one exception is the assistant's `ask_user` raised with `wait: false` (`channel.Ask.Later`): no turn waits on it, so only a reply that names one of its options answers it, and other words are an ordinary message (`docs/assistant/assistant.md`, "Asking without holding the turn"). The rules:
+- **`asks: buttons`** (the Lark bot, and extension channels as in "Questions with buttons"): a press uses the same hub `resolve` (`interactions.resolve`). In an extension channel only a question also takes a typed answer. A permission, a plan and a terminal dialog take their buttons; what is typed for one is told so and reaches no earlier question.
+- **`asks: text`** (WeChat, Telegram, WeCom, DingTalk): the assistant renders text (`channel.AskText`), and the user's next message is the answer (`channel.ReadAnswer`). The one exception is the assistant's `ask_user` raised with `wait: false` (`channel.Ask.Later`): no turn waits on it, so only a reply that names one of its options answers it, and other words are an ordinary message (`docs/assistant/assistant.md`, "Asking without holding the turn"). The rules:
 
   | Card | How to answer |
   | --- | --- |
@@ -292,11 +292,12 @@ keep their assigned computers.
 
 | Method | Parameters | Returns |
 | --- | --- | --- |
-| `channel.send` | `{contribution, ref, text, kind, reply_to?, images?, ask?}`: `text` is Markdown (already split by `max_text`), `kind` is `answer` / `note` / `ask` / `push`; `images` (`[{mime, data}]`, only with `images_out`) are pictures to send after the text, and `text` may then be empty; `ask` (only with `asks: buttons`) is a question's buttons ("Questions with buttons") | `{message_id?}`; if sending is impossible (no conversation it can send to yet), return error code `cannot_send` |
+| `channel.send` | `{contribution, ref, text, kind, reply_to?, images?, ask?}`: `text` is Markdown (already split by `max_text`), `kind` is `answer` / `note` / `ask` / `push`; `images` (`[{mime, data}]`, only with `images_out`) are pictures to send after the text, and `text` may then be empty; `ask` (only with `asks: buttons`) is a question's buttons ("Questions with buttons") | `{message_id?}`; if sending is impossible (no conversation it can send to yet), return error code `cannot_send`; if the chat app turned the buttons of `ask` down and nothing was sent, `no_buttons` |
 | `channel.typing` | `{contribution, on}` | `{}` (called only with `typing`) |
 | `channel.edit` | `{contribution, message_id, text}`: replace the text; on a message sent with `ask`, also remove its buttons | `{}` (called only with `progress` or `asks: buttons`) |
+| `channel.press` (extension → hub) | `{contribution, message_id, token, action, owner, confirmed?}`: the owner pressed a button | `{status, text}` ("Questions with buttons") |
 
-Errors beyond the error code include only `message`, never content or secrets. If hub's `channel.send` fails (other than `cannot_send`), retry 3 times after 1, 2, and 4 seconds, with the same `ref`.
+Errors beyond the error code include only `message`, never content or secrets. If hub's `channel.send` fails (other than `cannot_send`), retry 3 times after 1, 2, and 4 seconds, with the same `ref`. A message with `ask` is not sent again: the first one may have arrived, and the question would be there twice. After `no_buttons` the hub asks in text, and the reply is typed.
 
 **Questions with buttons** (#42421). `ask` is `{token, actions}`, under a message of kind `ask` whose `text` asks the question in full:
 
@@ -309,14 +310,33 @@ Errors beyond the error code include only `message`, never content or secrets. I
   | --- | --- |
   | Question with one choice, up to 5 options | Each option, Dismiss |
   | Tool permission | Allow, Deny, and Always allow (confirmed) where the hub keeps it |
-  | Permission with a choice of sender | Each usable sender, Deny |
+  | Permission with a choice of sender | Each usable sender, Deny. The text lists the senders with their whole names and details, numbered as the buttons are |
+  | Permission whose senders read the same, one without a name, more senders than fit, or no usable default sender | None: the text says to use the App. Without a usable default the hub refuses a yes from any channel, even when another sender could be used |
   | Plan | Approve with automatic file edits, approve and run (confirmed), Send back |
   | Terminal dialog | Each option that wants no typing |
-  | Several questions or choices, a free answer, more buttons than fit | None: answered by typing |
+  | Several questions | One message at a time, each with its own buttons; the message before says the answer |
+  | Several choices, a free answer, more buttons than fit | None: answered by typing |
   | A card the hub refuses from a channel (`channel.ReplyRefused`), a payment, an irreversible decision, one that needs the owner in person, a secret, a form, an extension's page, an owner action whose text is cut | None: the text says to use the App |
 
 
-This is the interface. No question is sent this way until the hub is wired to it, so an extension that needs questions today declares `asks: text`. A message without buttons has no `ask` field and is unchanged.
+**A press** is `channel.press`, sent once:
+
+- `owner` is the extension's word that the chat app named the bound owner as the one who pressed, in the chat they bound. The hub refuses a press without it. Never set it from anything the button carries.
+- The manager gives the press an owner action for that one card (`AskToken`): single use, ten minutes, that channel and that asking of the question only. The assistant then checks that the question still waits, that the channel may show it and that it has this button.
+- `status` says what to show, with `text` in the owner's language:
+
+  | `status` | Meaning | What the extension does |
+  | --- | --- | --- |
+  | `answered` | It counted | Show `text`; `channel.edit` says the result |
+  | `processing` | No result after about 2 seconds | Show `text`; the result comes with `channel.edit`, a failure as a note |
+  | `confirm` | It did not count; `text` is the sentence to confirm | Ask, then press the same action again with `confirmed` |
+  | `over` | The question is over, or never had this button | Take the buttons off |
+  | `refused` | It does not count now (the terminal cannot be read, the hub is starting) | Show `text`, keep the buttons |
+
+- A press whose call failed may have counted. Do not send it again; tell the owner to check the app.
+- However a question ends, in the channel, in the app or by the clock, the hub takes its message down with `channel.edit`. A terminal's question that went and is back is asked in a new message, since the old buttons name the asking before. One case waits: when a terminal goes on by itself while it cannot be read, nothing says so. Its message keeps the buttons until the owner writes or presses, or the same question is asked again; a press then answers `over`.
+
+A message without buttons has no `ask` field and is unchanged. An extension that declares `buttons` names a hub with `channel.press` in `engines.persona`: an older hub sends such a channel no questions. The Telegram and DingTalk extensions have the code for buttons and still declare `text`: a later version of each enables them ("Enabling buttons" in their READMEs).
 
 **Conformance tests**: `channel/conformance.Check(t, manifest, run, init)`, in addition to process-extension protocol checks: each channel in the manifest returns "sent" or `cannot_send` from `channel.send`;
 the same `ref` twice returns the same result (sent only once); `channel.typing` is accepted; requests without `ref` aren't; a channel with `asks: buttons` takes a question with buttons, answers its `message_id` and accepts its `channel.edit`; unknown channels return `no_contribution`, unknown methods `unknown_method`.

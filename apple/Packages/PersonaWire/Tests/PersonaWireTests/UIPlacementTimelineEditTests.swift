@@ -312,30 +312,33 @@ import Testing
         #expect(initial.recommendationDigest == "timeline-recommendation-v2")
         #expect(initial.inactiveChoices.map(\.scope) == [UIPlacementScope("global"), UIPlacementScope("ios:regular")])
 
-        // 2. Session captures opening scope/revision/digest and binds edits to that scope.
+        // 2. Session captures opening reader scope/revision/digest and binds edits to that scope.
         let session = try #require(UIPlacementReader.TimelineTakeoverSession.open(
             from: initial,
-            edits: [.setPosition(.supervision, .outside)],
-            scope: UIPlacementScope("ios:compact")
+            edits: [.setPosition(.supervision, .outside)]
         ))
         #expect(session.edits == [.setPosition(.supervision, .outside, scope: UIPlacementScope("ios:compact"))])
-        #expect(session.isStillCurrent(state: initial, currentScope: UIPlacementScope("ios:compact")))
+        #expect(session.isStillCurrent(state: initial))
 
-        // 3. Idle width switch (iPhone/iPad compact <-> regular) marks the session stale -> caller closes & clears.
-        #expect(!session.isStillCurrent(state: initial, currentScope: UIPlacementScope("ios:regular")))
+        // 3. Scope change or revision/digest/adoption drift marks the session stale -> caller closes & clears.
+        let iPadReader = UIPlacementReader(scope: .iPad, region: UIPlacementRegion(id: regionID, entries: [tasks]))
+        await iPadReader.hello(hello, write: { _ in Data() }, read: {
+            try stateData(revision: state.currentRevision, adopted: state.currentAdopted, overrides: multiScopeOverrides)
+        })?.value
+        let differentScopeState = iPadReader.timelineEditor
+        #expect(differentScopeState.scope == UIPlacementScope("ios:regular"))
+        #expect(!session.isStillCurrent(state: differentScopeState))
 
         // 4. Write failure with unchanged scope/revision/digest stays open (preserving edits & toggle) with .saveFailed,
         //    and a subsequent manual retry succeeds and closes.
         let firstOutcome = await reader.editTimeline(session.edits, keepInactiveChoices: false)
         #expect(firstOutcome == .failed)
         #expect(state.writeCount == 1)
-        let afterFail = session.resolveOutcome(firstOutcome, latestState: reader.timelineEditor,
-                                               currentScope: UIPlacementScope("ios:compact"))
+        let afterFail = session.resolveOutcome(firstOutcome, latestState: reader.timelineEditor)
         #expect(afterFail == .keepOpen(.saveFailed))
 
-        // Mid-flight width switch on failure closes once the write returns instead of retrying against the new scope.
-        let midFlightFail = session.resolveOutcome(firstOutcome, latestState: reader.timelineEditor,
-                                                   currentScope: UIPlacementScope("ios:regular"))
+        // Mid-flight scope change on failure closes once the write returns instead of retrying against the new scope.
+        let midFlightFail = session.resolveOutcome(firstOutcome, latestState: differentScopeState)
         #expect(midFlightFail == .close)
 
         // Manual retry while still on opening scope succeeds and closes.
@@ -343,8 +346,7 @@ import Testing
         let retryOutcome = await reader.editTimeline(session.edits, keepInactiveChoices: false)
         #expect(retryOutcome == .saved)
         #expect(state.writeCount == 2)
-        let afterRetry = session.resolveOutcome(retryOutcome, latestState: reader.timelineEditor,
-                                                currentScope: UIPlacementScope("ios:compact"))
+        let afterRetry = session.resolveOutcome(retryOutcome, latestState: reader.timelineEditor)
         #expect(afterRetry == .close)
         if case .takeOverTimeline(let op) = state.lastPatch?.operations.first {
             #expect(op.keepInactiveChoices == false)
@@ -424,5 +426,63 @@ import Testing
         #expect(reader.timelineEditor.inactiveChoices.isEmpty)
         #expect(reader.timelineEditor.unknownInactiveChoiceCount == 5)
         #expect(UIPlacementReader.TimelineTakeoverSession.defaultKeepInactiveChoices == false)
+    }
+
+    @Test func firstTimelineEditUsesReaderScopeForIPadAndIPhone() async throws {
+        @MainActor
+        func verifyFirstEdit(deviceScope: AppleUIPlacementScope, expectedWireScope: String) async throws {
+            let reader = UIPlacementReader(scope: deviceScope, region: UIPlacementRegion(id: regionID, entries: [tasks]))
+            let hello = UIPlacementHello(features: [UIPlacementHello.feature, UIPlacementHello.timelineV2Feature], owner: owner)
+
+            final class Box: @unchecked Sendable {
+                var currentRevision = "r1"
+                var adopted = false
+                var capturedPatch: UIPlacementPatch?
+            }
+            let box = Box()
+
+            await reader.hello(hello, write: { patch in
+                box.capturedPatch = patch
+                box.currentRevision = "r2"
+                box.adopted = true
+                let nextLayout = UIPlacementLayout(
+                    owner: owner,
+                    revision: UIPlacementRevision("r2"),
+                    baseline: [],
+                    overrides: [],
+                    timeline: UIPlacementTimelineSection(adopted: true)
+                )
+                return try JSON.encoder.encode(UIPlacementReceipt(layout: nextLayout))
+            }, read: {
+                try stateData(revision: box.currentRevision, adopted: box.adopted)
+            })?.value
+
+            let before = reader.timelineEditor
+            #expect(before.scope == UIPlacementScope(expectedWireScope))
+            let session = try #require(UIPlacementReader.TimelineTakeoverSession.open(
+                from: before,
+                edits: [.setPosition(.supervision, .outside)]
+            ))
+            #expect(session.scope == UIPlacementScope(expectedWireScope))
+
+            let outcome = await reader.editTimeline(session.edits, keepInactiveChoices: false)
+            #expect(outcome == .saved)
+            let patch = try #require(box.capturedPatch)
+            #expect(patch.operations.count == 2)
+            guard case .takeOverTimeline = patch.operations[0] else {
+                Issue.record("expected take_over_timeline as first operation")
+                return
+            }
+            guard case .setTimelinePosition(let op) = patch.operations[1] else {
+                Issue.record("expected set_timeline_position as second operation")
+                return
+            }
+            #expect(op.scope == UIPlacementScope(expectedWireScope))
+            #expect(op.classId == .supervision)
+            #expect(op.position == .outside)
+        }
+
+        try await verifyFirstEdit(deviceScope: .iPad, expectedWireScope: "ios:regular")
+        try await verifyFirstEdit(deviceScope: .iPhone, expectedWireScope: "ios:compact")
     }
 }

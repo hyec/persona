@@ -155,6 +155,36 @@ func TestC1ReadSettingsRawMissingAndNull(t *testing.T) {
 	if _, err := ReadSettingsRaw(bad); err == nil {
 		t.Fatal("invalid JSON must error")
 	}
+
+	bomObj := filepath.Join(t.TempDir(), "bom.json")
+	if err := os.WriteFile(bomObj, []byte("\xef\xbb\xbf{\"language\":\"en\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if m, err = ReadSettingsRaw(bomObj); err != nil || string(m["language"]) != `"en"` {
+		t.Fatalf("BOM object = %v, %v; want language=\"en\"", m, err)
+	}
+
+	for name, content := range map[string]string{
+		"whitespace":     "  \r\n\t ",
+		"bom_only":       "\xef\xbb\xbf",
+		"bom_whitespace": "\xef\xbb\xbf \r\n",
+	} {
+		p := filepath.Join(t.TempDir(), name+".json")
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if m, err = ReadSettingsRaw(p); err != nil || m == nil || len(m) != 0 {
+			t.Fatalf("%s = %v, %v; want empty non-nil map", name, m, err)
+		}
+	}
+
+	bomNull := filepath.Join(t.TempDir(), "bom-null.json")
+	if err := os.WriteFile(bomNull, []byte("\xef\xbb\xbf null \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if m, err = ReadSettingsRaw(bomNull); err != nil || m != nil {
+		t.Fatalf("BOM null = %v, %v; want nil map", m, err)
+	}
 }
 
 func TestC1CompactionElapsed(t *testing.T) {

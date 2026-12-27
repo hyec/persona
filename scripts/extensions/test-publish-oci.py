@@ -1315,5 +1315,296 @@ class IdentityBoundaryTests(unittest.TestCase):
                                    publisher.SOURCE_REPOSITORY_ID, ref)
 
 
+class ToolchainHardeningRegressionTests(CatalogFixture, unittest.TestCase):
+    def test_deno_source_bundle_above_manifest_limit_passes_and_over_bundle_limit_fails_cleanly(self):
+        import hashlib
+        large_bundle = b"export const value = 1;\n" + b"a" * (publisher.MANIFEST_MOST + 1024)
+        digest = hashlib.sha256(large_bundle).hexdigest()
+        manifest = {
+            "manifest_version": 1,
+            "id": "demo",
+            "version": "1.0.0",
+            "name": "Demo",
+            "runtime": {
+                "mode": "deno",
+                "rpc": "stdio",
+                "source": {"entry": "src/index.ts", "bundle": "build/demo.mjs", "sha256": digest},
+            },
+        }
+        data = archive(manifest, [("build/demo.mjs", large_bundle, 0o644)])
+        self.assertEqual(publisher.check_archive(data, manifest, strict=True), [])
+
+        with mock.patch.object(publisher, "SOURCE_BUNDLE_MOST", len(large_bundle) - 1):
+            with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                publisher.check_archive(data, manifest, strict=True)
+
+        bad_runtime = dict(manifest, runtime={"mode": "deno", "rpc": "stdio", "source": None})
+        with self.assertRaisesRegex(ValueError, "source runtime is incomplete"):
+            publisher.check_archive(archive(bad_runtime), bad_runtime)
+
+    def test_trailing_slash_on_regular_file_and_divergent_legacy_manifest_are_rejected(self):
+        payload = catalog.encode(MINIMAL_MANIFEST)
+        with self.assertRaisesRegex(ValueError, "unsafe path"):
+            publisher.scan_archive(raw_tar_gz([("demo/persona-extension.json/", payload)]), "demo")
+
+        tampered_legacy = catalog.encode(dict(MINIMAL_MANIFEST, version="9.9.9"))
+        data = archive(MINIMAL_MANIFEST, [("persona-plugin.json", tampered_legacy, 0o644)])
+        with self.assertRaisesRegex(ValueError, "legacy manifest differs"):
+            publisher.check_archive(data, MINIMAL_MANIFEST)
+
+        matching_data = archive(MINIMAL_MANIFEST, [("persona-plugin.json", payload, 0o644)])
+        self.assertEqual(publisher.check_archive(matching_data, MINIMAL_MANIFEST), [])
+
+    def test_auto_patched_fallback_extension_remains_valid_when_unchanged(self):
+        baseline_manifest = {
+            "manifest_version": 1,
+            "id": "demo",
+            "version": "1.0.0",
+            "name": "Demo",
+            "engines": {"persona": ">=202611230000"},
+        }
+        patched_manifest = {
+            "manifest_version": 1,
+            "id": "demo",
+            "version": "1.0.1",
+            "name": "Demo",
+            "engines": {"persona": ">=202612141557"},
+            "permissions": {"secrets": {"keys": ["example"]}},
+        }
+        source_manifest = dict(patched_manifest, version="1.0.0")
+        prior_entry = {
+            "manifest": baseline_manifest,
+            "packages": self.entry["packages"],
+            "releases": [{"manifest": patched_manifest, "packages": self.entry["packages"]}],
+            "tags": [],
+        }
+        body = dict(self.body, extensions=[prior_entry])
+        with mock.patch.object(publisher, "source_inventory",
+                               return_value=[{"manifest": source_manifest, "tags": []}]), \
+                mock.patch.object(publisher, "change_ids_for", return_value=set()):
+            entries, failures = publisher.resolve_plan(body, "versions", SHA)
+        self.assertEqual(entries, [])
+        self.assertEqual(failures, [])
+
+    def test_deferred_extension_with_changed_source_icon_preserves_isolation_and_signed_icon_url(self):
+        icon_tests = load("test_icons", "test-icons.py")
+        old_icon = icon_tests.png(256, 256)
+        new_icon = icon_tests.png(512, 512)
+        old_sha = "2" * 40
+        new_sha = "3" * 40
+        server = fake_oci.FakeRegistry()
+
+        def pkg_for(manifest_obj, icon_bytes):
+            blob = archive(manifest_obj, [("assets/icon.png", icon_bytes, 0o644)])
+            client = oci.Registry(oci.repository(manifest_obj["id"]), "synthetic", "synthetic", transport=server)
+            ref = client.push_once(manifest_obj["id"], manifest_obj["version"], blob)
+            return {"url": oci.package_url(manifest_obj["id"], ref),
+                    "sha256": oci.digest(blob)[7:], "size": len(blob)}
+
+        demo_manifest = {"manifest_version": 1, "id": "demo", "version": "1.0.0", "name": "Demo"}
+        other_manifest = {"manifest_version": 1, "id": "other", "version": "2.0.0", "name": "Other"}
+        other_next = dict(other_manifest, version="2.0.1")
+
+        demo_prior = {
+            "manifest": demo_manifest,
+            "packages": [pkg_for(demo_manifest, old_icon)],
+            "tags": [],
+            "icon": "assets/icon.png",
+            "icon_url": catalog.icon_url("demo", "assets/icon.png", old_sha),
+        }
+        other_prior = {
+            "manifest": other_manifest,
+            "packages": [pkg_for(other_manifest, old_icon)],
+            "tags": [],
+            "icon": "assets/icon.png",
+            "icon_url": catalog.icon_url("other", "assets/icon.png", old_sha),
+        }
+        body = {
+            "market_version": 1,
+            "signing_key": self.public,
+            "extensions": [demo_prior, other_prior],
+            "generation": {
+                "repository": catalog.SOURCE_REPOSITORY,
+                "repository_id": catalog.SOURCE_REPOSITORY_ID,
+                "base_catalog_hash": "sha256:" + "0" * 64,
+                "source_commit": old_sha,
+                "source_inventory_hash": "sha256:" + "1" * 64,
+                "mode": "versions",
+            },
+        }
+        raw, _ = self.write_signed(body)
+
+        # Write changed source icons into the temporary repo root: demo's icon was replaced,
+        # other's icon matches its newly built package.
+        (self.directory / "extensions/demo/assets").mkdir(parents=True)
+        (self.directory / "extensions/demo/assets/icon.png").write_bytes(new_icon)
+        (self.directory / "extensions/other/assets").mkdir(parents=True)
+        (self.directory / "extensions/other/assets/icon.png").write_bytes(new_icon)
+
+        other_new_pkg = pkg_for(other_next, new_icon)
+        plan = {
+            "repository_id": publisher.SOURCE_REPOSITORY_ID,
+            "head_sha": new_sha,
+            "mode": "versions",
+            "base_payload_sha256": oci.digest(raw),
+            "entries": [{
+                "manifest": other_next,
+                "tags": [],
+                "icon": "assets/icon.png",
+                "packages": [other_new_pkg],
+            }],
+            "release_receipts": [],
+            "removed_ids": [],
+            "failed_extensions": [{"id": "demo", "stage": "package", "error": "build failed"}],
+            "catalog_update_required": True,
+        }
+        inventory = [
+            {"manifest": demo_manifest, "tags": [], "icon": "assets/icon.png"},
+            {"manifest": other_next, "tags": [], "icon": "assets/icon.png"},
+        ]
+        with mock.patch.object(catalog, "ROOT", self.directory), \
+                mock.patch.object(publisher, "source_inventory", return_value=inventory), \
+                mock.patch.object(publisher.manifests, "ids", return_value=["demo", "other"]), \
+                mock.patch.object(publisher, "change_ids_for", return_value={"demo", "other"}), \
+                mock.patch.object(publisher.catalog_l10n, "load_registry", return_value={}), \
+                mock.patch.object(publisher.catalog_l10n, "catalog_diff_ids", return_value=[]):
+            payload = publisher.generate_payload(
+                plan, self.catalog_path, new_sha,
+                lambda p: oci.Registry(p, transport=server),
+            )
+        generated = catalog.loads(payload)
+        by_id = {e["manifest"]["id"]: e for e in generated["extensions"]}
+        self.assertEqual(by_id["demo"]["icon_url"], demo_prior["icon_url"])
+        self.assertEqual(by_id["other"]["icon_url"], catalog.icon_url("other", "assets/icon.png", new_sha))
+        self.assertEqual(generated["generation"]["deferred_extensions"], {"demo": old_sha})
+
+    def test_report_failures_sanitizes_newlines_in_workflow_commands(self):
+        plan_path = self.directory / "plan.json"
+        plan_path.write_bytes(catalog.encode({
+            "failed_extensions": [{
+                "id": "demo",
+                "stage": "package",
+                "error": "build failed\n::add-mask::secret\r::error::injected",
+            }],
+        }))
+        stream = io.StringIO()
+        with mock.patch.object(sys, "stdout", stream), \
+                mock.patch.dict(os.environ, isolated_environ(), clear=True):
+            rc = publisher.report_failures(plan_path, fail=True)
+        self.assertEqual(rc, 1)
+        lines = stream.getvalue().splitlines()
+        command_lines = [line for line in lines if line.startswith("::")]
+        self.assertEqual(len(command_lines), 1)
+        self.assertTrue(command_lines[0].startswith("::error::[package] demo: "))
+
+    def test_write_bytes_atomic_preserves_existing_file_and_cleans_temp_on_failure(self):
+        target = self.directory / "plan.json"
+        target.write_bytes(b"original")
+        with mock.patch.object(publisher.os, "replace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                publisher._write_bytes_atomic(target, b"replacement")
+        self.assertEqual(target.read_bytes(), b"original")
+        self.assertEqual(list(self.directory.glob(".plan.json.*.tmp")), [])
+
+    def test_check_archive_rejects_malformed_gate_and_handles_top_level_skill_gate(self):
+        manifest = {
+            "manifest_version": 1,
+            "id": "demo",
+            "version": "1.0.0",
+            "name": "Demo",
+            "contributes": {
+                "assistant": [{
+                    "id": "main",
+                    "skills": ["demo"],
+                    "gate": "assistant/gate.json",
+                }],
+            },
+        }
+        bad_gate = archive(manifest, [
+            ("demo/SKILL.md", b"# Skill\n", 0o644),
+            ("assistant/gate.json", b'["not", "an", "object"]', 0o644),
+        ])
+        with self.assertRaisesRegex(ValueError, "gate must be a JSON object"):
+            publisher.check_archive(bad_gate, manifest)
+
+        good_gate = archive(manifest, [
+            ("demo/SKILL.md", b"# Skill\n", 0o644),
+            ("demo/check.py", b"print('ok')\n", 0o644),
+            ("assistant/gate.json", catalog.encode({"script": "demo/check.py"}), 0o644),
+        ])
+        self.assertEqual(publisher.check_archive(good_gate, manifest), [])
+
+    def test_push_strips_package_dist_override_and_github_token_from_package_env(self):
+        captured_env = {}
+        candidate_manifest = {"manifest_version": 1, "id": "demo", "version": "1.0.1", "name": "Demo"}
+        raw, _ = self.write_signed(self.body)
+        dist_dir = self.directory / "dist"
+        dist_dir.mkdir()
+        built_archive = archive(candidate_manifest)
+
+        def fake_run(cmd, *args, **kwargs):
+            captured_env.update(kwargs.get("env", {}))
+            (dist_dir / oci.filename("demo", "1.0.1")).write_bytes(built_archive)
+            return mock.Mock(returncode=0)
+
+        server = fake_oci.FakeRegistry()
+        args = argparse.Namespace(
+            repository=publisher.SOURCE_REPOSITORY,
+            repository_id=publisher.SOURCE_REPOSITORY_ID,
+            ref="refs/heads/main",
+            head_sha=SHA,
+            confirm_cutover=True,
+            mode="versions",
+            output=str(self.directory / "push-out"),
+            catalog=str(self.catalog_path),
+            distribution_repository=publisher.DISTRIBUTION_REPOSITORY,
+        )
+        env = isolated_environ(
+            GHCR_TOKEN="synthetic-ghcr",
+            GITHUB_ACTOR="synthetic-actor",
+            GITHUB_TOKEN="synthetic-github-token",
+            PERSONA_PACKAGE_DIST=str(self.directory / "custom-dist"),
+        )
+        real_registry = oci.Registry
+        with mock.patch.object(catalog, "ROOT", self.directory), \
+                mock.patch.object(publisher, "cutover_gate"), \
+                mock.patch.object(publisher, "resolve_plan",
+                                  return_value=([{"manifest": candidate_manifest, "tags": [], "packages": []}], [])), \
+                mock.patch.object(publisher.manifests, "ids", return_value=["demo"]), \
+                mock.patch.object(publisher.catalog_l10n, "load_registry", return_value={}), \
+                mock.patch.object(publisher.catalog_l10n, "catalog_diff_ids", return_value=[]), \
+                mock.patch.object(publisher.subprocess, "run", side_effect=fake_run), \
+                mock.patch.object(publisher.oci, "Registry",
+                                  side_effect=lambda path, token, username:
+                                  real_registry(path, token, username, transport=server)), \
+                mock.patch.dict(os.environ, env, clear=True):
+            publisher.push(args)
+        self.assertNotIn("PERSONA_PACKAGE_DIST", captured_env)
+        self.assertNotIn("GITHUB_TOKEN", captured_env)
+        self.assertNotIn("GHCR_TOKEN", captured_env)
+        self.assertEqual(captured_env.get("PERSONA_PACKAGE_VERSION"), "1.0.1")
+
+    def test_validate_plan_and_check_archive_reject_malformed_containers_cleanly(self):
+        raw, body = catalog.verified(self.catalog_path)
+        bad_plan = {
+            "repository_id": publisher.SOURCE_REPOSITORY_ID,
+            "head_sha": SHA,
+            "mode": "versions",
+            "base_payload_sha256": oci.digest(raw),
+            "entries": "not-a-list",
+            "removed_ids": [],
+            "failed_extensions": [],
+            "catalog_update_required": False,
+        }
+        with mock.patch.object(publisher, "resolve_plan", return_value=([], [])), \
+                mock.patch.object(publisher.manifests, "ids", return_value=["demo"]):
+            with self.assertRaisesRegex(ValueError, "plan entries must be a list"):
+                publisher.validate_plan(bad_plan, raw, body, SHA)
+
+        bad_node = dict(MINIMAL_MANIFEST, node="not-a-dict")
+        with self.assertRaisesRegex(ValueError, "node runtime must be a JSON object"):
+            publisher.check_archive(archive(bad_node), bad_node)
+
+
 if __name__ == "__main__":
     unittest.main()

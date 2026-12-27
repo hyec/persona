@@ -22,6 +22,14 @@ export class HubViewManager<T extends HubViewLease> {
     return view.usable ? view.usable() : true;
   }
 
+  private protectedSurvivors(incomingKey: string): number {
+    let count = 0;
+    for (const view of this.pool.values()) {
+      if (view.key !== incomingKey && this.isUsable(view) && view.protected()) count++;
+    }
+    return count;
+  }
+
   private evictUnusableBackground(): void {
     for (const view of this.views) {
       if (view !== this.foreground && !this.isUsable(view)) {
@@ -41,13 +49,8 @@ export class HubViewManager<T extends HubViewLease> {
       }
     }
     this.evictUnusableBackground();
-    const foregroundWillEvict = Boolean(this.foreground && !this.isUsable(this.foreground));
-    // Refuse rather than evict a protected page if every background slot is busy.
-    if (
-      this.pool.size >= this.limit &&
-      !foregroundWillEvict &&
-      !this.views.some(view => view !== this.foreground && (!this.isUsable(view) || !view.protected()))
-    ) {
+    // Refuse rather than evict a protected page if no idle slot will remain after committing the new view.
+    if (this.protectedSurvivors(key) >= this.limit) {
       throw new Error("All background Hub views are busy");
     }
     const view = await create();

@@ -468,3 +468,43 @@ func TestCachedInvalidatesOnBackwardClockStep(t *testing.T) {
 		t.Fatalf("backward clock step reused cached miss: calls=%d", calls)
 	}
 }
+
+func TestOpaqueLookupResolveNilCacheConcurrentRace(t *testing.T) {
+	legacy, home := opaqueTestHomes(t)
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	old := now.AddDate(0, 0, -30)
+	writeOpaqueRollout(t, home, opaqueRemoteRaw, "/wanted", old, old)
+	wantPath := opaqueRolloutPath(t, home, opaqueRemoteRaw)
+	if wantPath == "" {
+		t.Fatal("written rollout not globbed")
+	}
+	hitID := codexhome.SourceID(home, opaqueRemoteRaw, legacy)
+	missID := codexhome.SourceID(home, "bbbbbbbb-0000-4000-8000-000000000000", legacy)
+
+	var mu sync.Mutex
+	lookup := NewOpaqueLookup(nil, &mu, WithOpaqueClock(func() time.Time { return now }))
+	scan := func(h string) ([]string, bool) { return lookup.ScanPatterns(h), false }
+
+	var wg sync.WaitGroup
+	errs := make(chan string, 16)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			id := hitID
+			want := wantPath
+			if idx%2 == 1 {
+				id = missID
+				want = ""
+			}
+			if got := lookup.Resolve(id, legacy, []string{home}, scan, idx%3 != 0); got != want {
+				errs <- got
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for got := range errs {
+		t.Fatalf("unexpected concurrent Resolve result: %q", got)
+	}
+}

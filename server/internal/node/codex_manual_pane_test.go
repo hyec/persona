@@ -30,12 +30,8 @@ func TestManualCodexPaneOwnsItsFirstConversation(t *testing.T) {
 	const next = "01a19a00-0000-7000-8000-0000000000f2"
 	yesterday := time.Now().Add(-18 * time.Hour)
 	path := writeWaitRollout(t, home, cwd, old, yesterday, "Earlier prompt")
-	if err := os.Chtimes(path, yesterday, yesterday); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, ".codex", "session_index.jsonl"), []byte(`{"id":"`+old+`","thread_name":"Yesterday's notes"}`+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Chtimes(path, yesterday, yesterday))
+	mustNoErr(t, os.WriteFile(filepath.Join(home, ".codex", "session_index.jsonl"), []byte(`{"id":"`+old+`","thread_name":"Yesterday's notes"}`+"\n"), 0600))
 	snapshotOf := func(id string, live bool) {
 		var agents []any
 		if live {
@@ -68,13 +64,9 @@ func TestManualCodexPaneOwnsItsFirstConversation(t *testing.T) {
 	items := func(id string) string {
 		t.Helper()
 		reply, err := request(t, n, "session.items", map[string]any{"session_id": id})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		data, err := json.Marshal(reply["items"])
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return string(data)
 	}
 	if page := items(waiting.SessionID); page != "[]" {
@@ -121,9 +113,7 @@ func TestManualCodexPaneNeedsAnUnambiguousThread(t *testing.T) {
 		writeWaitRollout(t, home, cwd, id, time.Now().Add(-18*time.Hour), "Earlier work")
 	}
 	index := `{"id":"` + first + `","thread_name":"Release review"}` + "\n" + `{"id":"` + second + `","thread_name":"Release review"}` + "\n"
-	if err := os.WriteFile(filepath.Join(home, ".codex", "session_index.jsonl"), []byte(index), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(home, ".codex", "session_index.jsonl"), []byte(index), 0600))
 	snapshotOf := func(firstID string) {
 		f.reply("session.snapshot", snapshot(nil, nil, []any{
 			agentOf("codex", firstID, proto.StatusIdle, "w1:p2", "w1:t2", "w1", cwd, "Release review | Playground"),
@@ -143,8 +133,8 @@ func TestManualCodexPaneNeedsAnUnambiguousThread(t *testing.T) {
 	if !n.claimCodexThread("w1:p9", first) {
 		t.Fatal("could not reserve a thread for a concurrent app start")
 	}
-	if n.attachCodexWait(context.Background(), a, first, "same thread") {
-		t.Fatal("the manual pane took another start's in-flight claim")
+	if n.attachCodexWait(context.Background(), a, first, "same thread") || n.attachCodexWait(context.Background(), b, reported, "runs in w1:p4") {
+		t.Fatal("a manual pane took another start's in-flight claim, or a thread that runs in another pane")
 	}
 	n.unclaimCodexThread(first)
 	n.panes.Bind(n.paneGrantsLocked(), "w1:p77", first) // a previous app start is remembered for restore, but its tab is closed
@@ -206,12 +196,8 @@ func TestManualCodexPanesKeepTheirIdentityAcrossRefreshAndRestart(t *testing.T) 
 	restarted, _, _ := herdrNode(t)
 	restarted.home, restarted.hosts = home, n.hosts
 	wire, err := json.Marshal(n.state.Sessions)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(wire, &restarted.state.Sessions); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, json.Unmarshal(wire, &restarted.state.Sessions))
 	restarted.panes = boundPanes(restarted.state.panes())
 	restarted.codices = newCodexRegistry()
 	codeHome := filepath.Join(home, ".codex")

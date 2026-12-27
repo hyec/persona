@@ -73,7 +73,7 @@ def publishable_changed_ids(source_commit, head_sha, only_id=None):
         extension_id = parts[1]
         if only_id is not None and extension_id != only_id:
             continue
-        if TEST_PATH.search(path):
+        if TEST_PATH.search("/".join(parts[2:])):
             continue
         changed.add(extension_id)
     return changed
@@ -292,9 +292,29 @@ def check_source(generation, base_ref, body, *, base_catalog=None, prior_payload
     current = sorted((catalog.entry_inventory(entry) for entry in entries), key=lambda e: e["manifest"]["id"])
     if catalog.canonical_json(current) != catalog.canonical_json(expected):
         raise ValueError("generated catalog does not match deterministically resolved source inventory")
+    deferred = catalog.deferred_extensions(generation)
     for entry in entries:
         extension_id = entry["manifest"]["id"]
         previous = prior.get(extension_id)
+        if extension_id in deferred:
+            if len(entry.get("releases", ())) != len(previous.get("releases", ())):
+                raise ValueError(f"{extension_id}: deferred extension must preserve its signed releases")
+            if previous.get("releases"):
+                baseline = catalog.encode(catalog.release_fields(previous))
+                if catalog.encode(catalog.release_fields(entry)) != baseline:
+                    raise ValueError(f"{extension_id}: top-level compatibility release differs from the signed base catalog")
+                if (catalog.canonical_json([r["manifest"] for r in entry["releases"]]) !=
+                        catalog.canonical_json([r["manifest"] for r in previous["releases"]])):
+                    raise ValueError(f"{extension_id}: deferred release manifests differ from the signed base catalog")
+            if "icon" in entry:
+                expected_icon_url = (
+                    previous["icon_url"]
+                    if isinstance(previous, dict) and isinstance(previous.get("icon_url"), str)
+                    else catalog.icon_url(extension_id, entry["icon"], source)
+                )
+                if entry.get("icon_url") != expected_icon_url:
+                    raise ValueError("generated icon_url differs from the signed source commit")
+            continue
         manifest = catalog.current_release(entry)["manifest"]
         expected_fallback = catalog.needs_fallback(manifest, previous)
         if len(entry.get("releases", ())) != int(expected_fallback):
@@ -308,6 +328,14 @@ def check_source(generation, base_ref, body, *, base_catalog=None, prior_payload
             raise ValueError("generated icon_url differs from the signed source commit")
 
 
+def _read_bounded(path, limit=catalog.MAX_CATALOG_BYTES):
+    with pathlib.Path(path).open("rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("catalog exceeds the maximum supported size")
+    return data
+
+
 def check(path=None, *, base_catalog=None, base_signature=None, repository_id=None, base_ref=None):
     try:
         payload, body = catalog.verified(path or NEW)
@@ -316,10 +344,10 @@ def check(path=None, *, base_catalog=None, base_signature=None, repository_id=No
         if not catalog.known_repository_id(repository_id):
             raise ValueError("PR repository is not an approved source or distribution repository")
         if base_catalog is not None:
-            prior, signatures = base_payload(pathlib.Path(base_catalog).read_bytes(), base_signature)
+            prior, signatures = base_payload(_read_bounded(base_catalog), base_signature)
         else:
             prior, signatures = tree_catalog(base_ref)
-        wrapper = catalog.loads(pathlib.Path(path or NEW).read_bytes())
+        wrapper = catalog.loads(_read_bounded(path or NEW))
         if not isinstance(wrapper, dict):
             raise ValueError("catalog envelope must be a JSON object")
         wrapper_signatures = wrapper.get("signatures")

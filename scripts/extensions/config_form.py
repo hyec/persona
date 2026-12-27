@@ -35,6 +35,10 @@ SYSTEMS = ("darwin", "linux", "windows")
 # Mirrors the Hub's plain object-list bounds (nwverse/persona server/internal/extension/kv_migration.go).
 OBJECT_LIST_MOST = 64
 OBJECT_LIST_FIELDS_MOST = 16
+# Mirrors server/internal/proto/session.go EffortWords ("auto" + EffortWords) and modelid.go ValidModelID.
+EFFORT_VALUES = ("auto", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+MODEL_ID_MAX_LEN = 256
+MODEL_ID_RE = re.compile(r"(?:[A-Za-z0-9]|~[A-Za-z0-9])[A-Za-z0-9._/:@\[\]-]*")
 FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}")
 HOSTNAME = re.compile(r"(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
 EMAIL = re.compile(r"[^@\s<>()\[\],;:\"]+@[^@\s<>()\[\],;:\"]+")
@@ -133,6 +137,10 @@ def _json_equal(a, b):
     return a == b
 
 
+def _valid_model_id(v):
+    return isinstance(v, str) and 0 < len(v) <= MODEL_ID_MAX_LEN and MODEL_ID_RE.fullmatch(v) is not None
+
+
 def _valid_uri(v):
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in v):
         return False
@@ -167,6 +175,8 @@ def _check_object_list_bounds(list_raw, item, item_raw, at):
     if not 1 <= len(fields) <= OBJECT_LIST_FIELDS_MOST:
         raise _fail(at + "items.", "properties: from 1 to %d fields" % OBJECT_LIST_FIELDS_MOST)
     for sub in fields:
+        if sub["name"] == "_id":
+            raise _fail(at + "items.properties.", "_id: reserved")
         if sub["type"] in ("object", "array"):
             raise _fail(at + "items.", "properties: scalar fields only")
 
@@ -245,6 +255,8 @@ def _field(name, raw, at, depth, allow_section=True, entry_item=False):
             if not isinstance(c, dict) or "const" not in c or len(c) > 2 or (len(c) == 2 and not isinstance(c.get("title"), str)):
                 raise _fail(at, 'oneOf: only [{"const": …, "title": "…"}] (an enum with labels)')
             f["enum"].append(c["const"])
+    if f["format"] in ("model", "effort") and f["enum"]:
+        raise _fail(at, "format %r cannot be combined with enum or oneOf" % f["format"])
     if t == "array":
         if "items" not in raw:
             raise _fail(at, "items: required")
@@ -352,6 +364,10 @@ def value_error(f, v):
             return "not a host name"
         elif fmt in ("machine", "launcher") and (not v or v.strip() != v):
             return "not a %s name" % fmt
+        elif fmt == "model" and (v.strip() != v or not _valid_model_id(v)):
+            return "not a model name"
+        elif fmt == "effort" and (v.strip() != v or v not in EFFORT_VALUES):
+            return "not an effort level"
     if f.get("enum") is not None and not any(_json_equal(v, choice) for choice in f["enum"]):
         return "not one of its choices"
     return ""
@@ -360,7 +376,17 @@ def value_error(f, v):
 def check_configured(manifest, fields):
     """The hub's checkConfigured: a "config:<field>" network entry names a top-level string field of format uri with no
     default (only the user writes the address it reaches); a secret's hint is one the hub knows."""
-    network = ((manifest.get("permissions") or {}).get("network")) or []
+    permissions = manifest.get("permissions")
+    if permissions is None:
+        network = []
+    elif not isinstance(permissions, dict):
+        raise Refused("permissions: an object")
+    else:
+        network = permissions.get("network")
+        if network is None:
+            network = []
+        elif not isinstance(network, list):
+            raise Refused("permissions.network: a list of host or config entries")
     by_name = {f["name"]: f for f in fields}
     for entry in network:
         if not isinstance(entry, str) or not entry.startswith(CONFIG_NETWORK):
@@ -376,7 +402,16 @@ def check_configured(manifest, fields):
             raise Refused("permissions.network: configuration.%s: the address it reaches is a string of format uri" % field)
         if "default" in f:
             raise Refused("permissions.network: configuration.%s: the address it reaches has a default, but only the user writes it" % field)
-    for s in manifest.get("secrets") or []:
-        hint = s.get("hint", "") if isinstance(s, dict) else ""
-        if hint not in SECRET_HINTS:
+    secrets = manifest.get("secrets")
+    if secrets is None:
+        return
+    if not isinstance(secrets, list):
+        raise Refused("secrets: a list of secret declarations")
+    for s in secrets:
+        if not isinstance(s, dict):
+            raise Refused("secrets: each entry must be an object")
+        hint = s.get("hint", "")
+        if hint is None:
+            hint = ""
+        if not isinstance(hint, str) or hint not in SECRET_HINTS:
             raise Refused("secrets.%s.hint: %r (only %r)" % (s.get("name"), hint, "last4"))

@@ -265,10 +265,10 @@ func TestIdleCloseRetiresReleasedStageAgentUnderDoneGrace(t *testing.T) {
 		},
 	})
 	seen := idleSeen{
-		idlePrimed("box"):         now,
-		{"box", "stage-old"}:      now.Add(-45 * time.Minute),
-		{"box", "stage-cur"}:      now.Add(-45 * time.Minute),
-		{"box", "active-worker"}:  now.Add(-45 * time.Minute),
+		idlePrimed("box"):        now,
+		{"box", "stage-old"}:     now.Add(-45 * time.Minute),
+		{"box", "stage-cur"}:     now.Add(-45 * time.Minute),
+		{"box", "active-worker"}: now.Add(-45 * time.Minute),
 	}
 	s.closeIdleAgents(ctx, taskCloseRefused{}, nil, seen)
 	assertFakeRetired(t, f, "stage-old")

@@ -703,12 +703,19 @@ def _check_requirements(rel_file: str, ext_id: str, text: str) -> list[str]:
 
 def _check_file(root: Path, rel_file: str) -> list[str]:
     parts = rel_file.split("/")
-    if len(parts) < 3 or parts[0] != "extensions":
+    if len(parts) < 2 or parts[0] != "extensions":
+        return []
+    ext_id = parts[1]
+    ext_path = root / "extensions" / ext_id
+    if ext_path.is_symlink():
+        return [
+            f"extensions/{ext_id}: extension root must not be a symlink (target {os.readlink(ext_path)!r})"
+        ]
+    if len(parts) < 3:
         return []
     if any(seg in SKIP_DIRS for seg in parts[2:-1]):
         return []
-    ext_id = parts[1]
-    ext_root = (root / "extensions" / ext_id).resolve()
+    ext_root = ext_path.resolve()
     full_path = root / rel_file
     if full_path.is_symlink():
         try:
@@ -762,10 +769,27 @@ def scan_root(root: Path, only_files: list[str] | None = None) -> tuple[list[str
     if not ext_root.is_dir():
         return [], 0
     for ext_dir in sorted(ext_root.iterdir()):
+        if ext_dir.is_symlink():
+            rel = ext_dir.relative_to(root).as_posix()
+            checked += 1
+            problems.append(
+                f"{rel}: extension root must not be a symlink (target {os.readlink(ext_dir)!r})"
+            )
+            continue
         if not ext_dir.is_dir():
             continue
         for dp, dirs, files in os.walk(ext_dir):
-            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+            kept_dirs = []
+            for d in sorted(dirs):
+                full_d = Path(dp) / d
+                if full_d.is_symlink():
+                    rel = full_d.relative_to(root).as_posix()
+                    checked += 1
+                    problems.extend(_check_file(root, rel))
+                    continue
+                if d not in SKIP_DIRS:
+                    kept_dirs.append(d)
+            dirs[:] = kept_dirs
             for fn in sorted(files):
                 rel = (Path(dp) / fn).relative_to(root).as_posix()
                 checked += 1

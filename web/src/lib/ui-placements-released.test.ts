@@ -507,6 +507,15 @@ describe("Web secondary placement projectors (placements = undefined) vs ui-plac
       "core/usage.task-outcomes.nature-filter": res.natureVisible,
       "core/usage.task-outcomes.type-filter": res.typeFilterVisible,
       "core/usage.task-outcomes.open-detail": res.openDetailVisible,
+      "core/usage.task-outcomes.project": res.projectVisible,
+      "core/usage.task-outcomes.model": res.modelVisible,
+      "core/usage.task-outcomes.sort": res.sortVisible,
+      "core/usage.task-outcomes.focus": res.focusVisible,
+      "core/usage.task-outcomes.search": res.searchVisible,
+      "core/usage.task-outcomes.rework": res.reworkVisible,
+      "core/usage.task-outcomes.order": res.orderVisible,
+      "core/usage.task-outcomes.reset": res.resetVisible,
+      "core/usage.task-outcomes.original": res.originalVisible,
     });
     const lim = projectTaskOutcomes(limitProbe, formFactor);
     assertObservedCountRule(gen.count_rule, lim.filterAllVisible && lim.openDetailVisible ? "none" : "truncate");

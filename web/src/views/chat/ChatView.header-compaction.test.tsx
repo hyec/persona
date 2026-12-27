@@ -260,7 +260,7 @@ describe("ChatView inline runtime status", () => {
   it("swaps the idle direction pill for a neutral title icon only while the project workspace trial is on", async () => {
     const slot = document.createElement("span");
     document.body.append(slot);
-    const idle = { ...directionSession, status: "idle", state: "idle" };
+    const idle: Session = { ...directionSession, status: "idle", state: "idle" };
     try {
       // Default off: the idle summary pill stays.
       await act(async () => {

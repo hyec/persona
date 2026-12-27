@@ -2,7 +2,10 @@ package placement
 
 import (
 	"context"
+	"slices"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 const (
@@ -75,4 +78,79 @@ func ClampWake(current, candidate time.Duration) time.Duration {
 		return candidate
 	}
 	return current
+}
+
+type assignBudgetKey struct{}
+
+type assignBudgetState struct {
+	parent context.Context
+	budget time.Duration
+}
+
+// AssignBudgetContext bounds one placement assignment's RPC probes while retaining the
+// parent request context for the final CAS commit.
+func AssignBudgetContext(ctx context.Context, budget time.Duration) (context.Context, context.CancelFunc, time.Duration) {
+	if state, ok := ctx.Value(assignBudgetKey{}).(assignBudgetState); ok {
+		return ctx, func() {}, state.budget
+	}
+	bounded, cancel := context.WithTimeout(ctx, budget)
+	state := assignBudgetState{parent: ctx, budget: budget}
+	return context.WithValue(bounded, assignBudgetKey{}, state), cancel, budget
+}
+
+// AssignRequestContext recovers the unbounded request context captured by AssignBudgetContext.
+func AssignRequestContext(ctx context.Context) context.Context {
+	if state, ok := ctx.Value(assignBudgetKey{}).(assignBudgetState); ok {
+		return state.parent
+	}
+	return ctx
+}
+
+// ClampDeferTime normalizes a scheduler defer timestamp into [now+minWait, now+maxWait],
+// defaulting to now+defaultWait when nextAt is zero.
+func ClampDeferTime(now, nextAt time.Time, minWait, maxWait, defaultWait time.Duration) time.Time {
+	if nextAt.IsZero() {
+		return now.Add(defaultWait)
+	}
+	nextAt = nextAt.UTC()
+	if minAt := now.Add(minWait); nextAt.Before(minAt) {
+		return minAt
+	}
+	if maxAt := now.Add(maxWait); nextAt.After(maxAt) {
+		return maxAt
+	}
+	return nextAt
+}
+
+// CloneConstraints returns a defensive copy of in so placement responses never alias live plan slices.
+func CloneConstraints(in *assistantwire.PlacementConstraints) *assistantwire.PlacementConstraints {
+	if in == nil {
+		return nil
+	}
+	cp := *in
+	cp.Capabilities = slices.Clone(cp.Capabilities)
+	cp.CandidateMachines = slices.Clone(cp.CandidateMachines)
+	cp.RequiredCLIs = slices.Clone(cp.RequiredCLIs)
+	return &cp
+}
+
+// ResolvePendingBatchMetadata extracts normalized (version, batchID, batchSize, batchIdx, fallbackAt, lastReason)
+// from an optional placement wait record.
+func ResolvePendingBatchMetadata(planID string, nextAt time.Time, version int, batchID string, batchSize, batchIdx int, fallbackAt time.Time, lastReason string, hasWait bool) (int, string, int, int, time.Time, string) {
+	if !hasWait {
+		return 1, planID, 1, 0, nextAt, ""
+	}
+	if version <= 0 {
+		version = 1
+	}
+	if batchID == "" {
+		batchID = planID
+	}
+	if batchSize <= 0 {
+		batchSize = 1
+	}
+	if fallbackAt.IsZero() {
+		fallbackAt = nextAt
+	}
+	return version, batchID, batchSize, batchIdx, fallbackAt, lastReason
 }

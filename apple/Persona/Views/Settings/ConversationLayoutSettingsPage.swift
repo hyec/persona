@@ -7,6 +7,7 @@ struct ConversationLayoutSettingsPage: View {
     @Environment(AppModel.self) private var model
     @State private var showRecommendationSheet = false
     @State private var showTimelineSheet = false
+    @State private var showCompactFocusSheet = false
     @State private var undoNotice: String?
     @StoredValue("layoutRecommendation.ignored.ios:compact") private var ignoredIPhone = ""
     @StoredValue("layoutRecommendation.ignored.ios:regular") private var ignoredIPad = ""
@@ -17,18 +18,23 @@ struct ConversationLayoutSettingsPage: View {
         let editor = reader?.editor(in: ConversationHeaderPlacement.region.id)
         SettingsForm {
             Section {
-                if let reader, let editor {
-                    let plan = reader.recommendationUpdatePlan
-                    if editor.status == .ready, plan.available, !plan.changes.isEmpty,
-                       ignoredDigest(scope: scope) != plan.recommendationDigest {
-                        recommendationUpdateRow(plan: plan)
+                if let reader, let editor, reader.planSupported, let plan = reader.recommendationPlan,
+                   editor.status == .ready, plan.hasAnyChanges,
+                   reader.recommendationDigest.isEmpty || ignoredDigest(scope: scope) != reader.recommendationDigest {
+                    recommendationUpdateRow(plan: plan)
+                    if !reader.recommendationDigest.isEmpty {
                         Button {
-                            dismiss(plan.recommendationDigest, scope: scope)
+                            dismiss(reader.recommendationDigest, scope: scope)
                         } label: {
                             Text("Ignore This Version").lineLimit(1)
                         }
                         .accessibilityIdentifier("layout-recommendation-ignore")
                     }
+                }
+                if let reader, let editor, reader.planSupported,
+                   editor.status == .ready,
+                   reader.presets.contains(where: { $0.id == .compactFocus }) {
+                    compactFocusPresetRow()
                 }
                 if let reader, let editor, let undo = reader.protectedUndo {
                     protectedUndoRow(reader: reader, undo: undo, editor: editor)
@@ -129,6 +135,11 @@ struct ConversationLayoutSettingsPage: View {
                 TimelineLayoutSettingsSheet(reader: reader)
             }
         }
+        .sheet(isPresented: $showCompactFocusSheet) {
+            if let reader = model.hub?.uiPlacementEditor {
+                LayoutPresetSheet(reader: reader, presetId: .compactFocus)
+            }
+        }
         .onChange(of: reader?.protectedUndo) { _, undo in
             if undo != nil { undoNotice = nil }
         }
@@ -147,7 +158,41 @@ struct ConversationLayoutSettingsPage: View {
         showRecommendationSheet = true
     }
 
-    private func recommendationUpdateRow(plan: UIPlacementRecommendationPlan) -> some View {
+    private func openCompactFocusPreset() {
+        showCompactFocusSheet = true
+    }
+
+    private func compactFocusPresetRow() -> some View {
+        Button {
+            openCompactFocusPreset()
+        } label: {
+            HStack(spacing: Theme.Space.s) {
+                ThemedIcon(Theme.Icon.ai)
+                    .foregroundStyle(Theme.accent)
+                    .scaledFrame(width: Theme.Size.iconS)
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text("Compact Focus Preset [Interface Layout]")
+                        .foregroundStyle(Color.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Preview and apply the server-curated focused layout preset. [Interface Layout]")
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: Theme.Space.s)
+                ThemedIcon(Theme.Icon.disclosure)
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .tapTargetHeight()
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("layout-preset-compact-focus")
+    }
+
+    private func recommendationUpdateRow(plan: UIPlacementPlan) -> some View {
         let summary = summaryText(plan)
         return Button {
             expand()
@@ -180,11 +225,12 @@ struct ConversationLayoutSettingsPage: View {
         .accessibilityIdentifier("layout-recommendation-update")
     }
 
-    private func summaryText(_ plan: UIPlacementRecommendationPlan) -> String {
-        var parts = [String(localized: "\(plan.changes.count) changes"),
+    private func summaryText(_ plan: UIPlacementPlan) -> String {
+        var parts = [String(localized: "\(plan.totalChangeCount) changes"),
                      String(localized: "Ready to apply: \(plan.safeCount)")]
-        if plan.overrideCount > 0 {
-            parts.append(String(localized: "Custom settings kept: \(plan.overrideCount)"))
+        let customCount = plan.overrideCount + plan.dormantCount
+        if customCount > 0 {
+            parts.append(String(localized: "Custom settings kept: \(customCount)"))
         }
         return parts.joined(separator: " · ")
     }
@@ -620,6 +666,7 @@ struct LayoutPlacementStatus: View {
             switch editor?.feedback {
             case .conflict: String(localized: "The layout changed. Review the latest setting and try again.")
             case .saveFailed: String(localized: "Your change could not be confirmed. Try again.")
+            case .tooLarge: String(localized: "Too many layout changes to save at once. Select fewer changes and try again.")
             case nil: nil
             }
         }

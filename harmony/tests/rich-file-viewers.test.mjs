@@ -467,3 +467,35 @@ test('HTMLFileResources handles unquoted self-closing attributes, unnormalized b
   assert.ok(res.html.includes('<img src="data:image/png;base64,iVBORw=="/>'), res.html);
   assert.equal(res.html.match(/data:image\/png;base64,iVBORw==/g)?.length, 2, res.html);
 });
+
+test('HTMLFileResources respects quoted attribute boundaries, preserves stylesheet/import media queries, and supports spaced @import paths', async () => {
+  const enc = new TextEncoder();
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+  const files = new Map([
+    ['/site/real.png', pngBytes],
+    ['/site/wrong.png', new Uint8Array([0, 0, 0, 0])],
+    ['/site/print.css', enc.encode('.only-print { display: block; }')],
+    ['/site/my styles/dark.css', enc.encode('body { background: #111; }')],
+    ['/site/main.css', enc.encode('@import "my styles/dark.css" (prefers-color-scheme: dark); @import url("print.css") print;')]
+  ]);
+
+  const html = [
+    '<link rel="stylesheet" media="print" href="print.css">',
+    '<link rel="stylesheet" href="main.css">',
+    '<img alt="fallback src=\'wrong.png\'" src="real.png">'
+  ].join('\n');
+
+  const res = await inlineHTMLFileResources(html, '/site', async (path) => files.get(path));
+  assert.equal(res.loaded, 4, res.html);
+  assert.equal(res.missing, 0, res.html);
+  // Quoted attribute value containing "src='...'" must remain untouched while the real src is inlined.
+  assert.ok(
+    res.html.includes('<img alt="fallback src=\'wrong.png\'" src="data:image/png;base64,iVBORw==">'),
+    res.html
+  );
+  // <link media="print"> preserves media on the replacement <style> tag.
+  assert.ok(res.html.includes('<style media="print">\n.only-print { display: block; }\n</style>'), res.html);
+  // Quoted @import paths with spaces load and preserve their media query via @media.
+  assert.ok(res.html.includes('@media (prefers-color-scheme: dark) {\nbody { background: #111; }\n}'), res.html);
+  assert.ok(res.html.includes('@media print {\n.only-print { display: block; }\n}'), res.html);
+});

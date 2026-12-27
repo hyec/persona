@@ -293,9 +293,6 @@ func (l *OpaqueLookup) newestFirst(paths []string) []string {
 // negative answer, for the same reason. The scanner reports per-home probe
 // failure; an unavailable home leaves no cached miss.
 func (l *OpaqueLookup) Resolve(id, legacy string, homes []string, scan OpaqueScanner, cacheEnabled bool) string {
-	if l.cache == nil {
-		l.cache = map[string]OpaqueEntry{}
-	}
 	key := OpaqueHomeKey(legacy, homes)
 	stamp := l.StampForHomes(homes)
 	if cacheEnabled {
@@ -370,7 +367,7 @@ func (l *OpaqueLookup) remember(id, key, home string, paths []string, stamp []in
 	if l.cache == nil {
 		l.cache = map[string]OpaqueEntry{}
 	}
-	if len(l.cache) >= l.max {
+	if l.max > 0 && len(l.cache) >= l.max {
 		clear(l.cache)
 	}
 	l.cache[id] = OpaqueEntry{

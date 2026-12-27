@@ -218,30 +218,33 @@ func (b *PaneBook) RestoreWait(w *Wait) {
 	}
 }
 
-// DropWait ends w, whose Codex left the pane before it had a thread, with the pane's binding to its id and the grant.
-func (b *PaneBook) DropWait(grants PaneGrants, w *Wait) {
-	if r := b.rows[w.pane]; r.wait == w {
-		r.wait = nil
-		b.put(w.pane, r)
-	}
-	b.ReleaseIf(grants, w.pane, w.id)
-}
-
-// CanPromote says whether w may become thread now: this very row still waits, its pane is still bound to it, and no
-// other pane has the thread. For a manual row that is another manual pane or a start's claim, for a row of Persona's
-// own only a claim. Neither looks at the bindings, as Claim does: one can be a closed tab's, kept for its restore, and
-// would shut out the pane that runs the thread now.
-func (b *PaneBook) CanPromote(w *Wait, thread string) bool {
-	if r := b.rows[w.pane]; r.wait != w || r.session != w.id {
+// DropWait ends w, whose Codex left the pane before it had a thread, with the pane's binding to its id and the grant. It
+// returns whether it did: when w does not wait any more nothing changes, for the binding to its id is then another
+// row's, made again after a restart or a clear that failed.
+func (b *PaneBook) DropWait(grants PaneGrants, w *Wait) bool {
+	r := b.rows[w.pane]
+	if r.wait != w {
 		return false
 	}
-	return (!w.manual || !elsewhere(b.Manuals(), w.pane, thread)) && !b.claimedElsewhere(w.pane, thread)
+	r.wait = nil
+	b.put(w.pane, r)
+	b.ReleaseIf(grants, w.pane, w.id)
+	return true
 }
 
 // Promote gives w's pane to the thread its Codex turned out to run, and the row's grant with it; requests that name the
-// row reach the thread from now on. The caller has asked CanPromote under the same lock.
-func (b *PaneBook) Promote(grants PaneGrants, w *Wait, thread string, now time.Time) {
+// row reach the thread from now on. runsIn is the pane where the last scan saw the thread run, "" for none.
+//
+// It returns whether it did, and changes nothing unless this very row still waits, its pane is still bound to it, and no
+// other pane has the thread. That is the pane it runs in or a start's claim, and for a manual row another manual pane
+// too. The bindings do not count, as they do for Claim: one can be a closed tab's, kept for its restore, and would shut
+// out the pane that runs the thread now.
+func (b *PaneBook) Promote(grants PaneGrants, w *Wait, thread, runsIn string, now time.Time) bool {
 	r := b.rows[w.pane]
+	if r.wait != w || r.session != w.id || runsIn != "" && runsIn != w.pane || b.claimedElsewhere(w.pane, thread) ||
+		w.manual && elsewhere(b.Manuals(), w.pane, thread) {
+		return false
+	}
 	r.session, r.wait = thread, nil
 	if w.manual {
 		r.manual = thread
@@ -257,6 +260,7 @@ func (b *PaneBook) Promote(grants PaneGrants, w *Wait, thread string, now time.T
 		b.attached = map[string]attached{}
 	}
 	b.attached[w.id] = attached{thread: thread, at: now}
+	return true
 }
 
 // Attached is the thread the waiting row id became, "" while it waits and for any other id.

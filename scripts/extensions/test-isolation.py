@@ -516,6 +516,39 @@ class ExtensionIsolationTests(unittest.TestCase):
                     for sub in expected_substrings:
                         self.assertTrue(any(sub in p for p in probs), f"{name}: missing {sub!r} in {probs}")
 
+    def test_directory_and_extension_root_symlink_escapes_rejected(self):
+        self.write("server/internal/hub.go", "package internal\n")
+        self.write("extensions/beta/pkg.go", "package beta\n")
+        self.write("extensions/alpha/testdata/ok.txt", "ok\n")
+        self.write("extensions/alpha/main.go", "package main\n")
+
+        # Internal directory symlink (like imessage/internal/imessage/testdata -> ../../testdata) is allowed.
+        internal_link = self.root / "extensions/alpha/internal/sub/testdata"
+        internal_link.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink("../../testdata", internal_link)
+        self.assertEqual(self.scan(), [])
+
+        # Directory symlink escaping to server/ or sibling extension must be rejected even under SKIP_DIRS names.
+        server_link = self.root / "extensions/alpha/linked_server"
+        os.symlink("../../server", server_link)
+        sibling_link = self.root / "extensions/alpha/internal/testdata"
+        os.symlink("../../beta", sibling_link)
+        probs = self.scan()
+        self.assertEqual(len(probs), 2, probs)
+        self.assertTrue(any("linked_server" in p and "escapes extensions/alpha/" in p for p in probs), probs)
+        self.assertTrue(any("internal/testdata" in p and "escapes extensions/alpha/" in p for p in probs), probs)
+
+        server_link.unlink()
+        sibling_link.unlink()
+
+        # Extension root itself as a symlink must be rejected in both full and incremental scans.
+        ext_root_link = self.root / "extensions/gamma"
+        os.symlink("../../server", ext_root_link)
+        probs = self.scan()
+        self.assertTrue(any("extensions/gamma" in p and "must not be a symlink" in p for p in probs), probs)
+        inc_probs, _ = iso.scan_root(self.root, only_files=["extensions/gamma/internal/hub.go"])
+        self.assertTrue(any("extensions/gamma" in p and "must not be a symlink" in p for p in inc_probs), inc_probs)
+
 
 if __name__ == "__main__":
     unittest.main()

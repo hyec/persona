@@ -1076,6 +1076,8 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			return nil, err
 		}
 		return map[string]any{}, s.ChannelReceive(ctx, p)
+	case assistantwire.MethodChannelPress:
+		return s.ChannelPress(ctx, decode)
 	case assistantwire.MethodFeishuMessage:
 		var p FeishuMessage
 		if err := decode(&p); err != nil {

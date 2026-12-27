@@ -57,9 +57,10 @@ func Channel() wire.ChannelItem {
 	}
 }
 
-// Hub delivers owner messages to Persona via channel.receive.
+// Hub delivers owner messages (channel.receive) and button presses (channel.press) to Persona.
 type Hub interface {
 	Receive(ctx context.Context, m wire.ChannelMessage) error
+	Press(ctx context.Context, p wire.ChannelPressParams) (wire.ChannelPressResult, error)
 }
 
 // Secrets loads, saves, and deletes the hub-encrypted connector secret.
@@ -71,8 +72,10 @@ type Secrets interface {
 
 // Options configures a Bot instance.
 type Options struct {
-	Hub       Hub
-	Lang      string
+	Hub  Hub
+	Lang string
+	// Buttons: the channel declares asks: buttons, so questions come with buttons and their presses are asked for.
+	Buttons   bool
 	BaseURL   string
 	NewClient func(token, proxy string) (*Client, error)
 	Now       func() time.Time
@@ -212,6 +215,14 @@ func (b *Bot) isCurrentSession(gen uint64, creds *credentials) bool {
 	return b.sessionGen == gen && b.st.Creds != nil && b.st.Creds.Token == creds.Token && b.st.Creds.ChatID == creds.ChatID && b.st.Creds.OwnerID == creds.OwnerID
 }
 
+// kinds are the updates the bot asks for besides messages.
+func (b *Bot) kinds() []string {
+	if b.opt.Buttons {
+		return []string{"callback_query"}
+	}
+	return nil
+}
+
 // Run polls Telegram updates whenever a bound bot token is present.
 func (b *Bot) Run(ctx context.Context) {
 	if err := b.load(ctx); err != nil {
@@ -285,7 +296,7 @@ func (b *Bot) Run(ctx context.Context) {
 		b.pollCancel = pollCancel
 		b.mu.Unlock()
 
-		updates, err := c.GetUpdates(pollCtx, offset, 25)
+		updates, err := c.GetUpdates(pollCtx, offset, 25, b.kinds()...)
 		pollCancel()
 		b.mu.Lock()
 		if b.sessionGen == gen {
@@ -338,6 +349,9 @@ func (b *Bot) Run(ctx context.Context) {
 			}
 			if upd.Message != nil {
 				b.handleMessage(ctx, c, *creds, *upd.Message)
+			}
+			if b.opt.Buttons && upd.CallbackQuery != nil {
+				b.handleCallback(ctx, c, *creds, *upd.CallbackQuery)
 			}
 		}
 	}

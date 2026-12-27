@@ -504,6 +504,11 @@ approval. Older nodes keep their ordinary per-command confirmations. No approval
     timeline from layout and recommendation, and the Hub answers 503 `ui_placements_unavailable` when the owner
     cannot serve it. It shares the revision and invalidations with `ui_placements_v1`, and adoption uses the
     selected view's recommendation digest.
+  - `ui_placements_timeline_v2` only beside `ui_placements_v1`, while the same live connection of the public layout
+    owner names it in its `manager.hello` capabilities; the default Manager's list and extension reports cannot add
+    it. Clients then send `take_over_timeline` on PATCH of `/api/v1/navigation/placements?timeline=1` to move the
+    legacy background fold to the shared timeline. It must be the first operation in its batch, and only timeline
+    edits may follow it. A timeline that is already adopted answers 409 `revision_conflict` with `reread: true`.
   - `ui_placements_composer_slots_v1` only beside `ui_placements_entry_presentation_v1` and `ui_placements_v1`,
     while the same live connection of the public layout owner names it in its `manager.hello` capabilities; the
     default Manager's list and extension reports cannot add it (#28869). Clients that want the left and right
