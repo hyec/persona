@@ -876,8 +876,11 @@ final class AppModel {
     @ObservationIgnored private var collaborationRolesAppliedSequence = 0
     @ObservationIgnored private var assistantRoleSnapshotSequence = 0
     @ObservationIgnored private var assistantRoleSnapshotApplied = 0
-    /// Per-manager pending optimistic state for ordinary conversation pins and direction-to-pin conversions (#31269).
+    /// Per-manager pending optimistic state for ordinary conversation pins, direction-to-pin conversions (#31269),
+    /// and unified pin ↔ sidebar tag group transitions (#45539).
     private(set) var conversationPinsPending = ConversationPinsPending()
+    /// Per-manager pending optimistic state for sidebar conversation groups and per-chat tag overrides (#45539).
+    private(set) var conversationGroupsPending = ConversationGroupsPending()
     @ObservationIgnored private(set) lazy var modelRoles = ModelRolesModel { [weak self] in
         guard let self, let manager = self.collaborationRolesManager else { return nil }
         return self.api?.manager(manager)
@@ -2333,8 +2336,12 @@ final class AppModel {
     /// One request wherever cards are aggregated. `pendingInteractions` also retains display copies for conversations.
     var aggregatePendingInteractions: [Interaction] { pendingInteractions.filter { !$0.isDisplayMirror } }
 
-    /// The hub-level group's Persona conversations (each hub has its own Persona), newest first.
-    var assistantConversations: [Session] { assistantLists(for: hub?.group ?? "").open }
+    /// The hub-level group's Persona conversations (each hub has its own Persona), newest first, with any in-flight
+    /// per-manager optimistic conversation-group tag overrides applied (#45539).
+    var assistantConversations: [Session] {
+        let open = assistantLists(for: hub?.group ?? "").open
+        return conversationGroupsPending.effectiveSessions(open, in: conversationOrderScope)
+    }
 
     /// The archived ones (Archived), newest first.
     var archivedConversations: [Session] { assistantLists(for: hub?.group ?? "").archived }
@@ -2468,6 +2475,9 @@ final class AppModel {
                 (!api.config.isDemo && (hub?.surfaceCapabilitiesConfig == nil || hubFeatures.contains("sessions_list")))
             if usesSummaries, !st.conversations.isEmpty, !sessionLists.hasCompleteSessions(api.group) {
                 landSessionSummaries(api.stamp(st.conversations), group: api.group)
+            } else if !st.conversations.isEmpty {
+                // Keep authoritative tags from `GET /api/v1/assistant` synchronized onto held session rows (#45539).
+                syncConversationTags(from: st.conversations, group: api.group)
             }
             // Only on the very first launch: after New Chat the key exists but is empty, and the home page stays.
             let neverChosen = UserDefaults.standard.object(forKey: "assistant.current") == nil
@@ -2605,8 +2615,155 @@ final class AppModel {
         return heldSessionKeys(group: group).contains { $0.sessionID == id && latest($0)?.unlisted == true }
     }
 
-    /// Pins a conversation for navigation (#31269, #32533). When `conversationPinsOrthogonal == true`, active
-    /// conversation-backed direction leads can be pinned identically to ordinary chats without altering supervision.
+    /// Whether the currently shown hub and manager support atomic conditional sidebar conversation group writes (#25940, #45539).
+    var conversationGroupsEditable: Bool { assistantConfig?.conversationGroupsConditional == true }
+
+    /// Effective sidebar conversation groups for the shown manager, including any in-flight optimistic group creation (#45539).
+    var sidebarConversationGroups: [ConversationGroup] {
+        let saved = assistantConfig?.sidebarGroups ?? []
+        return conversationGroupsPending.effectiveGroups(saved, in: conversationOrderScope)
+    }
+
+    /// Whether a sidebar conversation group write is currently in flight for the shown manager.
+    var isConversationGroupWritePending: Bool {
+        conversationGroupsPending.isPending(in: conversationOrderScope)
+    }
+
+    /// The custom sidebar group tag `session` currently belongs to (nil for pinned, archived, deleted, or ungrouped chats).
+    func sidebarGroupTag(for session: Session) -> String? {
+        guard session.archived != true, session.deleted != true, !isConversationPinned(session.sessionID) else { return nil }
+        let tags = conversationGroupsPending.effectiveTags(session.tags, for: session.sessionID, in: conversationOrderScope)
+        return ConversationGroups.groupOf(tags, in: sidebarConversationGroups)
+    }
+
+    /// Whether `session` can be moved into or out of a custom sidebar group (#45539):
+    /// pinned chats are eligible directly without unpinning first; main chat, background supervisor,
+    /// archived/deleted/unlisted chats, and hidden scheduled-task chats stay out.
+    func canEditConversationGroup(_ session: Session, tasks: AssistantTaskChats = .none) -> Bool {
+        guard conversationGroupsEditable, !session.unlisted,
+              session.archived != true, session.deleted != true,
+              !session.sessionID.isEmpty,
+              session.sessionID != assistantConfig?.main,
+              !isBackgroundSupervisor(session.sessionID),
+              !session.isAsideChat, session.listedInAgents != true else { return false }
+        if !recentTaskChats, AutoConversations.source(of: session, tasks: tasks) == .task { return false }
+        if !conversationPinsOrthogonal, assistantLeaders.contains(session.sessionID) { return false }
+        return true
+    }
+
+    /// Synchronizes authoritative conversation `tags` from `GET /api/v1/assistant` onto live session rows so sidebar
+    /// grouping and delete protection reflect confirmed group writes immediately even before the next WS session push.
+    private func syncConversationTags(from conversations: [Session], group: String) {
+        var tagsByID: [String: [String]?] = [:]
+        for row in conversations where !row.sessionID.isEmpty {
+            tagsByID[row.sessionID] = row.tags
+        }
+        guard !tagsByID.isEmpty else { return }
+        var changed = false
+        for (ref, var list) in sessionsByMachine where ref.group == group {
+            var refChanged = false
+            for idx in list.indices {
+                let id = list[idx].sessionID
+                guard let authoritative = tagsByID[id] else { continue }
+                if list[idx].tags != authoritative {
+                    list[idx].tags = authoritative
+                    refChanged = true
+                }
+            }
+            if refChanged {
+                sessionsByMachine[ref] = list
+                changed = true
+            }
+        }
+        if changed { relistAssistant() }
+    }
+
+    /// Applies updated `tags` for conversation `id` on held session rows and `assistantConfig.conversations`
+    /// once a hub write is confirmed.
+    private func applyConfirmedConversationTags(_ tags: [String]?, for id: String, group: String) {
+        let normalized: [String]? = (tags?.isEmpty == false) ? tags : nil
+        for (ref, var list) in sessionsByMachine where ref.group == group {
+            var refChanged = false
+            for idx in list.indices where list[idx].sessionID == id {
+                if list[idx].tags != normalized {
+                    list[idx].tags = normalized
+                    refChanged = true
+                }
+            }
+            if refChanged { sessionsByMachine[ref] = list }
+        }
+        if var cfg = assistantConfig, let idx = cfg.conversations.firstIndex(where: { $0.sessionID == id }) {
+            cfg.conversations[idx].tags = normalized
+            assistantConfig = cfg
+        }
+        relistAssistant()
+    }
+
+    /// Moves `session` into `group` (empty string removes it from its current sidebar group) via
+    /// `PUT /api/v1/assistant/conversations/{id}/group` with CAS `expected_conversation_groups` (#45539).
+    /// Moving a pinned chat atomically unpins and groups it on the hub, mirrored optimistically with full rollback on error.
+    @discardableResult
+    func moveConversationToGroup(_ session: Session, group rawGroup: String, color: String? = nil) async -> Bool {
+        let id = session.sessionID
+        guard !isUnlistedConversation(id) else { return false }
+        guard let api, conversationGroupsEditable, !id.isEmpty,
+              id != assistantConfig?.main, !isBackgroundSupervisor(id),
+              session.archived != true, session.deleted != true else { return false }
+        let scope = conversationOrderScope
+        guard !conversationGroupsPending.isPending(in: scope) else { return false }
+        let expected = assistantConfig?.sidebarGroups ?? []
+        let target = rawGroup.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentTags = conversationGroupsPending.effectiveTags(session.tags, for: id, in: scope)
+        let created = !target.isEmpty && !expected.contains(where: { ExactText($0.tag) == ExactText(target) })
+        if created {
+            if case .failure(let validation) = ConversationGroups.validateNewGroup(name: target, existing: expected, chatTags: currentTags) {
+                toast = Toast(validation.localizedDescription, style: .error)
+                Haptics.error()
+                return false
+            }
+        }
+        let chosenColor = created ? (color ?? ConversationGroups.nextColor(expected)) : nil
+        let nextGroups = created ? expected + [ConversationGroup(tag: target, color: chosenColor ?? ConversationGroups.nextColor(expected))] : expected
+        let nextTags = ConversationGroups.movedTags(currentTags, groups: expected, to: target)
+        let wasPinned = isConversationPinned(id)
+
+        let groupToken = conversationGroupsPending.begin(groups: created ? nextGroups : nil, id: id, tags: nextTags, in: scope)
+        let pinToken = wasPinned ? conversationPinsPending.begin(.unpin, id: id, in: scope) : nil
+        Haptics.tap()
+        do {
+            _ = try await api.moveConversationToGroup(
+                id,
+                group: target,
+                color: chosenColor,
+                expected: expected,
+                opID: UUID()
+            )
+            if showsPage(of: api), var cfg = assistantConfig {
+                if created { cfg.conversationGroups = nextGroups }
+                if wasPinned { cfg.pinnedConversations.removeAll { $0.conversationId == id } }
+                assistantRoleSnapshotSequence &+= 1
+                assistantConfig = cfg
+                applyConfirmedConversationTags(nextTags, for: id, group: api.group)
+            }
+            conversationGroupsPending.finish(token: groupToken, in: scope)
+            if let pinToken { conversationPinsPending.finish(id: id, token: pinToken, in: scope) }
+            if showsPage(of: api) {
+                await refreshAssistant()
+                await refreshDirectionTree(api, followLeaders: false)
+            }
+            return true
+        } catch {
+            conversationGroupsPending.finish(token: groupToken, in: scope)
+            if let pinToken { conversationPinsPending.finish(id: id, token: pinToken, in: scope) }
+            if showsPage(of: api), Self.shouldRefreshAfterPinError(error) { await refreshAssistant() }
+            show(error)
+            return false
+        }
+    }
+
+    /// Pins a conversation for navigation (#31269, #32533, #45539). When `conversationPinsOrthogonal == true`, active
+    /// conversation-backed direction leads and sidebar-grouped conversations can be pinned directly; pinning a
+    /// grouped conversation atomically removes its previous custom group tag on the hub while preserving resident status.
     /// Applies optimistic state scoped to the selected manager and rolls back on failure.
     func pinConversation(_ id: String, machineID: String? = nil) async {
         guard !isUnlistedConversation(id) else { return }
@@ -2617,6 +2774,14 @@ final class AppModel {
         let resolvedMachine = resolvedPinMachineID(for: id, override: machineID)
         let pin = APIClient.AssistantState.ConversationPin(conversationId: id, machineId: resolvedMachine)
         let token = conversationPinsPending.begin(.pin(pin), id: id, in: scope)
+        // Pinning a grouped chat atomically removes its sidebar group tag on the hub (#45539): mirror optimistically.
+        let savedGroups = assistantConfig?.sidebarGroups ?? []
+        let liveTags = assistantLists(for: api.group).open.first(where: { $0.sessionID == id })?.tags
+            ?? assistantConfig?.conversations.first(where: { $0.sessionID == id })?.tags
+        let clearedTags: [String]? = ConversationGroups.groupOf(liveTags, in: savedGroups) != nil
+            ? ConversationGroups.movedTags(liveTags, groups: savedGroups, to: "")
+            : nil
+        let groupToken = clearedTags.map { conversationGroupsPending.begin(groups: nil, id: id, tags: $0, in: scope) }
         Haptics.tap()
         do {
             let receipt = try await api.pinConversation(id)
@@ -2626,14 +2791,19 @@ final class AppModel {
                 }
                 assistantRoleSnapshotSequence &+= 1
                 assistantConfig = cfg
+                if let clearedTags {
+                    applyConfirmedConversationTags(clearedTags, for: id, group: api.group)
+                }
             }
             conversationPinsPending.finish(id: id, token: token, in: scope)
+            if let groupToken { conversationGroupsPending.finish(token: groupToken, in: scope) }
             if showsPage(of: api) {
                 await refreshAssistant()
                 await refreshDirectionTree(api, followLeaders: false)
             }
         } catch {
             conversationPinsPending.finish(id: id, token: token, in: scope)
+            if let groupToken { conversationGroupsPending.finish(token: groupToken, in: scope) }
             if showsPage(of: api), Self.shouldRefreshAfterPinError(error) { await refreshAssistant() }
             show(error)
         }
@@ -5389,6 +5559,7 @@ final class AppModel {
             return state
         }
         conversationPinsPending.clearAll(id: key.sessionID)
+        conversationGroupsPending.clearAll(id: key.sessionID)
         assistantByGroup[key.group] = withoutConversation(assistantByGroup[key.group])
         for manager in assistantByManager.keys where manager.hasPrefix(Self.managerKey(key.group, "")) {
             assistantByManager[manager] = withoutConversation(assistantByManager[manager])
@@ -9045,6 +9216,7 @@ final class AppModel {
             guard !isDeletedConversation(k) else { return }
             if archived {
                 conversationPinsPending.clearAll(id: k.sessionID)
+                conversationGroupsPending.clearAll(id: k.sessionID)
                 func withoutPin(_ state: APIClient.AssistantState?) -> APIClient.AssistantState? {
                     guard var state else { return nil }
                     state.pinnedConversations.removeAll { $0.conversationId == k.sessionID }
@@ -9122,9 +9294,22 @@ final class AppModel {
                 pinnedIDs.formUnion(defaultPins.map(\.conversationId).filter { !$0.isEmpty })
             }
         }
+        let groups: [ConversationGroup]
+        if isShownScope {
+            groups = sidebarConversationGroups
+        } else {
+            groups = settings?.sidebarGroups ?? defaultState?.sidebarGroups ?? []
+        }
+        let effectiveTags = isShownScope
+            ? conversationGroupsPending.effectiveTags(row.tags, for: key.sessionID, in: conversationOrderScope)
+            : row.tags
+        var groupedIDs = Set<String>()
+        if row.archived != true, row.deleted != true, ConversationGroups.groupOf(effectiveTags, in: groups) != nil {
+            groupedIDs.insert(key.sessionID)
+        }
         return RemovalRules.conversation(row, features: features(key.group), mainID: settings?.main,
                                          backgroundSupervisor: settings?.backgroundSupervisor,
-                                         pinnedIDs: pinnedIDs, leaderIDs: leaderIDs)
+                                         pinnedIDs: pinnedIDs, leaderIDs: leaderIDs, groupedIDs: groupedIDs)
     }
 
     func deleteAssistantConversation(_ row: Session) async throws {
@@ -9641,5 +9826,74 @@ nonisolated struct ConversationPinsPending: Equatable, Sendable {
             out.append(pin)
         }
         return out
+    }
+}
+
+/// Per-manager pending optimistic state for sidebar conversation groups and per-chat tag overrides (#45539).
+/// Keyed by `AppModel.conversationOrderScope` so mutations on one manager never leak onto another manager's view.
+nonisolated struct ConversationGroupsPending: Equatable, Sendable {
+    struct Entry: Equatable, Sendable {
+        var token: Int
+        var groups: [ConversationGroup]?
+        var sessionID: String
+        var tags: [String]
+    }
+
+    private var nextToken = 0
+    private var byScope: [String: [Entry]] = [:]
+
+    mutating func begin(groups: [ConversationGroup]?, id: String, tags: [String], in scope: String) -> Int {
+        nextToken &+= 1
+        let token = nextToken
+        byScope[scope, default: []].append(Entry(token: token, groups: groups, sessionID: id, tags: tags))
+        return token
+    }
+
+    mutating func finish(token: Int, in scope: String) {
+        guard var list = byScope[scope] else { return }
+        list.removeAll { $0.token == token }
+        byScope[scope] = list.isEmpty ? nil : list
+    }
+
+    mutating func clearAll(id: String) {
+        for scope in Array(byScope.keys) {
+            guard var list = byScope[scope] else { continue }
+            list.removeAll { $0.sessionID == id }
+            byScope[scope] = list.isEmpty ? nil : list
+        }
+    }
+
+    func isPending(in scope: String) -> Bool {
+        !(byScope[scope]?.isEmpty ?? true)
+    }
+
+    func effectiveGroups(_ saved: [ConversationGroup], in scope: String) -> [ConversationGroup] {
+        guard let list = byScope[scope] else { return saved }
+        for entry in list.reversed() {
+            if let groups = entry.groups { return groups }
+        }
+        return saved
+    }
+
+    func effectiveTags(_ saved: [String]?, for sessionID: String, in scope: String) -> [String]? {
+        guard let list = byScope[scope] else { return saved }
+        for entry in list.reversed() where entry.sessionID == sessionID {
+            return entry.tags.isEmpty ? nil : entry.tags
+        }
+        return saved
+    }
+
+    func effectiveSessions(_ sessions: [Session], in scope: String) -> [Session] {
+        guard let list = byScope[scope], !list.isEmpty else { return sessions }
+        var overrides: [String: [String]?] = [:]
+        for entry in list {
+            overrides[entry.sessionID] = entry.tags.isEmpty ? nil : entry.tags
+        }
+        return sessions.map { session in
+            guard let nextTags = overrides[session.sessionID] else { return session }
+            var copy = session
+            copy.tags = nextTags
+            return copy
+        }
     }
 }

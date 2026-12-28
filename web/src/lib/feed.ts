@@ -725,7 +725,11 @@ function recordFeedCausalHighWater(conversation: string, item: FeedItem): void {
 }
 
 function noteLoadedFeedCard(conversation: string, item: FeedItem): void {
-  liveOnlyFeedCardIds.get(conversation)?.delete(item.id);
+  const live = liveOnlyFeedCardIds.get(conversation);
+  if (live) {
+    live.delete(item.id);
+    if (!live.size) liveOnlyFeedCardIds.delete(conversation);
+  }
   if (feedCardIsLegacyClear(item)) return;
   const epoch = u7PositiveInt(item.causal_epoch) ?? 0;
   if (epoch <= 0) return;
@@ -749,6 +753,28 @@ function noteLiveFeedCard(conversation: string, item: FeedItem): void {
 function noteFeedCardProvenance(conversation: string, item: FeedItem, source: FeedReceiveSource): void {
   if (source === "loaded") noteLoadedFeedCard(conversation, item);
   else if (source === "live") noteLiveFeedCard(conversation, item);
+}
+
+/** Drop live-only provenance for cards no longer held in the active feed or deferred buffer. */
+function pruneLiveOnlyFeedCardIds(conversation: string, activeItems: readonly FeedItem[]): void {
+  const live = liveOnlyFeedCardIds.get(conversation);
+  if (!live?.size) {
+    if (live) liveOnlyFeedCardIds.delete(conversation);
+    return;
+  }
+  const keep = new Set<string>();
+  for (const item of activeItems) keep.add(item.id);
+  const deferred = deferredRewindCards.get(conversation);
+  if (deferred) for (const id of deferred.keys()) keep.add(id);
+  for (const id of [...live]) if (!keep.has(id)) live.delete(id);
+  if (!live.size) liveOnlyFeedCardIds.delete(conversation);
+}
+
+/** Test-only inspection of the bounded live-only provenance state for one conversation. */
+export function feedLiveOnlyCardsForTest(conversation: string): { ids: string[]; entryPresent: boolean } {
+  feedClearFloor(conversation);
+  const live = liveOnlyFeedCardIds.get(conversation);
+  return { ids: live ? [...live] : [], entryPresent: live !== undefined };
 }
 
 /** Confirm the loaded provenance of an authoritative page row whose body was superseded by a newer local revision.
@@ -860,6 +886,7 @@ function applyClearFloorAtSnapshot(conversation: string, nextAt: bigint): void {
   const after = current.filter((item) => feedCardSurvivesClearFence(item, fence, nextAt));
   feedChars.set(`after:${conversation}`, after.reduce((sum, item) => sum + feedItemChars(item), 0));
   set({ feeds: { ...st.feeds, [conversation]: after }, beforeClearFeeds, taskCards });
+  pruneLiveOnlyFeedCardIds(conversation, after);
   for (const listener of [...clearFloorListeners]) listener(conversation, Number(nextAt / 1_000_000n));
 }
 
@@ -1542,7 +1569,7 @@ function mergeBranchRewind(previous: FeedBranchRewind | undefined, next: FeedBra
   return merged;
 }
 
-function deferRewindCard(conversation: string, card: FeedItem): void {
+function deferRewindCard(conversation: string, card: FeedItem): boolean {
   let buffer = deferredRewindCards.get(conversation);
   if (!buffer) {
     buffer = new Map();
@@ -1553,7 +1580,9 @@ function deferRewindCard(conversation: string, card: FeedItem): void {
   if (buffer.size > MAX_FEED_ITEMS) {
     const ordered = [...buffer.values()].sort(compareFeedTime);
     for (const stale of ordered.slice(0, buffer.size - MAX_FEED_ITEMS)) buffer.delete(stale.id);
+    return true;
   }
+  return false;
 }
 
 function undeferRewindCard(conversation: string, id: string): void {
@@ -1921,6 +1950,9 @@ export function reconcileFeedBranchRewind(
     }
     received(promoted, undefined, false, false, false, "preserve");
   }
+  if (promoted.length || retiredNow.length) {
+    pruneLiveOnlyFeedCardIds(conversation, st.feeds[conversation] ?? []);
+  }
   return next;
 }
 
@@ -1933,6 +1965,7 @@ export function clearFeedBranchRewind(conversation: string): void {
   feedBranchRewinds.delete(conversation);
   dropRewindWindowCache(conversation);
   clearDeferredRewindCards(conversation);
+  pruneLiveOnlyFeedCardIds(conversation, st.feeds[conversation] ?? []);
 }
 
 /** Apply an authoritative branch rewind to one conversation's feed atomically, without an intermediate stale list.
@@ -2041,6 +2074,7 @@ function received(items: FeedItem[], plans?: Record<string, TaskPlan>, beforeCle
   let currentPlans = st.plans;
   // one merge per conversation: merging item by item re-sorted the whole feed once per item of a 500-item page
   const byConversation = new Map<string, Map<string, FeedItem>>();
+  const prunedConversations = new Set<string>();
   for (const it of items) {
     const floor = feedClearFloor(it.conversation);
     if (!beforeClear) {
@@ -2051,13 +2085,14 @@ function received(items: FeedItem[], plans?: Record<string, TaskPlan>, beforeCle
         const verdict = feedCardBranchRewindVerdict(it, rewind);
         if (verdict === "retire") {
           undeferRewindCard(it.conversation, it.id);
+          prunedConversations.add(it.conversation);
           continue;
         }
         if (verdict === "defer") {
           const active = Boolean(byConversation.get(it.conversation)?.has(it.id))
             || Boolean(st.feeds[it.conversation]?.some((old) => old.id === it.id));
           noteFeedCardProvenance(it.conversation, it, source);
-          if (!active) deferRewindCard(it.conversation, it);
+          if (!active && deferRewindCard(it.conversation, it)) prunedConversations.add(it.conversation);
           continue;
         }
         undeferRewindCard(it.conversation, it.id);
@@ -2126,7 +2161,14 @@ function received(items: FeedItem[], plans?: Record<string, TaskPlan>, beforeCle
     } else {
       feeds[c] = merged;
     }
+    if (!beforeClear) {
+      pruneLiveOnlyFeedCardIds(c, feeds[c] ?? []);
+      prunedConversations.delete(c);
+    }
     feedChars.set(charKey, Math.max(0, chars));
+  }
+  if (!beforeClear) {
+    for (const c of prunedConversations) pruneLiveOnlyFeedCardIds(c, feeds[c] ?? []);
   }
   if (plans) {
     // HTTP pages also recover decisions from the index, including when plans=ref omits the embedded plan.
@@ -2309,7 +2351,11 @@ async function readFeedPages(conversation: string, { beforeClear = false, signal
 }
 
 function applyFeedPage(conversation: string, res: FeedPage, readingAt: number, owner: string | undefined,
-  { beforeClear = false, history = false } = {}) {
+  { beforeClear = false, history = false, confirmLoaded = [] }: {
+    beforeClear?: boolean;
+    history?: boolean;
+    confirmLoaded?: readonly FeedItem[];
+  } = {}) {
   if (res.clear_floor_at || res.clear_floor_seq !== undefined) {
     setFeedClearBoundary(conversation, { at: res.clear_floor_at, seq: res.clear_floor_seq });
   }
@@ -2344,6 +2390,7 @@ function applyFeedPage(conversation: string, res: FeedPage, readingAt: number, o
       if ((itemRevisions.get(feedKey(it)) ?? 0) <= readingAt) continue;
       confirmLoadedFeedCard(conversation, it);
     }
+    for (const it of confirmLoaded) confirmLoadedFeedCard(conversation, it);
   }
   if (res.task_cards?.length) {
     const cards = st.taskCards[conversation] ?? [];
@@ -2422,7 +2469,7 @@ export function loadEarlierFeed(conversation: string, through: number): Promise<
     floor,
     current: () => canApplyFeed(conversation, scope, epoch) && feedReads.get(conversation) === tail,
     revision: () => feedRevision,
-    apply: (page, readingAt) => applyFeedPage(conversation, page, readingAt, tail.manager, { history: true }),
+    apply: (page, readingAt, heldItems) => applyFeedPage(conversation, page, readingAt, tail.manager, { history: true, confirmLoaded: heldItems }),
     refresh: (clearFloor) => {
       if (clearFloor) setFeedClearFloor(conversation, clearFloor);
       void loadFeed(conversation);

@@ -80,7 +80,7 @@
   "wait_usage_limit": "因额度暂停",
   "wait_parked": "已暂停",
   "wait_unknown": "等待中",
-  "wait_until": "截止 {time}",
+  "wait_until": "下次复查 {time}",
   "agent_count_other": "{count} 个 Agent",
   "title_label": "任务标题",
   "notes_label": "备注",

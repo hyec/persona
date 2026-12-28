@@ -5,8 +5,8 @@
 // group assignment, and New group / rename / reorder / remove controls.
 // Hidden pages stay separated in a quiet collapsible section at the bottom of the same card so hidden
 // built-in pages never display active switches, while still allowing one-click promotion to Sidebar or More.
-// Reset to defaults restores the everyday built-in pages shown by default (#45073), the other built-ins hidden, and all
-// extension pages shown, together with the default arrangement/groups; a single Undo toast restores both.
+// Reset to defaults restores both visibility (all built-in pages hidden, all extension pages shown per #44445)
+// and arrangement/groups, with a single Undo toast restoring both.
 import { useId, useState } from "react";
 import { t } from "../../i18n";
 import { feedCacheScope } from "../../lib/feed-cache";

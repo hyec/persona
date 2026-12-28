@@ -45,9 +45,9 @@
       "outSha256": "573f805cb782bd783085d0cd7e33816a4cdb071c69a5328f00c97fe797588e8e"
     },
     "src/file-links.ts": {
-      "srcSha256": "d721a348e2a3e4ab5104cc8adcbde2f98d2313058499a21440d4e980ba2561a0",
+      "srcSha256": "3c80c25dab37ec617f56af68053a9e2e1b1967ca99c4efd6c96df9b2d0a8c8ba",
       "out": "lib/file-links.js",
-      "outSha256": "2b7be49cf1da50a574032c0d8a552a72f3ef76192e8c7bf62300729a6c51dee3"
+      "outSha256": "3ede2a703ed34c33dd62fc2d99fecca7081076555fd5fc2e233502b349ea2d99"
     },
     "src/file-versions.js": {
       "srcSha256": "8c1d70a33a3d487b9c7db3f5286712519af1c418cd1d9eb91a6356c5cd849c4e",

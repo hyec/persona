@@ -258,7 +258,8 @@
       "adapter": "react",
       "binding": {
         "web/src/views/shell/chat/MessageStream.tsx": {"bindings": ["renderProcessBlocks", "renderInteractiveCards"]},
-        "web/src/views/chat/SegmentView.tsx": {"containers": ["SegmentView"], "bindings": ["Answer", "BubbleText"]},
+        "web/src/views/chat/SegmentView.tsx": {"containers": ["SegmentView"], "bindings": ["Answer", "BubbleText", "TurnMemoryInjections"]},
+        "web/src/views/chat/TurnMemoryInjections.tsx": {"bindings": ["TurnMemoryInjections"]},
         "web/src/views/shell/chat/Messages.tsx": {"bindings": ["MergedBubble", "PeerMessage", "InjectedHint"]}
       }
     },

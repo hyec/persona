@@ -77,6 +77,7 @@ import {
   MESSAGE_PROCESS_BLOCKS_REGION,
   MESSAGE_THINKING_BLOCK,
   MESSAGE_TURN_CHANGES,
+  MESSAGE_TURN_MEMORY,
   MESSAGE_TURN_SOURCES,
   MESSAGE_WORK_STEPS,
 } from "./message-process-blocks-placements";
@@ -669,7 +670,7 @@ export const SegmentView = memo(function SegmentView({
   // (and only while Settings › Agents › "Changed files after each reply" is on: off by default, lib/turn-changes-shown.ts)
   const cardOn = useTurnChangesShown();
   const memoryInjections = useStore((s) =>
-    s.assistant?.memory_turn_display !== false && !trace && seg.user && isOwnMessage(seg.user) && seg.memoryInjections?.length
+    s.assistant?.memory_turn_display === true && !trace && seg.user && isOwnMessage(seg.user) && seg.memoryInjections?.length
       ? seg.memoryInjections
       : undefined,
   );
@@ -721,6 +722,11 @@ export const SegmentView = memo(function SegmentView({
       {toolViewCount > 0 && <Suspense key="tool-views" fallback={null}><ToolViews steps={own} mid={mid} sid={sid} onContentChange={live ? setToolViewsPresent : undefined} /></Suspense>}
     </>
   );
+  const turnMemoryNode = memoryInjections && processBlocks.turnMemoryPlacement !== "hidden" ? (
+    <Suspense key="turn-memory" fallback={null}>
+      <TurnMemoryInjections memories={memoryInjections} />
+    </Suspense>
+  ) : null;
   // A message the owner did not type has no menu of its own: "Rewind to here" goes with it (RewindSlot).
   const rewindHere = rewindsHere && !approvalResult && seg.user && !isOwnMessage(seg.user) && <Suspense fallback={null}><RewindSlot msg={seg.user} trace={trace} /></Suspense>;
   const segmentBody = (
@@ -744,16 +750,15 @@ export const SegmentView = memo(function SegmentView({
           : isLoopTick(seg.user) ? <LoopTick msg={seg.user} />
           : <UserBubble msg={seg.user} mid={mid} sid={sid} lineId={resolvedLineId} turnLive={(live || seg.turnWaiting === true) && !seg.steps.length && !seg.answer} />))}
       {rewindHere}
-      {memoryInjections && (
-        <Suspense fallback={null}>
-          <TurnMemoryInjections memories={memoryInjections} />
-        </Suspense>
-      )}
+      {processBlocks.turnMemoryPlacement === "unset" && turnMemoryNode}
       {/* the reply below came from another model than the one before it (cindy: after the message that started it) */}
       {/* a Persona conversation's upstream refusal says why on this line, its notice drawing nothing (#23233) */}
       {seg.modelChange?.refusal && <ModelChangeDivider from={seg.modelChange.from} to={seg.modelChange.to} refusal={seg.modelChange.refusal} />}
       {live && <Fragment key="before-words">{beforeWords}</Fragment>}
       {messageStream[MESSAGE_PROCESS_BLOCKS_REGION](processBlocks, extras, (blockId) => {
+        if (blockId === MESSAGE_TURN_MEMORY) {
+          return processBlocks.turnMemoryPlacement === "pinned" ? turnMemoryNode : null;
+        }
         if (blockId === MESSAGE_THINKING_BLOCK) {
           if (thinkingNodes.length === 0) return null;
           return <WorkNodes nodes={thinkingNodes} p={thinkingProps} live={live} />;

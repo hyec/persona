@@ -80,7 +80,7 @@
   "wait_usage_limit": "利用上限で一時停止",
   "wait_parked": "一時停止中",
   "wait_unknown": "待機中",
-  "wait_until": "{time} まで",
+  "wait_until": "次回確認 {time}",
   "agent_count_other": "Agent {count} 件",
   "title_label": "タスク名",
   "notes_label": "メモ",

@@ -833,6 +833,7 @@ go server/internal/hub/federation/integration core
 go server/internal/hub/federation/tunneltest core
 go server/internal/hub/files/archivehttp core
 go server/internal/hub/files/archivehttp/archivetest core
+go server/internal/hub/files/downloadtest core
 go server/internal/hub/files/servemime core
 go server/internal/hub/httpauth core
 go server/internal/hub/httpauth/healthstatus core

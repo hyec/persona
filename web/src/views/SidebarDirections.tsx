@@ -454,7 +454,7 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
   const panelId = useId();
   const unified = mode !== "pinned";
   const sessionsEnabled = useDirectionSessionsOn(features);
-  const showDetailLink = !unified && sessionsEnabled;
+  const showFiledSessions = !unified && sessionsEnabled;
   const visibleSessionCount = useMemo(() => {
     const list = node.sessions ?? [];
     if (!list.length) return 0;
@@ -463,7 +463,7 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
   const hasDisclosure = convPlacement.showDirectionTodos && Boolean(
     node.tasks?.length
     || (unified && visibleSessionCount > 0)
-    || (showDetailLink && (visibleSessionCount > 0 || (Boolean(node.sessions?.length) && convPlacement.showDirectionDetails))),
+    || (showFiledSessions && visibleSessionCount > 0),
   );
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
@@ -491,7 +491,7 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
         <Collapse open={!folded} sidebarFold>
           <div id={unified ? panelId : undefined} data-ui-placement={NAV_CONVERSATION_DIRECTION_TODOS} data-conversation-children={unified || undefined} data-direction-children={!unified || undefined} className={cx("flex flex-col gap-px", unified ? "sidebar-conversation-children" : "sidebar-direction-children")} inert={folded || undefined}>
             <Suspense fallback={null}>
-              <SidebarDirectionContents node={node} mode={mode} agentSessions={agentSessions} showDetailLink={showDetailLink && !folded} showDirectionDetails={convPlacement.showDirectionDetails} isHiddenFiledSession={isHiddenFiledSession} reg={reg} hover={hover} go={go} onNavigate={onNavigate} />
+              <SidebarDirectionContents node={node} mode={mode} agentSessions={agentSessions} showDetailLink={showFiledSessions && !folded} isHiddenFiledSession={isHiddenFiledSession} reg={reg} hover={hover} go={go} onNavigate={onNavigate} />
             </Suspense>
           </div>
         </Collapse>

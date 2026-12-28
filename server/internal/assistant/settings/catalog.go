@@ -931,10 +931,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		MemoryTurnDisplayKey: {
 			Title: "Show injected memories in chat",
-			About: "on (the default): when a turn in the main or a direction conversation automatically injects reference memories, " +
+			About: "off (the default): hide the memory capsule in chat without changing memory recall. " +
+				"on: when a turn in the main or a direction conversation automatically injects reference memories, " +
 				"show a compact, collapsed capsule above the reply so you can expand and inspect the sanitized summaries and their sources. " +
-				"off: hide the memory capsule in chat immediately without changing memory recall. Takes effect immediately",
-			Value: "true or false (default true)",
+				"Takes effect immediately",
+			Value: "true or false (default false)",
 		},
 		"assistant.done_close_minutes": {
 			Title: "Stop completed Agents after",

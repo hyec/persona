@@ -80,7 +80,7 @@
   "wait_usage_limit": "Paused by usage limit",
   "wait_parked": "Paused",
   "wait_unknown": "Waiting",
-  "wait_until": "Until {time}",
+  "wait_until": "Next check {time}",
   "agent_count_one": "{count} agent",
   "agent_count_other": "{count} agents",
   "title_label": "Task title",

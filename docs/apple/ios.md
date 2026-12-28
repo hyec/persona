@@ -1108,7 +1108,10 @@ Apps built with older Xcode do not extend under the status bar and camera on Duo
   page's room at the top shrinks as much. Read only on a phone's regular-width Assistant page. Where the region is not above the
   safe area's top (on its side: measured at y 26 with no safe area over it), and when built with Xcode 26, nothing moves.
   Measured upright (iOS 27.3 simulator): the region is (16, 26, 509, 44) under an 82 pt safe area, up to the status bar's (525, 0, 144, 82).
-  An Agent's chat keeps its header under the status bar.
+  An Agent chat's header (`ChatView.devChrome`) does the same: its bar's row, open or folded, stands beside the clock and its
+  second row starts under it (`StatusBarRowHeight`). `ChatChrome` keeps the heights the page reads as what is under the safe
+  area's top and adds its `lift` only where the header is drawn, so folded it takes no room from the page. Not beside a workspace
+  (terminal, Git, files), whose chat column ends before the clock, nor in a task's sheet.
   Whatever draws the bar takes its margins from `statusRow` and hands it to the banner: with fixed margins its trailing
   button lay under the battery, where iOS takes the tap for Control Center (#45128, `DuoOpenChromeTests`).
 - **The shell's side rail** (2026-11-07, TestFlight: on the outer screen every button was at the top, out of reach of the hand holding the phone): with bars on the side, the shell's

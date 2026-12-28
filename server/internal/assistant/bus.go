@@ -1288,7 +1288,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 				}
 				if err == nil && p.Method == DeviceSessionItems {
 					out = s.logicalHistory().OverlayBranches(pre, machine, p.Params, out)
-					out = memoryapp.OverlayTurnMemoryInjections(pre, s.store(), settings.DefaultOn(s.settings(pre).MemoryTurnDisplay), s.logicalSessionRoot(pre, memoryapp.SessionItemsID(p.Params)), p.Params, out)
+					out = memoryapp.OverlayTurnMemoryInjections(pre, s.store(), settings.BoolOn(s.settings(pre).MemoryTurnDisplay), s.logicalSessionRoot(pre, memoryapp.SessionItemsID(p.Params)), p.Params, out)
 				}
 				return out, managerhost.DispatchError(pre, err)
 			}
@@ -1303,7 +1303,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 				}
 				if err == nil && p.Method == DeviceSessionItems {
 					out = s.logicalHistory().OverlayBranches(pre, machine, p.Params, out)
-					out = memoryapp.OverlayTurnMemoryInjections(pre, s.store(), settings.DefaultOn(s.settings(pre).MemoryTurnDisplay), s.logicalSessionRoot(pre, memoryapp.SessionItemsID(p.Params)), p.Params, out)
+					out = memoryapp.OverlayTurnMemoryInjections(pre, s.store(), settings.BoolOn(s.settings(pre).MemoryTurnDisplay), s.logicalSessionRoot(pre, memoryapp.SessionItemsID(p.Params)), p.Params, out)
 				}
 				return out, entryDeadline(pre, err)
 			}
@@ -1343,7 +1343,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 							raw = s.viewsComp().OverlayTimelineHighlights(ctx, d.Canonical(p.MachineID), hp.SessionID, raw)
 						}
 						raw = s.logicalHistory().OverlayBranches(ctx, d.Canonical(p.MachineID), p.Params, raw)
-						out = memoryapp.OverlayTurnMemoryInjections(ctx, s.store(), settings.DefaultOn(s.settings(ctx).MemoryTurnDisplay), s.logicalSessionRoot(ctx, memoryapp.SessionItemsID(p.Params)), p.Params, raw)
+						out = memoryapp.OverlayTurnMemoryInjections(ctx, s.store(), settings.BoolOn(s.settings(ctx).MemoryTurnDisplay), s.logicalSessionRoot(ctx, memoryapp.SessionItemsID(p.Params)), p.Params, raw)
 					}
 				}
 				out = s.logicalHistory().PlainRewindPreview(ctx, d.Canonical(p.MachineID), p, out)

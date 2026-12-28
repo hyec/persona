@@ -470,6 +470,7 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
       count_rule: "none",
       entries: [
         { id: "core/message.background-activity", visibility: "hidden" },
+        { id: "core/message.turn-memory", visibility: "hidden" },
         { id: "core/message.thinking-block", visibility: "pinned" },
         { id: "core/message.work-steps", visibility: "pinned" },
         { id: "core/message.answer-body", visibility: "pinned", protected: true },
@@ -483,6 +484,7 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
       count_rule: "none",
       entries: [
         { id: "core/message.background-activity", visibility: "hidden" },
+        { id: "core/message.turn-memory", visibility: "hidden" },
         { id: "core/message.thinking-block", visibility: "pinned" },
         { id: "core/message.work-steps", visibility: "pinned" },
         { id: "core/message.answer-body", visibility: "pinned", protected: true },

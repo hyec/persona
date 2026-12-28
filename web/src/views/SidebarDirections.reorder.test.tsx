@@ -248,13 +248,13 @@ describe("SidebarDirectionsSection direct drag-and-drop reordering", () => {
     expect(btnDrag.defaultPrevented).toBe(true);
     expect(host.querySelector("[data-direction-dragging]")).toBeNull();
 
-    // Dragging on an expanded sub-todo link never starts a direction drag.
-    const todoLink = host.querySelector<HTMLAnchorElement>('[data-direction="lead-a"] a[href^="/todos?id=t-1"]')!;
-    expect(todoLink?.getAttribute("href")).toBe("/todos?id=t-1&standalone=1");
-    expect(todoLink).not.toBeNull();
+    // Dragging on an expanded child row never starts a direction drag.
+    const childRow = host.querySelector<HTMLElement>('[data-direction="lead-a"] [data-direction-queued-task="t-1"], [data-direction="lead-a"] [data-conversation-agent]')!;
+    expect(childRow).not.toBeNull();
+    expect(host.querySelector('[data-direction="lead-a"] a[href^="/todos?id="]')).toBeNull();
     const itemB = host.querySelector<HTMLElement>('[data-direction-drag-item="lead-b"]')!;
     mockBox(itemB, 40, 40);
-    act(() => { todoLink.dispatchEvent(dragEvent("dragstart")); });
+    act(() => { childRow.dispatchEvent(dragEvent("dragstart")); });
     act(() => { itemB.dispatchEvent(dragEvent("dragover", { clientY: 60 })); });
     act(() => { itemB.dispatchEvent(dragEvent("drop", { clientY: 60 })); });
     expect(onReorder).not.toHaveBeenCalled();

@@ -12,8 +12,9 @@ import (
 )
 
 // maxUnixSocketPath keeps the path within the shortest platform sun_path
-// limit (macOS is 104 including the NUL terminator; Linux is 108).
-const maxUnixSocketPath = 104
+// limit (macOS sun_path is 104 bytes including the NUL terminator, so the
+// longest bindable path is 103 bytes; Linux allows 107).
+const maxUnixSocketPath = 103
 
 func validateEndpointPath(path string) error {
 	if len(path) > maxUnixSocketPath {

@@ -291,8 +291,14 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		outward := c.host.OutwardReader(ctx) || meetingtools.IsRoomScope(ctx)
 		allowEntity := meetingtools.KBEntityAllow(ctx, e, a.Kind, outward, knowledge.DocSensitive)
 		keyPeople, selfPeople := relationGetPeople(ctx, e, a.Kind, a.ID, outward, allowEntity)
+		var workspaces knowledge.WorkspaceProvider
+		personal, _ := ctx.Value(memoryPersonalKey{}).(bool)
+		if caller := kbrel.CallerFromContext(ctx); personal && !outward && !requestrole.NotOwner(ctx) &&
+			caller != nil && caller.Known && !caller.Guest && (caller.Space == "" || caller.Space == "main") {
+			workspaces, _ = c.memorySource.(knowledge.WorkspaceProvider)
+		}
 		return knowledge.RenderKBGetTool(
-			e, a.Kind, a.ID, a.Section, a.Day, a.From, a.To, a.RecentChars,
+			ctx, workspaces, e, a.Kind, a.ID, a.Section, a.Day, a.From, a.To, a.RecentChars,
 			a.Limit, a.MaxBytes, a.Offset, outward, allowEntity, c.host.Location(ctx), c.host.Lang(ctx),
 			func(id string, m *kb.Minutes) string { return c.host.MinutesActionLines(ctx, id, m) },
 			func(id string, rc *kb.DayRecap) string { return c.host.RecapActionLines(ctx, id, rc) },

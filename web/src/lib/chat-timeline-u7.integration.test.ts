@@ -21,6 +21,7 @@ import {
   feedClearFloorAtNs,
   feedClearFloorInclusive,
   feedClearFloorSeq,
+  feedLiveOnlyCardsForTest,
   feedSettledFallbackIds,
   getFeedState,
   loadEarlierFeed,
@@ -1394,6 +1395,298 @@ describe("U7 Web clear-fence convergence across loaded and live provenance", () 
     const post = noticeItem("revision-post", conversation, "2026-12-20T10:05:01Z", "Post clear epoch four row", { causal_seq: 51, causal_epoch: 4 });
     receiveFeedItems([post]);
     expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual([post.id]);
+  });
+
+  it("promotes a held live-only card confirmed by an earlier-history page", async () => {
+    const conversation = "u7-web-clear-history-held-promote";
+    const recent = noticeItem("history-recent", conversation, "2026-12-20T10:00:05Z", "Recent epoch two row", { causal_seq: 20, causal_epoch: 2 });
+    const held = noticeItem("history-held", conversation, "2026-12-20T10:00:01Z", "Live held body", { causal_seq: 50, causal_epoch: 3 });
+    const older = noticeItem("history-held", conversation, "2026-12-20T10:00:01Z", "Older page body", { causal_seq: 50, causal_epoch: 3 });
+    setRoster({ managers: [legacyManager, tailManager], default: legacyManager.id });
+    noteConversation(conversation, tailManager.id);
+    serveFeed((url) => url.searchParams.get("older_cursor") === "older-1"
+      ? { items: [older], older_cursor: "" }
+      : { items: [recent], watermark: "2026-12-20T10:00:06Z", older_cursor: "older-1" });
+    await loadFeed(conversation);
+    const push = connectSocket();
+    push(held);
+    push({ ...held, body: { text: "Live updated body" } });
+    expect(getFeedState().feeds[conversation]?.find((item) => item.id === held.id)?.body).toEqual({ text: "Live updated body" });
+    await loadEarlierFeed(conversation, Date.parse(recent.at));
+    const stored = getFeedState().feeds[conversation] ?? [];
+    expect(stored.map((item) => item.id)).toEqual([held.id, recent.id]);
+    expect(stored.find((item) => item.id === held.id)?.body).toEqual({ text: "Live updated body" });
+    expect(feedLiveOnlyCardsForTest(conversation)).toEqual({ ids: [], entryPresent: false });
+    setFeedClearBoundary(conversation, { at: "2026-12-20T10:05:00Z", seq: 202 });
+    expect(feedClearFence(conversation)).toEqual({ clearEpoch: 4, clearBeforeSeq: 50 });
+    expect(getFeedState().feeds[conversation]).toEqual([]);
+    receiveFeedItems([noticeItem("history-held-replay", conversation, "2026-12-20T10:00:02Z", "Stale replay", { causal_seq: 50, causal_epoch: 3 })]);
+    expect(getFeedState().feeds[conversation]).toEqual([]);
+  });
+
+  it("keeps a held earlier-history item live-only when the page row fails the clear fence", async () => {
+    const conversation = "u7-web-clear-history-held-stale-fence";
+    const T1 = "2026-12-20T10:01:00Z";
+    const T2 = "2026-12-20T10:05:00Z";
+    const recent = noticeItem("fence-recent", conversation, "2026-12-20T10:00:05Z", "Recent epoch two row", { causal_seq: 50, causal_epoch: 2 });
+    const stalePage = noticeItem("fence-held", conversation, "2026-12-20T10:00:01Z", "Stale page body", { causal_seq: 40, causal_epoch: 4 });
+    let cleared = false;
+    setRoster({ managers: [legacyManager, tailManager], default: legacyManager.id });
+    noteConversation(conversation, tailManager.id);
+    serveFeed((url) => {
+      if (url.searchParams.get("older_cursor") === "older-1") {
+        return { items: [stalePage], older_cursor: "", clear_floor_at: T1 };
+      }
+      return {
+        items: [recent],
+        watermark: "2026-12-20T10:00:06Z",
+        older_cursor: "older-1",
+        ...(cleared ? { clear_floor_at: T1 } : {}),
+      };
+    });
+    await loadFeed(conversation);
+    cleared = true;
+    setFeedClearBoundary(conversation, { at: T1, seq: 101 });
+    expect(feedClearFence(conversation)).toEqual({ clearEpoch: 3, clearBeforeSeq: 50 });
+    await loadFeed(conversation);
+    const push = connectSocket();
+    const held = noticeItem("fence-held", conversation, "2026-12-20T10:00:01Z", "Live held body", { causal_seq: 60, causal_epoch: 3 });
+    push(held);
+    push({ ...held, body: { text: "Live updated body" } });
+    await loadEarlierFeed(conversation, Date.parse(recent.at));
+    expect(getFeedState().feeds[conversation]?.find((item) => item.id === held.id)?.body).toEqual({ text: "Live updated body" });
+    expect(feedLiveOnlyCardsForTest(conversation)).toEqual({ ids: [held.id], entryPresent: true });
+    setFeedClearBoundary(conversation, { at: T2, seq: 202 });
+    expect(feedClearFence(conversation)).toEqual({ clearEpoch: 4, clearBeforeSeq: 60 });
+  });
+
+  it("keeps a held earlier-history item live-only when the page row is retired by branch rewind", async () => {
+    const conversation = "u7-web-clear-history-held-retired";
+    const recent = noticeItem("retire-recent", conversation, "2026-12-20T10:00:05Z", "Recent row", { causal_seq: 20, causal_epoch: 2 });
+    const retiredPage = noticeItem("retire-held", conversation, "2026-12-20T10:00:01Z", "Retired page body", { causal_seq: 50, causal_epoch: 2 });
+    setRoster({ managers: [legacyManager, tailManager], default: legacyManager.id });
+    noteConversation(conversation, tailManager.id);
+    serveFeed((url) => url.searchParams.get("older_cursor") === "older-1"
+      ? { items: [retiredPage], older_cursor: "" }
+      : { items: [recent], watermark: "2026-12-20T10:00:06Z", older_cursor: "older-1" });
+    await loadFeed(conversation);
+    applyFeedBranchRewind(conversation, {
+      toTurn: 10,
+      anchorCausalSeqs: new Map([["u-kept", 10]]),
+      removedItemIds: new Set(),
+      retiredCardIds: new Set([retiredPage.id]),
+      visibleItemIds: new Set(["u-kept"]),
+      earlierHistoryPending: false,
+    });
+    const push = connectSocket();
+    const held = noticeItem("retire-held", conversation, "2026-12-20T10:00:01Z", "Live held body", { causal_seq: 60, causal_epoch: 3 });
+    push(held);
+    push({ ...held, body: { text: "Live updated body" } });
+    await loadEarlierFeed(conversation, Date.parse(recent.at));
+    expect(getFeedState().feeds[conversation]?.find((item) => item.id === held.id)?.body).toEqual({ text: "Live updated body" });
+    expect(feedLiveOnlyCardsForTest(conversation)).toEqual({ ids: [held.id], entryPresent: true });
+  });
+
+  it("prunes evicted live-only ids when live cards exceed the feed item bound", () => {
+    const conversation = "u7-web-clear-live-bound-evict";
+    const push = connectSocket();
+    for (let index = 1; index <= 2005; index++) {
+      push(noticeItem(
+        `bound-${String(index).padStart(4, "0")}`,
+        conversation,
+        new Date(Date.parse("2026-12-20T10:00:00Z") + index * 1000).toISOString(),
+        `Live bound ${index}`,
+        { causal_seq: index, causal_epoch: 3 },
+      ));
+    }
+    const stored = getFeedState().feeds[conversation] ?? [];
+    expect(stored).toHaveLength(2000);
+    expect(stored[0]?.id).toBe("bound-0006");
+    const live = feedLiveOnlyCardsForTest(conversation);
+    expect(live.entryPresent).toBe(true);
+    expect(live.ids).toHaveLength(2000);
+    expect(live.ids).not.toContain("bound-0001");
+    expect(live.ids).toContain("bound-2005");
+  }, 20_000);
+
+  it("deletes the live-only provenance entry when capFeedItems evicts the last live-only card", async () => {
+    const conversation = "u7-web-clear-live-bound-empty";
+    const loaded = Array.from({ length: 2000 }, (_, index) =>
+      noticeItem(
+        `loaded-${String(index + 1).padStart(4, "0")}`,
+        conversation,
+        new Date(Date.parse("2026-12-20T10:00:00Z") + (index + 1) * 1000).toISOString(),
+        `Loaded ${index + 1}`,
+        { causal_seq: index + 1, causal_epoch: 2 },
+      ));
+    serveFeed(() => ({ items: loaded, next_cursor: "" }));
+    await loadFeed(conversation);
+    expect(getFeedState().feeds[conversation]).toHaveLength(2000);
+    const push = connectSocket();
+    push(noticeItem("live-evicted", conversation, "2026-12-20T09:59:59Z", "Evicted live body", { causal_seq: 1, causal_epoch: 3 }));
+    const stored = getFeedState().feeds[conversation] ?? [];
+    expect(stored).toHaveLength(2000);
+    expect(stored.some((item) => item.id === "live-evicted")).toBe(false);
+    expect(feedLiveOnlyCardsForTest(conversation)).toEqual({ ids: [], entryPresent: false });
+  });
+
+  it("keeps a deferred live-only card through active eviction and promotion", () => {
+    const conversation = "u7-web-clear-live-bound-deferred";
+    const push = connectSocket();
+    expect(feedClearFence(conversation)).toBeUndefined();
+    applyFeedBranchRewind(conversation, {
+      toTurn: 10,
+      anchorCausalSeqs: new Map([["u-kept", 10]]),
+      removedItemIds: new Set(),
+      visibleItemIds: new Set(["u-kept"]),
+      earlierHistoryPending: true,
+      rewriteEpoch: 3,
+    });
+    const deferredCard = noticeItem("deferred-bound-live", conversation, "2026-12-20T12:00:00Z", "Deferred live body", {
+      after_item_id: "u-future", causal_seq: 50, causal_epoch: 3,
+    });
+    push(deferredCard);
+    for (let index = 1; index <= 2005; index++) {
+      push(noticeItem(
+        `active-bound-${String(index).padStart(4, "0")}`,
+        conversation,
+        new Date(Date.parse("2026-12-20T10:00:00Z") + index * 1000).toISOString(),
+        `Active bound ${index}`,
+        { causal_seq: index, causal_epoch: 3 },
+      ));
+    }
+    expect(getFeedState().feeds[conversation]).toHaveLength(2000);
+    const pruned = feedLiveOnlyCardsForTest(conversation);
+    expect(pruned.entryPresent).toBe(true);
+    expect(pruned.ids).toHaveLength(2001);
+    expect(pruned.ids).toContain(deferredCard.id);
+    expect(pruned.ids).not.toContain("active-bound-0001");
+    const keptItem = causalItem({ id: "u-kept", seq: 10, text: "Kept question", ts: "2026-12-20T10:00:00Z", causal_seq: 10 });
+    const futureItem = causalItem({ id: "u-future", seq: 20, text: "Future question", ts: "2026-12-20T10:00:05Z", causal_seq: 20 });
+    expect(extendFeedBranchRewindTranscript(conversation, [keptItem, futureItem], false)).toBeDefined();
+    const stored = getFeedState().feeds[conversation] ?? [];
+    expect(stored).toHaveLength(2000);
+    expect(stored.some((item) => item.id === deferredCard.id)).toBe(true);
+    expect(feedLiveOnlyCardsForTest(conversation).ids).toContain(deferredCard.id);
+    setFeedClearBoundary(conversation, { at: "2026-12-20T13:00:00Z", seq: 202 });
+    expect(feedClearFence(conversation)).toEqual({ clearEpoch: 3, clearBeforeSeq: 0 });
+    expect(getFeedState().feeds[conversation]?.some((item) => item.id === deferredCard.id)).toBe(true);
+  }, 20_000);
+
+  it("keeps a same-batch live-only card while retiring a previously deferred live-only card", () => {
+    const conversation = "u7-web-clear-live-batch-retire";
+    expect(feedClearFence(conversation)).toBeUndefined();
+    applyFeedBranchRewind(conversation, {
+      toTurn: 10,
+      anchorCausalSeqs: new Map([["u-kept", 10]]),
+      removedItemIds: new Set(["u-removed"]),
+      visibleItemIds: new Set(["u-kept"]),
+      earlierHistoryPending: true,
+      rewriteEpoch: 3,
+    });
+    const deferred = noticeItem("batch-retired", conversation, "2026-12-20T10:00:01Z", "Deferred retired body", {
+      after_item_id: "u-future", causal_seq: 50, causal_epoch: 3,
+    });
+    receiveFeedItems([deferred]);
+    expect(getFeedState().feeds[conversation]?.some((item) => item.id === deferred.id) ?? false).toBe(false);
+    expect(feedLiveOnlyCardsForTest(conversation)).toEqual({ ids: [deferred.id], entryPresent: true });
+    const liveKept = noticeItem("batch-kept", conversation, "2026-12-20T10:00:02Z", "Batch kept body", {
+      causal_seq: 51, causal_epoch: 3,
+    });
+    const retired = noticeItem("batch-retired", conversation, "2026-12-20T10:00:01Z", "Retired update body", {
+      after_item_id: "u-removed", causal_seq: 52, causal_epoch: 3,
+    });
+    receiveFeedItems([liveKept, retired]);
+    const stored = getFeedState().feeds[conversation] ?? [];
+    expect(stored.map((item) => item.id)).toEqual([liveKept.id]);
+    expect(feedLiveOnlyCardsForTest(conversation)).toEqual({ ids: [liveKept.id], entryPresent: true });
+  });
+
+  it("aligns a provisional clear fence upward and rejects stale live-only rows while deleting empty provenance", () => {
+    const conversation = "u7-web-clear-provisional-align-live";
+    setFeedClearFloorSeq(conversation, 101);
+    expect(feedClearFence(conversation)).toEqual({ clearEpoch: 2, clearBeforeSeq: 0 });
+    const staleLive = noticeItem("align-stale-live", conversation, "2026-12-20T10:05:00Z", "Stale live row", {
+      causal_seq: 10, causal_epoch: 1,
+    });
+    receiveFeedItems([staleLive]);
+    expect(getFeedState().feeds[conversation] ?? []).toEqual([]);
+    expect(feedLiveOnlyCardsForTest(conversation)).toEqual({ ids: [], entryPresent: false });
+    const postLive = noticeItem("align-post-live", conversation, "2026-12-20T10:05:01Z", "Post live row", {
+      causal_seq: 16, causal_epoch: 3,
+    });
+    receiveFeedItems([postLive]);
+    expect(feedClearFence(conversation)).toEqual({ clearEpoch: 3, clearBeforeSeq: 0 });
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual([postLive.id]);
+    expect(feedLiveOnlyCardsForTest(conversation)).toEqual({ ids: [postLive.id], entryPresent: true });
+  });
+
+  it("prunes retired deferred live-only cards during rewind reconciliation while keeping active live-only cards", () => {
+    const conversation = "u7-web-clear-reconcile-live-prune";
+    expect(feedClearFence(conversation)).toBeUndefined();
+    applyFeedBranchRewind(conversation, {
+      toTurn: 10,
+      anchorCausalSeqs: new Map([["u-kept", 10]]),
+      removedItemIds: new Set(),
+      removedItemIdsTruncated: true,
+      visibleItemIds: new Set(["u-kept"]),
+      earlierHistoryPending: true,
+      rewriteEpoch: 3,
+    });
+    const active = noticeItem("reconcile-active-live", conversation, "2026-12-20T10:00:01Z", "Active live body", {
+      causal_seq: 50, causal_epoch: 3,
+    });
+    const deferred = noticeItem("reconcile-retired-live", conversation, "2026-12-20T10:00:02Z", "Deferred retired body", {
+      turn_id: "turn-retired", causal_seq: 51, causal_epoch: 3,
+    });
+    receiveFeedItems([active, deferred]);
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual([active.id]);
+    expect(feedLiveOnlyCardsForTest(conversation).ids).toEqual(expect.arrayContaining([active.id, deferred.id]));
+    const keptItem = causalItem({ id: "u-kept", seq: 10, text: "Kept question", ts: "2026-12-20T10:00:00Z", causal_seq: 10 });
+    expect(reconcileFeedBranchRewind(conversation, [keptItem], false)).toBeDefined();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual([active.id]);
+    expect(feedLiveOnlyCardsForTest(conversation)).toEqual({ ids: [active.id], entryPresent: true });
+  });
+
+  it("prunes deferred live-only ids when clearing a branch rewind and deletes empty entries", () => {
+    const withActive = "u7-web-clear-rewind-clear-active";
+    expect(feedClearFence(withActive)).toBeUndefined();
+    applyFeedBranchRewind(withActive, {
+      toTurn: 10,
+      anchorCausalSeqs: new Map([["u-kept", 10]]),
+      removedItemIds: new Set(),
+      visibleItemIds: new Set(["u-kept"]),
+      earlierHistoryPending: true,
+      rewriteEpoch: 3,
+    });
+    const active = noticeItem("clear-active-live", withActive, "2026-12-20T10:00:01Z", "Active live body", {
+      causal_seq: 50, causal_epoch: 3,
+    });
+    const deferred = noticeItem("clear-deferred-live", withActive, "2026-12-20T10:00:02Z", "Deferred live body", {
+      after_item_id: "u-future", causal_seq: 51, causal_epoch: 3,
+    });
+    receiveFeedItems([active, deferred]);
+    expect(feedLiveOnlyCardsForTest(withActive).ids).toEqual(expect.arrayContaining([active.id, deferred.id]));
+    clearFeedBranchRewind(withActive);
+    expect(feedLiveOnlyCardsForTest(withActive)).toEqual({ ids: [active.id], entryPresent: true });
+
+    const deferredOnly = "u7-web-clear-rewind-clear-empty";
+    expect(feedClearFence(deferredOnly)).toBeUndefined();
+    applyFeedBranchRewind(deferredOnly, {
+      toTurn: 10,
+      anchorCausalSeqs: new Map([["u-kept", 10]]),
+      removedItemIds: new Set(),
+      visibleItemIds: new Set(["u-kept"]),
+      earlierHistoryPending: true,
+      rewriteEpoch: 3,
+    });
+    const onlyDeferred = noticeItem("clear-only-deferred", deferredOnly, "2026-12-20T10:00:01Z", "Deferred live body", {
+      after_item_id: "u-future", causal_seq: 52, causal_epoch: 3,
+    });
+    receiveFeedItems([onlyDeferred]);
+    expect(feedLiveOnlyCardsForTest(deferredOnly)).toEqual({ ids: [onlyDeferred.id], entryPresent: true });
+    clearFeedBranchRewind(deferredOnly);
+    expect(feedLiveOnlyCardsForTest(deferredOnly)).toEqual({ ids: [], entryPresent: false });
   });
 });
 

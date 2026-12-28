@@ -243,6 +243,7 @@ private struct CaptureEnvironment: ViewModifier {
         content
             .modifier(IslandEnvironment(env))
             .environment(\.shellRailEdge, env.shellRailEdge)
+            .environment(\.statusBarRow, env.statusBarRow)
             .environment(\.shellPillFollowsStrip, env.shellPillFollowsStrip)
             .environment(\.tabIsActive, env.tabIsActive)
             .environment(\.openURL, env.openURL)

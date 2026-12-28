@@ -102,7 +102,7 @@ describe("TurnMemoryInjections", () => {
     expect(row.textContent).toContain("Future engine note");
   });
 
-  it("places the capsule between user bubble and assistant answer in SegmentView and obeys memory_turn_display immediately", async () => {
+  it("hides the capsule by default when memory_turn_display is unset or false, and shows it only when explicitly true", async () => {
     const items: Item[] = [
       {
         id: "u1#0",
@@ -124,32 +124,44 @@ describe("TurnMemoryInjections", () => {
     expect(seg.memoryInjections).toHaveLength(4);
 
     await import("./TurnSources");
-    Object.assign(getState(), { assistant: { machine_id: "m1", conversations: [], memory_turn_display: true } });
+
+    // 1. Unset (assistant missing or memory_turn_display omitted): capsule stays hidden.
+    Object.assign(getState(), { assistant: { machine_id: "m1", conversations: [] } });
     await act(async () => {
       root.render(<SegmentView seg={seg} live={false} mid="m1" sid="s1" expandFold={async () => {}} />);
     });
     await flush();
+    expect(host.querySelector('[data-testid="turn-memory-capsule"]')).toBeNull();
+    expect(host.querySelector<HTMLElement>("[data-latest-text]")).not.toBeNull();
 
-    const capsule = host.querySelector<HTMLButtonElement>('[data-testid="turn-memory-capsule"]');
-    const answer = host.querySelector<HTMLElement>("[data-latest-text]");
-    expect(capsule).not.toBeNull();
-    expect(answer).not.toBeNull();
-    // Capsule sits strictly before the assistant answer in DOM order.
-    expect(Boolean(capsule!.compareDocumentPosition(answer!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-
-    // Turning off the switch hides the capsule immediately without remounting or refetching.
+    // 2. Explicit false: stays hidden.
     await act(async () => {
       patchAssistant({ memory_turn_display: false });
     });
     await flush();
     expect(host.querySelector('[data-testid="turn-memory-capsule"]')).toBeNull();
 
-    // Turning it back on restores the capsule immediately.
+    // 3. Explicit true: places the registered capsule between user bubble and assistant answer immediately.
     await act(async () => {
       patchAssistant({ memory_turn_display: true });
     });
     await flush();
-    expect(host.querySelector('[data-testid="turn-memory-capsule"]')).not.toBeNull();
+
+    const capsule = host.querySelector<HTMLButtonElement>('[data-testid="turn-memory-capsule"]');
+    const region = host.querySelector<HTMLElement>('[data-testid="turn-memory-injections"]');
+    const answer = host.querySelector<HTMLElement>("[data-latest-text]");
+    expect(capsule).not.toBeNull();
+    expect(region?.dataset.turnMemory).toBe("4");
+    expect(answer).not.toBeNull();
+    // Capsule sits strictly before the assistant answer in DOM order.
+    expect(Boolean(capsule!.compareDocumentPosition(answer!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    // 4. Turning off the switch hides the capsule immediately without remounting or refetching.
+    await act(async () => {
+      patchAssistant({ memory_turn_display: false });
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="turn-memory-capsule"]')).toBeNull();
   });
 
   it("renders zero memory capsule when a turn has no memory_injections and keeps chat-turnmemory out of startup-namespaces.json", async () => {

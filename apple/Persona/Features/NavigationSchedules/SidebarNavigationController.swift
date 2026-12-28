@@ -5,10 +5,9 @@ import PersonaNavigationSchedules
 import PersonaWire
 
 /// Canonical sidebar pages managed on iOS and synced through `/api/v1/navigation`.
-/// Assistant and Agents stay primary destinations. Visibility of built-in pages is decided by the hub's
-/// `sidebar_enabled` under `navigation_sidebar_visibility_v2`: a current hub lists the everyday pages by default,
-/// while the other built-ins stay out until enabled. An older hub without v2 falls back to this device's local
-/// opt-in set, which starts empty. Settings remains reachable via the footer/top-bar/switcher recovery entries.
+/// Assistant and Agents stay primary destinations. All built-in sidebar pages (including `settings`) default to
+/// hidden until explicitly opted in via `sidebar_enabled` (`navigation_sidebar_visibility_v2`), while Settings remains
+/// reachable via the footer/top-bar/switcher recovery entries.
 enum SidebarNavigationCatalog {
     nonisolated struct PageItem: Identifiable, Equatable, Sendable {
         let id: NavigationPageID
@@ -210,13 +209,11 @@ enum SidebarNavigationCatalog {
         return !pageAliases(for: canonical).contains(where: { omitted.contains($0) })
     }
 
-    /// Evaluates sidebar / More visibility for a page key against the hub's v2 `sidebar_enabled` projection:
+    /// Evaluates sidebar / More visibility for a page key under the v2 default-hidden contract:
     /// - Primary shell destinations (`assistant`/`persona`, `agents`) remain shown unless explicitly omitted.
     /// - Extension pages (`p:`) remain shown unless explicitly omitted.
-    /// - Built-in pages (including `settings`, `home`, `inbox`, `todos`, etc.) are shown only when
+    /// - All built-in pages (including `settings`, `home`, `inbox`, `todos`, etc.) are shown only when
     ///   `key ∈ enabled` AND `key ∉ omitted` (accepting local route aliases such as `published-pages` <-> `published`).
-    /// On a current hub `enabled` already carries the default everyday pages; on an older hub without v2 it is this
-    /// device's local opt-in set, which starts empty.
     nonisolated static func showsEntry(
         _ key: String,
         omitting omitted: Set<NavigationPageID>,
@@ -240,8 +237,7 @@ enum SidebarNavigationCatalog {
         }
     }
 
-    /// Returns visible pages in confirmed sidebar order, honoring the hub's `sidebar_enabled` list (which carries the
-    /// default everyday pages on a current hub; the local fallback starts empty on older hubs without v2),
+    /// Returns visible pages in confirmed sidebar order, honoring `sidebar_enabled` (default-hidden built-ins),
     /// `sidebar_omitted`, and `hiddenFallback` before the first store load completes.
     nonisolated static func visiblePages(
         _ available: [PageItem],
@@ -262,9 +258,8 @@ enum SidebarNavigationCatalog {
         }
     }
 
-    /// Builds the editable iOS sidebar catalog in default order. `defaultVisible` only drives the `.automatic`
-    /// visibility of extension pages (`p:`, true); built-in pages carry `false` and are actually shown by the
-    /// `sidebar_enabled` filter in `showsEntry`, whose default list the hub supplies.
+    /// Builds the editable iOS sidebar catalog in default order. Built-in pages default to hidden (`defaultVisible: false`)
+    /// until explicitly opted in via `sidebar_enabled`; extension pages (`p:`) default to visible.
     @MainActor static func availablePages(
         hasMessages: Bool,
         hasStarred: Bool,
@@ -774,10 +769,8 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         return updateSidebar(visible ? .restore : .omit, page: canonical, features: features)
     }
 
-    /// Restores sidebar visibility to the hub defaults and never touches `pages`. On a v2 hub it PUTs
-    /// `sidebar_enabled: []` together with `sidebar_omitted: []`; the hub fills the empty enabled list with its default
-    /// everyday pages. On an older hub without v2 it clears this device's local opt-in set and only clears
-    /// `sidebar_omitted` via v1, so built-ins drop back to hidden there (the local set starts empty).
+    /// Resets sidebar visibility back to defaults (`sidebar_enabled: []`, `sidebar_omitted: []`), hiding all built-in
+    /// pages (including `settings`) and restoring all extension pages. Never touches `pages`.
     @discardableResult
     func resetSidebarVisibility(features: Set<String>) -> Task<Void, Never>? {
         guard updatingEntry == nil, !snapshot.isSaving else { return nil }

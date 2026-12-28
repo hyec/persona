@@ -235,7 +235,7 @@ struct SidebarPagesSettingsView: View {
                 Text("Hidden from Sidebar")
             } footer: {
                 if canUpdateSidebar {
-                    Text("Hiding a shortcut only removes it from the sidebar. The page and its notifications stay available.")
+                    Text("Built-in pages stay hidden by default until enabled. Hiding a shortcut keeps the page and its notifications available.")
                 } else {
                     Text("This layout is read-only.")
                 }
@@ -309,9 +309,8 @@ struct SidebarPagesSettingsView: View {
         }
     }
 
-    /// Reset to Default (#24252, #44514): on a v2 hub `sidebar_enabled: []` and `sidebar_omitted: []` are sent and the
-    /// hub restores its default everyday pages; an older hub without v2 only clears local opt-ins and omissions. Any
-    /// custom `pages` arrangement draft is also reset when present.
+    /// Reset to Default (#24252, #44514): resets sidebar visibility (`sidebar_enabled: []`, `sidebar_omitted: []`) back
+    /// to all built-in pages hidden, and resets any custom `pages` arrangement draft when present.
     @ViewBuilder private var resetSection: some View {
         if (canEdit && !snapshot.arrangement.isDefault) || (hasVisibilityOverrides && canUpdateSidebar) {
             Section {
@@ -329,7 +328,7 @@ struct SidebarPagesSettingsView: View {
                 .disabled(busy)
                 .accessibilityIdentifier("sidebar-pages-reset")
             } footer: {
-                Text(String(localized: "Restores every page to its default order and visibility."))
+                Text(String(localized: "Puts every page back in its default order and visibility. Built-in pages return to hidden by default."))
             }
         }
     }

@@ -2856,34 +2856,35 @@ items:
         - harmony/tests/wave83-chat-queue-steer-markdown-e2e.test.mjs
         - harmony/tests/direction-mentions.test.mjs
   - id: assistant-conversation-pins
-    title: Pin Assistant chats independently of direction supervision
+    title: Unified conversation pinning and resident direction membership
     priority: P2
     kind: feature
     client_changes:
-      - Resolve pins in manager order before Recent limits. Show each chat once, retaining the direction role on pinned and unpinned leads.
-      - Apply Pin and Unpin immediately. Confirm direction changes separately. Older clients can still convert a direction with `end-and-pin`.
-    impact: People can keep a chat handy across devices without changing who supervises their tasks.
-    rollout: "Require `conversation_pins_supported: true` for writes. Require `conversation_pins_orthogonal: true` for lead pins and the combined list. Keep separate sections on older profiles. Client updates are tracked in #32533."
+      - "Resolve pins in manager order before Recent limits and show each chat once in a unified **Pinned** section (keeping separate sections only on pre-orthogonal hubs)."
+      - "Expose instant **Pin** / **Unpin** (`POST`/`PUT`/`DELETE /api/v1/assistant/conversations/{id}/pin`) with no confirmation dialog: pinning atomically syncs `pinned_conversations` and `assistant.leaders` (shared cap 100), and unpinning drops both without handing open tasks back to Main (live side supervision continues)."
+      - "Retire 3-state `Direction…` sheets/dialogs, `Move to direction…` menus on conversations and Agents, inline direction badges, and the All Chats `Directions` filter chip; show sidebar task-tree disclosure chevrons only when open work exists and omit taskless pinned chats from task-board groupings by default."
+    impact: "Every Assistant conversation works equally; pinning is the single explicit resident switch without extra direction modals, badges, or destructive unpin handbacks."
+    rollout: "Require `conversation_pins_supported: true` for writes and `conversation_pins_orthogonal: true` for the unified section. Keep legacy direction endpoints (`/directions/{id}/make`, `/end`, `/end-and-pin`) and read-only `direction_sessions` paths on the server for rolling-upgrade compatibility. Completed across all platforms under #44826."
     clients:
       server:
         status: shipped
-        note: "Supports independent direction pins, migrates existing leads once and keeps legacy conversion atomic (#31313, #32533)."
+        note: "Atomically syncs `pinned_conversations` and `assistant.leaders` on `POST`/`PUT`/`DELETE /api/v1/assistant/conversations/{id}/pin` under a unified cap of 100, preserves live side supervision on unpin (`convpins.TaskKeepsConversation`), and retains legacy endpoints for rolling upgrades (#31313, #32533, #44914)."
       web:
         status: shipped
-        note: "Sidebar, All Chats and Forward use manager pins instead of browser-local pins (#31358)."
+        note: "Unified instant Pin / Unpin across Sidebar, ChatView header, AllChatsPopover, and History; retired `MoveToDirectionDialog`, `DirectionAssignmentDialog` UI, direction-filing/leader menus, inline direction badges, All Chats `Directions` filter, and taskless Kanban columns (#31358, #44914)."
       ios:
         status: shipped
-        note: "iOS and iPadOS separate the sidebar and Forward sections and keep pinned chats ordinary in the Home widget (#31365)."
+        note: "Unified instant Pin / Unpin on iPhone and iPad; deleted `DirectionMembershipSheet` / `DirectionRowIndicator` / `MoveToMenu`, removed All Chats `Directions Only` filter and role-confirmation dialogs, and gated disclosure chevrons and task-board columns on open tasks (#31365, #44883)."
       android:
         status: shipped
-        note: "The drawer and Forward use Assistant pins independently of Agent session pins and refresh on `assistant_settings` (#31372)."
+        note: "Unified instant Pin / Unpin; deleted `DirectionMembershipSheet`, `DirectionActionConfirmDialog`, and `MoveToDirectionSheet`, removed inline badges and All Chats `Directions` filter, gated disclosure on tasks, and preserved Core UI Governance visibility bindings (#31372, #44895, #44921)."
       harmony:
         status: shipped
-        note: "HarmonyOS separates directions and pins in the drawer and Spaces, and restores cached pins without write access (#31350)."
-    desktop_note: "Standalone macOS shipped separate Directions and Pinned sections in the Loom sidebar (#31365). Electron follows Web (#31358)."
-    exit_bar: Pins sync within one manager without changing supervision. Existing leaders stay directions on upgrade, and a failed conversion never falls back to ending a direction.
+        note: "Unified instant Pin / Unpin in a single `Pinned` section; deleted `DirectionMembershipSheet`, retired direction-filing menus/badges/filter chip, and filtered taskless pinned chats from task-board groupings (#31350, #44850)."
+    desktop_note: "Standalone macOS retired inline direction badges and aligned Loom sidebar disclosure and Pin / Unpin (#31365, #44883). Electron follows Web (#31358, #44914)."
+    exit_bar: "All clients expose unified instant Pin / Unpin without manual direction-filing UI, unpinning preserves live side supervision, and legacy hubs/clients continue to interoperate during rolling upgrades."
     evidence:
-      issues: [31269, 31313, 31358, 31365, 31372, 31350, 32533]
+      issues: [31269, 32533, 44826, 44914, 44883, 44895, 44921, 44850]
       paths:
         - server/internal/assistant/convpins/integration/service_test.go
         - server/internal/assistant/convpins/integration/postgres_test.go

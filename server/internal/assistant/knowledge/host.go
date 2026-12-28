@@ -139,6 +139,7 @@ type Component struct {
 	historyHost    HistoryProvider
 	historyBound   bool
 	memoryRetainer MemoryRetainer
+	workspaces     WorkspaceProvider
 
 	// recordingResidentMu guards the old writer's ?now=1 handler and per-id first-upload gates used by the resident
 	// phone-sync endpoints (recording_routes_c5c2.go).

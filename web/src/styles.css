@@ -1064,6 +1064,8 @@ body {
   .sidebar-direction:has(> [data-sidebar-trailing="menu"], > [data-direction-drag-handle] > [data-sidebar-trailing="menu"]) { --sidebar-direction-end: calc(--spacing(2.5) + var(--sidebar-inline-menu-size)); }
 }
 @utility sidebar-direction-end { padding-inline-end: var(--sidebar-direction-end, --spacing(2)); }
+/* Pinned direction sub-Agent rows inherit the parent row's trailing alignment and left indent. */
+.sidebar-direction-children [data-conversation-agent] { padding-inline-start: --spacing(6); padding-inline-end: var(--sidebar-direction-end, --spacing(2)); gap: --spacing(2); }
 /* Whole-header drag surface for reorderable pinned directions without floating outside the row capsule. */
 [data-direction-drag-handle] { position: relative; cursor: grab; }
 [data-direction-dragging] [data-direction-drag-handle] { cursor: grabbing; }

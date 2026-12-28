@@ -601,7 +601,7 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 				return fmt.Sprint(s.memoryDreamingOn(ctx, s.settings(ctx))), nil
 			},
 			set: s.setMemoryDreaming},
-		boolSettingWith(s, settings.MemoryTurnDisplayKey, "assistant-settings_tool.change_memory_turn_display", getSet, func(ctx context.Context) bool { return settings.DefaultOn(s.settings(ctx).MemoryTurnDisplay) }, func(v *Settings) **bool { return &v.MemoryTurnDisplay }),
+		s.offByDefaultBoolSetting(settings.MemoryTurnDisplayKey, "assistant-settings_tool.change_memory_turn_display", getSet, func(v *Settings) **bool { return &v.MemoryTurnDisplay }),
 		{Setting: settings.ManagerEntry("assistant.close_ended_terminals", getSet),
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.closeEndedTerminals(ctx)), nil },
 			set: s.setCloseEndedTerminals},

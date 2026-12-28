@@ -337701,50 +337701,6 @@
         }
       }
     },
-    "Pin a chat to keep it at the top and manage its standing notes here. [Conversation Notes]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pin a chat to keep it at the top and manage its standing notes here."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "チャットをピン留めすると上部に固定され、ここで専用メモをまとめて管理できます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "置顶对话后可使其常驻顶部，并在这里统一管理它的专属说明。"
-          }
-        }
-      }
-    },
-    "Standing notes for pinned chats and active directions. Each chat's notes only apply to that chat and new tasks it starts. [Conversation Notes]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Standing notes for pinned chats and active directions. Each chat's notes only apply to that chat and new tasks it starts."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ピン留めしたチャットと進行中の方向の専用メモです。各メモはそのチャットとそこから始まる新しいタスクのみに適用されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "覆盖所有已置顶对话与进行中的方向。每条说明仅作用于对应对话及它新发起的任务。"
-          }
-        }
-      }
-    },
     "%@ saved “%@” for next start": {
       "extractionState": "manual",
       "localizations": {
@@ -343723,24 +343679,24 @@
         }
       }
     },
-    "Hiding a shortcut only removes it from the sidebar. The page and its notifications stay available.": {
+    "Built-in pages stay hidden by default until enabled. Hiding a shortcut keeps the page and its notifications available.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hiding a shortcut only removes it from the sidebar. The page and its notifications stay available."
+            "value": "Built-in pages stay hidden by default until enabled. Hiding a shortcut keeps the page and its notifications available."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "隐藏快捷方式只会将其从侧边栏移除，不会停用页面或其通知。"
+            "value": "内置页面默认隐藏，需按需开启。隐藏快捷方式不会停用页面或其通知。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ショートカットはサイドバーから外れるだけで、ページと通知は利用できます。"
+            "value": "内蔵ページは有効にするまで既定で非表示になります。ショートカットを非表示にしてもページと通知は利用できます。"
           }
         }
       }
@@ -343767,24 +343723,24 @@
         }
       }
     },
-    "Restores every page to its default order and visibility.": {
+    "Puts every page back in its default order and visibility. Built-in pages return to hidden by default.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restores every page to its default order and visibility."
+            "value": "Puts every page back in its default order and visibility. Built-in pages return to hidden by default."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将所有页面恢复为默认顺序和显示状态。"
+            "value": "将所有页面恢复为默认顺序和显示状态，内置页面将重新默认隐藏。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "すべてのページを既定の並び順と表示状態に戻します。"
+            "value": "すべてのページを既定の並び順と表示状態に戻します。内蔵ページは既定の非表示に戻ります。"
           }
         }
       }
@@ -347980,6 +347936,190 @@
           "stringUnit": {
             "state": "translated",
             "value": "ペアリングが期限切れです。Persona サーバーに接続し直してください。"
+          }
+        }
+      }
+    },
+    "New Group… [Conversation Groups]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Group…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいグループ…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建分组…"
+          }
+        }
+      }
+    },
+    "Enter a group name. [Conversation Groups]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a group name."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "グループ名を入力してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入分组名称。"
+          }
+        }
+      }
+    },
+    "A group name can be at most %lld characters. [Conversation Groups]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A group name can be at most %lld characters."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "グループ名は最大%lld文字です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分组名称最多 %lld 个字符。"
+          }
+        }
+      }
+    },
+    "You can keep at most %lld groups. [Conversation Groups]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can keep at most %lld groups."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "グループは最大%lld個まで作成できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最多保留 %lld 个分组。"
+          }
+        }
+      }
+    },
+    "There is already a group with that name. [Conversation Groups]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is already a group with that name."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じ名前のグループがすでにあります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已存在同名分组。"
+          }
+        }
+      }
+    },
+    "A conversation can carry at most %lld tags. [Conversation Groups]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A conversation can carry at most %lld tags."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1つのチャットに付けられるタグは最大%lld個です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一个对话最多带 %lld 个标签。"
+          }
+        }
+      }
+    },
+    "Pin or group a chat to keep it in the sidebar and manage its standing notes here. [Conversation Notes]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin or group a chat to keep it in the sidebar and manage its standing notes here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チャットをピン留めまたはグループに追加するとサイドバーに常駐し、ここで専用メモをまとめて管理できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将对话置顶或移入分组后可使其常驻侧边栏，并在这里统一管理它的专属说明。"
+          }
+        }
+      }
+    },
+    "Standing notes for pinned chats, grouped chats, and active directions. Each chat's notes only apply to that chat and new tasks it starts. [Conversation Notes]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standing notes for pinned chats, grouped chats, and active directions. Each chat's notes only apply to that chat and new tasks it starts."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ピン留めしたチャット、グループ内の常駐チャット、進行中の方向の専用メモです。各メモはそのチャットとそこから始まる新しいタスクのみに適用されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "覆盖所有已置顶对话、分组内常驻对话与进行中的方向。每条说明仅作用于对应对话及它新发起的任务。"
           }
         }
       }

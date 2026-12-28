@@ -434,6 +434,80 @@ final class ConversationSidebarTests: XCTestCase {
         XCTAssertFalse(unpinnedRoster.canDeleteConversation("lead"))
     }
 
+    @MainActor
+    func testSidebarTagGroupsProjectOnceKeepResidentDeleteProtectionAndAvoidPinOrRecentDuplicates() throws {
+        let expanded = try value(#"""
+        {"directions":[
+            {"id":"main","secretary":true},
+            {"id":"pin-1","name":"Pinned Lead","tasks":[]},
+            {"id":"grp-1","name":"Travel Lead","tasks":[{"id":"t-grp"}]}
+        ],"conversations":[]}
+        """#)
+        let conversations = [
+            try value(#"{"session_id":"main","assistant":true,"title":"Main"}"#),
+            try value(#"{"session_id":"pin-1","assistant":true,"title":"Pinned","tags":["travel"],"status":"idle","state":"idle","updated_at":"2026-01-03T10:00:00Z"}"#),
+            try value(#"{"session_id":"grp-1","assistant":true,"title":"Travel Chat","tags":["travel","loose"],"status":"idle","state":"idle","updated_at":"2026-01-02T10:00:00Z"}"#),
+            try value(#"{"session_id":"loose-1","assistant":true,"title":"Loose Chat","tags":["loose"],"status":"idle","state":"idle","updated_at":"2026-01-01T10:00:00Z"}"#),
+        ]
+        let rosterRecord = Value.record([
+            "machine_id": .string("hub"),
+            "main": .string("main"),
+            "leaders": .list([.string("pin-1"), .string("grp-1")]),
+            "conversation_pins_supported": .bool(true),
+            "conversation_pins_orthogonal": .bool(true),
+            "pinned_conversations": .list([
+                .record(["conversation_id": .string("pin-1"), "machine_id": .string("hub")]),
+            ]),
+            "conversation_groups": .list([
+                .record(["tag": .string("travel"), "color": .string("blue")]),
+                .record(["tag": .string("empty"), "color": .string("teal")]),
+            ]),
+            "conversation_groups_conditional": .bool(true),
+            "conversations": .list(conversations),
+        ])
+
+        let projectedValue = project(classic: expanded, expanded: expanded, enabled: true, assistant: rosterRecord)
+        let projected = fields(projectedValue)
+        XCTAssertEqual(rows(projected["directions"]), [])
+        XCTAssertEqual(rows(projected["pinned"]).compactMap { $0["id"]?.asString }, ["pin-1"])
+        let groups = rows(projected["groups"])
+        XCTAssertEqual(groups.compactMap { $0["tag"]?.asString }, ["travel", "empty"])
+        XCTAssertEqual(rows(groups[0]["chats"]).compactMap { $0["id"]?.asString }, ["grp-1"])
+        XCTAssertEqual(rows(groups[1]["chats"]), [])
+        XCTAssertEqual(rows(projected["recent"]).compactMap { $0["id"]?.asString }, ["loose-1"])
+
+        // Delete protection: grouped chat is protected even without leaders entry; loose non-group tag remains deletable.
+        let noLeadersRoster = ConversationSidebar.AssistantRoster(Value.record([
+            "machine_id": .string("hub"),
+            "main": .string("main"),
+            "leaders": .list([]),
+            "conversation_pins_supported": .bool(true),
+            "conversation_pins_orthogonal": .bool(true),
+            "pinned_conversations": .list([]),
+            "conversation_groups": .list([.record(["tag": .string("travel"), "color": .string("blue")])]),
+            "conversation_groups_conditional": .bool(true),
+            "conversations": .list(conversations),
+        ]))
+        XCTAssertFalse(noLeadersRoster.canDeleteConversation("grp-1"))
+        XCTAssertTrue(noLeadersRoster.canDeleteConversation("loose-1"))
+
+        // Verify Loom sidebar screen renders the grouped chat row and its expandable work tree.
+        let profile = try loadBundledProfile()
+        let libraries = profile.libraries()
+        let document = try Document(data: profile.compile("sidebar", libraries: libraries).encoded())
+        let sidebar = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        sidebar.set("conversations", projectedValue)
+        _ = sidebar.flush()
+        var foundIDs = Set<String>()
+        sidebar.root.forEachDescendant { el in
+            if !el.style.id.isEmpty { foundIDs.insert(el.style.id) }
+        }
+        XCTAssertTrue(foundIDs.contains("chat-pin-1"))
+        XCTAssertTrue(foundIDs.contains("chat-grp-1"))
+        XCTAssertTrue(foundIDs.contains("fold-chat-grp-1"))
+        XCTAssertTrue(foundIDs.contains("chat-loose-1"))
+    }
+
     private func project(classic: Value? = nil, expanded: Value?, enabled: Bool, sessions: [Value] = [],
                          current: String? = nil, assistant: Value? = nil) -> Value {
         ConversationSidebar.project(classic: classic, expanded: expanded, enabled: enabled, sessions: sessions,

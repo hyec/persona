@@ -621,7 +621,7 @@ struct ChatView: View {
                 // header (`pane != .chat && horizontalSizeClass == .regular`); single-pane chats (including portrait and
                 // compact/outer displays) render `devChrome`/`sideHeader` at its exact original overlay site.
                 if style == .dev, !(horizontalSizeClass == .regular && pane != .chat) {
-                    if sideBars { sideHeader } else { devChrome }
+                    if sideBars { sideHeader } else { devChrome.modifier(BesideStatusBar()) }
                 }
                 #else
                 if style == .dev { if sideBars { sideHeader } else { devChrome } }
@@ -642,6 +642,10 @@ struct ChatView: View {
             // `sideHeader` starts deterministically at `sideHeaderTopInset + AssistantTopBar.topInset` (matching
             // `AssistantView.pinDuoSideTop` and the left sidebar baseline without UIKit bar inset fights or clipping).
             .ignoresSafeArea(.container, edges: pinsSideTop ? .top : [])
+            // The open iPhone Duo upright has room for the header's bar beside the status bar, as the Assistant's (#7682).
+            // Not beside a workspace, whose chat column ends before the clock, nor in a task's sheet.
+            .readsStatusBarRow(enabled: style == .dev && UIDevice.current.userInterfaceIdiom == .phone
+                && horizontalSizeClass == .regular && pane == .chat && host == nil && !sideBars && !backgroundActivity)
             #endif
             .stackSegment()
     }
@@ -3617,17 +3621,19 @@ struct ChatView: View {
     /// The custom header's full height (Agents; the assistant's floating bar): the other panes sit below it, the chat
     /// list scrolls under it.
     private var headerRoom: CGFloat {
-        Self.effectiveHeaderRoom(
+        // Asked of the whole header, then less what of it stands beside the status bar (`ChatChrome.lift`).
+        let lift = style == .dev && !sideBars ? chrome.lift : 0
+        return Self.effectiveHeaderRoom(
             style: style,
             backgroundActivity: backgroundActivity,
             sideBars: sideBars,
             composerTyping: composerTyping,
             sideHeaderHeight: sideHeaderHeight,
             sideTopInset: sideHeaderTopInset,
-            chromeHeight: chrome.height,
+            chromeHeight: chrome.height + lift,
             assistantRoom: AssistantTopBar.room(railEdge),
             topExtra: topExtra
-        )
+        ) - lift
     }
 
     /// Pure clearance calculation for transcript top margins and banners, ensuring the first message always begins
@@ -5958,8 +5964,8 @@ struct ChatView: View {
                     .contentShape(.rect)
             }
         }
-        .padding(.horizontal, Theme.Space.xs)
-        .frame(height: ChatChrome.compactHeight)
+        .modifier(StatusBarRowMargins(least: Theme.Space.xs))
+        .modifier(SlimBarHeight())
     }
 
     /// A goal, a loop or background work: a small mark each in a hosted header's one row (#3255).
@@ -6866,7 +6872,7 @@ struct ChatView: View {
         } trailing: {
             agentCapsuleTrailing(isCompact: isCompact, includePinned: true)
         }
-        .padding(.horizontal, Theme.Space.m)
+        .modifier(StatusBarRowMargins(least: Theme.Space.m))
         // A hosting sheet's grabber is over the row (#3255): it starts below it.
         .padding(.top, host?.closes == true ? Theme.Space.m : AssistantTopBar.topInset)
         .padding(.bottom, Theme.Space.xs)
@@ -6956,7 +6962,7 @@ struct ChatView: View {
                 // The bar: its two rows. In a screenshot the banner stands there instead (`ChromeBar`, #9508); the rows
                 // under it stay in screenshots as on screen (#21246).
                 VStack(spacing: 0) {
-                    headerRowOne()
+                    headerRowOne().modifier(StatusBarRowHeight())
                     // Row two, only when there is something for it. Hosted (a task's sheet, #3255) it is one agent's page:
                     // no strip of the space's tabs, and its activity is a mark in row one.
                     let hasActivity = host == nil && (session?.loop != nil || !(session?.background ?? []).isEmpty)
@@ -12314,17 +12320,22 @@ final class ChatChrome {
     private(set) var moving = false
     /// The latest fold: an animation's completion only ends the move it started.
     @ObservationIgnored private var foldCount = 0
-    /// The open header's height, measured.
+    /// The open header's height under the safe area's top, measured: what the page leaves it. All of it, but where its bar
+    /// shares the status bar's row (`lift`).
     var height: CGFloat = 0
+    /// How far the header is drawn above the safe area's top (`StatusBarRow.lift`, the open iPhone Duo upright); 0 elsewhere.
+    var lift: CGFloat = 0
+    /// The slim bar's height under the safe area's top: none where it fits in the status bar's row.
+    var slimHeight: CGFloat { max(Self.compactHeight - lift, 0) }
     /// The list's offset (0 = newest), kept for deciding where to settle.
     @ObservationIgnored var offset: CGFloat = 0
-    var maxCollapse: CGFloat { Self.folds ? max(0, height - Self.compactHeight) : 0 }
+    var maxCollapse: CGFloat { Self.folds ? max(0, height - slimHeight) : 0 }
     /// How tall the header is drawn as it is folded now (`ChromeHeaderStack`); 0 until it is measured.
     var shownHeight: CGFloat {
-        height > 0 ? max(height - min(max(collapse, 0), maxCollapse), Self.compactHeight) : 0
+        height > 0 ? max(height - min(max(collapse, 0), maxCollapse), slimHeight) : 0
     }
     /// The header's height once a landing has settled: the slim bar, or all of it where it does not fold.
-    var settledHeight: CGFloat { Self.folds ? Self.compactHeight : height }
+    var settledHeight: CGFloat { Self.folds ? slimHeight : height }
 
     /// Folds the header to `value`: as the finger goes (no animation), or animated there. Already there, nothing
     /// changes: a move under way ends as it would have.
@@ -12441,6 +12452,7 @@ private struct ChromeBackdrop: View {
 /// is at rest (`ChatChrome.moving`): folding fades the bar's hosting view as a whole, its opaque backdrop with it, and
 /// the banner under it showed through on screen (a ghost of the face and the repository in the bar as it folded).
 private struct ChromeBar: ViewModifier {
+    @Environment(\.statusBarRow) private var statusRow
     let chrome: ChatChrome
     var touched: () -> Void
     @StoredValue(ScreenshotBannerPrefs.enabledKey) private var screenshotBanner = ScreenshotBannerPrefs.enabledByDefault
@@ -12456,7 +12468,7 @@ private struct ChromeBar: ViewModifier {
                 } bannerBackdrop: {
                     Color.clear
                 } banner: {
-                    ChromeBanner(chrome: chrome)
+                    ChromeBanner(chrome: chrome, beside: statusRow)
                 }
         } else {
             content
@@ -12471,9 +12483,11 @@ private struct ChromeBar: ViewModifier {
 /// again and nothing else.
 private struct ChromeBanner: View {
     let chrome: ChatChrome
+    var beside = StatusBarRow.none
 
     var body: some View {
-        ScreenshotBannerContent()
+        // In the status bar's row it stands beside the clock, not in the middle of the bar's two rows.
+        ScreenshotBannerContent(row: beside == .none ? nil : (AssistantTopBar.topInset, Theme.Size.tapTarget), beside: beside)
             .opacity(chrome.moving ? 0 : 1)
             .animation(nil, value: chrome.moving)
     }
@@ -12481,6 +12495,7 @@ private struct ChromeBanner: View {
 
 /// The open header and its slim bar, folded as far as the chat has scrolled (`ChromeHeader`).
 private struct ChromeHeaderStack<Full: View, Compact: View>: View {
+    @Environment(\.statusBarRow) private var statusRow
     var chrome: ChatChrome
     @ViewBuilder var full: () -> Full
     @ViewBuilder var compact: () -> Compact
@@ -12495,19 +12510,31 @@ private struct ChromeHeaderStack<Full: View, Compact: View>: View {
         ZStack(alignment: .top) {
             ChatRegion(name: "ChromeFull.body", content: full)
                 .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chrome.height = $0 }
+                .onGeometryChange(for: CGFloat.self) { [lift = statusRow.lift] in max(0, $0.size.height - lift) } action: { chrome.height = $0 }
                 .offset(y: -c)
                 .opacity(Double(1 - min(1, p * 1.5)))
                 .allowsHitTesting(p < 0.5)
-                .modifier(GoneWhen(gone: p * 1.5 >= 1, height: chrome.height))
+                .modifier(GoneWhen(gone: p * 1.5 >= 1, height: chrome.height + chrome.lift))
             // Not there at all until it starts to show (it is clear below half way).
             if p > 0.5 {
                 ChatRegion(name: "ChromeCompact.body", content: compact)
                     .opacity(Double(max(0, (p - 0.5) * 2)))
             }
         }
-        .frame(height: c > 0 && chrome.height > 0 ? chrome.shownHeight : nil, alignment: .top)
+        .frame(height: c > 0 && chrome.height > 0 ? chrome.shownHeight + chrome.lift : nil, alignment: .top)
+        .onChange(of: statusRow.lift, initial: true) { _, lift in chrome.lift = lift }
         .modifier(ChromeClipWhenFolding(folding: c > 0))
+    }
+}
+
+/// The slim bar's height; in the status bar's row all of it, its buttons centred on the clock.
+private struct SlimBarHeight: ViewModifier {
+    @Environment(\.statusBarRow) private var row
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.top, row.lift > 0 ? AssistantTopBar.topInset : 0)
+            .frame(height: max(ChatChrome.compactHeight, row.lift), alignment: row.lift > 0 ? .top : .center)
     }
 }
 

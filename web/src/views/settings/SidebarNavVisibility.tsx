@@ -1,8 +1,7 @@
 // Settings › Appearance › "Show in sidebar & More": which pages the sidebar and its More list show at all (#27527, #44362).
-// The everyday built-in pages (Overview, Inbox, To-dos, Knowledge, Resources, Schedules, Settings) are on by default
-// (#45073); the other built-in pages start unchecked (hidden) until opted in. Settings remains reachable via the
-// assistant switcher menu, ⌘,/⌘K, and the mobile tab bar. Extension pages start shown until unchecked. Reset to
-// defaults restores the default built-in pages shown and all extension pages shown, with Undo.
+// Built-in pages (including the sidebar Settings row) start unchecked (hidden by default) until explicitly opted in;
+// Settings remains reachable via the assistant switcher menu, ⌘,/⌘K, and the mobile tab bar. Extension pages start shown
+// until unchecked. Reset to defaults restores all built-in pages hidden and all extension pages shown, with Undo.
 // A hidden page stays reachable from search and its link. Where shown pages sit (list or More, order, groups) is
 // "Sidebar pages", just above.
 import { useState } from "react";

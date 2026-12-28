@@ -1451,10 +1451,17 @@ func TestRapidPlanRealCatalogOrderGroupsAllThreeRegions(t *testing.T) {
 						})
 					}
 				}
-				// Ensure at least two grouped entries and one ungrouped entry are adopted so order planning is exercised.
+				// Ensure at least two grouped entries (supported by this host) and one ungrouped entry are adopted so order planning is exercised.
 				for _, g := range groups {
-					for i := 0; i < min(2, len(g)); i++ {
-						id := g[i]
+					added := 0
+					for _, id := range g {
+						if added >= 2 {
+							break
+						}
+						if !slices.Contains(allIDs, id) {
+							continue
+						}
+						added++
 						if !slices.ContainsFunc(globalConfirm, func(c assistantwire.UIPlacementConfirmation) bool { return c.Target.ID == id }) &&
 							!slices.ContainsFunc(exactConfirm, func(c assistantwire.UIPlacementConfirmation) bool { return c.Target.ID == id }) {
 							exactConfirm = append(exactConfirm, assistantwire.UIPlacementConfirmation{

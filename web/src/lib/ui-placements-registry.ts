@@ -327,6 +327,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
     items(
       "core/message.process-blocks",
       "core/message.background-activity",
+      "core/message.turn-memory",
       "core/message.thinking-block",
       "core/message.work-steps",
       "core/message.answer-body",

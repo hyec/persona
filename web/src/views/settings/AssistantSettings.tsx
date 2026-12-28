@@ -15,7 +15,7 @@ import { SUPERVISE_PURPOSE } from "../../lib/background-supervisor";
 import { api, credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import { applyAssistantDictationConfig, type DictationMode } from "../../lib/dictation-config";
 import type { HubExtension } from "../../lib/extensions";
-import { MANAGER_HEADER, useKnownDefault } from "../../lib/manager-choice";
+import { MANAGER_HEADER, sameManager, shownManager, useKnownDefault } from "../../lib/manager-choice";
 import { useInboxSourcesShown } from "../../lib/subscriptions";
 import { WORKSPACE_NAMING_VERSION } from "../../lib/workspace-naming";
 import { mainRuntimeDetails, type MainExecution } from "../../lib/main-runtime";
@@ -32,7 +32,7 @@ import { aboutMeSaves } from "./about-me-saves";
 import { memoryEntries, type MemoryEntry, type MemoryFile } from "../../lib/memory";
 import { navigate } from "../../lib/router";
 import { momentLabel, upcoming, type Task } from "../../lib/routines";
-import { refreshAssistant, useStore } from "../../lib/store";
+import { patchAssistant, refreshAssistant, useStore } from "../../lib/store";
 import { Button, cx, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Disclosure, Group, Pill, Row, settingsFieldClass, settingsInputClass, Switch, SettingMetaBadge } from "./SettingsParts";
@@ -1012,6 +1012,8 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
       const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { memory_turn_display: on } });
       if (r.manager !== manager || r.memory_turn_display !== on) throw new Error(t("settings-assistantsettings.memory_turn_display_unconfirmed"));
       setInfo((i) => (i ? { ...i, memory_turn_display: r.memory_turn_display } : i));
+      if (sameManager(manager, shownManager())) patchAssistant({ memory_turn_display: r.memory_turn_display });
+      void Promise.resolve(refreshAssistant()).catch(() => {});
     } catch (e) {
       setInfo((i) => (i && typeof before === "boolean" ? { ...i, memory_turn_display: before } : i));
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");

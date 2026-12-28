@@ -46,6 +46,8 @@
   "checks": "验收",
   "no_checks": "没设验收标准",
   "due_over": "已过截止 {age}",
+  "due_original": "原截止 {when}",
+  "due_recheck": "下次复查 {time}",
   "due_left": "还剩 {age}",
   "due_today": "今天截止",
   "due_on": "{when} 截止",

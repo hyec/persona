@@ -3620,8 +3620,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if err := json.Unmarshal(params, &chunk); err != nil {
 			return nil, err
 		}
-		res, err := n.readFileChunk(chunk)
-		return res, readBoundary(err)
+		return n.readFileChunk(chunk)
 	case proto.MethodMachineFilesRoots, proto.MethodMachineFilesList, proto.MethodMachineFilesPreview,
 		proto.MethodMachineFilesTail, proto.MethodMachineFilesChunk,
 		proto.MethodMachineFilesWrite, proto.MethodMachineFilesCreate,
@@ -3640,22 +3639,20 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if err := json.Unmarshal(params, &c); err != nil {
 			return nil, err
 		}
-		res, err := n.convertFile(ctx, c)
-		return res, readBoundary(err)
+		return n.convertFile(ctx, c)
 	case methodFileThumb:
 		var t proto.FileThumbRequest
 		if err := json.Unmarshal(params, &t); err != nil {
 			return nil, err
 		}
-		res, err := n.fileThumb(ctx, t)
-		return res, readBoundary(err)
+		return n.fileThumb(ctx, t)
 	case methodFileRead:
 		var in fileReadParams
 		if err := json.Unmarshal(params, &in); err != nil {
 			return nil, fmt.Errorf("bad params: %w", err)
 		}
 		fc, err := n.readFile(in.Path, in.Cwd, in.Offset, in.Stream)
-		return fc, readBoundary(readMissing(err))
+		return fc, readMissing(err)
 	case "port.dial":
 		return n.portDial(ctx, params)
 	case "screen.dial", "screen.phone": // the screen-share module's per-node methods (screenport.ScreenMethod)

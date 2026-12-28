@@ -2556,7 +2556,8 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     // The Standard template (#44011) hides seventeen more on a wide window.
     // The editor includes the bundled project groups entry even when the older recommendation omits it (#43899).
     // Agent session snooze (core/agents.row-snooze + core/navigation.sidebar-agents-snoozed, #44352) adds two opt-in hidden entries.
-    expect(hiddenToggle.querySelector('[data-testid="uil-hud-hidden-count"]')?.textContent).toBe("83");
+    // Per-turn referenced memories capsule (core/message.turn-memory, #45551) adds one opt-in hidden entry.
+    expect(hiddenToggle.querySelector('[data-testid="uil-hud-hidden-count"]')?.textContent).toBe("84");
     expect(host.querySelector('[data-vis-btn="core/agents.worktree-project-groups:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[data-vis-btn="core/conversation.new-segment:more"]')?.getAttribute("aria-pressed")).toBe("true");
     // Auto Rename, the row direction badge, the direction view switcher, inbox hand-off images, Keep in Unread, Select, and Snooze are all opt-in.

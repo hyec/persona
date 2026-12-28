@@ -105,21 +105,11 @@ func (e extensionSink) typing(ctx context.Context, on bool) {
 // action is the owner's action the hub handed over with it: what it answers, it answers with that.
 func (s *Service) receiveChannelMessage(ctx context.Context, binding threadBindingRef, m channel.Message, action string, delivery *channelDelivery) (*channel.Run, error) {
 	hooks := s.channelReceiveHooks(ctx, &binding, m.ID, delivery)
-	run, handled, err := channelpace.Receive(ctx, channelPorts{s}, bindingToChannelpace(binding), m, action, hooks)
-	if err != nil {
-		if errors.Is(err, channelpace.ErrAdmissionChanged) {
-			return nil, errChannelAdmissionChanged
-		}
-		var retry *channelpace.Retry
-		if errors.As(err, &retry) {
-			return nil, channelDeliveryRetry{retry.Cause()}
-		}
-		return nil, err
+	run, _, err := channelpace.Receive(ctx, channelPorts{s}, bindingToChannelpace(binding), m, action, hooks)
+	if errors.Is(err, channelpace.ErrAdmissionChanged) {
+		return nil, errChannelAdmissionChanged
 	}
-	if handled {
-		return nil, nil
-	}
-	return run, nil
+	return run, err
 }
 
 // channelReceiveHooks builds the delivery-bound callbacks the receive and command stages share. Every closure names
@@ -213,18 +203,19 @@ func (s *Service) forwardChannelMessage(ctx context.Context, binding threadBindi
 		return nil, err
 	}
 	if delivery != nil {
+		delivery.loop.Watch(turn.Run.MachineID)
+		checkpoint := delivery.checkpoint
 		if turn.Start != nil {
-			if err := s.prepareChannelFirstTurn(ctx, turn.Run.MachineID, turn.Start); err != nil {
+			if err := channelpace.AdoptLease(&checkpoint.LeaseIssuedAt, func() error { return s.prepareChannelFirstTurn(ctx, turn.Run.MachineID, turn.Start) }); err != nil {
 				return nil, err
 			}
 		}
-		checkpoint := delivery.checkpoint
 		checkpoint.Turn = turn
 		if err := s.checkpointChannelDelivery(ctx, binding, delivery, checkpoint); err != nil {
 			return nil, err
 		}
 	}
-	return s.dispatchChannelTurn(ctx, binding, turn, false)
+	return s.dispatchChannelTurn(ctx, binding, turn, delivery, false)
 }
 func (s *Service) prepareChannelTurn(ctx context.Context, binding threadBindingRef, v channel.View, m channel.Message) (*preparedChannelTurn, error) {
 	turn, err := channelpace.BuildChannelTurn(ctx, channelPorts{s}, bindingToChannelpace(binding), v, m)

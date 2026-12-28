@@ -46,6 +46,8 @@
   "checks": "検収",
   "no_checks": "検収基準なし",
   "due_over": "期限超過 {age}",
+  "due_original": "元の期限 {when}",
+  "due_recheck": "次回確認 {time}",
   "due_left": "残り {age}",
   "due_today": "今日が期限",
   "due_on": "{when} 期限",

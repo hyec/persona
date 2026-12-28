@@ -3039,6 +3039,27 @@ async function refreshState(readAssistant: () => Promise<unknown> = refreshAssis
   await Promise.all([todosDone, assistantDone]);
 }
 
+const DECISION_CLEAR_KEYS = ["ask", "decision_review", "decision_later"] as const;
+
+/** A confirmed clear is the own `undefined` `putTodo` records on the row (reconcileTodoAnswerRow, DecisionLater.saved,
+ *  TaskDecision). A successful list read replaces the row with a bare Core task summary that structurally omits the
+ *  detail-only decision fields, so carry the clear across the replacement; otherwise a stale detail snapshot merged
+ *  while its refresh is in flight or after it failed could restore the cleared card. A row that states the key itself,
+ *  or a summary whose ask_pending says an ask is open, wins. */
+function keepDecisionClears(previous: Todo | undefined, next: Todo): Todo {
+  if (!previous) return next;
+  let row = next;
+  for (const key of DECISION_CLEAR_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(next, key) || !Object.prototype.hasOwnProperty.call(previous, key)
+      || previous[key] !== undefined || (key === "ask" && next.ask_pending === true)) continue;
+    if (row === next) row = { ...next };
+    if (key === "ask") row.ask = undefined;
+    else if (key === "decision_review") row.decision_review = undefined;
+    else row.decision_later = undefined;
+  }
+  return row;
+}
+
 function applyTodos({ answer, owner, etag, revision, writeSeq, notModified, boardReady, completeConversationFields }: TodosRead) {
   if (notModified) {
     if (revision && keptTodos && keptTodos.etag === etag) keptTodos.revision = revision;
@@ -3052,16 +3073,14 @@ function applyTodos({ answer, owner, etag, revision, writeSeq, notModified, boar
   const { olderClosedTodos, scopedTodoBoard } = state;
   const { settings_revision, settings_revisions_by_manager, todo_contract, count_revision, count_revisions_by_manager } = answer;
   const listed = new Set<string>();
-  const previousById = completeConversationFields
-    ? new Map(state.todos.map((todo) => [todo.id, todo]))
-    : undefined;
+  const previousById = new Map(state.todos.map((todo) => [todo.id, todo]));
   for (const t of list) {
     listed.add(t.id);
     if (t.manager) noteItemManager(`/todos/${encodeURIComponent(t.id)}`, t.manager);
-    const previous = previousById?.get(t.id);
+    const previous = previousById.get(t.id);
     // Only a relation-complete legacy refresh can disprove an old direct conversation. A narrow Core summary keeps
     // the overlay: its missing conversation_id is not a clear, and a global refresh must not drop scoped proofs.
-    if (previous) invalidateRemovedDirectConversations(previous, t);
+    if (previous && completeConversationFields) invalidateRemovedDirectConversations(previous, t);
   }
   const firstSeen = { ...state.todoFirstSeen };
   const refetchDone = { ...state.todoRefetchDone };
@@ -3071,8 +3090,9 @@ function applyTodos({ answer, owner, etag, revision, writeSeq, notModified, boar
   }
   // A fresh row replaces its history copy. Rows outside the bounded window stay until an explicit write.
   const older = olderClosedTodos.filter(({ id }) => !listed.has(id));
+  const rows = list.map((t) => keepDecisionClears(previousById.get(t.id), t));
   publishTodoCache({
-    todos: [...list, ...older],
+    todos: [...rows, ...older],
     olderClosedTodos: older,
     sharedBlockers: answer.shared_blockers ?? [],
     todoBoard: board,

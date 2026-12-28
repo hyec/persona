@@ -270,13 +270,39 @@ internal class SidebarConversationGroupController(
                         failure = error
                         mayHaveCommitted = error is ConversationGroupUnconfirmedException
                     }
-                    val refreshed = refreshAuthoritative()
-                    val confirmed = mayHaveCommitted && refreshed && matchesConfirmed(
+                    var refreshed = refreshAuthoritative()
+                    val pinMatches: (AssistantSnapshot) -> Boolean = { after ->
+                        !wasPinned || after.conversationPins.none { rawPin ->
+                            val pin = rawPin.normalized() ?: return@none false
+                            pin.conversationId == liveSession.sessionId &&
+                                (pin.machineId.isEmpty() || liveSession.machineId.isBlank() || pin.machineId == liveSession.machineId)
+                        }
+                    }
+                    var confirmed = mayHaveCommitted && refreshed && matchesConfirmed(
                         originManagerId = originManagerId,
                         expectedGroups = optimisticGroups,
                         requireExplicitList = isNew,
                         expectedTags = expectedTagMap,
+                        extraCheck = pinMatches,
                     )
+                    // If a pinned-to-group move updated tags/groups but the first refresh caught a stale pin view,
+                    // do one bounded follow-up refresh before clearing preview; if an older hub keeps the pin intact,
+                    // still treat the confirmed group/tag write as converged without hanging or reporting a false failure.
+                    if (!confirmed && mayHaveCommitted && refreshed && wasPinned && matchesConfirmed(
+                            originManagerId = originManagerId,
+                            expectedGroups = optimisticGroups,
+                            requireExplicitList = isNew,
+                            expectedTags = expectedTagMap,
+                        )
+                    ) {
+                        refreshed = refreshAuthoritative()
+                        confirmed = refreshed && matchesConfirmed(
+                            originManagerId = originManagerId,
+                            expectedGroups = optimisticGroups,
+                            requireExplicitList = isNew,
+                            expectedTags = expectedTagMap,
+                        )
+                    }
                     if (!confirmed) {
                         if (failure != null && !mayHaveCommitted) {
                             reportError(failure, isMove = true)

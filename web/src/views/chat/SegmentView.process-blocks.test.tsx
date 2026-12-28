@@ -41,6 +41,7 @@ vi.mock("../../lib/viewport", async (original) => ({
   useMedia: () => processPlacementsState.narrow,
 }));
 
+import { getState, patchAssistant, reset as resetStore } from "../../lib/store";
 import { resetTurnChangesSettingForTest, setTurnChangesSettingForTest } from "../../lib/turn-changes-shown";
 import { segments } from "../../lib/turns";
 import type { Item } from "../../lib/types";
@@ -53,6 +54,7 @@ import {
   MESSAGE_PROCESS_BLOCKS_REGION,
   MESSAGE_THINKING_BLOCK,
   MESSAGE_TURN_CHANGES,
+  MESSAGE_TURN_MEMORY,
   MESSAGE_TURN_SOURCES,
   MESSAGE_WORK_STEPS,
   projectBackgroundActivityFolded,
@@ -394,5 +396,178 @@ describe("core/message.process-blocks placements (#28869 Phase 8-2)", () => {
     expect(projectMessageDisplayMode({ assistantInfo: { ...info, main_background_folded: false } as never, sid: "main", isMain: true }, false, undefined)).toEqual({ foldBackground: false });
     expect(projectMessageDisplayMode({ assistantInfo: null, sid: "main", isMain: true }, false, false)).toEqual({ foldBackground: false });
     expect(projectMessageDisplayMode({ assistantInfo: info as never, sid: "main", isMain: true }, true, true)).toEqual({ foldBackground: false });
+  });
+
+  it("coordinates assistant.memory_turn_display with core/message.turn-memory placement without bypassing explicit layout hide or duplicating the capsule", async () => {
+    const itemsWithMemories: Item[] = [
+      {
+        id: "m1#0",
+        seq: 1,
+        role: "user",
+        kind: "text",
+        text: "Check the release window",
+        memory_injections: [
+          { summary: "Release window is Tuesday 10:00", source: "project_shared" },
+          { summary: "Enkeep note stays neutral", source: "extension" },
+        ],
+      },
+      {
+        id: "m2#0",
+        seq: 2,
+        role: "assistant",
+        kind: "text",
+        text: "Tuesday 10:00 is the scheduled release window.",
+      },
+    ];
+    const seg = segments(itemsWithMemories)[0]!;
+    await import("./TurnSources");
+
+    const renderSeg = async () => {
+      await act(async () => {
+        root.render(<SegmentView seg={seg} live={false} mid="demo" sid="chat" expandFold={async () => {}} />);
+      });
+      for (let i = 0; i < 4; i++) {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 0));
+        });
+      }
+    };
+
+    try {
+      // 1. Adopted baseline carries default-hidden turn-memory (no user override):
+      //    unset/false memory_turn_display hides it; explicit true shows it ONCE.
+      const region_id = uIPlacementRegionID(MESSAGE_PROCESS_BLOCKS_REGION);
+      const adoptedDefaultHidden: PublicPlacements = {
+        layout: {
+          owner,
+          revision: uIPlacementRevision("rev-mem-1"),
+          baseline: [{
+            scope: uIPlacementScope("global"),
+            region_id,
+            entries: [
+              webEntry(MESSAGE_TURN_MEMORY, "hidden"),
+              ...DEFAULT_PROCESS_BLOCK_ORDER.map((id) => webEntry(id, "pinned")),
+            ],
+          }],
+          overrides: [],
+        },
+        recommendation: {
+          digest: "digest-mem",
+          baseline: [{
+            scope: uIPlacementScope("global"),
+            region_id,
+            entries: [
+              webEntry(MESSAGE_TURN_MEMORY, "hidden"),
+              ...DEFAULT_PROCESS_BLOCK_ORDER.map((id) => webEntry(id, "pinned")),
+            ],
+          }],
+        },
+      };
+      expect(projectMessageProcessBlocks(adoptedDefaultHidden, "regular").turnMemoryPlacement).toBe("unset");
+
+      processPlacementsState.set(adoptedDefaultHidden);
+      Object.assign(getState(), { assistant: { machine_id: "demo", conversations: [] } });
+      await renderSeg();
+      expect(host.querySelectorAll('[data-testid="turn-memory-capsule"]')).toHaveLength(0);
+
+      await act(async () => { patchAssistant({ memory_turn_display: true }); });
+      await renderSeg();
+      expect(host.querySelectorAll('[data-testid="turn-memory-capsule"]')).toHaveLength(1);
+
+      // 2. Explicit layout override to hidden (both adopted-then-overridden and unadopted override)
+      //    suppresses the capsule even when memory_turn_display is true.
+      const explicitHiddenAdopted: PublicPlacements = {
+        ...adoptedDefaultHidden,
+        layout: {
+          ...adoptedDefaultHidden.layout,
+          overrides: [{
+            scope: uIPlacementScope("web:regular"),
+            region_id,
+            entries: [{ id: uIPlacementID(MESSAGE_TURN_MEMORY), visibility: "hidden" }],
+          }],
+        },
+      };
+      expect(projectMessageProcessBlocks(explicitHiddenAdopted, "regular").turnMemoryPlacement).toBe("hidden");
+      await act(async () => { processPlacementsState.set(explicitHiddenAdopted); });
+      await renderSeg();
+      expect(host.querySelectorAll('[data-testid="turn-memory-capsule"]')).toHaveLength(0);
+
+      // 3. Explicit layout pinned (adopted + pinned override) renders ONCE inside process blocks
+      //    and obeys reordered slot (after answer-body).
+      const explicitPinnedAfterAnswer: PublicPlacements = {
+        ...adoptedDefaultHidden,
+        layout: {
+          ...adoptedDefaultHidden.layout,
+          overrides: [{
+            scope: uIPlacementScope("web:regular"),
+            region_id,
+            entries: [{ id: uIPlacementID(MESSAGE_TURN_MEMORY), visibility: "pinned" }],
+            order: [
+              MESSAGE_ANSWER_BODY,
+              MESSAGE_TURN_MEMORY,
+              MESSAGE_THINKING_BLOCK,
+              MESSAGE_WORK_STEPS,
+              MESSAGE_TURN_SOURCES,
+              MESSAGE_TURN_CHANGES,
+            ].map(uIPlacementID),
+          }],
+        },
+      };
+      const pinnedProj = projectMessageProcessBlocks(explicitPinnedAfterAnswer, "regular");
+      expect(pinnedProj.turnMemoryPlacement).toBe("pinned");
+      expect(pinnedProj.showTurnMemory).toBe(true);
+      await act(async () => { processPlacementsState.set(explicitPinnedAfterAnswer); });
+      await renderSeg();
+      const capsules = host.querySelectorAll<HTMLElement>('[data-testid="turn-memory-capsule"]');
+      expect(capsules).toHaveLength(1);
+      const answerEl = host.querySelector<HTMLElement>(`[data-ui-placement="${MESSAGE_ANSWER_BODY}"]`)!;
+      expect(Boolean(answerEl.compareDocumentPosition(capsules[0]!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+      // 4. Reload (unmount + remount) preserves the single reordered capsule when setting is on.
+      await act(async () => root.unmount());
+      root = createRoot(host);
+      await renderSeg();
+      expect(host.querySelectorAll('[data-testid="turn-memory-capsule"]')).toHaveLength(1);
+
+      // 5. Turning memory_turn_display off hides the capsule even when layout pinned it.
+      await act(async () => { patchAssistant({ memory_turn_display: false }); });
+      await renderSeg();
+      expect(host.querySelectorAll('[data-testid="turn-memory-capsule"]')).toHaveLength(0);
+
+      // 6. Server-resolved snapshot: source="released" hidden lets explicit memory_turn_display=true show once,
+      //    while source="override" hidden (even with empty layout.overrides) strictly hides it.
+      await act(async () => { patchAssistant({ memory_turn_display: true }); });
+      const makeServerResolved = (source: "released" | "override" | "adopted", visibility: "hidden" | "pinned"): PublicPlacements => ({
+        layout: { owner, revision: uIPlacementRevision(`rev-srv-${source}-${visibility}`), baseline: [], overrides: [] },
+        recommendation: { digest: "digest-srv", baseline: [] },
+        resolved: [{
+          scope: uIPlacementScope("web:regular"),
+          region_id,
+          count_rule: "none",
+          entries: [
+            { id: uIPlacementID(MESSAGE_TURN_MEMORY), visibility, source },
+            ...DEFAULT_PROCESS_BLOCK_ORDER.map((id) => ({ id: uIPlacementID(id), visibility: "pinned" as const, source: "adopted" as const })),
+          ],
+        }],
+      });
+      const srvReleasedHidden = makeServerResolved("released", "hidden");
+      expect(projectMessageProcessBlocks(srvReleasedHidden, "regular").turnMemoryPlacement).toBe("unset");
+      await act(async () => { processPlacementsState.set(srvReleasedHidden); });
+      await renderSeg();
+      expect(host.querySelectorAll('[data-testid="turn-memory-capsule"]')).toHaveLength(1);
+
+      const srvOverrideHidden = makeServerResolved("override", "hidden");
+      expect(projectMessageProcessBlocks(srvOverrideHidden, "regular").turnMemoryPlacement).toBe("hidden");
+      await act(async () => { processPlacementsState.set(srvOverrideHidden); });
+      await renderSeg();
+      expect(host.querySelectorAll('[data-testid="turn-memory-capsule"]')).toHaveLength(0);
+
+      // 7. Resetting override back to unset (no override) restores display when memory_turn_display=true.
+      await act(async () => { processPlacementsState.set(adoptedDefaultHidden); });
+      await renderSeg();
+      expect(host.querySelectorAll('[data-testid="turn-memory-capsule"]')).toHaveLength(1);
+    } finally {
+      resetStore();
+    }
   });
 });

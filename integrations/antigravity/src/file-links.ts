@@ -6,8 +6,9 @@ const REF_DEF_RE = /^([ ]{0,3}\[[^\]\n]+\]:[ \t]+)(<([^>\r\n]+)>|(\S+))(.*)$/;
 const LINK_TAIL_RE =
   /^[ \t]*(?:(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^)\\])*\))[ \t]*)?\)/;
 const WIN_DRIVE_RE = /^\/([A-Za-z])(?::|%3[Aa])\/(.+)$/;
-const WIN_ABS_RE = /^[A-Za-z]:[\\/]/;
 const AGY_PROFILE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const MANAGED_BRAIN_RE =
+  /^(\/(?!\/)|[A-Za-z]:[\\/])(.+?[\\/])\.persona[\\/]agy-profiles[\\/]([a-z0-9][a-z0-9_-]{0,31})[\\/]home[\\/](\.gemini[\\/]antigravity-cli[\\/]brain(?:[\\/].*)?)$/i;
 const CTRL_RE = /[\x00-\x1f\x7f]/;
 const CTRL_OR_NUL_RE = /[\x00-\x1f\x7f]|%00/i;
 
@@ -17,77 +18,27 @@ function decodeSafe(s: string): string {
   );
 }
 
-function isValidAgyProfileId(id: string): boolean {
-  return id !== "default" && id !== "native" && AGY_PROFILE_ID_RE.test(id);
-}
-
 /**
- * Rewrites a managed Antigravity profile's virtual-HOME brain path
- * (`<home>/.persona/agy-profiles/<id>/home/.gemini/antigravity-cli/brain/...`)
- * to the canonical shared brain path (`<home>/.gemini/antigravity-cli/brain/...`).
- *
- * Non-`brain/` paths inside `.persona/agy-profiles`, invalid profile IDs, and any path
- * containing `.` / `..` / empty segments (raw or percent-decoded when `urlEncoded` is true)
- * are returned untouched so node `pathguard` keeps blocking the whole `.persona/agy-profiles` tree.
+ * Rewrites `<home>/.persona/agy-profiles/<id>/home/.gemini/antigravity-cli/brain/...`
+ * to `<home>/.gemini/antigravity-cli/brain/...`. Non-`brain/` paths, invalid profile IDs,
+ * and traversal/empty segments stay untouched so node `pathguard` keeps blocking `.persona/agy-profiles`.
  */
 function rewriteManagedBrainPath(raw: string, urlEncoded: boolean): string {
-  if (!raw || CTRL_RE.test(raw) || (urlEncoded && CTRL_OR_NUL_RE.test(raw))) {
-    return raw;
-  }
-  const lower = raw.toLowerCase();
-  if (!lower.includes(".persona") || !lower.includes("agy-profiles") || !lower.includes("brain")) {
-    return raw;
-  }
-  let rootLen = 0;
-  if (raw[0] === "/") {
-    if (raw[1] === "/") return raw;
-    rootLen = 1;
-  } else if (WIN_ABS_RE.test(raw)) {
-    rootLen = 3;
-  } else {
-    return raw;
-  }
-
-  let endLimit = raw.length;
-  if (endLimit > rootLen && (raw[endLimit - 1] === "/" || raw[endLimit - 1] === "\\")) {
-    endLimit--;
-  }
-  const segs: { text: string; start: number }[] = [];
-  let pos = rootLen;
-  while (pos < endLimit) {
-    let next = pos;
-    while (next < endLimit && raw[next] !== "/" && raw[next] !== "\\") next++;
-    const text = raw.slice(pos, next);
-    if (!text || text === "." || text === "..") return raw;
+  if (!raw || (urlEncoded ? CTRL_OR_NUL_RE : CTRL_RE).test(raw)) return raw;
+  const m = MANAGED_BRAIN_RE.exec(raw);
+  if (!m || m[3] === "default" || m[3] === "native" || !AGY_PROFILE_ID_RE.test(m[3]!)) return raw;
+  for (const seg of raw.slice(m[1]!.length).replace(/[\\/]$/, "").split(/[\\/]/)) {
+    if (!seg || seg === "." || seg === "..") return raw;
     if (urlEncoded) {
-      const dec = decodeSafe(text);
-      if (!dec || dec === "." || dec === ".." || dec.includes("/") || dec.includes("\\") || CTRL_RE.test(dec)) {
-        return raw;
-      }
+      const dec = decodeSafe(seg);
+      if (!dec || dec === "." || dec === ".." || /[\\/]/.test(dec) || CTRL_RE.test(dec)) return raw;
     }
-    segs.push({ text, start: pos });
-    pos = next + 1;
-    if (next < endLimit && pos === endLimit) return raw; // trailing double separator
   }
-
-  for (let i = 0; i < segs.length; i++) {
-    const low = segs[i]!.text.toLowerCase();
-    if (low === "agy-profiles") return raw;
-    if (low !== ".persona") continue;
-    if (i < 1 || i + 6 >= segs.length) return raw;
-    if (
-      segs[i + 1]!.text.toLowerCase() !== "agy-profiles" ||
-      !isValidAgyProfileId(segs[i + 2]!.text) ||
-      segs[i + 3]!.text.toLowerCase() !== "home" ||
-      segs[i + 4]!.text.toLowerCase() !== ".gemini" ||
-      segs[i + 5]!.text.toLowerCase() !== "antigravity-cli" ||
-      segs[i + 6]!.text.toLowerCase() !== "brain"
-    ) {
-      return raw;
-    }
-    return raw.slice(0, segs[i]!.start) + raw.slice(segs[i + 4]!.start);
+  for (const seg of m[2]!.slice(0, -1).split(/[\\/]/)) {
+    const low = seg.toLowerCase();
+    if (low === ".persona" || low === "agy-profiles") return raw;
   }
-  return raw;
+  return `${m[1]}${m[2]}${m[4]}`;
 }
 
 export function canonicalizeManagedBrainPath(raw: unknown): string {

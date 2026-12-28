@@ -73,6 +73,32 @@ their reasons**, and selected artifact summaries. Review all selected text befor
 A replacement decision needs fresh selection. No draft, candidate, source field or other
 direction is included. Only the handoff read is offered to coding Agents.
 
+### Share a publication with the knowledge base
+
+By default only holders of the returned grant can read a publication. To also let the
+owner read it across personal conversations and in project detail, publish with the
+exact project slug, current binding revision and explicit sharing enabled.
+
+```sh
+direction-workspace publish walk <<'JSON'
+{"project_id":"outings","binding_revision":1,"share_with_kb":true,"brief":"Saturday walk","decision_ids":["route"],"artifact_ids":["map"]}
+JSON
+```
+
+The experimental host read uses the enabled project projection contribution. It
+sends no project or conversation data to the extension. Each read checks the live
+binding against the publication stamp. The server returns `detail.workspace_context`
+in workspace ID order with the approved brief, selected decisions still confirmed
+(text only) and selected public artifact summaries. Older grants stay private.
+Republishing without the flag, unpublishing or changing the binding ends KB sharing.
+
+The first page of `kb_get(kind="projects")` reserves up to half its byte budget for
+these directions. Byte offsets still address the historical body. Use
+`section="summary"` for the historical summary alone. Without an eligible provider
+or matching publication the field and the prefix are absent.
+
+### Change or withdraw a grant
+
 Use `bind` for every project change, including a rename. A changed ID or name increments
 `binding_revision` and invalidates the project grant without moving any data. An empty
 `project_id` without a name unbinds. `unpublish walk` takes no input and withdraws access.

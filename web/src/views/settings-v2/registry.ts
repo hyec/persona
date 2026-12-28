@@ -203,7 +203,7 @@ export function detectModifiedCategories(
   }
   if (assistant) {
     if (assistant.notes) modified.add("memory");
-    if (assistant.memory_dreaming === true || (typeof assistant.memory_extension_standing_bytes === "number" && assistant.memory_extension_standing_bytes !== 4096)) {
+    if (assistant.memory_dreaming === true || assistant.memory_turn_display === true || (typeof assistant.memory_extension_standing_bytes === "number" && assistant.memory_extension_standing_bytes !== 4096)) {
       modified.add("memory");
     }
     if (assistant.main_tasks_quiet === false || assistant.idle_auto_rotate === true) modified.add("general");

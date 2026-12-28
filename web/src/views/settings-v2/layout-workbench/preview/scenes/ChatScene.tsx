@@ -559,6 +559,7 @@ export function ChatScene({
     : [];
 
   const backgroundActivityEntry = entryOf(messageProcessBlocksRegion, "core/message.background-activity");
+  const turnMemoryEntry = entryOf(messageProcessBlocksRegion, "core/message.turn-memory");
   const visibleProcessBlocks = messageProcessBlocksRegion.items.filter(
     (e) => e.item.visibilityLocked || e.visibility !== "hidden" || showHidden,
   );
@@ -771,6 +772,22 @@ export function ChatScene({
                   <span className="uil-bg-redirect-anchor-cta">
                     <span>{t("settings-ui-layout.timeline_redirect_anchor_action")}</span>
                     <Icon name="chevronRight" size={12} stroke={2} />
+                  </span>
+                </button>
+              )}
+              {shown(turnMemoryEntry) && (
+                <button
+                  type="button"
+                  className="inline-flex max-w-full cursor-pointer items-center gap-1.5 self-start rounded-full border border-line bg-inset px-2.5 py-1 text-left text-label font-medium text-ink-2 transition-colors hover:border-line-strong hover:bg-hover hover:text-ink"
+                  data-turn-memory="2"
+                  data-ui-placement="core/message.turn-memory"
+                  data-ui-focused={focusedItemId === "core/message.turn-memory" ? "true" : undefined}
+                  data-ui-ghost={showHidden && turnMemoryEntry?.visibility === "hidden" ? "true" : undefined}
+                  onClick={pickItem("core/message.process-blocks", "core/message.turn-memory")}
+                >
+                  <Icon name="sparkles" size={13} className="shrink-0 text-ai" />
+                  <span className="min-w-0 truncate tabular-nums">
+                    {t("settings-ui-layout.sample_turn_memory")}
                   </span>
                 </button>
               )}

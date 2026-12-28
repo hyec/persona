@@ -2647,6 +2647,7 @@ export class ClientModel {
     if (manager && resultManager && resultManager !== manager) return {};
     if (Wire.has(result, 'main') || Wire.has(result, 'leaders') || Wire.has(result, 'pinned_conversations') ||
       Wire.has(result, 'conversation_pins_supported') || Wire.has(result, 'conversation_pins_orthogonal') ||
+      Wire.has(result, 'conversation_groups') ||
       Wire.has(result, 'background_supervisor') ||
       Wire.has(result, 'recent_task_chats') || Wire.has(result, 'conversations')) {
       this.acceptSidebarConfig(result);

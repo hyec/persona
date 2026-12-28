@@ -387,6 +387,7 @@ func chatRegionDecls() []regionDecl {
 			id: MessageProcessBlocks, domain: "chat", countRule: CountRuleNone,
 			orderGroups: [][]assistantwire.UIPlacementID{
 				{
+					"core/message.turn-memory",
 					"core/message.thinking-block",
 					"core/message.work-steps",
 					"core/message.answer-body",
@@ -396,6 +397,7 @@ func chatRegionDecls() []regionDecl {
 			},
 			entries: []entryDecl{
 				hostedEntry(MessageBackgroundActivity, hidden, "web", "ios", "macos", "android", "harmony"),
+				webEntry("core/message.turn-memory", hidden),
 				hostedEntry("core/message.thinking-block", pinned, "web", "ios"),
 				hostedEntry("core/message.work-steps", pinned, "web", "ios"),
 				hostedEntry("core/message.answer-body", pinned, "web", "ios", "macos").withVisibilityLocked(),

@@ -176,6 +176,7 @@ export function taskSummaryToTodo(summary: TaskSummary): Todo {
   const reviewing = summary.phase === "working" && summary.working?.reason === "reviewing";
   return {
     ...coreRow(summary),
+    core_summary: true,
     ...(origin ? { origin } : {}),
     ...(reviewing ? { supervision: { supervisor: supervisor || direction, state: "pending_review" as const } } : {}),
     ...(summary.phase === "pending_review" ? narrowWaitingFallback(summary) : {}),

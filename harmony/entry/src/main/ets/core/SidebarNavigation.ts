@@ -56,9 +56,7 @@ export const DEFAULT_HARMONY_SIDEBAR_KEYS: readonly string[] = [
   'settings'
 ];
 
-/** Built-in keys pinned into the sidebar list (rather than More) regardless of the hub's enabled list. Empty since #44362:
- *  the sidebar/More placement follows `pages.shown`/`pages.assign`. Visibility itself is decided by `sidebar_enabled`
- *  (a current hub lists its default everyday pages; an older hub without v2 treats every available page as enabled). */
+/** Built-in pages that stay in the sidebar list by default once enabled. Empty since #44362: all built-in pages default to hidden until explicitly opted in via `sidebar_enabled`. */
 export const TOP_SIDEBAR_KEYS: ReadonlySet<string> = new Set<string>([]);
 
 export function isExtensionSidebarPage(key: string): boolean {
@@ -410,7 +408,7 @@ export interface NavigationPatchOptions {
 function navigationPassthrough(record: Record<string, Object>): Record<string, Object> {
   const fields: Record<string, Object> = copyOtherFields(record, [
     'type', 'manager', 'machine_id', 'main', 'main_machine_id', 'leaders', 'conversations', 'background_supervisor', 'recent_task_chats',
-    'pinned_conversations', 'conversation_pins_supported', 'conversation_pins_orthogonal',
+    'pinned_conversations', 'conversation_pins_supported', 'conversation_pins_orthogonal', 'conversation_groups',
     'start', 'pages', 'overview', 'tabs', 'hidden', 'hidden_pages', 'sidebar_omitted', 'sidebar_enabled'
   ]) || {};
   if (Array.isArray(record['sidebar_omitted'])) fields['sidebar_omitted'] = readSidebarOmitted(record['sidebar_omitted']);
@@ -609,10 +607,7 @@ export function isCanonicalPageHidden(
  * Apply synced `SidebarPagesConfig`, `sidebar_omitted`, and `sidebar_enabled` to Harmony's
  * available space list under `navigation_sidebar_visibility_v2`:
  * - Built-in pages (non-`p:`, including `settings`) are visible only when explicitly listed in
- *   `sidebarEnabled` and not listed in `sidebarOmitted` (never inferred from legacy `pages.shown`). A current hub's
- *   list already contains its default everyday pages; an empty PUT restores that list.
- * - On an older hub without v2 (`v2OptIn=false`) `sidebarEnabled` is ignored and every available page is treated as
- *   enabled, so the local fallback keeps built-in pages visible.
+ *   `sidebarEnabled` and not listed in `sidebarOmitted` (never inferred from legacy `pages.shown`).
  * - Extension pages (`p:`) stay visible by default unless listed in `sidebarOmitted`.
  */
 export function arrangeHarmonyNavigationPages(

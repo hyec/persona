@@ -118,21 +118,13 @@ func TestSidebarVisibilityManagerRelay(t *testing.T) {
 			t.Fatalf("relayed %s: %d %v", step.method, code, out)
 		}
 	}
-	// Settings is on by default (#45073), so turning it off is the choice that must survive the relay.
-	for _, step := range []struct {
-		method, body string
-		shown        bool
-	}{
-		{"PATCH", `{"op":"disable_page","page":"settings"}`, false},
-		{"GET", "", false},
-		{"PATCH", `{"op":"enable_page","page":"settings"}`, true},
-		{"GET", "", true},
-	} {
-		code, out := call(t, mux, step.method, path, hub.cfg.Token, step.body)
-		keys, _ := out["sidebar_enabled"].([]any)
-		if code != http.StatusOK || !slices.Contains(keys, any("home")) || slices.Contains(keys, any("settings")) != step.shown {
-			t.Fatalf("relayed %s %s: %d %v", step.method, step.body, code, out)
-		}
+	code, out := call(t, mux, "PATCH", path, hub.cfg.Token, `{"op":"enable_page","page":"settings"}`)
+	if keys, _ := out["sidebar_enabled"].([]any); code != http.StatusOK || len(keys) != 1 || keys[0] != "settings" {
+		t.Fatalf("relayed enable_page settings: %d %v", code, out)
+	}
+	code, out = call(t, mux, "GET", path, hub.cfg.Token, "")
+	if keys, _ := out["sidebar_enabled"].([]any); code != http.StatusOK || len(keys) != 1 || keys[0] != "settings" {
+		t.Fatalf("relayed GET after enable_page: %d %v", code, out)
 	}
 }
 

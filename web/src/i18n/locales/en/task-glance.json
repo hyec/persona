@@ -46,6 +46,8 @@
   "checks": "Checks",
   "no_checks": "No acceptance criteria",
   "due_over": "Overdue by {age}",
+  "due_original": "Originally due {when}",
+  "due_recheck": "Next check {time}",
   "due_left": "{age} left",
   "due_today": "Due today",
   "due_on": "Due {when}",

@@ -16,14 +16,123 @@ import (
 )
 
 func TestValidateEndpointPathBoundary(t *testing.T) {
+	if maxUnixSocketPath != 103 {
+		t.Fatalf("maxUnixSocketPath = %d, want 103 (macOS sun_path is 104 bytes including the NUL terminator)", maxUnixSocketPath)
+	}
 	if err := validateEndpointPath(""); err != nil {
 		t.Fatalf("empty path rejected: %v", err)
 	}
-	if err := validateEndpointPath(strings.Repeat("a", maxUnixSocketPath)); err != nil {
-		t.Fatalf("path at limit rejected: %v", err)
+	if err := validateEndpointPath(strings.Repeat("a", 103)); err != nil {
+		t.Fatalf("103-byte path rejected: %v", err)
 	}
-	if err := validateEndpointPath(strings.Repeat("a", maxUnixSocketPath+1)); err == nil {
-		t.Fatal("path one byte over the limit accepted")
+	if err := validateEndpointPath(strings.Repeat("a", 104)); err == nil {
+		t.Fatal("104-byte path accepted")
+	}
+}
+
+// exactUnixSocketPath returns a socket path of exactly length bytes inside a
+// fresh directory under /tmp.
+func exactUnixSocketPath(t *testing.T, length int) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "rtl")
+	if err != nil {
+		t.Fatalf("temp dir under /tmp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	nameLen := length - len(dir) - 1
+	if nameLen <= 0 || nameLen > 255 {
+		t.Fatalf("temp dir %q leaves no room for a %d-byte socket path", dir, length)
+	}
+	path := filepath.Join(dir, strings.Repeat("s", nameLen))
+	if len(path) != length {
+		t.Fatalf("constructed path length = %d, want %d", len(path), length)
+	}
+	return path
+}
+
+func TestStartBindsExactMaxUnixSocketPath(t *testing.T) {
+	path := exactUnixSocketPath(t, 103)
+	auth := NewAuthority()
+	relay, _, err := Start(Config{
+		extID:      "ext.exactpath",
+		socketPath: path,
+		target:     newEchoPipeTarget().dial(),
+		auth:       auth,
+	})
+	if err != nil {
+		t.Fatalf("Start at %d-byte path: %v", len(path), err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		_ = relay.Close()
+		t.Fatalf("stat bound socket: %v", err)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		_ = relay.Close()
+		t.Fatalf("bound path is not a socket: mode=%v", info.Mode())
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		_ = relay.Close()
+		t.Fatalf("socket perm = %o, want 0600", perm)
+	}
+	client, err := net.DialTimeout("unix", path, 5*time.Second)
+	if err != nil {
+		_ = relay.Close()
+		t.Fatalf("dial exact-limit socket: %v", err)
+	}
+	if err := client.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		_ = client.Close()
+		_ = relay.Close()
+		t.Fatal(err)
+	}
+	if _, err := client.Write([]byte("ok")); err != nil {
+		_ = client.Close()
+		_ = relay.Close()
+		t.Fatalf("client write: %v", err)
+	}
+	got := make([]byte, 2)
+	if _, err := io.ReadFull(client, got); err != nil {
+		_ = client.Close()
+		_ = relay.Close()
+		t.Fatalf("client read: %v", err)
+	}
+	_ = client.Close()
+	if !bytes.Equal(got, []byte("ok")) {
+		_ = relay.Close()
+		t.Fatalf("echo = %q, want ok", got)
+	}
+	if err := relay.Close(); err != nil {
+		t.Fatalf("relay close: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("socket still present after close: %v", err)
+	}
+}
+
+func TestStartRejectsPathOverUnixLimit(t *testing.T) {
+	path := exactUnixSocketPath(t, 104)
+	auth := NewAuthority()
+	relay, ticket, err := Start(Config{
+		extID:      "ext.overpath",
+		socketPath: path,
+		target:     newEchoPipeTarget().dial(),
+		auth:       auth,
+	})
+	if err == nil {
+		_ = relay.Close()
+		t.Fatalf("Start at %d-byte path succeeded with ticket %q", len(path), ticket)
+	}
+	if relay != nil || ticket != "" {
+		t.Fatalf("Start returned relay=%v ticket=%q on path error", relay, ticket)
+	}
+	if !strings.Contains(err.Error(), "exceeds") || !strings.Contains(err.Error(), "103") {
+		t.Fatalf("over-limit error = %q, want the 103-byte limit message", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("over-limit path created an endpoint: %v", err)
+	}
+	if _, ok := auth.ActiveGrant("ext.overpath"); ok {
+		t.Fatal("failed Start registered a grant")
 	}
 }
 

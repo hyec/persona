@@ -81,3 +81,68 @@ func TestToolsAndPage(t *testing.T) {
 		t.Fatal("read revoked projection")
 	}
 }
+
+func TestWorkspaceProjectPublication(t *testing.T) {
+	s := store(t.TempDir())
+	h := exttest.StartWith(t, manifest, exttest.Serve(t, program()), func(p *wire.InitializeParams) {
+		p.Extension.DataDir = string(s)
+	})
+	read := func() string {
+		t.Helper()
+		var raw json.RawMessage
+		check(t, h.Call("mcp_tools.experimental_project_context", map[string]string{"contribution": projectionTool}, &raw))
+		return string(raw)
+	}
+	run := func(op, input string) any { return command(t, s, op, "walk", input) }
+	run("create", `{"title":"Private title"}`)
+	run("bind", `{"project_id":"park"}`)
+	run("current", `{"text":"Private draft"}`)
+	run("decision", `{"id":"a","text":"River path","status":"confirmed","reason":"Private reason"}`)
+	run("decision", `{"id":"b","text":"Private proposal","status":"proposed","reason":"Pending"}`)
+	run("artifact", `{"id":"map","summary":"Trail map","source":"Private path","status":"ready","date":"2026-01-02","public":true}`)
+	run("artifact", `{"id":"note","summary":"Private notes","source":"Notes","status":"new","date":"2026-01-02"}`)
+	key := run("handoff", `{"scope":"worker","brief":"Private task"}`).(access)
+	check(t, s.update("walk", false, func(w *workspace) error {
+		return w.submit(key, candidate{ID: "idea", Kind: "draft", Text: "Private candidate"})
+	}))
+	const onlyBearer = `{"project_id":"park","binding_revision":1,"brief":"Private grant"}`
+	const shared = `{"project_id":"park","binding_revision":1,"brief":"Weekend","decision_ids":["a"],"artifact_ids":["map"],"share_with_kb":true}`
+	run("publish", onlyBearer)
+	if strings.Contains(read(), "walk") {
+		t.Fatal("a bearer grant did not authorize KB sharing")
+	}
+	grant := run("publish", shared).(access)
+	raw := read()
+	for _, want := range []string{"Weekend", "River path", "Trail map", `"authorized":true`, `"binding_revision":1`} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("missing %s", want)
+		}
+	}
+	for _, secret := range []string{"Private", grant.Code, digest(grant.Code), key.Code, "candidates", "source"} {
+		if strings.Contains(raw, secret) {
+			t.Fatal("private workspace data in host response")
+		}
+	}
+	if h.Call("mcp_tools.call", wire.MCPToolCallParams{Contribution: projectionTool, Args: wire.MCPToolArguments(`{}`)}, nil) == nil {
+		t.Fatal("ordinary MCP read bypassed its grant")
+	}
+	run("publish", onlyBearer)
+	if strings.Contains(read(), "walk") {
+		t.Fatal("republishing retained sharing")
+	}
+	run("publish", shared)
+	run("unpublish", "")
+	if strings.Contains(read(), "walk") {
+		t.Fatal("revoked publication")
+	}
+	run("publish", shared)
+	run("decision", `{"id":"c","text":"Private replacement","reason":"Shorter","status":"confirmed","supersedes_id":"a"}`)
+	if got := read(); strings.Contains(got, "River path") || strings.Contains(got, "Private") || !strings.Contains(got, "Weekend") {
+		t.Fatal("unexpected replacement visibility")
+	}
+	run("bind", `{"project_id":"lake"}`)
+	run("bind", `{"project_id":"park"}`)
+	if strings.Contains(read(), "walk") {
+		t.Fatal("rebind restored an old approval")
+	}
+}

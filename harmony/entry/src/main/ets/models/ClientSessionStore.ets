@@ -19,7 +19,8 @@ import {
   pinnedConversationIds,
   readConversationPins,
   removeConversationFromSidebarConfig,
-  serializeConversationPins
+  serializeConversationPins,
+  syncSidebarConfigGroups
 } from '../core/ConversationPins';
 import {
   CONVERSATION_ORDER_UNSUPPORTED,
@@ -576,15 +577,20 @@ export class ClientSessionStore {
     payload['conversation_pins_supported'] = pins.supported;
     payload['conversation_pins_orthogonal'] = pins.orthogonal;
     payload['pinned_conversations'] = serializeConversationPins(pins.pins);
+    const syncedPayload = Array.isArray(assistant['conversation_groups'])
+      ? syncSidebarConfigGroups(payload, assistant['conversation_groups'] as Record<string, Object>[])
+      : Wire.has(assistant, 'conversation_groups')
+        ? syncSidebarConfigGroups(payload, undefined, assistant)
+        : payload;
     for (const navKey of ['pages', 'hidden', 'hidden_pages', 'start', 'overview']) {
-      if (Wire.has(assistant, navKey)) payload[navKey] = assistant[navKey];
+      if (Wire.has(assistant, navKey)) syncedPayload[navKey] = assistant[navKey];
     }
-    if (Array.isArray(assistant['sidebar_omitted'])) payload['sidebar_omitted'] = readSidebarOmitted(assistant['sidebar_omitted']);
-    if (Array.isArray(assistant['sidebar_enabled'])) payload['sidebar_enabled'] = readSidebarEnabled(assistant['sidebar_enabled']);
-    const config = JSON.stringify(payload);
+    if (Array.isArray(assistant['sidebar_omitted'])) syncedPayload['sidebar_omitted'] = readSidebarOmitted(assistant['sidebar_omitted']);
+    if (Array.isArray(assistant['sidebar_enabled'])) syncedPayload['sidebar_enabled'] = readSidebarEnabled(assistant['sidebar_enabled']);
+    const config = JSON.stringify(syncedPayload);
     if (this.model.sidebarConfig !== config) this.model.sidebarConfig = config;
-    if (Wire.has(payload, 'start') && typeof payload['start'] === 'string') {
-      this.model.startPageKey = payload['start'] as string;
+    if (Wire.has(syncedPayload, 'start') && typeof syncedPayload['start'] === 'string') {
+      this.model.startPageKey = syncedPayload['start'] as string;
     }
     // A scoped settings page can use a detached model. Publish its confirmed Hub preference to the visible drawer only for the same owner.
     const parent = this.host.directoryParent();
@@ -594,7 +600,12 @@ export class ClientSessionStore {
       current['conversation_pins_supported'] = pins.supported;
       current['conversation_pins_orthogonal'] = pins.orthogonal;
       current['pinned_conversations'] = serializeConversationPins(pins.pins);
-      parent.sidebarConfig = JSON.stringify(current);
+      const syncedParent = Array.isArray(assistant['conversation_groups'])
+        ? syncSidebarConfigGroups(current, assistant['conversation_groups'] as Record<string, Object>[])
+        : Wire.has(assistant, 'conversation_groups')
+          ? syncSidebarConfigGroups(current, undefined, assistant)
+          : current;
+      parent.sidebarConfig = JSON.stringify(syncedParent);
     }
   }
   conversationPinsSupported(): boolean {

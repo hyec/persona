@@ -486,7 +486,8 @@ nonisolated struct APIClient: Sendable {
     }
 
     /// Whether a request goes by the manager the Persona page shows: the assistant's routes (`/api/v1/assistant…`),
-    /// including per-manager ordinary conversation pins (`/api/v1/assistant/conversations/{id}/pin`), but not other
+    /// including per-manager ordinary conversation pins, groups, and projects
+    /// (`/api/v1/assistant/conversations/{id}/{pin,group,project}`), but not other
     /// single-conversation routes (`/api/v1/assistant/conversations/{id}…`), which the hub sends to the conversation's
     /// own manager and a named one would override, nor the health space's (`space`), which stays the default's.
     nonisolated static func assistantRoute(_ path: String, query: [String: String]) -> Bool {
@@ -494,7 +495,8 @@ nonisolated struct APIClient: Sendable {
         guard path == base || path.hasPrefix(base + "/") || path.hasPrefix(base + "?"),
               query["space"]?.isEmpty != false, !path.contains("space=") else { return false }
         let parts = path.dropFirst(base.count).split(separator: "?", maxSplits: 1).first?.split(separator: "/") ?? []
-        if parts.count == 3 && parts[0] == "conversations" && (parts[2] == "pin" || parts[2] == "project") { return true }
+        if parts.count == 3 && parts[0] == "conversations"
+            && (parts[2] == "pin" || parts[2] == "group" || parts[2] == "project") { return true }
         return !(parts.count > 1 && parts[0] == "conversations")
     }
 
@@ -3052,6 +3054,63 @@ nonisolated struct APIClient: Sendable {
             case conversationId = "conversation_id"
             case ended, pinned, changed
         }
+    }
+
+    /// Receipt returned by `PUT /api/v1/assistant/conversations/{id}/group` and `PUT /api/v1/assistant/conversation-groups` (#25940, #45539).
+    struct ConversationGroupAnswer: Decodable, Equatable, Sendable {
+        var ok: Bool
+        var changed: Bool
+    }
+
+    private struct ConversationGroupMoveBody: Encodable {
+        var group: String
+        var color: String?
+        var expectedConversationGroups: [ConversationGroup]
+
+        enum CodingKeys: String, CodingKey {
+            case group, color
+            case expectedConversationGroups = "expected_conversation_groups"
+        }
+    }
+
+    private struct ConversationGroupsUpdateBody: Encodable {
+        var conversationGroups: [ConversationGroup]
+        var expectedConversationGroups: [ConversationGroup]
+
+        enum CodingKeys: String, CodingKey {
+            case conversationGroups = "conversation_groups"
+            case expectedConversationGroups = "expected_conversation_groups"
+        }
+    }
+
+    /// Moves a conversation into `group` (empty string removes it from its current sidebar group) with CAS
+    /// `expected_conversation_groups` (`PUT /api/v1/assistant/conversations/{id}/group`, #25940, #45539).
+    /// Moving a pinned chat atomically unpins and groups it on the hub while preserving resident leader status.
+    @discardableResult
+    func moveConversationToGroup(
+        _ id: String,
+        group: String,
+        color: String? = nil,
+        expected: [ConversationGroup],
+        opID: UUID? = nil
+    ) async throws -> ConversationGroupAnswer {
+        let body = ConversationGroupMoveBody(group: group, color: color, expectedConversationGroups: expected)
+        let data = try await request("PUT", "/api/v1/assistant/conversations/\(TodosLogic.pathComponent(id))/group",
+                                     body: body, opID: opID)
+        return try JSON.decoder.decode(ConversationGroupAnswer.self, from: data)
+    }
+
+    /// Replaces the ordered sidebar conversation group list with CAS `expected_conversation_groups`
+    /// (`PUT /api/v1/assistant/conversation-groups`, #25940).
+    @discardableResult
+    func replaceConversationGroups(
+        _ groups: [ConversationGroup],
+        expected: [ConversationGroup],
+        opID: UUID? = nil
+    ) async throws -> ConversationGroupAnswer {
+        let body = ConversationGroupsUpdateBody(conversationGroups: groups, expectedConversationGroups: expected)
+        let data = try await request("PUT", "/api/v1/assistant/conversation-groups", body: body, opID: opID)
+        return try JSON.decoder.decode(ConversationGroupAnswer.self, from: data)
     }
 
     /// Pins an ordinary conversation for navigation (`POST /api/v1/assistant/conversations/{id}/pin`, #31269).

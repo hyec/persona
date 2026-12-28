@@ -1202,6 +1202,17 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
           route: { category: "automation", anchor: "background-folded" },
         },
       },
+      {
+        id: "core/message.turn-memory",
+        titleKey: "settings-ui-layout.item_process_turn_memory",
+        descKey: "settings-ui-layout.item_process_turn_memory_desc",
+        icon: "sparkles",
+        defaultVisibility: "hidden",
+        management: {
+          labelKey: "settings-ui-layout.link_memory",
+          route: { category: "memory", anchor: "memory-turn-display" },
+        },
+      },
       { id: "core/message.thinking-block", titleKey: "settings-ui-layout.item_process_thinking", descKey: "settings-ui-layout.item_process_thinking_desc", icon: "light", defaultVisibility: "pinned" },
       { id: "core/message.work-steps", titleKey: "settings-ui-layout.item_process_work_steps", descKey: "settings-ui-layout.item_process_work_steps_desc", icon: "tool", defaultVisibility: "pinned" },
       {

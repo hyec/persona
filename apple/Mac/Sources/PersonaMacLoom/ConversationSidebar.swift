@@ -37,6 +37,8 @@ public enum ConversationSidebar {
         fileprivate let conversationPinsSupported: Bool
         fileprivate let conversationPinsOrthogonal: Bool
         fileprivate let pinnedConversations: [(id: String, machineID: String?)]
+        fileprivate let conversationGroups: [(tag: String, color: String)]
+        fileprivate let conversationGroupsConditional: Bool
 
         public var supportsOrthogonalConversationPins: Bool { conversationPinsOrthogonal }
 
@@ -61,6 +63,13 @@ public enum ConversationSidebar {
                       seenPins.insert(id).inserted else { return nil }
                 return (id, ConversationSidebar.nonblank(record["machine_id"]))
             }
+            let conditional = fields["conversation_groups_conditional"] == .bool(true)
+            conversationGroupsConditional = conditional
+            conversationGroups = ConversationSidebar.resolveGroups(
+                saved: fields["conversation_groups"]?.asList,
+                filters: fields["conversation_tag_filters"]?.asList,
+                conditional: conditional
+            )
             chats = fields["conversations"]?.asList.map { rows in
                 let conversations = rows.compactMap { value -> (String, LoomRecord)? in
                     var row = value.sidebarFields
@@ -99,8 +108,8 @@ public enum ConversationSidebar {
         }
 
         /// Whether a conversation is eligible for deletion on macOS, aligned with the server's `conversation_protected`
-        /// guard: main chat, background supervisor, pinned conversations, and active direction leads return `false`;
-        /// unpinning restores eligibility immediately.
+        /// guard: main chat, background supervisor, pinned conversations, sidebar-grouped resident chats, and active
+        /// direction leads return `false`; unpinning or ungrouping restores eligibility immediately (#45539).
         public func canDeleteConversation(
             _ id: String,
             session: Value? = nil,
@@ -114,6 +123,10 @@ public enum ConversationSidebar {
             let row = session?.sidebarFields ?? chats?[trimmed]
             if let row {
                 if row["assistant"] == .bool(false) || row["deleted"] == .bool(true) { return false }
+                if row["archived"] != .bool(true),
+                   ConversationSidebar.groupTag(of: row, in: conversationGroups) != nil {
+                    return false
+                }
                 if row["starting"] == .bool(true) || row["waiting"] == .bool(true)
                     || (row["pending_interactions"]?.asInt ?? 0) > 0
                     || !(row["queued"]?.asList?.isEmpty ?? true)
@@ -179,12 +192,50 @@ public enum ConversationSidebar {
                 pinnedRows.append(value)
             }
         }
+        let definedGroups = assistant?.conversationGroups ?? []
+        var tagGroupSections: [Value] = []
+        var groupedIDs = Set<String>()
+        if !definedGroups.isEmpty {
+            let groupCandidates = chatByID.compactMap { id, chat -> (id: String, chat: Fields, updated: Date)? in
+                guard id != mainID, id != assistant?.backgroundSupervisor,
+                      orthogonal || !directionIDs.contains(id),
+                      !pinnedIDs.contains(id), chat["origin"]?.asString != "task",
+                      chat["listed_in_agents"] != .bool(true) else { return nil }
+                return (id, chat, activityDate(chat))
+            }.sorted { lhs, rhs in
+                lhs.updated == rhs.updated ? lhs.id < rhs.id : lhs.updated > rhs.updated
+            }
+            var buckets: [[Value]] = Array(repeating: [], count: definedGroups.count)
+            var place: [[UInt8]: Int] = [:]
+            for (index, group) in definedGroups.enumerated() {
+                let bytes = Array(group.tag.utf8)
+                if place[bytes] == nil { place[bytes] = index }
+            }
+            for item in groupCandidates {
+                let tags = (item.chat["tags"]?.asList ?? []).compactMap(\.asString)
+                guard let first = tags.compactMap({ place[Array($0.utf8)] }).min() else { continue }
+                let isDirection = orthogonal && directionIDs.contains(item.id)
+                let home = (isDirection ? directionHomeByID[item.id] : nil) ?? groupByID[item.id] ?? ["id": .string(item.id)]
+                if let value = row(home, chat: item.chat, kind: .recent, isDirection: isDirection) {
+                    buckets[first].append(value)
+                    groupedIDs.insert(item.id)
+                }
+            }
+            for (index, group) in definedGroups.enumerated() {
+                tagGroupSections.append(.record([
+                    "tag": .string(group.tag),
+                    "color": .string(group.color),
+                    "chats": .list(buckets[index]),
+                ]))
+            }
+        }
         var recentRows: [Value] = []
         if unified != nil {
             let recent = chatByID.compactMap { id, chat -> (id: String, chat: Fields, updated: Date)? in
                 guard id != mainID, id != assistant?.backgroundSupervisor,
                       orthogonal || !directionIDs.contains(id),
-                      !pinnedIDs.contains(id), chat["origin"]?.asString != "task" else { return nil }
+                      !pinnedIDs.contains(id), !groupedIDs.contains(id),
+                      chat["origin"]?.asString != "task" else { return nil }
                 return (id, chat, activityDate(chat))
             }.sorted { lhs, rhs in
                 lhs.updated == rhs.updated ? lhs.id < rhs.id : lhs.updated > rhs.updated
@@ -199,9 +250,9 @@ public enum ConversationSidebar {
                 }
             }
         } else if orthogonal {
-            // Classic tree off in orthogonal mode: keep unpinned conversation-backed directions visible in Recent.
+            // Classic tree off in orthogonal mode: keep unpinned, ungrouped conversation-backed directions visible in Recent.
             for id in assistant?.leaders ?? [] {
-                guard id != mainID, id != assistant?.backgroundSupervisor, !pinnedIDs.contains(id),
+                guard id != mainID, id != assistant?.backgroundSupervisor, !pinnedIDs.contains(id), !groupedIDs.contains(id),
                       let chat = chatByID[id] else { continue }
                 let home = directionHomeByID[id] ?? ["id": .string(id)]
                 if let value = row(home, chat: chat, kind: .recent, isDirection: true) { recentRows.append(value) }
@@ -211,8 +262,52 @@ public enum ConversationSidebar {
             "main": mainRow ?? .null,
             "directions": .list(directionRows),
             "pinned": .list(pinnedRows),
+            "groups": .list(tagGroupSections),
             "recent": .list(recentRows),
         ])
+    }
+
+    private static let groupColors = ["gray", "blue", "green", "amber", "orange", "pink", "purple", "teal"]
+    private static let groupLimit = 20
+
+    private static func nextGroupColor(_ groups: [(tag: String, color: String)]) -> String {
+        let taken = Set(groups.map(\.color))
+        for i in groupColors.indices {
+            let color = groupColors[(i + 1) % groupColors.count]
+            if !taken.contains(color) { return color }
+        }
+        return groupColors[(groups.count + 1) % groupColors.count]
+    }
+
+    fileprivate static func resolveGroups(
+        saved: [Value]?,
+        filters: [Value]?,
+        conditional: Bool
+    ) -> [(tag: String, color: String)] {
+        if let saved {
+            return saved.map { entry in
+                let record = entry.sidebarFields
+                return (record["tag"]?.asString ?? "", record["color"]?.asString ?? "")
+            }
+        }
+        var out: [(tag: String, color: String)] = []
+        var seen = Set<[UInt8]>()
+        for entry in filters ?? [] {
+            guard let raw = entry.asString else { continue }
+            let tag = conditional ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let bytes = Array(tag.utf8)
+            if !conditional && (tag.isEmpty || !seen.insert(bytes).inserted) { continue }
+            out.append((tag, nextGroupColor(out)))
+            if conditional && out.count == groupLimit { break }
+        }
+        return out
+    }
+
+    fileprivate static func groupTag(of chat: LoomRecord, in groups: [(tag: String, color: String)]) -> String? {
+        guard !groups.isEmpty else { return nil }
+        let carried = Set((chat["tags"]?.asList ?? []).compactMap(\.asString).map { Array($0.utf8) })
+        guard !carried.isEmpty else { return nil }
+        return groups.first { carried.contains(Array($0.tag.utf8)) }?.tag
     }
 
     private typealias Fields = LoomRecord
