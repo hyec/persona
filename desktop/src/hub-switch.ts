@@ -16,7 +16,7 @@ export type HubHandoffEntry =
 export function cleanHubEntries(value: unknown): HubHandoffEntry[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const list: HubHandoffEntry[] = [];
-  for (const item of value) {
+  for (const item of value.slice(0, 70)) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const record = item as Record<string, unknown>;
     const key = typeof record.url === "string" ? "url" : "removed";

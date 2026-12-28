@@ -154,7 +154,7 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
   const hubs = useHubs();
   const hubBadges = useHubBadges({ enabled: hubs.length > 1 });
   const hubRosters = useHubRosters({ enabled: hubs.length > 1 });
-  const currentHubRoster = rosterForHub(here(), hubRosters);
+  const hubLabel = rosterForHub(here(), hubRosters)?.label;
   const otherHubs = hubMenuItems(hubs, { badges: hubBadges });
   const [disconnectTrigger, setDisconnectTrigger] = useState(0);
   const [disconnectBusy, setDisconnectBusy] = useState(false);
@@ -172,13 +172,12 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
   const hasAssistant = me !== null;
   const linked = phase === "online";
   const othersWaiting = Object.entries(badges).some(([id, n]) => id !== current && n > 0) ||
-    otherHubs.some((item) => (item.badge ?? 0) > 0) ||
-    hubRosters.some((entry) => entry !== currentHubRoster && entry.totalBadge > 0);
+    otherHubs.some((item) => (item.badge ?? 0) > 0);
 
   const name = me?.name ?? "Persona";
   const tone = known ? statusLine(known, now).tone : me?.tone;
   const hostName = useStore((s) => known ? managerHostName(known, s.machines) : undefined);
-  const assistantLine = known ? switcherLine(known, now, hostName) : me?.line;
+  const assistantLine = known ? switcherLine(known, now, hubLabel ? "" : hostName) : me?.line;
   const quiet = linked && !!assistantLine && tone === "green";
   // a page the menu holds is open (Settings, Machines…): the head is lit as the open row is, and its line names the page,
   // so the sidebar still says where you are; what is not as usual (offline, connecting) still takes the line first
@@ -201,16 +200,12 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
           </span>
         )}
         {/* The online dot is enough when there is no computer name to show. */}
-        <span id={statusId} className={cx("flex items-center gap-1.5 truncate text-[11px] leading-tight text-ink-3", quiet && (openPage || !hostName) && "sr-only")}>
+        <span id={statusId} className={cx("flex items-center gap-1.5 truncate text-[11px] leading-tight text-ink-3", quiet && (openPage || !hostName) && !hubLabel && "sr-only")}>
           {/* the hub out of reach matters more than the assistant's own state: its line and dot take the place */}
-          {assistantLine && linked ? (
-            <span className="truncate">{assistantLine}{currentHubRoster?.label ? ` · ${currentHubRoster.label}` : ""}</span>
-          ) : (
-            <>
-              <span aria-hidden data-conn-dot className={cx("size-1.5 shrink-0 rounded-full", phaseTone(phase).color)} style={phaseTone(phase).breathing ? BREATHING : undefined} />
-              <span className="truncate">{connStatus(phase, online, total)}</span>
-            </>
+          {(!assistantLine || !linked) && (
+            <span aria-hidden data-conn-dot className={cx("size-1.5 shrink-0 rounded-full", phaseTone(phase).color)} style={phaseTone(phase).breathing ? BREATHING : undefined} />
           )}
+          <span className="truncate">{linked && assistantLine ? assistantLine : connStatus(phase, online, total)}{hubLabel && ` · ${hubLabel}`}</span>
         </span>
       </span>
     </>
@@ -229,7 +224,7 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
         aria-describedby={me ? statusId : undefined}
         data-assistant-switcher={me?.id ?? ""}
         aria-current={openPage ? "page" : undefined}
-        title={compact ? [name, openPage?.label, quiet && !hostName ? "" : assistantLine || connStatus(phase, online, total), currentHubRoster?.label].filter(Boolean).join(" · ") : undefined}
+        title={compact ? [name, openPage?.label, quiet && !hostName ? "" : assistantLine || connStatus(phase, online, total), hubLabel].filter(Boolean).join(" · ") : undefined}
         className={cx(compact ? "flex rounded-control p-0.5" : headClass, "transition-[background-color,transform] duration-100 hover:bg-hover active:scale-[0.98]", openPage ? "bg-hover-2" : menu.anchor && "bg-hover")}
       >
         {compact ? face : headBody}

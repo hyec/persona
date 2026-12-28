@@ -2,28 +2,23 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { DesktopHubRosterReport, DesktopKnownHubEntry } from "../../../spec/desktop-bridge";
 import { connPhase } from "./connection";
-import { chooseManager, shownManager } from "./manager-choice";
+import { chooseManager, useShownManager } from "./manager-choice";
 import { managerHostName, switcherLine, switcherManagers, switcherShowsSeveral, statusLine, useRoster } from "./managers";
 import { personaConversationCards, useManagerBadges } from "./manager-attention";
 import { refreshReadiness } from "./readiness";
 import { navigate, useRoute, type Route } from "./router";
 import { routeAfterSwitch } from "./persona-nav";
+import { switchAssistant } from "../views/AssistantSwitcher";
 import { useAgentSessions, useCounts } from "./sessions";
 import { useStore } from "./store";
 import type { AgentMutes } from "./agent-groups";
-import { loadHubs, onHubsChange } from "./hubs";
+import { loadHubs, loadRemoved, onHubsChange } from "./hubs";
 
-function cleanHubEntries(): DesktopKnownHubEntry[] {
-  const result: DesktopKnownHubEntry[] = [];
-  try {
-    for (const item of loadHubs()) result.push({ url: item.url, ...(item.name ? { name: item.name } : {}), ...(item.label ? { label: item.label } : {}), ...(typeof item.added === "number" ? { added: item.added } : {}) });
-    const removed = JSON.parse(localStorage.getItem("persona.hubs.removed") ?? "[]");
-    if (Array.isArray(removed)) for (const item of removed) {
-      if (typeof item === "string") result.push({ removed: item, at: Date.now() });
-      else if (item && typeof item.url === "string") result.push({ removed: item.url, at: typeof item.at === "number" ? item.at : Date.now() });
-    }
-  } catch { /* Browser storage can be unavailable in private mode. */ }
-  return result;
+function knownHubEntries(): DesktopKnownHubEntry[] {
+  return [
+    ...loadHubs(),
+    ...loadRemoved().map(({ url, at }) => ({ removed: url, at })),
+  ];
 }
 
 function phaseOf(value: ReturnType<typeof connPhase>): "online" | "connecting" | "offline" {
@@ -33,6 +28,7 @@ function phaseOf(value: ReturnType<typeof connPhase>): "online" | "connecting" |
 export function DesktopMultiHubRuntime({ route }: { route?: Route }): null {
   const bridge = window.personaDesktop;
   const roster = useRoster();
+  const current = useShownManager();
   const several = switcherShowsSeveral(roster);
   const multiBadges = useManagerBadges();
   const counts = useCounts();
@@ -55,7 +51,6 @@ export function DesktopMultiHubRuntime({ route }: { route?: Route }): null {
       : {};
     const assistants = roster ? [...switcherManagers(roster), ...roster.managers.filter((m) => m.installing)] : [];
     return {
-      hubName: window.location.host,
       phase: phaseOf(connPhase(conn, link)),
       hasRoster: Boolean(roster),
       ...(roster?.default ? { defaultId: roster.default } : {}),
@@ -69,11 +64,11 @@ export function DesktopMultiHubRuntime({ route }: { route?: Route }): null {
         ...(m.host ? { host: m.host } : {}),
         tone: statusLine(m).tone,
         badge: Math.max(0, managerCounts[m.id] ?? 0),
-        ...(m.id === shownManager() ? { current: true } : {}),
+        ...(m.id === current ? { current: true } : {}),
       })),
       totalBadge: roster ? Object.values(managerCounts).reduce((sum, value) => sum + Math.max(0, value), 0) : Math.max(0, counts.badge),
     };
-  }, [roster, several, multiBadges, counts, sessions, interactions, mutes, machines, conn, link]);
+  }, [roster, several, multiBadges, counts, sessions, interactions, mutes, machines, conn, link, current]);
   const reportJSON = JSON.stringify(report);
   const sent = useRef("");
   useEffect(() => {
@@ -84,18 +79,22 @@ export function DesktopMultiHubRuntime({ route }: { route?: Route }): null {
 
   useEffect(() => {
     if (!bridge?.syncKnownHubs) return;
-    const sync = () => bridge.syncKnownHubs?.(cleanHubEntries());
+    const sync = () => bridge.syncKnownHubs?.(knownHubEntries());
     sync();
     const unsubscribe = onHubsChange(sync);
-    window.addEventListener("storage", sync);
-    return () => { unsubscribe(); window.removeEventListener("storage", sync); };
+    const storage = (event: StorageEvent) => {
+      if (event.key === null || event.key === "persona.hubs" || event.key === "persona.hubs.removed") sync();
+    };
+    window.addEventListener("storage", storage);
+    return () => { unsubscribe(); window.removeEventListener("storage", storage); };
   }, [bridge]);
 
   useEffect(() => {
     if (!bridge?.onSelectManager) return;
     return bridge.onSelectManager((managerId: string) => {
       const manager = roster && switcherManagers(roster).find((m) => m.id === managerId);
-      chooseManager(manager?.id ?? managerId);
+      if (manager) { switchAssistant(manager, routeRef.current); return; }
+      chooseManager(managerId);
       const target = routeRef.current ? routeAfterSwitch(routeRef.current) : null;
       if (target) navigate(target);
       void refreshReadiness({ force: true });
@@ -103,6 +102,7 @@ export function DesktopMultiHubRuntime({ route }: { route?: Route }): null {
   }, [bridge, roster]);
 
   useEffect(() => () => {
+    sent.current = "";
     bridge?.setHubRoster?.({ phase: "offline", hasRoster: false, assistants: [], totalBadge: 0 });
   }, [bridge]);
   return null;

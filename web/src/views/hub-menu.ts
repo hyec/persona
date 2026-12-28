@@ -5,6 +5,7 @@ import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import type { DesktopBridge, DesktopSwitchHubResult } from "../../../spec/desktop-bridge";
 import { here, hubTitle, loadHubs, onHubsChange, switchURL, type SavedHub } from "../lib/hubs";
 import { sameValue } from "../lib/stable-lines";
+import { useDesktopSnapshot } from "../lib/desktop-hub-rosters";
 import { errorText } from "../lib/api";
 import { toast, type MenuItem } from "../ui/atoms";
 import { t } from "../i18n";
@@ -43,27 +44,9 @@ export function useHubBadges(deps?: {
   readonly enabled?: boolean;
 }): Readonly<Record<string, number>> {
   const bridge = deps?.enabled === false ? undefined : deps?.bridge ?? (typeof window === "undefined" ? undefined : window.personaDesktop);
-  const store = useMemo(() => {
-    const read = bridge?.hubBadges;
-    const listen = bridge?.onHubBadgesChange;
-    if (typeof read !== "function" || typeof listen !== "function") return emptyHubBadgeStore;
-    let snapshot = cleanHubBadges(read());
-    return {
-      getSnapshot: () => snapshot,
-      subscribe(listener: () => void) {
-        const update = (raw: Readonly<Record<string, number>>) => {
-          const next = cleanHubBadges(raw);
-          if (sameValue(snapshot, next)) return;
-          snapshot = next;
-          listener();
-        };
-        const unsubscribe = listen(update);
-        update(read());
-        return unsubscribe;
-      },
-    };
-  }, [bridge]);
-  return useSyncExternalStore(store.subscribe, store.getSnapshot, emptyHubBadgeStore.getSnapshot);
+  const badges = useDesktopSnapshot(bridge?.hubBadges, bridge?.onHubBadgesChange, EMPTY_HUB_BADGES);
+  const normalized = useMemo(() => cleanHubBadges(badges), [badges]);
+  return normalized;
 }
 
 function cleanHubBadges(value: Readonly<Record<string, number>> | undefined): Readonly<Record<string, number>> {
@@ -77,9 +60,6 @@ function cleanHubBadges(value: Readonly<Record<string, number>> | undefined): Re
 }
 
 export const noopSubscribe = () => () => {};
-
-const emptyHubBadgeStore = { subscribe: noopSubscribe, getSnapshot: () => EMPTY_HUB_BADGES };
-
 
 function subscribeDefaultHubs(listener: () => void): () => void {
   const off = onHubsChange(listener);

@@ -1,5 +1,5 @@
 // Loaded on demand only inside a desktop app exposing window.personaDesktop.setIslandState (#7669).
-import { createElement, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createElement, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../i18n";
 import { useStore } from "./store";
 import { sessionTitle, activityOf, stateOf } from "./format";
@@ -12,7 +12,7 @@ import { stateCount, stateName } from "./state-labels";
 import type { Interaction, Session } from "./types";
 import type { DesktopIsland, DesktopIslandRow, DesktopIslandState } from "./desktop-types";
 import { byTime } from "./times";
-import type { Route } from "./router";
+import { DesktopMultiHubSignals } from "./desktop-multi-hub";
 
 /** The most rows the island lists, as the desktop draws them. */
 export const ISLAND_ROWS = 5;
@@ -64,12 +64,6 @@ export interface DesktopIslandRuntimeProps {
 
 /** Sends the island's state when it changes. A leaf, as AttentionSignals: a sessions push re-renders only it. */
 export function DesktopIslandRuntime({ subscribeIsland, getIslandOn, setIslandOn }: DesktopIslandRuntimeProps): ReactNode {
-  const [MultiHubRuntime, setMultiHubRuntime] = useState<((props: { route?: Route }) => ReactNode) | null>(null);
-  useEffect(() => {
-    const bridge = window.personaDesktop;
-    if (!bridge?.setHubRoster && !bridge?.onSelectManager && !bridge?.syncKnownHubs) return;
-    void import("./desktop-multi-hub-runtime").then((module) => setMultiHubRuntime(() => module.DesktopMultiHubRuntime), () => {});
-  }, []);
   const on = useSyncExternalStore(subscribeIsland, getIslandOn, getIslandOn);
   useEffect(() => {
     let live = true;
@@ -88,5 +82,5 @@ export function DesktopIslandRuntime({ subscribeIsland, getIslandOn, setIslandOn
   useEffect(() => {
     window.personaDesktop?.setIslandState?.(JSON.parse(sent) as DesktopIslandState);
   }, [sent]);
-  return MultiHubRuntime ? createElement(MultiHubRuntime) : null;
+  return createElement(DesktopMultiHubSignals);
 }

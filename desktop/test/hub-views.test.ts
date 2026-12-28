@@ -612,7 +612,7 @@ test("seeded retained-view operations preserve LRU, protection, and one foregrou
       const key = String(next(5));
       const existing = model.get(key);
       const msg = `seed ${seed}, step ${step}`;
-      switch (next(7)) {
+      switch (next(8)) {
         case 0:
         case 1:
         case 2: {
@@ -668,6 +668,19 @@ test("seeded retained-view operations preserve LRU, protection, and one foregrou
             active = undefined;
           }
           break;
+        case 7: {
+          const background = lease(key);
+          background.alive = next(4) !== 0;
+          const accepted = !existing && model.size < manager.limit && background.alive;
+          assert.equal(manager.retainBackground(background), accepted, msg);
+          assert.equal(background.disposed, false, msg);
+          if (accepted) {
+            if (active) model.delete(active.key);
+            model.set(key, background);
+            if (active) model.set(active.key, active);
+          }
+          break;
+        }
       }
       assert.equal(manager.active, active, msg);
       assert.deepEqual(manager.views, [...model.values()], msg);

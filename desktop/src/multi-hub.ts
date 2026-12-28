@@ -39,7 +39,6 @@ interface HubState {
   recordingSeq: number;
   rings: Map<string, { ring: DesktopRing; seq: number }>;
   aliases: string[];
-  explicitLabel: boolean;
   roster?: DesktopHubRosterReport;
 }
 
@@ -62,7 +61,7 @@ export class MultiHubShellAggregator {
   setHubLabel(key: string, label: string): void {
     const state = this.hubs.get(key);
     if (state) state.label = label;
-    else this.hubs.set(key, { id: ++this.seq, label, explicitLabel: false, badge: 0, island: EMPTY_ISLAND, live: parseLive(undefined), callSeq: 0, recordingSeq: 0, rings: new Map(), aliases: [key.replace(/\/+$/, "")] });
+    else this.hubs.set(key, { id: ++this.seq, label, badge: 0, island: EMPTY_ISLAND, live: parseLive(undefined), callSeq: 0, recordingSeq: 0, rings: new Map(), aliases: [key.replace(/\/+$/, "")] });
   }
 
   setHubAliases(key: string, aliases: readonly string[]): void {
@@ -84,7 +83,6 @@ export class MultiHubShellAggregator {
         ...(cleanText(a.host, 256) ? { host: cleanText(a.host, 256) } : {}), tone, badge: count(a.badge), ...(a.current === true ? { current: true } : {}) }];
     }) : [];
     const hubName = cleanText(value.hubName, 256);
-    if (hubName && !hub.explicitLabel) hub.label = hubName;
     hub.roster = { ...(hubName ? { hubName } : {}), phase, hasRoster: value.hasRoster === true,
       ...(cleanText(value.defaultId, 128) ? { defaultId: cleanText(value.defaultId, 128) } : {}), assistants, totalBadge: count(value.totalBadge) };
   }
@@ -115,9 +113,13 @@ export class MultiHubShellAggregator {
     return Math.min(MAX_COUNT, [...this.hubs.values()].reduce((sum, hub) => sum + (hub.roster?.totalBadge ?? hub.badge), 0));
   }
 
+  desktopBadge(): number {
+    return this.multiHub ? this.totalBadge() : this.hubs.values().next().value?.badge ?? 0;
+  }
+
   badgeSnapshot(): Readonly<Record<string, number>> {
     const badges: Record<string, number> = {};
-    for (const [key, hub] of this.hubs) {
+    for (const hub of this.hubs.values()) {
       const badge = hub.roster?.totalBadge ?? hub.badge;
       if (badge > 0) for (const alias of hub.aliases) badges[alias] = Math.min(MAX_COUNT, Math.max(1, badge));
     }
