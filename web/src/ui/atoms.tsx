@@ -1127,9 +1127,9 @@ function MenuPanel({
                 els.current[i] = el;
               }}
               role="presentation"
-              className="relative z-10 px-2 pt-1.5 pb-1 text-[10.5px] font-medium tracking-[0.06em] text-ink-3 uppercase"
+              className={cx("relative z-10 px-2 pt-1.5 pb-1 text-[10.5px] font-medium text-ink-3", it.lead ? "flex items-center gap-1.5 normal-case" : "tracking-[0.06em] uppercase")}
             >
-              {it.label}
+              {it.lead}{it.label}
             </div>
           ) : it.note ? (
             <NoteRow

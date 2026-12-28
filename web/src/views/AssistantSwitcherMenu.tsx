@@ -18,7 +18,6 @@ import { projectSidebarHeader } from "./sidebar-placements";
 import { setTheme as applyTheme, useTheme, type Theme } from "./theme";
 import { goToHub, useHubs } from "./hub-menu";
 import { useHubRosters } from "../lib/desktop-hub-rosters";
-import { DesktopMultiHubSignals } from "../lib/desktop-multi-hub";
 import { here } from "../lib/hubs";
 import type { SavedHub } from "../lib/hubs";
 
@@ -141,6 +140,15 @@ function SidebarMenu(props: SidebarProps) {
   const hubs = useHubs();
   const hubRosters = useHubRosters({ enabled: hubs.length > 1 });
   const currentHub = hubs.find((candidate) => candidate.url.replace(/\/+$/, "") === here().replace(/\/+$/, ""));
+  const orderedHubRosters = [...hubRosters].sort((a, b) => {
+    const currentURL = currentHub?.url.replace(/\/+$/, "");
+    const aCurrent = a.url.replace(/\/+$/, "") === currentURL || a.aliases.some((alias) => alias.replace(/\/+$/, "") === currentURL);
+    const bCurrent = b.url.replace(/\/+$/, "") === currentURL || b.aliases.some((alias) => alias.replace(/\/+$/, "") === currentURL);
+    if (aCurrent !== bCurrent) return aCurrent ? -1 : 1;
+    const aIndex = hubs.findIndex((candidate) => candidate.url.replace(/\/+$/, "") === a.url.replace(/\/+$/, "") || a.aliases.some((alias) => alias.replace(/\/+$/, "") === candidate.url.replace(/\/+$/, "")));
+    const bIndex = hubs.findIndex((candidate) => candidate.url.replace(/\/+$/, "") === b.url.replace(/\/+$/, "") || b.aliases.some((alias) => alias.replace(/\/+$/, "") === candidate.url.replace(/\/+$/, "")));
+    return (aIndex < 0 ? Number.MAX_SAFE_INTEGER : aIndex) - (bIndex < 0 ? Number.MAX_SAFE_INTEGER : bIndex);
+  });
   const assistants = useAssistantItems(props);
   const theme = useTheme();
   const rawFullscreen = useFullscreenMenu();
@@ -183,8 +191,8 @@ function SidebarMenu(props: SidebarProps) {
     onSelect: () => navigate(p.to),
   }));
   const settingsRow = settingsInSidebar || pages.some((p) => p.k === "settings");
-  const grouped = hasAssistant && hubs.length > 1 && hubRosters.length > 0;
-  const groupedHubs: MenuItem[] = grouped ? hubRosters.flatMap((entry) => {
+  const grouped = hasAssistant && hubs.length > 1 && orderedHubRosters.length > 0;
+  const groupedHubs: MenuItem[] = grouped ? orderedHubRosters.flatMap((entry) => {
     const hub = hubs.find((candidate) => candidate.url.replace(/\/+$/, "") === entry.url.replace(/\/+$/, "") || entry.aliases.some((alias) => alias.replace(/\/+$/, "") === candidate.url.replace(/\/+$/, "")));
     const isCurrent = hub && currentHub && hub.url.replace(/\/+$/, "") === currentHub.url.replace(/\/+$/, "");
     const rows: MenuItem[] = entry.assistants.filter((assistant) => !isCurrent || !assistant.current).map((assistant) => ({
@@ -200,7 +208,17 @@ function SidebarMenu(props: SidebarProps) {
       },
     }));
     const heading = { key: `hub:${entry.url}:heading`, label: entry.label || entry.url, heading: true, lead: <span className={entry.phase === "online" ? "size-1.5 rounded-full bg-green" : "size-1.5 rounded-full bg-line-strong"} />, onSelect: () => {} } satisfies MenuItem;
-    if (!hub || isCurrent && rows.length === 0) return [heading];
+    if (!hub || !entry.hasRoster || !rows.length) {
+      const target = hub;
+      return [heading, {
+        key: `hub:${entry.url}:open`,
+        label: entry.label || entry.url,
+        detail: entry.phase === "offline" ? t("hubs.switch") : undefined,
+        icon: "hub",
+        badge: entry.totalBadge,
+        onSelect: () => target && !isCurrent ? goToHub(target, { onError: () => {} }) : undefined,
+      }];
+    }
     return [heading, ...rows];
   }) : [];
   const showAppearance = showTheme || showFullscreen;
@@ -227,10 +245,7 @@ function SidebarMenu(props: SidebarProps) {
     { key: "logout", label: t("sidebar.disconnect"), icon: "logout", danger: true, divider: settingsRow, onSelect: onDisconnect },
   ];
   return (
-    <>
-      <DesktopMultiHubSignals />
-      <Menu anchor={anchor} onClose={onClose} beforeBackClose={beforeBackClose} width={hasAssistant ? ASSISTANT_MENU_WIDTH.roster : ASSISTANT_MENU_WIDTH.product} header={grouped ? undefined : hasAssistant ? t("sidebar.assistants") : t("sidebar.appearance")} items={items} />
-    </>
+    <Menu anchor={anchor} onClose={onClose} beforeBackClose={beforeBackClose} width={hasAssistant ? ASSISTANT_MENU_WIDTH.roster : ASSISTANT_MENU_WIDTH.product} header={grouped ? undefined : hasAssistant ? t("sidebar.assistants") : t("sidebar.appearance")} items={items} />
   );
 }
 

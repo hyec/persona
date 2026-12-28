@@ -11,15 +11,12 @@ import { routeAfterSwitch } from "./persona-nav";
 import { useAgentSessions, useCounts } from "./sessions";
 import { useStore } from "./store";
 import type { AgentMutes } from "./agent-groups";
+import { loadHubs, onHubsChange } from "./hubs";
 
 function cleanHubEntries(): DesktopKnownHubEntry[] {
   const result: DesktopKnownHubEntry[] = [];
   try {
-    const saved = JSON.parse(localStorage.getItem("persona.hubs") ?? "[]");
-    if (Array.isArray(saved)) for (const item of saved) {
-      if (!item || typeof item !== "object" || typeof item.url !== "string") continue;
-      result.push({ url: item.url, ...(typeof item.name === "string" ? { name: item.name } : {}), ...(typeof item.label === "string" ? { label: item.label } : {}), ...(typeof item.added === "number" ? { added: item.added } : {}) });
-    }
+    for (const item of loadHubs()) result.push({ url: item.url, ...(item.name ? { name: item.name } : {}), ...(item.label ? { label: item.label } : {}), ...(typeof item.added === "number" ? { added: item.added } : {}) });
     const removed = JSON.parse(localStorage.getItem("persona.hubs.removed") ?? "[]");
     if (Array.isArray(removed)) for (const item of removed) {
       if (typeof item === "string") result.push({ removed: item, at: Date.now() });
@@ -89,8 +86,9 @@ export function DesktopMultiHubRuntime({ route }: { route?: Route }): null {
     if (!bridge?.syncKnownHubs) return;
     const sync = () => bridge.syncKnownHubs?.(cleanHubEntries());
     sync();
+    const unsubscribe = onHubsChange(sync);
     window.addEventListener("storage", sync);
-    return () => window.removeEventListener("storage", sync);
+    return () => { unsubscribe(); window.removeEventListener("storage", sync); };
   }, [bridge]);
 
   useEffect(() => {

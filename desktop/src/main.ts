@@ -84,6 +84,7 @@ interface KeptHub {
   protected(): boolean;
   usable(): boolean;
   pendingManagerId?: string | undefined;
+  managerReady: boolean;
   claimShellState(): void;
   dispose(): void;
 }
@@ -230,6 +231,7 @@ function syncKnownHubs(raw: unknown): void {
   }
   for (const key of known) if (!recentHubs.includes(key)) recentHubs.push(key);
   recentHubs = recentHubs.slice(0, hubViews.limit);
+  while (hubLabels.size > 20) hubLabels.delete(hubLabels.keys().next().value!);
   persistHubDirectory();
   syncHubShell();
   if (!replacedMainWindowThisSession) void prewarmRecentHubs();
@@ -424,7 +426,7 @@ async function openSwitchedHub(target: HubConnection, initialURL?: string, optio
   });
   if (pendingManagerIdForView) {
     pendingHubView.view.pendingManagerId = pendingManagerIdForView;
-    if (!pendingHubView.fresh && !pendingHubView.view.window.isDestroyed()) {
+    if (!pendingHubView.fresh && pendingHubView.view.managerReady && !pendingHubView.view.window.isDestroyed()) {
       pendingHubView.view.window.webContents.send("desktop:select-manager", pendingManagerIdForView);
       pendingHubView.view.pendingManagerId = undefined;
     }
@@ -479,6 +481,7 @@ const hubSwitcher = new HubSwitcher({
         if (label) hubLabels.set(entry.url, label);
       }
     }
+    while (hubLabels.size > 20) hubLabels.delete(hubLabels.keys().next().value!);
     rememberHub(pending.view.key);
     persistHubDirectory();
     syncHubShell();
@@ -950,6 +953,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
   const kept: KeptHub = {
     key: route?.primary ?? owner.url.href, window: current, view, owner, route, ringer,
     crashed: false,
+    managerReady: false,
     claimShellState,
     protected: () => multiHub.hubBusy(kept.key) || ringer.size > 0,
     usable: () => !kept.crashed && !current.isDestroyed(),
@@ -978,6 +982,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     setLive(undefined);
     ringer.stopAll();
     kept.pendingManagerId = undefined;
+    kept.managerReady = false;
     initialRoster = undefined;
     if (ownsShellState()) {
       multiHub.setIsland(kept.key, EMPTY_ISLAND);
@@ -1014,6 +1019,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     },
     hubRosters: () => multiHub.rosterSnapshot(),
     selectManagerReady: () => {
+      kept.managerReady = true;
       const managerId = kept.pendingManagerId;
       if (!managerId || current.isDestroyed()) return;
       kept.pendingManagerId = undefined;
