@@ -1,4 +1,4 @@
-import type { DesktopSwitchHubResult, DesktopSwitchHubOptions } from "../../spec/desktop-bridge.js";
+import type { DesktopSwitchHubResult, DesktopSwitchHubOptions, DesktopHubRosterEntry } from "../../spec/desktop-bridge.js";
 import { app, Notification } from "electron";
 import { DesktopDictation, dictationHelperPath } from "./dictation.js";
 import { DesktopMeetingTranscription, meetingTranscriptionHelperPath } from "./meeting-transcription.js";
@@ -71,6 +71,11 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   readonly openLocalSettings: () => void;
   readonly badge?: (value: number) => void;
   readonly hubBadges?: () => Readonly<Record<string, number>>;
+  readonly setHubRoster?: (report: unknown) => void;
+  readonly hubRosters?: () => readonly DesktopHubRosterEntry[];
+  readonly onHubRostersChange?: (callback: (rosters: readonly DesktopHubRosterEntry[]) => void) => () => void;
+  readonly selectManagerReady?: () => void;
+  readonly syncKnownHubs?: (entries: unknown) => void;
   readonly switchHub?: (url: string, options?: DesktopSwitchHubOptions) => Promise<DesktopSwitchHubResult>;
   /** This window's routes, which wait until its page listens (page-routes.ts, #10282). */
   readonly routes: PageRoutes;
@@ -117,7 +122,7 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   (window as unknown as NodeJS.EventEmitter).on("desktop-background", onBackground);
   const onQuit = (event: Electron.Event) => { if (!event.defaultPrevented) cleanupDictation(); }; // kept on: nothing ends
   app.on("before-quit", onQuit);
-  const handlers = ["desktop:switch-hub", "desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set", "desktop:html-sandbox-open", "desktop:html-sandbox-update", "desktop:html-sandbox-close"];
+  const handlers = ["desktop:switch-hub", "desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set", "desktop:html-sandbox-open", "desktop:html-sandbox-update", "desktop:html-sandbox-close", "desktop:hub-roster", "desktop:select-manager-ready", "desktop:known-hubs"];
   const listeners: Array<[string, Parameters<typeof ipc.on>[1]]> = [];
   const listen = (name: string, handler: Parameters<typeof ipc.on>[1]) => {
     listeners.push([name, handler]);
@@ -125,10 +130,22 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   };
   ipc.handle("desktop:switch-hub", (event, url: unknown, options: unknown) => {
     if (!authorized(event) || typeof url !== "string" || !deps.switchHub) return { ok: false, error: "unavailable" };
-    const managerId = options && typeof options === "object" && typeof (options as Record<string, unknown>).managerId === "string" ? (options as Record<string, string>).managerId.trim() : undefined;
-    if (managerId && (managerId.length > 128 || /[\u0000-\u001f\u007f]/.test(managerId))) return { ok: false, error: "invalid manager" };
+    let managerId: string | undefined;
+    if (options !== undefined) {
+      if (!options || typeof options !== "object" || Array.isArray(options)) return { ok: false, error: "invalid manager" };
+      const raw = (options as Record<string, unknown>).managerId;
+      if (raw !== undefined) {
+        if (typeof raw !== "string") return { ok: false, error: "invalid manager" };
+        managerId = raw.trim();
+        if (!managerId || managerId.length > 128 || /[\u0000-\u001f\u007f]/.test(managerId)) return { ok: false, error: "invalid manager" };
+      }
+    }
     return deps.switchHub(url, managerId ? { managerId } : undefined);
   });
+  listen("desktop:hub-roster", (event, report: unknown) => { if (authorized(event)) deps.setHubRoster?.(report); });
+  listen("desktop:hub-rosters", event => { event.returnValue = authorized(event) ? deps.hubRosters?.() ?? [] : []; });
+  listen("desktop:select-manager-ready", event => { if (authorized(event)) deps.selectManagerReady?.(); });
+  listen("desktop:known-hubs", (event, entries: unknown) => { if (authorized(event)) deps.syncKnownHubs?.(entries); });
   listen("desktop:dictation-supported", event => { event.returnValue = foregroundAuthorized(event) && dictation.supported(); });
   listen("desktop:hub-badges", event => { event.returnValue = authorized(event) ? deps.hubBadges?.() ?? {} : {}; });
   listen("desktop:dictation-stop", event => { if (foregroundAuthorized(event)) dictation.stop(); });

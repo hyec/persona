@@ -37,6 +37,27 @@ test("badge snapshots normalize Hub keys and omit zero or removed entries", () =
   assert.deepEqual(shell.badgeSnapshot(), {});
 });
 
+test("rosters clamp untrusted fields, preserve alias badges and use roster totals once", () => {
+  const shell = new MultiHubShellAggregator();
+  shell.setHubLabel("https://one.example/", "One");
+  shell.setHubAliases("https://one.example/", ["https://one.example/", "https://one.example/alt///"]);
+  shell.setBadge("https://one.example/", 9);
+  shell.setRoster("https://one.example/", {
+    hubName: " Remote Hub\u0000",
+    phase: "online",
+    hasRoster: true,
+    totalBadge: 7_000_000,
+    assistants: [{ id: "a\u0001", name: "A", isDefault: true, online: true, statusLine: "ok", tone: "green", badge: 3 }],
+  });
+  assert.equal(shell.totalBadge(), 1_000_000);
+  assert.deepEqual(shell.badgeSnapshot(), { "https://one.example": 1_000_000, "https://one.example/alt": 1_000_000 });
+  const roster = shell.rosterSnapshot()[0]!;
+  assert.equal(roster.hubName, "Remote Hub");
+  assert.equal(roster.assistants[0]?.id, "a");
+  shell.clearRoster("https://one.example/");
+  assert.equal(shell.totalBadge(), 9);
+});
+
 test("island ranks by urgency and foreground and maps collisions around existing query parameters", () => {
   const shell = new MultiHubShellAggregator(({ needsYou, working, unread }) => `${needsYou} need you, ${working} working, ${unread} unread`);
   const row = (title: string, route: string, state = "needs_you") => ({ title, route, state });

@@ -13,7 +13,7 @@ export type HubHandoffEntry =
   | { readonly removed: string; readonly at: number };
 
 /** Copy only address-list fields, including removal markers; nested URLs cannot smuggle credentials either. */
-function cleanHubEntries(value: unknown): HubHandoffEntry[] | undefined {
+export function cleanHubEntries(value: unknown): HubHandoffEntry[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const list: HubHandoffEntry[] = [];
   for (const item of value) {
@@ -107,7 +107,7 @@ interface HubSwitchDeps {
   readonly available: () => boolean;
   readonly confirm: () => boolean;
   readonly resolve: (target: HubAddress) => Promise<HubConnection>;
-  readonly open: (target: HubConnection, initialURL?: string) => Promise<void>;
+  readonly open: (target: HubConnection, initialURL?: string, options?: DesktopSwitchHubOptions) => Promise<void>;
   readonly persist: (target: HubConnection, previous: HubConnection) => Promise<void>;
   readonly commit?: () => void;
   readonly rollback?: () => void;
@@ -128,8 +128,9 @@ export class HubSwitcher {
     return result;
   }
 
-  private async run(rawUrl: string, _options?: DesktopSwitchHubOptions): Promise<DesktopSwitchHubResult> {
+  private async run(rawUrl: string, options?: DesktopSwitchHubOptions): Promise<DesktopSwitchHubResult> {
     const d = this.deps;
+    if (options?.managerId !== undefined && (!options.managerId.trim() || options.managerId.length > 128 || /[\u0000-\u001f\u007f]/.test(options.managerId))) return { ok: false, error: d.error("invalid") };
     const previous = d.current();
     let target: HubSwitchTarget;
     try { target = parseHubSwitch(rawUrl, previous?.hub); }
@@ -147,7 +148,7 @@ export class HubSwitcher {
       // Rebase the sanitized fragment when a saved route picks a member rather than its primary address.
       const initialURL = target.initialURL ? next.hub.url.href + new URL(target.initialURL).hash : undefined;
       replaced = true;
-      await d.open(next, initialURL);
+      await d.open(next, initialURL, options);
       if (!d.available()) {
         if (d.rollback) {
           try { d.rollback(); } catch { /* Best-effort teardown while unavailable. */ }

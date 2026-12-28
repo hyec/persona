@@ -76,6 +76,21 @@ test("three retained Hub views, LRU uses foreground visits and never disposes th
   assert.equal(manager.views.length, 3);
 });
 
+test("retainBackground inserts before the foreground without changing focus or evicting", async () => {
+  const manager = new HubViewManager<ReturnType<typeof lease>>(3);
+  const a = await add(manager, "a");
+  const b = await add(manager, "b");
+  const background = lease("c");
+  assert.equal(manager.retainBackground(background), true);
+  assert.equal(manager.active, b);
+  assert.equal(background.visible, false);
+  assert.deepEqual(manager.views.map((view) => view.key), ["a", "c", "b"]);
+  const rejected = lease("d");
+  assert.equal(manager.retainBackground(rejected), false);
+  assert.equal(rejected.disposed, false);
+  assert.deepEqual(manager.views.map((view) => view.key), ["a", "c", "b"]);
+});
+
 test("live background pages are protected; if no idle slot remains the candidate is refused", async () => {
   const manager = new HubViewManager<ReturnType<typeof lease>>();
   const a = await add(manager, "a"), b = await add(manager, "b");

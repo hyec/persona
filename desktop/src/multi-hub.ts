@@ -20,10 +20,11 @@ export function deriveHubLabel(
   knownLabels: ReadonlyMap<string, string>,
   allOwners: readonly HubAddress[] = [],
   primaryKey?: string,
+  hubName?: string,
 ): string {
   const { href, host, pathname } = owner.url;
   const primaryLabel = primaryKey && knownLabels.get(primaryKey.replace(/\/$/, ""))?.trim();
-  return primaryLabel || knownLabels.get(href.replace(/\/$/, ""))?.trim() ||
+  return primaryLabel || knownLabels.get(href.replace(/\/$/, ""))?.trim() || hubName?.trim() ||
     (allOwners.some(other => other.url.host === host && other.url.pathname !== pathname)
       ? host + pathname.replace(/\/$/, "") : host);
 }
@@ -38,6 +39,7 @@ interface HubState {
   recordingSeq: number;
   rings: Map<string, { ring: DesktopRing; seq: number }>;
   aliases: string[];
+  explicitLabel: boolean;
   roster?: DesktopHubRosterReport;
 }
 
@@ -60,7 +62,7 @@ export class MultiHubShellAggregator {
   setHubLabel(key: string, label: string): void {
     const state = this.hubs.get(key);
     if (state) state.label = label;
-    else this.hubs.set(key, { id: ++this.seq, label, badge: 0, island: EMPTY_ISLAND, live: parseLive(undefined), callSeq: 0, recordingSeq: 0, rings: new Map(), aliases: [key.replace(/\/+$/, "")] });
+    else this.hubs.set(key, { id: ++this.seq, label, explicitLabel: false, badge: 0, island: EMPTY_ISLAND, live: parseLive(undefined), callSeq: 0, recordingSeq: 0, rings: new Map(), aliases: [key.replace(/\/+$/, "")] });
   }
 
   setHubAliases(key: string, aliases: readonly string[]): void {
@@ -81,7 +83,9 @@ export class MultiHubShellAggregator {
         ...(cleanText(a.installing, 256) ? { installing: cleanText(a.installing, 256) } : {}), statusLine: cleanText(a.statusLine, 512),
         ...(cleanText(a.host, 256) ? { host: cleanText(a.host, 256) } : {}), tone, badge: count(a.badge), ...(a.current === true ? { current: true } : {}) }];
     }) : [];
-    hub.roster = { ...(cleanText(value.hubName, 256) ? { hubName: cleanText(value.hubName, 256) } : {}), phase, hasRoster: value.hasRoster === true,
+    const hubName = cleanText(value.hubName, 256);
+    if (hubName && !hub.explicitLabel) hub.label = hubName;
+    hub.roster = { ...(hubName ? { hubName } : {}), phase, hasRoster: value.hasRoster === true,
       ...(cleanText(value.defaultId, 128) ? { defaultId: cleanText(value.defaultId, 128) } : {}), assistants, totalBadge: count(value.totalBadge) };
   }
   clearRoster(key: string): void { const hub = this.hubs.get(key); if (hub) delete hub.roster; }

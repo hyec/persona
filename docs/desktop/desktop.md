@@ -92,6 +92,18 @@ brackets. Clicking one brings its Hub forward and opens the original page withou
 The island adds the counts across Hubs and shows up to five rows in urgency order, with the foreground Hub first
 among equally urgent rows. Presence, theme, surface style, zoom and fullscreen changes reach retained views.
 
+The desktop Assistant switcher groups assistants by Hub when more than one saved Hub has published a roster. Each
+group shows the Hub status and name, remote assistants keep a neutral built-in avatar for their default assistant, and
+an assistant row switches to that Hub and manager in one transaction. A Hub that is offline or has no roster remains a
+clickable Hub row. The subtitle beside the current assistant includes the current Hub name and its waiting dot includes
+positive counts from other assistants and Hubs. The browser and single-Hub switcher keep their existing layout.
+
+The shell stores at most three recent normalized Hub addresses and up to twenty user labels in `desktop-state.json`.
+After the foreground Hub is visible it starts a serial, non-blocking prewarm of recent Hubs. Prewarmed pages stay in
+the background and do not move the foreground or alter its LRU position. A failed, offline or TLS-unavailable prewarm
+is discarded silently. Removing a known Hub trims its saved address and label, and replacing the server from Local
+Options resets the recent list to the replacement before prewarm can start.
+
 Saved multi-address candidates are indexed by primary address in `desktop-state.json`'s optional `hubRoutes`
 map; legacy `hub` and active `hubRoute` fields remain readable and writable. Setup updates both, and switching
 consults the target's saved route before loading. No new runtime path is added. Local setup connection attempts

@@ -1,5 +1,6 @@
 // Click-only switcher content: roster rows, appearance, other hubs and the shared Menu. The eager owner keeps all dialog state.
 import { useEffect, useMemo, useState } from "react";
+import type { DesktopHubRosterEntry } from "../../../spec/desktop-bridge";
 import { t } from "../i18n";
 import { withUse } from "../lib/ui-placement-activation";
 import { managerHostName, managerOrder, statusLine, switcherLine, switcherManagers, type Manager, type ManagerList } from "../lib/managers";
@@ -15,6 +16,11 @@ import { pageIconStyle, type NavPage } from "./SidebarParts";
 import { NavPageIcon } from "./extensions/NavPageIcon";
 import { projectSidebarHeader } from "./sidebar-placements";
 import { setTheme as applyTheme, useTheme, type Theme } from "./theme";
+import { goToHub, useHubs } from "./hub-menu";
+import { useHubRosters } from "../lib/desktop-hub-rosters";
+import { DesktopMultiHubSignals } from "../lib/desktop-multi-hub";
+import { here } from "../lib/hubs";
+import type { SavedHub } from "../lib/hubs";
 
 interface BaseProps {
   anchor: HTMLElement;
@@ -36,6 +42,9 @@ interface SidebarProps extends ListProps {
   mode: "sidebar";
   hasAssistant: boolean;
   otherHubs: MenuItem[];
+  hubRosters?: readonly DesktopHubRosterEntry[];
+  hubs?: readonly SavedHub[];
+  currentHub?: SavedHub;
   /** Pages drawn as rows under the assistants. */
   pages?: readonly NavPage[];
   /** The sidebar already has a direct Settings link. */
@@ -129,6 +138,9 @@ function useAssistantItems({ roster, current, badges, now, onSwitch, onShowCode,
 
 function SidebarMenu(props: SidebarProps) {
   const { anchor, onClose, beforeBackClose, hasAssistant, otherHubs, pages = [], activeKey, settingsInSidebar, onDisconnect } = props;
+  const hubs = useHubs();
+  const hubRosters = useHubRosters({ enabled: hubs.length > 1 });
+  const currentHub = hubs.find((candidate) => candidate.url.replace(/\/+$/, "") === here().replace(/\/+$/, ""));
   const assistants = useAssistantItems(props);
   const theme = useTheme();
   const rawFullscreen = useFullscreenMenu();
@@ -171,9 +183,30 @@ function SidebarMenu(props: SidebarProps) {
     onSelect: () => navigate(p.to),
   }));
   const settingsRow = settingsInSidebar || pages.some((p) => p.k === "settings");
+  const grouped = hasAssistant && hubs.length > 1 && hubRosters.length > 0;
+  const groupedHubs: MenuItem[] = grouped ? hubRosters.flatMap((entry) => {
+    const hub = hubs.find((candidate) => candidate.url.replace(/\/+$/, "") === entry.url.replace(/\/+$/, "") || entry.aliases.some((alias) => alias.replace(/\/+$/, "") === candidate.url.replace(/\/+$/, "")));
+    const isCurrent = hub && currentHub && hub.url.replace(/\/+$/, "") === currentHub.url.replace(/\/+$/, "");
+    const rows: MenuItem[] = entry.assistants.filter((assistant) => !isCurrent || !assistant.current).map((assistant) => ({
+      key: `hub:${entry.url}:assistant:${assistant.id}`,
+      label: assistant.name,
+      detail: assistant.statusLine,
+      lead: <AssistantAvatar id={assistant.id} name={assistant.name} isDefault={assistant.isDefault} remote={!isCurrent} size={28} status={assistant.tone} ring="ring-surface" />,
+      tag: assistant.isDefault && entry.assistants.length > 1 ? t("settings-managers.default") : undefined,
+      badge: assistant.badge,
+      onSelect: () => {
+        if (!hub || isCurrent) return;
+        return goToHub(hub, { managerId: assistant.id, onError: () => {} });
+      },
+    }));
+    const heading = { key: `hub:${entry.url}:heading`, label: entry.label || entry.url, heading: true, lead: <span className={entry.phase === "online" ? "size-1.5 rounded-full bg-green" : "size-1.5 rounded-full bg-line-strong"} />, onSelect: () => {} } satisfies MenuItem;
+    if (!hub || isCurrent && rows.length === 0) return [heading];
+    return [heading, ...rows];
+  }) : [];
   const showAppearance = showTheme || showFullscreen;
   const items: MenuItem[] = [
     ...(hasAssistant ? assistants : []),
+    ...groupedHubs,
     ...pageRows,
     // Keep the appearance rows in this menu: a narrow-screen submenu would cover Settings and Disconnect.
     ...(hasAssistant && showAppearance ? [
@@ -185,7 +218,7 @@ function SidebarMenu(props: SidebarProps) {
       // projected fullscreen menu row
       { key: "fullscreen", label: t(fullscreen.full ? "sidebar.exit_fullscreen" : "sidebar.enter_fullscreen"), icon: (fullscreen.full ? "collapse" : "expand") as IconName, onSelect: fullscreen.toggle },
     ] : []),
-    ...otherHubs,
+    ...(grouped ? [] : otherHubs),
     ...(settingsRow ? [] : [
       // keeps Settings reachable when it has no sidebar row
       { key: "settings", label: t("sidebar.nav_settings"), icon: "gear" as const, divider: otherHubs.length > 0 || (hasAssistant && !showAppearance), onSelect: () => navigate({ name: "settings" }) },
@@ -194,8 +227,10 @@ function SidebarMenu(props: SidebarProps) {
     { key: "logout", label: t("sidebar.disconnect"), icon: "logout", danger: true, divider: settingsRow, onSelect: onDisconnect },
   ];
   return (
-    // combines the host roster with projected appearance choices
-    <Menu anchor={anchor} onClose={onClose} beforeBackClose={beforeBackClose} width={hasAssistant ? ASSISTANT_MENU_WIDTH.roster : ASSISTANT_MENU_WIDTH.product} header={hasAssistant ? t("sidebar.assistants") : t("sidebar.appearance")} items={items} />
+    <>
+      <DesktopMultiHubSignals />
+      <Menu anchor={anchor} onClose={onClose} beforeBackClose={beforeBackClose} width={hasAssistant ? ASSISTANT_MENU_WIDTH.roster : ASSISTANT_MENU_WIDTH.product} header={grouped ? undefined : hasAssistant ? t("sidebar.assistants") : t("sidebar.appearance")} items={items} />
+    </>
   );
 }
 

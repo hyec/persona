@@ -80,6 +80,7 @@ export const noopSubscribe = () => () => {};
 
 const emptyHubBadgeStore = { subscribe: noopSubscribe, getSnapshot: () => EMPTY_HUB_BADGES };
 
+
 function subscribeDefaultHubs(listener: () => void): () => void {
   const off = onHubsChange(listener);
   if (typeof addEventListener === "undefined") return off;
@@ -134,7 +135,8 @@ export function goToHub(h: SavedHub, deps?: GoToHubDeps) {
     const targetUrl = (deps?.buildSwitchURL ?? switchURL)(h.url, list);
     if (deps?.navigateTo) return deps.navigateTo(targetUrl, h);
     if (typeof window !== "undefined" && window.personaDesktop?.switchHub) {
-      return window.personaDesktop.switchHub(targetUrl, deps?.managerId ? { managerId: deps.managerId } : undefined).then((result: DesktopSwitchHubResult) => {
+      const switched = deps?.managerId ? window.personaDesktop.switchHub(targetUrl, { managerId: deps.managerId }) : window.personaDesktop.switchHub(targetUrl);
+      return switched.then((result: DesktopSwitchHubResult) => {
         if (!result.ok && !result.cancelled) throw new Error(result.error?.trim() || t("lib-api.hub_unavailable", { detail: t("hubs.switch") }));
       });
     }
