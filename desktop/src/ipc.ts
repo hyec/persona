@@ -1,4 +1,4 @@
-import type { DesktopSwitchHubResult } from "../../spec/desktop-bridge.js";
+import type { DesktopSwitchHubResult, DesktopSwitchHubOptions } from "../../spec/desktop-bridge.js";
 import { app, Notification } from "electron";
 import { DesktopDictation, dictationHelperPath } from "./dictation.js";
 import { DesktopMeetingTranscription, meetingTranscriptionHelperPath } from "./meeting-transcription.js";
@@ -71,7 +71,7 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   readonly openLocalSettings: () => void;
   readonly badge?: (value: number) => void;
   readonly hubBadges?: () => Readonly<Record<string, number>>;
-  readonly switchHub?: (url: string) => Promise<DesktopSwitchHubResult>;
+  readonly switchHub?: (url: string, options?: DesktopSwitchHubOptions) => Promise<DesktopSwitchHubResult>;
   /** This window's routes, which wait until its page listens (page-routes.ts, #10282). */
   readonly routes: PageRoutes;
   /** The island at the MacBook notch (#7669, island.ts): its status, turning it on or off (kept), the web's state. */
@@ -123,9 +123,11 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
     listeners.push([name, handler]);
     ipc.on(name, handler);
   };
-  ipc.handle("desktop:switch-hub", (event, url: unknown) => {
+  ipc.handle("desktop:switch-hub", (event, url: unknown, options: unknown) => {
     if (!authorized(event) || typeof url !== "string" || !deps.switchHub) return { ok: false, error: "unavailable" };
-    return deps.switchHub(url);
+    const managerId = options && typeof options === "object" && typeof (options as Record<string, unknown>).managerId === "string" ? (options as Record<string, string>).managerId.trim() : undefined;
+    if (managerId && (managerId.length > 128 || /[\u0000-\u001f\u007f]/.test(managerId))) return { ok: false, error: "invalid manager" };
+    return deps.switchHub(url, managerId ? { managerId } : undefined);
   });
   listen("desktop:dictation-supported", event => { event.returnValue = foregroundAuthorized(event) && dictation.supported(); });
   listen("desktop:hub-badges", event => { event.returnValue = authorized(event) ? deps.hubBadges?.() ?? {} : {}; });

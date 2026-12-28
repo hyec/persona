@@ -1,4 +1,4 @@
-import type { DesktopSwitchHubResult } from "../../spec/desktop-bridge.js";
+import type { DesktopSwitchHubResult, DesktopSwitchHubOptions } from "../../spec/desktop-bridge.js";
 import { parseSavedHubRoute, type SavedHubRoute } from "./hub-route.js";
 import { parseHubAddress, type HubAddress } from "./urls.js";
 
@@ -122,13 +122,13 @@ export class HubSwitcher {
   private tail: Promise<unknown> = Promise.resolve();
   constructor(private readonly deps: HubSwitchDeps) {}
 
-  switchHub(rawUrl: string): Promise<DesktopSwitchHubResult> {
-    const result = this.tail.catch(() => {}).then(() => this.run(rawUrl));
+  switchHub(rawUrl: string, options?: DesktopSwitchHubOptions): Promise<DesktopSwitchHubResult> {
+    const result = this.tail.catch(() => {}).then(() => this.run(rawUrl, options));
     this.tail = result;
     return result;
   }
 
-  private async run(rawUrl: string): Promise<DesktopSwitchHubResult> {
+  private async run(rawUrl: string, _options?: DesktopSwitchHubOptions): Promise<DesktopSwitchHubResult> {
     const d = this.deps;
     const previous = d.current();
     let target: HubSwitchTarget;

@@ -34,6 +34,19 @@ export class HubViewManager<T extends HubViewLease> {
   get views(): readonly T[] { return [...this.pool.values()]; }
   get(key: string): T | undefined { return this.pool.get(key); }
 
+  retainBackground(view: T): boolean {
+    if (!this.isUsable(view) || this.pool.has(view.key) || this.pool.size >= this.limit) return false;
+    view.setForeground(false);
+    const entries = [...this.pool.entries()];
+    this.pool.clear();
+    for (const [key, existing] of entries) {
+      if (existing === this.foreground) this.pool.set(view.key, view);
+      this.pool.set(key, existing);
+    }
+    if (!this.pool.has(view.key)) this.pool.set(view.key, view);
+    return true;
+  }
+
   private isUsable(view: T): boolean {
     return view.usable ? view.usable() : true;
   }

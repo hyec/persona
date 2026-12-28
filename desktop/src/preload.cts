@@ -219,7 +219,7 @@ const api = Object.freeze({
     return () => ipcRenderer.removeListener("desktop:hub-badges-changed", listener);
   },
   version: 1,
-  switchHub(url: string) { return ipcRenderer.invoke("desktop:switch-hub", url); },
+  switchHub(url: string, options?: { readonly managerId?: string }) { return ipcRenderer.invoke("desktop:switch-hub", url, options); },
   dictationSupported() { return ipcRenderer.sendSync("desktop:dictation-supported") === true; },
   startDictation(options?: { readonly lang?: string }) { return ipcRenderer.invoke("desktop:dictation-start", options); },
   stopDictation() { ipcRenderer.send("desktop:dictation-stop"); },

@@ -17,6 +17,7 @@ export interface UseHubsDeps {
 }
 
 export interface GoToHubDeps {
+  managerId?: string;
   /** Controlled hubs list or getter carried in `#hubs=` (defaults to `loadHubs`). */
   hubs?: readonly SavedHub[] | (() => readonly SavedHub[]);
   /** Custom switch URL builder (defaults to `lib/hubs.switchURL`). */
@@ -133,7 +134,7 @@ export function goToHub(h: SavedHub, deps?: GoToHubDeps) {
     const targetUrl = (deps?.buildSwitchURL ?? switchURL)(h.url, list);
     if (deps?.navigateTo) return deps.navigateTo(targetUrl, h);
     if (typeof window !== "undefined" && window.personaDesktop?.switchHub) {
-      return window.personaDesktop.switchHub(targetUrl).then((result: DesktopSwitchHubResult) => {
+      return window.personaDesktop.switchHub(targetUrl, deps?.managerId ? { managerId: deps.managerId } : undefined).then((result: DesktopSwitchHubResult) => {
         if (!result.ok && !result.cancelled) throw new Error(result.error?.trim() || t("lib-api.hub_unavailable", { detail: t("hubs.switch") }));
       });
     }
