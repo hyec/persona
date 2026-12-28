@@ -49,11 +49,10 @@ test("rosters clamp untrusted fields, preserve alias badges and use roster total
     totalBadge: 7_000_000,
     assistants: [{ id: "a\u0001", name: "A", isDefault: true, online: true, statusLine: "ok", tone: "green", badge: 3 }],
   });
-  assert.equal(shell.totalBadge(), 1_000_000);
-  assert.equal(shell.desktopBadge(), 9);
+  assert.equal(shell.totalBadge(), 9);
   shell.setHubLabel("https://two.example/", "Two");
   shell.setBadge("https://one.example/", 2);
-  assert.equal(shell.desktopBadge(), 1_000_000);
+  assert.equal(shell.totalBadge(), 1_000_000);
   assert.deepEqual(shell.badgeSnapshot(), { "https://one.example": 1_000_000, "https://one.example/alt": 1_000_000 });
   const roster = shell.rosterSnapshot()[0]!;
   assert.equal(roster.hubName, "Remote Hub");
@@ -156,7 +155,7 @@ test("seeded shell transitions preserve counts, live owners, display identity an
       const entries = [...hubs];
       const current = foreground === undefined ? undefined : hubs.get(foreground);
       const cap = (sum: number) => Math.min(1_000_000, sum);
-      assert.equal(shell.totalBadge(), cap(entries.reduce((sum, [, h]) => sum + (h.rosterBadge ?? h.badge), 0)), msg);
+      assert.equal(shell.totalBadge(), entries.length > 1 ? cap(entries.reduce((sum, [, h]) => sum + (h.rosterBadge ?? h.badge), 0)) : (entries[0]?.[1].badge ?? 0), msg);
       const expectedBadges = entries.flatMap(([key, h]) => {
         const badge = h.rosterBadge ?? h.badge;
         return badge === 0 ? [] : h.alias ? [[key, badge], [h.alias, badge]] : [[key, badge]];

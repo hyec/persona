@@ -110,11 +110,8 @@ export class MultiHubShellAggregator {
   resetBadge(key: string): void { this.setBadge(key, 0); }
 
   totalBadge(): number {
+    if (!this.multiHub) return this.hubs.values().next().value?.badge ?? 0;
     return Math.min(MAX_COUNT, [...this.hubs.values()].reduce((sum, hub) => sum + (hub.roster?.totalBadge ?? hub.badge), 0));
-  }
-
-  desktopBadge(): number {
-    return this.multiHub ? this.totalBadge() : this.hubs.values().next().value?.badge ?? 0;
   }
 
   badgeSnapshot(): Readonly<Record<string, number>> {

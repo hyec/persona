@@ -112,7 +112,7 @@ function sendHubRosters(): void {
 }
 
 function syncBadge(): void {
-  setBadge(mainWindow, multiHub.desktopBadge());
+  setBadge(mainWindow, multiHub.totalBadge());
   const hubBadges = multiHub.badgeSnapshot();
   const hubBadgesJSON = JSON.stringify(hubBadges, Object.keys(hubBadges).sort());
   if (hubBadgesJSON !== lastHubBadgesJSON) {
@@ -1351,10 +1351,10 @@ async function showSetup(): Promise<void> {
           const replacing = primary !== (previousRoute?.primary ?? previousHub?.url.href);
           const nextRecent = replacing ? [primary.replace(/\/+$/, "")] : recentHubs;
           await store().update({
-            hub: primary,
+            hub: nextRoute?.primary ?? next.url.href,
             hubRoute: nextRoute,
-            recentHubs: nextRecent,
             ...(verifiedPin || parsed.altPins ? { pins: hubPins } : {}),
+            recentHubs: nextRecent,
             hubRoutes: { ...hubRoutes, ...(previousRoute ? { [previousRoute.primary]: previousRoute } : {}), ...(nextRoute ? { [nextRoute.primary]: nextRoute } : {}) },
           });
           recentHubs = nextRecent;
@@ -1519,11 +1519,12 @@ else {
     for (const scheme of ["persona", "jarvis"]) {
       if (!app.isDefaultProtocolClient(scheme)) app.setAsDefaultProtocolClient(scheme);
     }
-    if (hub && await showMain().catch(() => undefined)) {
+    if (hub) await showMain().catch(() => {});
+    if (quitting) return;
+    if (hub && mainWindow && !mainWindow.isDestroyed()) {
       rememberHub(hubRoute?.primary ?? hub.url.href);
       void prewarmRecentHubs();
     }
-    if (quitting) return;
     if (!mainWindow) await showSetup();
     tray = installTray(trayLabels(strings), () => {
       openDesktop(mainWindow, hub ? showMain : undefined, showSetup);
