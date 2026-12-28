@@ -42,6 +42,57 @@ export function cleanHubEntries(value: unknown): HubHandoffEntry[] | undefined {
   return list;
 }
 
+/** Merge a Web `#hubs=` / `syncKnownHubs` list into persisted recent Hubs and labels, respecting removals and Local Settings replacement. */
+export function applyKnownHubEntries(params: {
+  readonly entries: readonly HubHandoffEntry[];
+  readonly recentHubs: readonly string[];
+  readonly hubLabels: Map<string, string>;
+  readonly limit: number;
+  readonly replacedInSetup: boolean;
+  readonly activeKey?: string | undefined;
+  readonly resolvePrimary: (address: string) => string | undefined;
+  readonly isRetained: (address: string) => boolean;
+  readonly onRemoved: (address: string) => void;
+}): string[] {
+  const normalize = (raw: string | undefined): string | undefined => {
+    if (!raw?.trim()) return undefined;
+    try { return parseHubAddress(raw).url.href.replace(/\/+$/, ""); } catch { return undefined; }
+  };
+  let recent = [...params.recentHubs];
+  const removed = new Set<string>();
+  for (const entry of params.entries) {
+    if (!("removed" in entry)) continue;
+    const address = parseHubAddress(entry.removed).url.href;
+    const primary = params.resolvePrimary(address);
+    const removedKey = normalize(entry.removed);
+    const primaryKey = normalize(primary);
+    if (removedKey) removed.add(removedKey);
+    if (primaryKey) removed.add(primaryKey);
+    recent = recent.filter(key => key !== entry.removed && key !== removedKey && key !== primaryKey);
+    params.hubLabels.delete(entry.removed);
+    if (removedKey) params.hubLabels.delete(removedKey);
+    if (primaryKey) params.hubLabels.delete(primaryKey);
+    params.onRemoved(address);
+  }
+  const activeKey = normalize(params.activeKey);
+  if (activeKey && !removed.has(activeKey)) {
+    recent = [activeKey, ...recent.filter(key => key !== activeKey)].slice(0, params.limit);
+  }
+  for (const entry of params.entries) {
+    if ("removed" in entry) continue;
+    const normalized = normalize(entry.url);
+    if (normalized && removed.has(normalized)) continue;
+    const label = (entry.label?.trim() || entry.name?.trim())?.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 256);
+    if (label) params.hubLabels.set(entry.url, label);
+    if (!params.replacedInSetup && normalized && recent.length < params.limit && !recent.includes(normalized)) {
+      const address = parseHubAddress(entry.url).url.href;
+      if (!params.isRetained(address)) recent = [...recent, normalized].slice(0, params.limit);
+    }
+  }
+  while (params.hubLabels.size > 20) params.hubLabels.delete(params.hubLabels.keys().next().value!);
+  return recent;
+}
+
 function cleanHubList(value: unknown): string | undefined {
   const entries = cleanHubEntries(value);
   return entries ? JSON.stringify(entries) : undefined;

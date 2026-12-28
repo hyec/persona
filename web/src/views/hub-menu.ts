@@ -5,7 +5,7 @@ import { useCallback, useRef, useSyncExternalStore } from "react";
 import type { DesktopBridge, DesktopSwitchHubResult } from "../../../spec/desktop-bridge";
 import { here, hubTitle, loadHubs, onHubsChange, switchURL, type SavedHub } from "../lib/hubs";
 import { sameValue } from "../lib/stable-lines";
-import { useDesktopSnapshot } from "../lib/desktop-hub-rosters";
+import { normalizedHubURL, useDesktopSnapshot } from "../lib/desktop-hub-rosters";
 import { errorText } from "../lib/api";
 import { toast, type MenuItem } from "../ui/atoms";
 import { t } from "../i18n";
@@ -51,7 +51,7 @@ function cleanHubBadges(value: Readonly<Record<string, number>> | undefined): Re
   if (!value || typeof value !== "object") return EMPTY_HUB_BADGES;
   const cleaned: Record<string, number> = {};
   for (const [key, count] of Object.entries(value)) {
-    const normalized = key.replace(/\/+$/, "");
+    const normalized = normalizedHubURL(key);
     if (normalized && Number.isSafeInteger(count) && count > 0) cleaned[normalized] = count;
   }
   return Object.keys(cleaned).length ? cleaned : EMPTY_HUB_BADGES;
@@ -130,7 +130,7 @@ export function hubMenuItems(list: readonly SavedHub[], deps?: HubMenuItemsDeps)
   return list
     .filter((h) => h.url !== cur)
     .map((h, i) => {
-      const count = deps?.badges?.[h.url.replace(/\/+$/, "")] ?? 0;
+      const count = deps?.badges?.[normalizedHubURL(h.url)] ?? 0;
       return {
         key: `hub:${h.url}`,
         label: hubTitle(h),

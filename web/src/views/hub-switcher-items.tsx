@@ -50,7 +50,7 @@ export function useGroupedHubItems(
         badgeLabel: t("sidebar.switcher_count", { count: assistant.badge }),
       })),
     );
-    return withHubHeading(assistants, roster.label || hubTitle(hub), roster.phase);
+    return withHubHeading(assistants, hub.label?.trim() || roster.label || hubTitle(hub), roster.phase);
   });
   return (localRows) => [...withHubHeading(localRows, current.label, current.phase), ...remoteRows];
 }

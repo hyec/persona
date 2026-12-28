@@ -1,6 +1,6 @@
 import { ActiveRouteController, HubViewManager, SessionHandlerOwners, setHubViewLive } from "./hub-views.js";
 import { hubViewWindow } from "./hub-view-window.js";
-import { HubSwitcher, extractHubsHandoff, savedHubRoutes, cleanHubEntries, type HubConnection, type HubHandoffEntry } from "./hub-switch.js";
+import { HubSwitcher, applyKnownHubEntries, extractHubsHandoff, savedHubRoutes, cleanHubEntries, type HubConnection, type HubHandoffEntry } from "./hub-switch.js";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { BaseWindow, WebContentsView, BrowserWindow, Menu, app, desktopCapturer, dialog, nativeTheme, net, protocol, screen, shell, powerMonitor, powerSaveBlocker, Notification } from "electron";
@@ -98,6 +98,7 @@ let lastHubBadgesJSON = "{}";
 let lastHubRostersJSON = "[]";
 let recentHubs: string[] = [];
 let prewarmStarted = false;
+let replacedInSetup = false;
 
 function sendHubRosters(): void {
   const rosters = multiHub.rosterSnapshot();
@@ -214,23 +215,25 @@ function retainedHub(address: string): KeptHub | undefined {
 }
 
 function syncKnownHubs(entries: readonly HubHandoffEntry[]): void {
-  for (const entry of entries) {
-    if ("removed" in entry) {
-      const address = parseHubAddress(entry.removed).url.href;
+  recentHubs = applyKnownHubEntries({
+    entries,
+    recentHubs,
+    hubLabels,
+    limit: hubViews.limit,
+    replacedInSetup,
+    activeKey: hubViews.active?.key,
+    resolvePrimary: address => retainedHub(address)?.key ?? Object.values(hubRoutes).find(route => route.alt?.includes(address))?.primary,
+    isRetained: address => Boolean(retainedHub(address)),
+    onRemoved: address => {
       const kept = retainedHub(address);
-      const primary = kept?.key ?? Object.values(hubRoutes).find(route => route.alt?.includes(address))?.primary;
-      recentHubs = recentHubs.filter(key => key !== entry.removed && key !== normalizeHubKey(primary));
-      hubLabels.delete(entry.removed);
-      if (primary) hubLabels.delete(normalizeHubKey(primary)!);
       if (kept && kept !== hubViews.active && !kept.protected()) { hubViews.forget(kept); kept.dispose(); }
-      continue;
-    }
-    const label = (entry.label?.trim() || entry.name?.trim())?.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 256);
-    if (label) hubLabels.set(entry.url, label);
-  }
-  while (hubLabels.size > 20) hubLabels.delete(hubLabels.keys().next().value!);
+    },
+  });
   persistHubDirectory();
   syncHubShell();
+  if (!replacedInSetup && !process.env.PERSONA_HUB_URL && hubViews.active && hubViews.views.length < hubViews.limit && recentHubs.some(key => !retainedHub(parseHubAddress(key).url.href))) {
+    void prewarmRecentHubs();
+  }
 }
 
 function deliverManagerSelection(kept: KeptHub): void {
@@ -467,6 +470,7 @@ const hubSwitcher = new HubSwitcher({
     pending.view.pendingManagerId = pendingManagerId;
     pendingManagerId = undefined;
     deliverManagerSelection(pending.view);
+    replacedInSetup = false;
     rememberHub(pending.view.key);
     if (handoff?.length) syncKnownHubs(handoff);
     else syncHubShell();
@@ -1358,6 +1362,7 @@ async function showSetup(): Promise<void> {
             hubRoutes: { ...hubRoutes, ...(previousRoute ? { [previousRoute.primary]: previousRoute } : {}), ...(nextRoute ? { [nextRoute.primary]: nextRoute } : {}) },
           });
           recentHubs = nextRecent;
+          if (replacing) replacedInSetup = true;
           if (previousRoute) hubRoutes[previousRoute.primary] = previousRoute;
           if (nextRoute) hubRoutes[nextRoute.primary] = nextRoute;
         } catch (error) {

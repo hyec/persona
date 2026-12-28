@@ -294,7 +294,7 @@ function useFacePersona(persona?: PersonaInfo | null) {
 
 export function PersonaAvatar({ size, persona, fallback, className }: { size: number; persona?: PersonaInfo | null; fallback?: React.ReactNode; className?: string }) {
   const face = useFacePersona(persona);
-  return <PackagePersonaAvatar size={size} persona={face.persona} fallback={fallback} className={className} current={!persona} />;
+  return <PackagePersonaAvatar size={size} persona={face.persona} fallback={fallback} className={className} current={face.current || (persona === null && !fallback)} />;
 }
 
 /**

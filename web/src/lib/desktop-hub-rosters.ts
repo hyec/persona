@@ -8,6 +8,7 @@ export function rosterForHub(url: string, rosters: readonly DesktopHubRosterEntr
   const key = normalizedHubURL(url);
   return rosters.find((entry) => [entry.url, ...entry.aliases].some((alias) => normalizedHubURL(alias) === key));
 }
+const noop = () => () => {};
 /** Snapshot reads are synchronous IPC. Cache them until the shell publishes a change. */
 export function useDesktopSnapshot<T>(
   read: (() => T) | undefined,
@@ -16,14 +17,13 @@ export function useDesktopSnapshot<T>(
   clean?: (value: T) => T,
 ): T {
   const store = useMemo(() => {
-    const normalize = (value: T) => (clean ? clean(value) : value);
-    let snapshot = typeof read === "function" && typeof listen === "function" ? normalize(read()) : empty;
+    if (typeof read !== "function" || typeof listen !== "function") return { get: () => empty, subscribe: noop };
+    let snapshot = clean ? clean(read()) : read();
     return {
       get: () => snapshot,
-      subscribe: (notify: () => void) => {
-        if (typeof read !== "function" || typeof listen !== "function") return () => {};
+      subscribe(notify: () => void) {
         const update = (value: T) => {
-          const next = normalize(value);
+          const next = clean ? clean(value) : value;
           if (sameValue(snapshot, next)) return;
           snapshot = next;
           notify();

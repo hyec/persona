@@ -2,14 +2,14 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { DesktopHubRosterReport, DesktopKnownHubEntry } from "../../../spec/desktop-bridge";
 import { connPhase } from "./connection";
-import { chooseManager, useShownManager } from "./manager-choice";
+import { chooseManager, shownManager, useShownManager } from "./manager-choice";
 import { managerHostName, switcherLine, switcherManagers, switcherShowsSeveral, statusLine, useRoster } from "./managers";
 import { personaConversationCards, useManagerBadges } from "./manager-attention";
 import { refreshReadiness } from "./readiness";
 import { navigate, useRoute, type Route } from "./router";
 import { routeAfterSwitch } from "./persona-nav";
 import { switchAssistant } from "../views/AssistantSwitcher";
-import { useAgentSessions, useCounts } from "./sessions";
+import { directoryVisibleCards, useAgentSessions, useCounts } from "./sessions";
 import { useStore } from "./store";
 import type { AgentMutes } from "./agent-groups";
 import { loadHubs, loadRemoved, onHubsChange } from "./hubs";
@@ -28,16 +28,19 @@ function phaseOf(value: ReturnType<typeof connPhase>): "online" | "connecting" |
 export function DesktopMultiHubRuntime({ route }: { route?: Route }): null {
   const bridge = window.personaDesktop;
   const roster = useRoster();
+  const rosterRef = useRef(roster);
+  rosterRef.current = roster;
   const current = useShownManager();
   const several = switcherShowsSeveral(roster);
   const multiBadges = useManagerBadges();
   const counts = useCounts();
   const sessions = useAgentSessions();
-  const interactions = useStore((s) => s.interactions);
+  const interactions = useStore((s) => directoryVisibleCards(s.interactions));
   const mutes = useStore((s) => s.mutes) as AgentMutes;
   const machines = useStore((s) => s.machines);
   const conn = useStore((s) => s.conn);
   const link = useStore((s) => s.link);
+  const hubName = useStore((s) => s.hubName);
   const currentRoute = useRoute();
   const routeRef = useRef(route ?? currentRoute);
   routeRef.current = route ?? currentRoute;
@@ -51,6 +54,7 @@ export function DesktopMultiHubRuntime({ route }: { route?: Route }): null {
       : {};
     const assistants = roster ? [...switcherManagers(roster), ...roster.managers.filter((m) => m.installing)] : [];
     return {
+      ...(hubName ? { hubName } : {}),
       phase: phaseOf(connPhase(conn, link)),
       hasRoster: Boolean(roster),
       ...(roster?.default ? { defaultId: roster.default } : {}),
@@ -68,7 +72,7 @@ export function DesktopMultiHubRuntime({ route }: { route?: Route }): null {
       })),
       totalBadge: roster ? Object.values(managerCounts).reduce((sum, value) => sum + Math.max(0, value), 0) : Math.max(0, counts.badge),
     };
-  }, [roster, several, multiBadges, counts, sessions, interactions, mutes, machines, conn, link, current]);
+  }, [roster, several, multiBadges, counts, sessions, interactions, mutes, machines, conn, link, current, hubName]);
   const reportJSON = JSON.stringify(report);
   const sent = useRef("");
   useEffect(() => {
@@ -92,14 +96,16 @@ export function DesktopMultiHubRuntime({ route }: { route?: Route }): null {
   useEffect(() => {
     if (!bridge?.onSelectManager) return;
     return bridge.onSelectManager((managerId: string) => {
-      const manager = roster && switcherManagers(roster).find((m) => m.id === managerId);
+      if (managerId === shownManager()) return;
+      const currentRoster = rosterRef.current;
+      const manager = currentRoster && switcherManagers(currentRoster).find((m) => m.id === managerId);
       if (manager) { switchAssistant(manager, routeRef.current); return; }
       chooseManager(managerId);
       const target = routeRef.current ? routeAfterSwitch(routeRef.current) : null;
       if (target) navigate(target);
       void refreshReadiness({ force: true });
     });
-  }, [bridge, roster]);
+  }, [bridge]);
 
   useEffect(() => () => {
     sent.current = "";
