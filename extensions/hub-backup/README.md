@@ -21,6 +21,7 @@ Scheduled backup execution and cold recovery intentionally live outside `persona
 | `stale_after_hours` | `36` | Threshold in hours since last successful backup before flagging stale and alerting. |
 | `log_tail_lines` | `15` | Number of redacted trailing log lines shown in the detail page (`0` disables). |
 | `alert_on_degraded` | `true` | Emit an Inbox alert when local backup succeeds but off-site/remote replication fails. |
+| `triage_rules` | `""` | Custom Inbox triage rules for backup alerts; leave empty to default all alerts to **Needs you** (`action`). |
 
 ## Sandbox note
 

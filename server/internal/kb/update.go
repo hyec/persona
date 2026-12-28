@@ -609,7 +609,7 @@ func (e *Engine) Get(kind, id string, recentChars int) (detail *Detail, err erro
 			}
 			d.Recent = clip(string(raw), recentChars)
 		}
-		if e.recordings == nil { // without the recording module: what waits for it is said, never rewritten
+		if !e.recordingSupplied() { // without the recording module: what waits for it is said, never rewritten
 			if r, ok := e.Store.Recording(id); ok {
 				d.Paused = e.recordingPaused(r)
 			}

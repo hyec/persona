@@ -512,7 +512,7 @@ func (h *Manager) botMessage(ev botcard.MessageEvent, raw json.RawMessage, since
 					h.bots.rememberBotMessageSourceLocked(queued.ref, botMessageCanceled)
 				}
 				delete(h.bots.queuedMessages, queued.ref)
-				h.bots.rememberBotMessageLocked(queued.ref.id)
+				h.bots.rememberBotMessageLocked(queued.ref.MessageID())
 			}
 			h.bots.mu.Unlock()
 		}()
@@ -548,9 +548,6 @@ func (h *Manager) botMessage(ev botcard.MessageEvent, raw json.RawMessage, since
 	}
 	if msg.ChatType == "p2p" || set.Owner != nil && msg.ChatID != "" && !set.groupChatBlocked(msg.ChatID) && (sender == set.Owner.OpenID || set.guestAccess(sender, msg.ChatID) == "") {
 		if !botguard.VerifyInboundGate(baseCtx, api, ev, now, 0, h.logf, func(apiRecalled bool) bool {
-			if !apiRecalled && queued == nil {
-				return true
-			}
 			b.mu.Lock()
 			defer b.mu.Unlock()
 			if apiRecalled {
@@ -560,9 +557,11 @@ func (h *Manager) botMessage(ev botcard.MessageEvent, raw json.RawMessage, since
 				return false
 			}
 			set = b.set.copy()
-			return !queued.recalled && b.api == api && set.Owner != nil &&
-				queued.ref == botMessageReference(b.api, set.Owner.OpenID, msg.ChatID, msg.MessageID) &&
-				b.recentMessages[queued.ref] != botMessageCanceled
+			if !b.allowPostAwaitLocked(queued, api, msg.ChatID, msg.MessageID) {
+				return false
+			}
+			api = b.api
+			return true
 		}) {
 			return
 		}

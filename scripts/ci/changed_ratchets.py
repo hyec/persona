@@ -93,6 +93,12 @@ UI_GUARDS = {
     "spec/ui-governance/slots.json", "spec/ui-governance/page-exemptions.json",
     "spec/ui-governance/parent-gates.json", "spec/ui-governance/region-budgets.json",
 }
+# Forward-only retirement seam (#45641): scripts/ci/ui_governance/loom.py is disconnected here and deleted once
+# this checker is the trusted merge base, because the frozen base checker refuses deleting any file under
+# scripts/ci/ui_governance/ in the same PR.
+RETIRED_GUARD_PATHS = frozenset({
+    "scripts/ci/ui_governance/loom.py",
+})
 
 
 class CheckError(Exception):
@@ -547,10 +553,9 @@ def ui_move_failures(change, moves, owners):
         if owners.internal(old) != owners.internal(new):
             failures.append(f"{slots.PATH}: migration changes ownership of {old} at {new}")
         # These guards select special behavior by literal path even after a move record expires.
-        if old in (native_host_guard.STATUS_MENU, native_host_guard.INDEX, native_host_guard.CONVERSATION,
+        if old in (native_host_guard.INDEX, native_host_guard.CONVERSATION,
                    native_host_guard.COMPOSER, native_host_guard.AGENT_MENU, "browser-extension/popup.js",
-                   "browser-extension/lib/storage.js", "desktop/src/main.ts") or (
-                old.startswith("apple/Mac/") != new.startswith("apple/Mac/")):
+                   "browser-extension/lib/storage.js", "desktop/src/main.ts"):
             failures.append(f"{old}: update the path-specific host guard before moving this source")
     return failures
 
@@ -817,7 +822,7 @@ def ui_governance_failures(change):
             moved = {new if i else old: (before[old], live[new]) for old, new in moves.items()}
             covered = (catalog.roles.keys() & touched) | moved.keys()
             targets = covered | (core if i == len(catalogs) - 1 else set())
-            native = {p for p in targets if slots.native_source(p) or discovery.loom_screen(p)}
+            native = {p for p in targets if slots.native_source(p)}
             if native or catalog.native_paths.intersection(change.touched):
                 failures.extend(native_host_guard.check(change, catalog, native, moved=moved))
             # The two category tables are compared structurally by ui_registry_failures.
@@ -923,8 +928,9 @@ def ui_placement_failures(change, *, migrating=False):
         raise CheckError(f"{baseline}: missing base UI placement configuration; restore it and retry")
     config = ui_merged(change, {baseline} | guards)
     missing = [path for path, data in config.items()
-               if data is None or not data.strip()
-               or (change.head, path) in change.repo.symlinks]
+               if path not in RETIRED_GUARD_PATHS
+               and (data is None or not data.strip()
+                    or (change.head, path) in change.repo.symlinks)]
     if missing:
         return [f"{path}: the merge removes UI placement configuration or a guard" for path in missing], []
     try:
@@ -937,7 +943,8 @@ def ui_placement_failures(change, *, migrating=False):
             candidate_budget_rows = budgets.parse(config[budgets.PATH])
             for line in budgets.changes(base_budget_rows, candidate_budget_rows):
                 print("Core UI Governance: " + line)
-        failures = [error for path in sorted(guards)
+        active_guards = guards - RETIRED_GUARD_PATHS
+        failures = [error for path in sorted(active_guards)
                     for error in integrity.failures(path, config[path], UI_GUARDS)]
         before = placement.parse_baseline(original[baseline])
         allowed = placement.parse_baseline(config[baseline])

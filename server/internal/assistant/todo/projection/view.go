@@ -803,6 +803,11 @@ func (r *reading) working() (placement, bool) {
 			return p, true
 		}
 	}
+	if r.f.StartInFlight {
+		p := r.at(assistantwire.TodoPhaseWorking, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonStarting)
+		p.Line, p.Since = line(assistantwire.TodoLineKeyStarting), utc(cmp.Or(r.f.StartQueuedAt, r.f.UpdatedAt))
+		return p, true
+	}
 	if r.pendingReviewWaiting() {
 		p := r.at(assistantwire.TodoPhaseWorking, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonPersonaWorking)
 		p.boardSection = string(assistantwire.TodoBoardSectionKeyPendingReview)

@@ -1,6 +1,9 @@
 package persona.spacepro.state
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -13,6 +16,7 @@ import persona.core.contracts.Injected
 import persona.core.contracts.Interaction
 import persona.core.contracts.Item
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.ProtocolCompatibility
 import persona.core.contracts.Resolution
 import persona.core.contracts.api.ItemsErrorKind
 import persona.core.contracts.api.ResolveOutcome
@@ -21,7 +25,7 @@ import persona.core.contracts.api.UsageDay
 import persona.core.contracts.api.hubCodedFailure
 import persona.core.domain.ServerWordedRefusalCodes
 import persona.core.domain.answer.OutboundSenderRules
-import persona.core.domain.injectedOf
+import persona.core.domain.parseInjected
 import persona.core.hub.HubError
 import persona.core.hub.HubFailure
 import persona.core.hub.PairedHub
@@ -157,26 +161,345 @@ internal object SpatialHubEndpoints {
     }
 }
 
-internal fun Injected.isSupervisionNotice(): Boolean = kind == "system" && state == "supervise"
+private val MESSAGE_SOURCE_KIND_ATTR_REGEX = Regex("\\bkind=\"message-source\"")
+private const val SEGMENT_ONCE_ID_PREFIX = "segment-once:"
+private const val SEGMENT_ONCE_RELAY_PREFIX = "segment-once:relay-"
+private const val LEGACY_SUPERVISE_HEAD_PREFIX = "📋 督办：" // i18n-ignore: canonical legacy hub template prefix
+private val STRICT_JSON = Json
+private val RFC8259_NUMBER_REGEX = Regex("^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$")
+
+private enum class LeadingSourceMetaState {
+    Absent,
+    FencedOther,
+    Supervision,
+}
+
+private data class LeadingSupervisionMeta(
+    val state: LeadingSourceMetaState,
+    val relayId: String? = null,
+)
+
+private fun isGoUnicodeSpace(c: Char): Boolean =
+    c == '\t' || c == '\n' || c == '\u000B' || c == '\u000C' || c == '\r' || c == ' ' ||
+        c == '\u0085' || c == '\u00A0' || Character.isSpaceChar(c)
+
+private fun goTrimSpace(s: String): String = s.trim(::isGoUnicodeSpace)
+
+private fun goEqualFoldAscii(candidate: String, asciiLowerTarget: String): Boolean {
+    if (candidate.length != asciiLowerTarget.length) return false
+    for (i in candidate.indices) {
+        val t = asciiLowerTarget[i]
+        val c = candidate[i]
+        if (c == t) continue
+        if (t in 'a'..'z' && (c == (t - 32) || (t == 'k' && c == '\u212A') || (t == 's' && c == '\u017F'))) continue
+        return false
+    }
+    return true
+}
+
+private fun scanJsonStringEnd(json: String, startQuote: Int): Int {
+    var i = startQuote + 1
+    while (i < json.length) {
+        when (json[i]) {
+            '\\' -> i += 2
+            '"' -> return i + 1
+            else -> i++
+        }
+    }
+    return -1
+}
+
+private fun scanJsonValueEnd(json: String, start: Int): Int {
+    if (start >= json.length) return -1
+    return when (json[start]) {
+        '"' -> scanJsonStringEnd(json, start)
+        '{', '[' -> {
+            var depth = 0
+            var i = start
+            while (i < json.length) {
+                when (json[i]) {
+                    '"' -> {
+                        val next = scanJsonStringEnd(json, i)
+                        if (next < 0) return -1
+                        i = next
+                    }
+                    '{', '[' -> {
+                        depth++
+                        i++
+                    }
+                    '}', ']' -> {
+                        depth--
+                        i++
+                        if (depth == 0) return i
+                    }
+                    else -> i++
+                }
+            }
+            -1
+        }
+        else -> {
+            var i = start
+            while (i < json.length) {
+                val c = json[i]
+                if (c == ',' || c == '}' || c == ' ' || c == '\t' || c == '\n' || c == '\r') break
+                i++
+            }
+            if (i > start) i else -1
+        }
+    }
+}
+
+private fun hasOnlyValidRfc8259UnquotedTokens(json: String): Boolean {
+    var i = 0
+    val n = json.length
+    while (i < n) {
+        when (json[i]) {
+            '"' -> {
+                val next = scanJsonStringEnd(json, i)
+                if (next < 0) return false
+                i = next
+            }
+            '{', '}', '[', ']', ':', ',', ' ', '\t', '\n', '\r' -> i++
+            else -> {
+                val start = i
+                while (i < n) {
+                    val ch = json[i]
+                    if (ch == ',' || ch == '}' || ch == ']' || ch == ':' ||
+                        ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
+                    ) break
+                    i++
+                }
+                val token = json.substring(start, i)
+                if (token != "true" && token != "false" && token != "null" &&
+                    !RFC8259_NUMBER_REGEX.matches(token)
+                ) {
+                    return false
+                }
+            }
+        }
+    }
+    return true
+}
+
+private fun forEachTopLevelJsonObjectMember(
+    trimmedObjectJson: String,
+    visitor: (key: String, value: JsonElement) -> Boolean,
+): Boolean {
+    if (trimmedObjectJson.length < 2 || trimmedObjectJson.first() != '{' || trimmedObjectJson.last() != '}') return false
+    if (!hasOnlyValidRfc8259UnquotedTokens(trimmedObjectJson)) return false
+    val validated = runCatching { STRICT_JSON.parseToJsonElement(trimmedObjectJson) as? JsonObject }.getOrNull()
+        ?: return false
+    var i = 1
+    val limit = trimmedObjectJson.length - 1
+    fun skipWs() {
+        while (i < limit) {
+            val c = trimmedObjectJson[i]
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r') i++ else break
+        }
+    }
+    skipWs()
+    if (i == limit) return validated.isEmpty()
+    while (i < limit) {
+        if (trimmedObjectJson[i] != '"') return false
+        val keyEnd = scanJsonStringEnd(trimmedObjectJson, i)
+        if (keyEnd < 0 || keyEnd > limit) return false
+        val key = runCatching {
+            STRICT_JSON.decodeFromString<String>(trimmedObjectJson.substring(i, keyEnd))
+        }.getOrNull() ?: return false
+        i = keyEnd
+        skipWs()
+        if (i >= limit || trimmedObjectJson[i] != ':') return false
+        i++
+        skipWs()
+        val valEnd = scanJsonValueEnd(trimmedObjectJson, i)
+        if (valEnd < 0 || valEnd > limit) return false
+        val value = runCatching {
+            STRICT_JSON.parseToJsonElement(trimmedObjectJson.substring(i, valEnd))
+        }.getOrNull() ?: return false
+        if (!visitor(key, value)) return false
+        i = valEnd
+        skipWs()
+        if (i == limit) return true
+        if (trimmedObjectJson[i] != ',') return false
+        i++
+        skipWs()
+    }
+    return false
+}
+
+private fun firstNonWhitespaceIndex(raw: String): Int {
+    var i = 0
+    while (i < raw.length && raw[i].isWhitespace()) i++
+    return i
+}
+
+private fun startsWithContextTagAt(raw: String, idx: Int): Boolean =
+    idx < raw.length && (
+        raw.startsWith("<persona-context", startIndex = idx) ||
+            raw.startsWith("<jarvis-context", startIndex = idx)
+        )
+
+/**
+ * Reads the first leading `kind="message-source"` JSON block using Go `encoding/json` semantics:
+ * `strings.TrimSpace`, strict RFC 8259 token/object grammar, sequential left-to-right duplicate-key
+ * processing, `bytes.EqualFold` field matching, strict value types, and JSON `null` no-op semantics.
+ */
+private fun readLeadingSupervisionMeta(raw: String): Pair<LeadingSupervisionMeta, Int> {
+    val firstNonWs = firstNonWhitespaceIndex(raw)
+    if (!startsWithContextTagAt(raw, firstNonWs)) return LeadingSupervisionMeta(LeadingSourceMetaState.Absent) to 0
+    val (blocks, leadingEnd) = ProtocolCompatibility.findLeadingContextBlocks(raw)
+    for (block in blocks) {
+        if (!MESSAGE_SOURCE_KIND_ATTR_REGEX.containsMatchIn(block.attributes)) continue
+        var author = ""
+        var kind = ""
+        var relayId = ""
+        val parsed = forEachTopLevelJsonObjectMember(goTrimSpace(block.body)) { key, value ->
+            if (value is JsonNull) return@forEachTopLevelJsonObjectMember true
+            when {
+                goEqualFoldAscii(key, "author") -> {
+                    val str = (value as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+                        ?: return@forEachTopLevelJsonObjectMember false
+                    author = str
+                }
+                goEqualFoldAscii(key, "kind") -> {
+                    val str = (value as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+                        ?: return@forEachTopLevelJsonObjectMember false
+                    kind = str
+                }
+                goEqualFoldAscii(key, "relay_id") -> {
+                    val str = (value as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+                        ?: return@forEachTopLevelJsonObjectMember false
+                    relayId = str
+                }
+                goEqualFoldAscii(key, "turn_model") ||
+                    goEqualFoldAscii(key, "conversation_id") ||
+                    goEqualFoldAscii(key, "title") ||
+                    goEqualFoldAscii(key, "push") ||
+                    goEqualFoldAscii(key, "schedule_run_id") ||
+                    goEqualFoldAscii(key, "reaction_id") ||
+                    goEqualFoldAscii(key, "task_result_turn_id") -> {
+                    if ((value as? JsonPrimitive)?.isString != true) {
+                        return@forEachTopLevelJsonObjectMember false
+                    }
+                }
+                goEqualFoldAscii(key, "owner_subscribed") ||
+                    goEqualFoldAscii(key, "owner_quoted") -> {
+                    val prim = value as? JsonPrimitive
+                    if (prim == null || prim.isString || prim.booleanOrNull == null) {
+                        return@forEachTopLevelJsonObjectMember false
+                    }
+                }
+            }
+            true
+        }
+        if (!parsed || author == "user" || kind != "supervision") {
+            return LeadingSupervisionMeta(LeadingSourceMetaState.FencedOther) to leadingEnd
+        }
+        return LeadingSupervisionMeta(
+            state = LeadingSourceMetaState.Supervision,
+            relayId = relayId.takeIf(String::isNotEmpty),
+        ) to leadingEnd
+    }
+    return LeadingSupervisionMeta(LeadingSourceMetaState.Absent) to leadingEnd
+}
+
+internal fun Injected.isSupervisionNotice(): Boolean =
+    kind == "supervision" || (kind == "system" && state == "supervise")
+
+private fun Injected.matchesSourceKind(sourceKind: String): Boolean = when (kind) {
+    "supervision" -> sourceKind == "supervision"
+    "system" -> state == "supervise" && sourceKind == "supervision"
+    "followup" -> if (state == "daily" || state == "interval") sourceKind == "patrol" else sourceKind == "followup"
+    "routine", "patrol" -> sourceKind == "patrol"
+    "schedule_followup", "limit_continue" -> sourceKind == "followup"
+    "extension_event" -> sourceKind == "extension"
+    else -> false
+}
+
+internal fun Item.isSpatialSupervisionNotice(): Boolean {
+    if (role != "user" || kind != "text") return false
+    if (supervisionProvenanceConflictsWithEnvelope(text.orEmpty(), clientMsgId)) return false
+    val explicitSourceKind = source?.kind?.takeIf(String::isNotEmpty)
+    if (explicitSourceKind != null) return explicitSourceKind == "supervision"
+    return injected?.isSupervisionNotice() == true
+}
+
+internal fun Item.effectiveSpatialInjected(): Injected? {
+    val inj = injected ?: return null
+    if (inj.isSupervisionNotice() && supervisionProvenanceConflictsWithEnvelope(text.orEmpty(), clientMsgId)) return null
+    val explicitSourceKind = source?.kind?.takeIf(String::isNotEmpty) ?: return inj
+    return inj.takeIf { it.matchesSourceKind(explicitSourceKind) }
+}
+
+private fun supervisionProvenanceConflictsWithEnvelope(text: String, clientMsgId: String?): Boolean {
+    if (clientMsgId.isNullOrBlank() || !clientMsgId.startsWith(SEGMENT_ONCE_RELAY_PREFIX)) return false
+    val firstNonWs = firstNonWhitespaceIndex(text)
+    if (!startsWithContextTagAt(text, firstNonWs)) return false
+    val (meta, _) = readLeadingSupervisionMeta(text)
+    return meta.state == LeadingSourceMetaState.FencedOther ||
+        (meta.relayId != null && clientMsgId != "$SEGMENT_ONCE_ID_PREFIX${meta.relayId}")
+}
+
+internal fun Item.spatialSupervisionDisplayLine(): String =
+    injected?.takeIf { it.isSupervisionNotice() }
+        ?.line
+        ?.let(ProtocolCompatibility::stripSupervisionTags)
+        ?.trim()
+        .orEmpty()
+
+private fun parseLegacySupervisionBody(body: String): Injected? {
+    val trimmed = body.trimStart()
+    if (!trimmed.startsWith(LEGACY_SUPERVISE_HEAD_PREFIX)) return null
+    return parseInjected(trimmed)?.takeIf { it.isSupervisionNotice() }
+}
+
+internal fun legacySupervisionNoticeOf(item: Item): Injected? {
+    if (item.role != "user" || item.kind != "text") return null
+    if (item.injected != null || !item.source?.kind.isNullOrEmpty()) return null
+    if (!item.from.isNullOrEmpty()) return null
+    val raw = item.text.orEmpty()
+    if (raw.isEmpty()) return null
+    val clientId = item.clientMsgId.orEmpty()
+    val firstNonWs = firstNonWhitespaceIndex(raw)
+    if (firstNonWs >= raw.length) return null
+    val hasContextTag = startsWithContextTagAt(raw, firstNonWs)
+    if (clientId.isNotEmpty()) {
+        if (!clientId.startsWith(SEGMENT_ONCE_RELAY_PREFIX) || !hasContextTag) return null
+        val (meta, leadingEnd) = readLeadingSupervisionMeta(raw)
+        if (meta.state != LeadingSourceMetaState.Supervision) return null
+        val relayId = meta.relayId
+        if (relayId != null && clientId != "$SEGMENT_ONCE_ID_PREFIX$relayId") return null
+        val body = if (leadingEnd > 0) raw.substring(leadingEnd) else raw
+        return parseLegacySupervisionBody(body)
+            ?: Injected(kind = "system", state = "supervise", line = "")
+    }
+    if (!hasContextTag) {
+        if (!raw.startsWith(LEGACY_SUPERVISE_HEAD_PREFIX, startIndex = firstNonWs)) return null
+        val body = if (firstNonWs > 0) raw.substring(firstNonWs) else raw
+        return parseLegacySupervisionBody(body)
+    }
+    val (meta, leadingEnd) = readLeadingSupervisionMeta(raw)
+    val body = if (leadingEnd > 0) raw.substring(leadingEnd) else raw
+    return when (meta.state) {
+        LeadingSourceMetaState.Supervision ->
+            parseLegacySupervisionBody(body)
+                ?: Injected(kind = "system", state = "supervise", line = "")
+        LeadingSourceMetaState.FencedOther -> null
+        LeadingSourceMetaState.Absent -> parseLegacySupervisionBody(body)
+    }
+}
 
 /** Pure stateless session-item merger, parity JSON decoders, and approval-receipt builders. */
 internal object SpatialParityCodecs {
-    // Parse old hub templates once on arrival, not for every previous turn on each streaming update.
-    private fun Item.withLegacySupervision(): Item {
-        if (injected != null || source != null) return this
-        val notice = injectedOf(this)?.takeIf { it.isSupervisionNotice() } ?: return this
-        return copy(injected = notice)
-    }
-
     /**
      * O(k) fast-path incremental merge when [incoming] items strictly append after [existing] with unique IDs
      * (the 99% streaming WS case); falls back to full dedupe+sort for out-of-order or updated items.
+     * Wire provenance (`source`, `injected`) is kept strictly authoritative and never synthesized here.
      */
     fun mergeSessionItems(existing: List<Item>, incoming: List<Item>): List<Item> {
         if (incoming.isEmpty()) return existing
         if (existing.isEmpty() && incoming.size == 1) {
-            val item = incoming.single().withLegacySupervision()
-            return if (item === incoming[0]) incoming else listOf(item)
+            return incoming
         }
         if (existing.isNotEmpty()) {
             val lastExistingSeq = existing.last().seq
@@ -215,7 +538,7 @@ internal object SpatialParityCodecs {
                         if (noCollision) {
                             return ArrayList<Item>(existing.size + incoming.size).apply {
                                 addAll(existing)
-                                incoming.mapTo(this) { it.withLegacySupervision() }
+                                addAll(incoming)
                             }
                         }
                     }
@@ -228,27 +551,107 @@ internal object SpatialParityCodecs {
         }
         for (item in incoming) {
             val prev = merged[item.id]
-            // Never allow a later truncated summary page to re-truncate an item whose full text was already expanded.
-            val keepExpandedPrev = prev != null &&
+            val prevFp = prev?.sourceFingerprint?.takeIf(String::isNotEmpty)
+            val incomingFp = item.sourceFingerprint?.takeIf(String::isNotEmpty)
+            val fingerprintMismatch = prev != null && prevFp != incomingFp
+            val sameRecord = prev != null && prev.seq == item.seq && !fingerprintMismatch
+            // Never allow a later truncated summary page (even one lengthened by a cut suffix) to
+            // re-truncate an item whose full text was already expanded, unless withdrawn or rewritten.
+            val prevText = prev?.text.orEmpty()
+            val keepExpandedPrev = sameRecord &&
                 prev.fullSize == null &&
                 item.fullSize != null &&
-                prev.seq == item.seq &&
-                prev.text.orEmpty().length >= item.text.orEmpty().length
+                !item.withdrawn &&
+                (prevText.length >= item.text.orEmpty().length ||
+                    prevText.toByteArray(Charsets.UTF_8).size >= (item.fullSize ?: Int.MAX_VALUE))
             val chosen = if (keepExpandedPrev) prev else item
-            val preservedClientMsgId = chosen.clientMsgId?.takeIf(String::isNotBlank)
-                ?: item.clientMsgId?.takeIf(String::isNotBlank)
-                ?: prev?.clientMsgId?.takeIf(String::isNotBlank)
-            val reconciled = if (preservedClientMsgId != null && preservedClientMsgId != chosen.clientMsgId) {
-                // A newer echo can identify the owner of an expanded legacy template. Keep the
-                // full body, but trust the echo's mark instead of a previously inferred notice.
-                val mark = if (keepExpandedPrev && chosen.injected?.isSupervisionNotice() == true) {
-                    item.injected
-                } else chosen.injected
-                chosen.copy(clientMsgId = preservedClientMsgId, injected = mark)
+
+            val prevClientMsgId = if (sameRecord) prev.clientMsgId?.takeIf(String::isNotBlank) else null
+            val incomingClientMsgId = item.clientMsgId?.takeIf(String::isNotBlank)
+            val preservedClientMsgId = incomingClientMsgId ?: prevClientMsgId
+            val finalClientMsgId = preservedClientMsgId ?: chosen.clientMsgId
+
+            val prevFrom = if (sameRecord) prev.from?.takeIf(String::isNotBlank) else null
+            val incomingFrom = item.from?.takeIf(String::isNotBlank)
+            val preservedFrom = incomingFrom ?: prevFrom
+            val finalFrom = preservedFrom ?: chosen.from
+
+            val prevSource = if (sameRecord) prev.source?.takeIf { it.kind.isNotEmpty() } else null
+            val incomingSource = item.source?.takeIf { it.kind.isNotEmpty() }
+
+            val chosenText = chosen.text.orEmpty()
+            val envelopeConflictsWithFinalRelay = supervisionProvenanceConflictsWithEnvelope(chosenText, finalClientMsgId)
+
+            val compatibleLateRelayId = sameRecord &&
+                prevClientMsgId == null &&
+                incomingClientMsgId != null &&
+                incomingClientMsgId.startsWith(SEGMENT_ONCE_RELAY_PREFIX) &&
+                when {
+                    (prevSource != null && prevSource.kind != "supervision") ||
+                        (prevSource == null && prev.injected?.isSupervisionNotice() == false) -> true
+                    prevSource?.kind == "supervision" || prev.injected?.isSupervisionNotice() == true ->
+                        !supervisionProvenanceConflictsWithEnvelope(chosenText, incomingClientMsgId)
+                    else -> false
+                }
+            val compatibleLateFrom = sameRecord &&
+                prevFrom == null &&
+                incomingFrom != null &&
+                prevSource != null &&
+                prevSource.kind != "supervision"
+
+            val senderChangedFromPrev = sameRecord && (
+                (incomingClientMsgId != null && incomingClientMsgId != prevClientMsgId && !compatibleLateRelayId) ||
+                    (incomingFrom != null && incomingFrom != prevFrom && !compatibleLateFrom)
+                )
+            val isSameTurnUpdate = sameRecord && !senderChangedFromPrev && (
+                prev.fullSize != null || item.fullSize != null || item.text == prev.text
+                )
+
+            val rawPreservedSource = when {
+                incomingSource != null -> incomingSource
+                isSameTurnUpdate -> prevSource
+                else -> item.source
+            }
+            val dropConflictedSupervisionSource = envelopeConflictsWithFinalRelay &&
+                rawPreservedSource?.kind == "supervision"
+            val preservedSource = if (dropConflictedSupervisionSource) null else rawPreservedSource
+            val effectiveSourceKind = preservedSource?.kind?.takeIf(String::isNotEmpty)
+
+            val compatibleIncomingInjected = item.injected?.takeUnless {
+                (isSameTurnUpdate && effectiveSourceKind != null && !it.matchesSourceKind(effectiveSourceKind)) ||
+                    (envelopeConflictsWithFinalRelay && it.isSupervisionNotice())
+            }
+            val compatiblePrevInjected = if (isSameTurnUpdate) {
+                prev.injected?.takeUnless {
+                    (effectiveSourceKind != null && !it.matchesSourceKind(effectiveSourceKind)) ||
+                        (envelopeConflictsWithFinalRelay && it.isSupervisionNotice())
+                }
+            } else {
+                null
+            }
+            // When an explicit source is known, filter both candidates for compatibility first;
+            // when source is absent on both sides, incoming non-null `injected` wins (last-writer-wins).
+            val preservedInjected = compatibleIncomingInjected ?: compatiblePrevInjected
+            val preservedWithdrawn = if (sameRecord) (prev.withdrawn || item.withdrawn) else item.withdrawn
+
+            val reconciled = if (
+                finalClientMsgId != chosen.clientMsgId ||
+                finalFrom != chosen.from ||
+                preservedSource != chosen.source ||
+                preservedInjected != chosen.injected ||
+                preservedWithdrawn != chosen.withdrawn
+            ) {
+                chosen.copy(
+                    clientMsgId = finalClientMsgId,
+                    from = finalFrom,
+                    source = preservedSource,
+                    injected = preservedInjected,
+                    withdrawn = preservedWithdrawn,
+                )
             } else {
                 chosen
             }
-            merged[item.id] = reconciled.withLegacySupervision()
+            merged[item.id] = reconciled
         }
         return merged.values.sortedBy { it.seq }
     }

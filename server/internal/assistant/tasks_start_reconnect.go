@@ -210,6 +210,7 @@ func (s *Service) dispatchReconnectStart(ctx context.Context, p *TaskPlan, i int
 	}
 	s.todosChanged(ctx)
 	t.Queue, t.reconnectReplay, t.Machine = &q, true, q.ReconnectMachine
+	t.dropInFlightLocked = startfailure.ChainDrop(t.dropInFlightLocked, func() { dropRetryingLocked(s.tasks.retrying, t.TodoID, st) })
 	s.taskStarting.Add(1)
 	go func() {
 		defer s.taskStarting.Add(-1)

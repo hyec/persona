@@ -6,6 +6,7 @@ import persona.core.contracts.AgentState
 import persona.core.contracts.ImagePayload
 import persona.core.contracts.InboxFolder
 import persona.core.contracts.InboxSuggestion
+import persona.core.contracts.Injected
 import persona.core.contracts.Interaction
 import persona.core.contracts.Item
 import persona.core.contracts.Machine
@@ -2580,10 +2581,16 @@ fun projectTranscriptRows(
     val sorted = withoutFoldedCopies(inTranscriptOrder(visible))
     val attachedPhotosByTextIndex = HashMap<Int, AttachedUserPhotos>()
     val absorbedImageIndices = HashSet<Int>()
+    var legacySupervisionByIndex: HashMap<Int, Injected>? = null
     for (index in sorted.indices) {
         val item = sorted[index]
         if (item.role == "user" && item.kind == "text") {
-            if (item.injected?.isSupervisionNotice() == true) continue
+            if (item.isSpatialSupervisionNotice()) continue
+            val legacy = legacySupervisionNoticeOf(item)
+            if (legacy != null) {
+                (legacySupervisionByIndex ?: HashMap<Int, Injected>().also { legacySupervisionByIndex = it })[index] = legacy
+                continue
+            }
             val attached = collectAttachedUserPhotos(sorted, index, item.text.orEmpty())
             if (attached.count > 0 || attached.absorbedIndices.isNotEmpty()) {
                 attachedPhotosByTextIndex[index] = attached
@@ -2606,10 +2613,15 @@ fun projectTranscriptRows(
         when (item.kind) {
             "text", "notice", "recap" -> {
                 val isUser = item.role == "user"
-                val notice = item.injected
-                if (isUser && item.kind == "text" && notice?.isSupervisionNotice() == true) {
+                val legacyNotice = legacySupervisionByIndex?.get(index)
+                if (item.isSpatialSupervisionNotice() || legacyNotice != null) {
                     flushTools()
-                    rows += TranscriptRow.SupervisionRow(item.id, ProtocolCompatibility.stripSupervisionTags(notice.line).trim())
+                    val displayLine = if (legacyNotice != null) {
+                        ProtocolCompatibility.stripSupervisionTags(legacyNotice.line).trim()
+                    } else {
+                        item.spatialSupervisionDisplayLine()
+                    }
+                    rows += TranscriptRow.SupervisionRow(item.id, displayLine)
                     continue
                 }
                 val raw = item.text.orEmpty()
@@ -2621,7 +2633,7 @@ fun projectTranscriptRows(
                 flushTools()
                 val starEligible = item.kind == "text" &&
                     item.role in setOf("user", "assistant") &&
-                    item.injected == null &&
+                    item.effectiveSpatialInjected() == null &&
                     item.wake != true &&
                     item.narration != true &&
                     !item.id.startsWith("realtime-")

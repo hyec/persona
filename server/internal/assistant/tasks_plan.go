@@ -614,6 +614,10 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			if _, err := s.reusableTodo(ctx, sessionID, t.ReuseTodo, false); err != nil {
 				return "", fmt.Errorf("task %d: %v", i+1, err)
 			}
+		} else if todo, ok := s.todoNow(t.ReuseTodo); ok {
+			if err := s.heldByStart(ctx, todo, false); err != nil {
+				return "", fmt.Errorf("task %d: %v", i+1, err)
+			}
 		}
 	}
 	if scope == nil {

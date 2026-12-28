@@ -24,7 +24,7 @@ import type { Interaction, Session } from "./types";
  * however long it has waited. A task is one row whatever its agents: they are not listed on their own. In the main
  * conversation an Agent that belongs to no task (opened by hand) is a row of its own.
  */
-type NeedsYouTask = { kind: "task"; key: string; todo: Todo; status: TodoStatus; asks: Interaction[]; countsOpen: boolean; steps?: NeedsYouTask[]; decisionDeferred?: boolean; approvalElsewhere?: boolean };
+type NeedsYouTask = { kind: "task"; key: string; todo: Todo; status: TodoStatus; asks: Interaction[]; /** The pending cards when every one is `delegating` (a supervisor holds it, or the assistant looks at the question first): shown, never counted as asks. */ held?: Interaction[]; countsOpen: boolean; steps?: NeedsYouTask[]; decisionDeferred?: boolean; approvalElsewhere?: boolean };
 
 type RankedTask = { item: NeedsYouTask; rank: number; at: string };
 
@@ -507,6 +507,7 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     // The hub's view decides when there is one, so this tray, the To-dos badge and the hub's needs_you agree.
     const hub = !briefingHeld && hubNeedsYou(quietOwnerAskHere ? { ...todo, quiet: false } : todo, (id) => carried.has(todo.id) && openOf(id));
     const item: NeedsYouTask = { kind: "task", key, todo, status, asks, countsOpen,
+      ...(held && !asks.length && { held: routed }),
       ...(approvalElsewhere && { approvalElsewhere: true }),
       ...(ownerActionDeferred && { decisionDeferred: true }) };
     // Only the review decision is hidden; a live Agent question still has its home.

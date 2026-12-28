@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
-import { captureSelectionSnapshot } from "./selection-snapshot";
+import { describe, expect, it, vi } from "vitest";
+import { captureSelectionSnapshot, copySelection } from "./selection-snapshot";
 
 function makeBox(html: string): HTMLDivElement {
   const box = document.createElement("div");
@@ -663,5 +663,91 @@ describe("captureSelectionSnapshot (#26108)", () => {
     expect(imgs[0]?.hasAttribute("srcset")).toBe(false);
     expect(imgs[1]?.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
     expect(snap.html).not.toMatch(/onerror|evil\.example|<template|<script|data:image\/svg\+xml/i);
+  });
+});
+
+describe("copySelection", () => {
+  async function blobText(blob: Blob): Promise<string> {
+    const reader = new FileReader();
+    return new Promise((resolve, reject) => {
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(blob);
+    });
+  }
+
+  function installClipboard() {
+    const written: Array<Record<string, Blob>> = [];
+    const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    class FakeClipboardItem {
+      constructor(readonly formats: Record<string, Blob>) {}
+    }
+    vi.stubGlobal("ClipboardItem", FakeClipboardItem);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        write: vi.fn(async (items: FakeClipboardItem[]) => {
+          written.push(...items.map((item) => item.formats));
+        }),
+      },
+    });
+    return {
+      written,
+      restore() {
+        vi.unstubAllGlobals();
+        if (previous) Object.defineProperty(navigator, "clipboard", previous);
+        else Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+      },
+    };
+  }
+
+  it("trims trailing boundary newlines and excludes message footer chrome when selection slips past prose", async () => {
+    const clipboard = installClipboard();
+    const wrap = document.createElement("div");
+    wrap.innerHTML =
+      '<div class="group/msg">' +
+      '<div data-answer="true"><div class="prose-j"><p>Line one</p><p>Line two</p></div></div>' +
+      '<div data-reply-bar class="select-none"><button type="button"><svg></svg></button><time>1m ago</time></div>' +
+      "</div>";
+    document.body.append(wrap);
+    try {
+      const p1 = wrap.querySelectorAll("p")[0]!.firstChild!;
+      const time = wrap.querySelector("time")!.firstChild!;
+      const range = rangeBetween(p1, 0, time, 0);
+
+      const ok = await copySelection("Line one\n\nLine two\n\n\n", range);
+      expect(ok).toBe(true);
+      expect(clipboard.written).toHaveLength(1);
+      const plain = await blobText(clipboard.written[0]!["text/plain"]!);
+      const html = await blobText(clipboard.written[0]!["text/html"]!);
+      expect(plain).toBe("Line one\n\nLine two");
+      expect(html).toBe("<p>Line one</p><p>Line two</p>");
+    } finally {
+      wrap.remove();
+      clipboard.restore();
+    }
+  });
+
+  it("preserves leading code indentation while stripping trailing blank lines", async () => {
+    const clipboard = installClipboard();
+    const box = makeBox("<pre><code>  const x = 1;\n  return x;\n</code></pre><p>Next</p>");
+    document.body.append(box);
+    try {
+      const codeText = box.querySelector("code")!.firstChild!;
+      const nextP = box.querySelector("p")!.firstChild!;
+      const range = rangeBetween(codeText, 0, nextP, 0);
+
+      const ok = await copySelection("  const x = 1;\n  return x;\n\n", range);
+      expect(ok).toBe(true);
+      expect(clipboard.written).toHaveLength(1);
+      const plain = await blobText(clipboard.written[0]!["text/plain"]!);
+      const html = await blobText(clipboard.written[0]!["text/html"]!);
+      expect(plain).toBe("  const x = 1;\n  return x;");
+      expect(html).toContain("  const x = 1;\n  return x;");
+      expect(html).not.toContain("<p>");
+    } finally {
+      box.remove();
+      clipboard.restore();
+    }
   });
 });

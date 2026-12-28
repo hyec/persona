@@ -276,7 +276,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	}
 	if requestrole.MarksNotOwner(name) { // what a conversation not the owner's asks of these is not the owner's either
 		notOwner, known := s.notOwnerSession(ctx, machine, self)
-		if !known && name != "kb_update" { // unknown: what it opens or schedules could not be noted; kb_update is not the owner's
+		if !known && name != "kb_update" && name != "kb_get" { // KB reads and updates can enforce non-owner limits themselves.
 			return "", i18n.Err("assistant-aside.source_unverified")
 		}
 		ctx = requestrole.WithNotOwner(ctx, notOwner || !known)

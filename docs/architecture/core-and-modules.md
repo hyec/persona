@@ -275,7 +275,7 @@ What switched off means, by seam (each port follows `Set.On`; a build without th
 | `server/internal/larkhost` | `lark` | The outbound channel port is `larkhost.None`, as without the module; the core's pushes to the chat return `nil` without a log or a retry, and `notify_user`'s copy report records the Feishu copy as `skipped` (told nowhere in its answer) |
 | `server/internal/knowledgeuihost` | `knowledge-history` | No layer: no `kb_history_*` tool or import, the selection page's chat list answers as a source without history; the core-owned `kb.import_checkpoint` still reads host-held consent state, while `kb.sent_markers` is refused without the importer seam; days keep their sent marks (the core's) |
 | `server/internal/healthhost` | `health` | No layer: the intake and items routes answer 404, no `health_intake` tool, no `health_intake` or `health_items` capability, no water reminders |
-| `server/internal/assistant/meetingbook` (`RecordingInBuild`) | `recording` | Recording extension absent: no recording business routes, audio socket, room tools, final passes or meeting capabilities; Core KB history reads stay intact |
+| `server/internal/assistant/meetingbook` (`RecordingRuntime.Enabled`) | `recording` | Recording extension absent (the module is off, or neither the built-in program nor the official package supplies it): no recording business routes, audio socket, room tools, final passes or meeting capabilities; Core KB history reads stay intact |
 | `server/internal/captureshost` | `captures` | No layer: `POST /api/v1/assistant/captures` is unbound and answers 405 and the sort/file loop does not start; the Core read plane (`GET /api/v1/assistant/captures`, `BriefLines`, sensitivity redaction) keeps serving existing rows |
 | `server/internal/execpoolhost` | `execution-pools` | Off by default (opt-in). No layer: the pool and topology routes answer 404, the pool bus methods and a task's `pool` are refused, no pool caps admission and the hello leaves out `execution_pools` and `execution_pool_reserve`; the saved pools stay stored |
 | `server/internal/node/engineport` | `engines-extra` | `node.info` reports Tern and Rex with `available: false` without invoking external binaries; selecting Tern/Rex returns an error; codex takeover falls back cleanly; core engines keep working |
@@ -647,6 +647,9 @@ extension package without its clients noticing. Only the host decides which: `mo
   `modules` row switched off, installed packages included. A dormant row is not listed, nothing runs it, it supplies no
   flag, and nothing in it changes: its settings, switches, sealed secrets and files stay as they were. Load never fails
   because of one. Switching the module back on and restarting reads the row again as it was.
+- **Installing while the module is off** (`Registry.HeldInstall`): a new install of a held id is refused with the identity
+  error unless the host allows that package. Only recording's complete official package is allowed, on a build without
+  the built-in program, when the owner never switched recording off ("Recording" below).
 - **Adopting an orphan**: the catalog offers the official package of an orphan's id as an install. The registry's
   commit (`validatePlan`, which every install entry point goes through: the catalog, a bundle, an upload, the command
   line) takes the orphan's row over in place only for a package from the official market verified with its current
@@ -716,6 +719,19 @@ composition-root metadata and `modapi.ExtensionModules()` entry preserve `featur
   under `!persona_without_recording && !persona_core_only` with `AutoHandoff: true` for the official standalone package
   under `extensions/recording/`. Core reaches the running extension through `server/internal/assistant/meetingbook` and
   the per-run UDS host bridges in `server/internal/extmgr/`.
+- **Who supplies recording** (#38391): the built-in program, or on a build without it (`persona_without_recording`,
+  `persona_core_only`) the installed official package. `RecordingRuntime.Enabled` is the one answer: the module was on
+  when the manager started, and one of the two is there. The assistant starts before the extension registry loads, so
+  the manager tells the shared runtime about the package (`SetPackaged`) after the load and whenever the slot changes;
+  code asks when it needs the answer and never keeps it. The package counts while it is on with its `api/recording`
+  contribution (`moduleProviderOn`) and passes `approvedModuleProvider` and the recording contract
+  (`moduleslot.Contract.Complete`), judged from the saved markets so that a start without a network works. The writer
+  selection, the directory check and readiness are the same for both, and there is still one writer.
+- **Installing it on a build without the built-in** (`moduleslot.InstallRefusal`): recording is off by default, so
+  confirming the official package also turns the module on, through the same write as the switch in Settings. The module
+  choice is read at startup: the package is installed at once and its program starts after the restart that Settings asks
+  for. When the module was already on, no restart is needed. An owner who switched recording off is told to turn it on in
+  Settings first. So is one whose build has the built-in program with recording off.
 - **The host is a narrow boundary**: `meetingbook.Ports` exposes only the domain-neutral `kbdoc` store, resident
   `meetingsession` port, audio range bridge, transcription stream bridge, and bounded room/policy ports.
 - **Shared with the core**: the knowledge base (through `recordingwire` interfaces), the transcription job's socket
@@ -748,7 +764,7 @@ composition-root metadata and `modapi.ExtensionModules()` entry preserve `featur
   rest of the manager (day-recap pushes over the channels, the evening facts, `kb_get`, the fleet's attendee facts,
   meeting turns against tool calls, hub transcription end to end) stay in `internal/assistant` and skip without the
   module (`needsRecordingModule`).
-- **With the module absent** (`persona_without_recording`, `persona_core_only`, or switched off) the recording routes
+- **With the module absent** (switched off, or `persona_without_recording` / `persona_core_only` without the official package) the recording routes
   answer 404, the audio socket is unknown (so are the photo upload and delete routes; the list stays readable below), the hello names none of the nine meeting and recording capabilities (so
   the hub announces none of their feature flags), no room tool is offered and no final pass or attending feeder runs
   (`TestRecordingFollowsItsModule`). The recordings already stored stay in the knowledge base, **listed, readable

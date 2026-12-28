@@ -1251,7 +1251,6 @@ apple apple/AboutVersionAccessibilityHost core
 apple apple/AboutVersionAccessibilityUITests core
 apple apple/IslandPeer core
 apple apple/LiveActivity core
-apple apple/Mac core
 apple apple/Modules core
 apple apple/Modules/Health health
 apple apple/Modules/ScreenShare screen-share

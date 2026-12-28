@@ -824,7 +824,7 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 			}
 			until = now.Add(min(askHoldFor, remaining/2))
 		}
-		p.route = &askRoute{todo: todo, machine: resolvedHome, ladder: []string{resolvedTo}, routedAt: now, since: now, held: now, standaloneUntil: until}
+		p.route = &askRoute{todo: todo, machine: resolvedHome, ladder: []string{resolvedTo}, routedAt: now, since: now, held: now, standaloneUntil: until, unattended: unattended}
 		p.ix.Delegating = true
 		shown = p.ix
 		to, home = resolvedTo, resolvedHome

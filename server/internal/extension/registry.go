@@ -237,6 +237,10 @@ type Registry struct {
 	// PlanCandidates gives the main preview the joint upgrade graph; PlanGuard keeps market trust unchanged while committing.
 	PlanCandidates func(context.Context, *Manifest, string) []*Manifest
 	PlanGuard      func(context.Context, []*Preview) (func(), error)
+	// HeldInstall says why package m may not be previewed for a new install while its module is switched off
+	// (HoldModule), nil when it may; the host then turns the module on before it commits. official: the official market
+	// signed the package. Nil refuses every one with ErrIdentity.
+	HeldInstall func(ctx context.Context, m *Manifest, official bool) error
 	// BoundSecrets names the secrets of p that hold only for its configuration old, so changing it to next deletes
 	// them (a direct usage source's key goes with its HTTPS address, docs/extensions/extensions.md "Usage extensions").
 	// Both are the configurations with the schema's defaults. SetConfig deletes them before it saves next, in the same

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -149,7 +148,7 @@ type assistantProc struct {
 	readyOnce    sync.Once
 	shellReadyAt time.Time // guarded by mu; shell init completed, before invoking the launcher
 	stopReason   string    // guarded by mu; a node-initiated startup/control failure
-	unreadErr    error     // guarded by mu; stdout scanner error that forced stopUnreadAssistant
+	unreadErr    error     // guarded by mu; stdout scanner error that forced StopUnreadAssistant
 
 	wmu    sync.Mutex   // one writer on stdin at a time (messages and control requests)
 	reqSeq atomic.Int64 // control request ids
@@ -2575,7 +2574,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 				p.mu.Unlock()
 				n.recordIdleCompactionContext(p.id, ev.Compact.Post)
 				n.contextCompacted(p.id)
-				if report {
+				if report && !n.successorCompacts(p) {
 					n.compactionEnded(p.id, "")
 				}
 				continue
@@ -2674,7 +2673,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 					plausible, first, p.requested = true, !p.requested, true
 				}
 				p.mu.Unlock()
-				n.clearAssistantExitError(p.id)
+				n.clearExitErrorBy(p)
 				if plausible {
 					var st sessionState
 					if n.state != nil {
@@ -2686,7 +2685,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 					n.notifySessionsSoon()
 				}
 				if had {
-					n.emitDelta(p.id, "")
+					n.emitLive(p, "")
 				}
 			case "content_block_delta":
 				if ev.Event.Delta.Text != "" || ev.Event.Delta.Thinking != "" || ev.Event.Delta.PartialJSON != "" {
@@ -2699,7 +2698,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 				text := n.appendDeltaLocked(p, ev.Event.Delta.Text)
 				p.mu.Unlock()
 				if text != "" {
-					n.emitDelta(p.id, text)
+					n.emitLive(p, text)
 				}
 			case "message_delta":
 				if ev.Event.Delta.StopReason != "" {
@@ -2715,7 +2714,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 				text := p.partial.String()
 				p.deltaSent = text
 				p.mu.Unlock()
-				n.emitDelta(p.id, text)
+				n.emitLive(p, text)
 			}
 		case "assistant":
 			p.work.Message(line, time.Now())
@@ -2783,14 +2782,14 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 			if unanswered != "" {
 				n.logger.Printf("assistant %s: %s", short(p.id), unanswered)
 			}
-			n.clearAssistantExitError(p.id)
+			n.clearExitErrorBy(p)
 			if contextTokens > 0 {
 				n.recordIdleCompactionContext(p.id, contextTokens)
 			}
 			if changed {
 				n.logger.Printf("assistant %s: the model's window is %d tokens, idle compaction at %d", p.id[:8], window, idleAt)
 			}
-			if reportCompaction { // /compact ended without a boundary
+			if reportCompaction && !n.successorCompacts(p) { // /compact ended without a boundary
 				var details []string
 				_ = json.Unmarshal(ev.Errors, &details)
 				n.compactionEnded(p.id, compactFailure(compactLang, compactCanceled, ev.IsError, ev.Result, details...))
@@ -2798,7 +2797,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 			if f, err := n.file(p.id); err == nil {
 				n.refresh(p.id, f)
 			}
-			n.emitDelta(p.id, "")
+			n.emitLive(p, "")
 			if !recovering {
 				if reportsTurns { // it said which turn runs each message (command_lifecycle): the turn's end too
 					turnEnded.Send(n.peer)
@@ -2818,15 +2817,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 	if sc.Err() == nil {
 		p.stdoutDone.Close() // once, however many readers reached an end (a test feeds a started process its lines)
 	}
-	stopUnreadAssistant(p.ownerOr(started).logger, p, short(p.id), sc.Err())
-}
-
-// stopUnreadAssistant stops a process whose stdout the node can no longer read (a line longer than the scanner's
-// buffer: a big image or tool result). Nobody drains its stdout any more, so it would block on its next write and
-// never exit, leaving its conversation busy for good; stopped, its exit watcher cleans up. os.ErrClosed is the pipe
-// closed by cmd.Wait: the process has already exited.
-func stopUnreadAssistant(logger *log.Logger, p *assistantProc, name string, err error) {
-	nodeassistant.StopUnreadAssistant(logger, name, err, w123StartProc{p})
+	nodeassistant.StopUnreadAssistant(p.ownerOr(started).logger, short(p.id), sc.Err(), w123StartProc{p})
 }
 
 // deltaEvery limits session.delta sends to the hub. Each send carries the whole reply so far.
@@ -2866,10 +2857,61 @@ func (n *Node) flushPartial(p *assistantProc) {
 	}
 	p.lastDelta, p.deltaSent = time.Now(), text
 	p.mu.Unlock()
-	n.notifyDelta(p.id, text)
+	n.notifyLive(p, text)
 }
 
-// emitDelta sends a conversation's live text ("" clears it). Sends are serialized (deltaMu) with flushPartial's.
+// emitLive sends p's live text ("" clears it) on the connection its conversation is on now.
+func (n *Node) emitLive(p *assistantProc, text string) {
+	n = p.ownerOr(n)
+	n.deltaMu.Lock()
+	defer n.deltaMu.Unlock()
+	n.notifyLive(p, text)
+}
+
+// notifyLive sends p's live text unless another process has the conversation now (LiveTextOutdated). deltaMu is held
+// from the look at the tables to the send, so what a replacement shows goes after it. Lock order: deltaMu, then n.mu
+// and the keeper's, then, with those released, the holder's own; none of them is held for the send.
+func (n *Node) notifyLive(p *assistantProc, text string) {
+	if !nodeassistant.LiveTextOutdated(n.holderOf(p.id), p, text, (*assistantProc).hasShownText) {
+		n.notifyDelta(p.id, text)
+	}
+}
+
+// holderOf is the process that has conversation id now, nil for none.
+func (n *Node) holderOf(id string) *assistantProc {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	holder := n.processes.Session(id)
+	if k := n.keeper(); holder == nil && k != nil { // n handed its conversations over: the next connection's process
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		holder, _ = k.sessions.Get(id)
+	}
+	return holder
+}
+
+// successorCompacts: another process has p's conversation and compacts it, so the compaction running is not p's to end.
+func (n *Node) successorCompacts(p *assistantProc) bool {
+	holder := n.holderOf(p.id)
+	return holder != nil && holder != p && holder.compactionInProgress()
+}
+
+// clearExitErrorBy forgets the conversation's exit error now that p's turn moves on. A stopped process leaves none of its
+// own (recordAssistantExitError), so what is there when its late output is read is a later process's, and stays.
+func (n *Node) clearExitErrorBy(p *assistantProc) {
+	if !p.stopped.Load() {
+		n.clearAssistantExitError(p.id)
+	}
+}
+
+// hasShownText: some text of p's went out as the conversation's live text, or is about to.
+func (p *assistantProc) hasShownText() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.deltaSent != ""
+}
+
+// emitDelta is emitLive by id, for what no process of n's sends: a terminal's, a remote app-server's, a rewind's clear.
 func (n *Node) emitDelta(id, text string) {
 	n.deltaMu.Lock()
 	defer n.deltaMu.Unlock()

@@ -68,7 +68,7 @@ func (h *Manager) builtinMarketUpgradePolicy(rec extension.MarketRecord, entry *
 			return false
 		}
 	case recordingExtensionID:
-		if !recordingHandoffShape(m) || !old.Record.Granted.Covers(m.Permissions) {
+		if !recordingSlot.Complete(m) || !old.Record.Granted.Covers(m.Permissions) {
 			return false
 		}
 	}

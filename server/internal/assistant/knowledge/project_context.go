@@ -19,7 +19,8 @@ type WorkspaceProvider interface {
 // projectContext builds a new allowlist for each read. Ignore failures and
 // ambiguous duplicate rows, including an older publication beside a rebind.
 func projectContext(ctx context.Context, provider WorkspaceProvider, project string) []kbwire.WorkspaceContext {
-	if provider == nil || project == "" {
+	projectID, err := kbwire.ParseProjectID(project)
+	if provider == nil || err != nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
@@ -35,8 +36,8 @@ func projectContext(ctx context.Context, provider WorkspaceProvider, project str
 	var result []kbwire.WorkspaceContext
 	for _, row := range rows {
 		b := row.Binding
-		if !row.Authorized || b != row.Published || b.ProjectID != kbwire.ProjectID(project) || b.BindingRevision <= 0 ||
-			strings.TrimSpace(string(b.WorkspaceID)) == "" || seen[b.WorkspaceID] != 1 || strings.TrimSpace(row.Brief) == "" {
+		if !row.Authorized || b != row.Published || !b.Valid() || b.ProjectID != projectID ||
+			seen[b.WorkspaceID] != 1 || strings.TrimSpace(row.Brief) == "" {
 			continue
 		}
 		view := kbwire.WorkspaceContext{WorkspaceBinding: b, Brief: row.Brief}
@@ -52,6 +53,8 @@ func projectContext(ctx context.Context, provider WorkspaceProvider, project str
 		}
 		result = append(result, view)
 	}
-	slices.SortFunc(result, func(a, b kbwire.WorkspaceContext) int { return cmp.Compare(a.WorkspaceID, b.WorkspaceID) })
+	slices.SortFunc(result, func(a, b kbwire.WorkspaceContext) int {
+		return cmp.Compare(a.WorkspaceID.String(), b.WorkspaceID.String())
+	})
 	return result
 }

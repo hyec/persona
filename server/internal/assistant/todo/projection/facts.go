@@ -32,6 +32,9 @@ type Facts struct {
 	CanonicalWaitTodo *BlockerTodo                    `json:"-"`
 	StartWait         *assistantwire.TodoWait         `json:"-"`
 	StartQueuedAt     time.Time                       `json:"-"`
+	// StartInFlight reports that this manager process currently has an active session.start launch in flight
+	// for the to-do (before its session has been linked), so projection surfaces working/starting instead of idle/queued.
+	StartInFlight bool `json:"-"`
 	// OrphanReason and OrphanSince: nobody is working on the open to-do, as the manager's orphan watch found (error,
 	// offline, closed or queued), and since when from stored facts; zero when none says (#24266).
 	OrphanReason string     `json:"-"`

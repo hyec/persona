@@ -391,68 +391,68 @@ func (a *app) actPage(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult
 	case strings.HasPrefix(r.Action, actApprove):
 		id, err := ParseProposalID(strings.TrimPrefix(r.Action, actApprove))
 		if err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: err.Error()}
+			return nil, &ext.Error{Code: "invalid", Message: userMessage(err)}
 		}
 		did := DecisionID(fmt.Sprintf("ui_%s_%d", id, a.now().UnixNano()))
 		if _, err := a.executor.Decide(id, DecisionApprove, did, ""); err != nil {
-			return nil, &ext.Error{Code: mapErrorCode(err), Message: err.Error()}
+			return nil, &ext.Error{Code: mapErrorCode(err), Message: userMessage(err)}
 		}
 		st.ShowEvidence = false
 		toast = tr(lang, approved)
 	case strings.HasPrefix(r.Action, actApproveDefer):
 		id, err := ParseProposalID(strings.TrimPrefix(r.Action, actApproveDefer))
 		if err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: err.Error()}
+			return nil, &ext.Error{Code: "invalid", Message: userMessage(err)}
 		}
 		p, err := a.store.Get(id)
 		if err != nil {
-			return nil, &ext.Error{Code: mapErrorCode(err), Message: err.Error()}
+			return nil, &ext.Error{Code: mapErrorCode(err), Message: userMessage(err)}
 		}
 		did := DecisionID(fmt.Sprintf("ui_defer_%s_%d", id, a.now().UnixNano()))
 		if _, err := a.executor.Decide(id, DecisionApprove, did, p.Note); err != nil {
-			return nil, &ext.Error{Code: mapErrorCode(err), Message: err.Error()}
+			return nil, &ext.Error{Code: mapErrorCode(err), Message: userMessage(err)}
 		}
 		st.Tab = "deck"
 		toast = tr(lang, approved)
 	case strings.HasPrefix(r.Action, actReject):
 		id, err := ParseProposalID(strings.TrimPrefix(r.Action, actReject))
 		if err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: err.Error()}
+			return nil, &ext.Error{Code: "invalid", Message: userMessage(err)}
 		}
 		did := DecisionID(fmt.Sprintf("ui_%s_%d", id, a.now().UnixNano()))
 		if _, err := a.executor.Decide(id, DecisionReject, did, ""); err != nil {
-			return nil, &ext.Error{Code: mapErrorCode(err), Message: err.Error()}
+			return nil, &ext.Error{Code: mapErrorCode(err), Message: userMessage(err)}
 		}
 		st.ShowEvidence = false
 		toast = tr(lang, txToastRejected)
 	case strings.HasPrefix(r.Action, actDefer):
 		id, err := ParseProposalID(strings.TrimPrefix(r.Action, actDefer))
 		if err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: err.Error()}
+			return nil, &ext.Error{Code: "invalid", Message: userMessage(err)}
 		}
 		did := DecisionID(fmt.Sprintf("ui_%s_%d", id, a.now().UnixNano()))
 		if _, err := a.executor.Decide(id, DecisionDefer, did, r.Values["note"]); err != nil {
-			return nil, &ext.Error{Code: mapErrorCode(err), Message: err.Error()}
+			return nil, &ext.Error{Code: mapErrorCode(err), Message: userMessage(err)}
 		}
 		st.ShowEvidence = false
 		toast = tr(lang, txToastDeferred)
 	case strings.HasPrefix(r.Action, actUndo):
 		id, err := ParseProposalID(strings.TrimPrefix(r.Action, actUndo))
 		if err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: err.Error()}
+			return nil, &ext.Error{Code: "invalid", Message: userMessage(err)}
 		}
 		if _, err := a.executor.Undo(id); err != nil {
-			return nil, &ext.Error{Code: mapErrorCode(err), Message: err.Error()}
+			return nil, &ext.Error{Code: mapErrorCode(err), Message: userMessage(err)}
 		}
 		st.Tab = "deck"
 		toast = tr(lang, txToastUndone)
 	case strings.HasPrefix(r.Action, actRequeue):
 		id, err := ParseProposalID(strings.TrimPrefix(r.Action, actRequeue))
 		if err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: err.Error()}
+			return nil, &ext.Error{Code: "invalid", Message: userMessage(err)}
 		}
 		if _, err := a.executor.Requeue(id); err != nil {
-			return nil, &ext.Error{Code: mapErrorCode(err), Message: err.Error()}
+			return nil, &ext.Error{Code: mapErrorCode(err), Message: userMessage(err)}
 		}
 		st.Tab = "deck"
 		toast = tr(lang, txToastRequeued)

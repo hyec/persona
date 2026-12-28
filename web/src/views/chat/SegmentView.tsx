@@ -300,7 +300,7 @@ export function UserBubble({ msg, mid, sid, lineId, pending, sendState, dimmed, 
         {(switcher || pinned) && (
           <div className="flex items-center justify-end gap-2">
             {switcher}
-            {pinned && <span className="text-[11px] text-ink-3 tabular-nums" data-latest-time>{clock(msg.ts)}</span>}
+            {pinned && <span className="text-[11px] text-ink-3 tabular-nums select-none" data-latest-time>{clock(msg.ts)}</span>}
           </div>
         )}
         {delivery}
@@ -396,7 +396,7 @@ function ChannelSource({ clientMsgId, openedBy }: { clientMsgId?: string; opened
   const [name, setName] = useState<string>();
   if (!via && openedBy) {
     return (
-      <span data-opened-by={openedBy.origin} className="flex items-center gap-1.5 whitespace-nowrap text-[11px] text-ink-3">
+      <span data-opened-by={openedBy.origin} className="flex items-center gap-1.5 whitespace-nowrap text-[11px] text-ink-3 select-none">
         <OriginMark origin={openedBy.origin} size={14} decorative session={openedBy} onName={setName} />
         {openerFrom(openedBy.origin, name)}
       </span>
@@ -404,7 +404,7 @@ function ChannelSource({ clientMsgId, openedBy }: { clientMsgId?: string; opened
   }
   if (!via) return null;
   return (
-    <span className="flex items-center gap-1.5 whitespace-nowrap text-[11px] text-ink-3">
+    <span className="flex items-center gap-1.5 whitespace-nowrap text-[11px] text-ink-3 select-none">
       <ChannelMark c={via} size={14} />
       {t("chat-segmentview.from", { name: via.name })}
     </span>
@@ -750,14 +750,13 @@ export const SegmentView = memo(function SegmentView({
           : isLoopTick(seg.user) ? <LoopTick msg={seg.user} />
           : <UserBubble msg={seg.user} mid={mid} sid={sid} lineId={resolvedLineId} turnLive={(live || seg.turnWaiting === true) && !seg.steps.length && !seg.answer} />))}
       {rewindHere}
-      {processBlocks.turnMemoryPlacement === "unset" && turnMemoryNode}
       {/* the reply below came from another model than the one before it (cindy: after the message that started it) */}
       {/* a Persona conversation's upstream refusal says why on this line, its notice drawing nothing (#23233) */}
       {seg.modelChange?.refusal && <ModelChangeDivider from={seg.modelChange.from} to={seg.modelChange.to} refusal={seg.modelChange.refusal} />}
       {live && <Fragment key="before-words">{beforeWords}</Fragment>}
       {messageStream[MESSAGE_PROCESS_BLOCKS_REGION](processBlocks, extras, (blockId) => {
         if (blockId === MESSAGE_TURN_MEMORY) {
-          return processBlocks.turnMemoryPlacement === "pinned" ? turnMemoryNode : null;
+          return turnMemoryNode;
         }
         if (blockId === MESSAGE_THINKING_BLOCK) {
           if (thinkingNodes.length === 0) return null;

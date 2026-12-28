@@ -15,12 +15,28 @@ import (
 )
 
 type fakeClient struct {
+	appID         string
+	domain        string
 	mu            sync.Mutex
 	messageCalls  []string
 	messageBudget []time.Duration
 	messageFn     func(ctx context.Context, messageID string) ([]botcard.Item, error)
 	userNameCalls []string
 	userNameFn    func(ctx context.Context, openID string) (string, error)
+}
+
+func (f *fakeClient) AppID() string {
+	if f.appID != "" {
+		return f.appID
+	}
+	return "cli_test"
+}
+
+func (f *fakeClient) Domain() string {
+	if f.domain != "" {
+		return f.domain
+	}
+	return "https://open.feishu.cn"
 }
 
 func (f *fakeClient) Message(ctx context.Context, messageID string) ([]botcard.Item, error) {
@@ -432,4 +448,335 @@ func TestNameCacheBoundsAndLocalizedFallback(t *testing.T) {
 			t.Fatalf("expected negative cache hit across language switches, got %d calls", calls)
 		}
 	})
+}
+
+func TestPostAwaitAllowedReconnectAndFailClosed(t *testing.T) {
+	orig := &fakeClient{appID: "cli_app_a", domain: "https://open.feishu.cn"}
+	sameAppReconnected := &fakeClient{appID: "cli_app_a", domain: "https://open.feishu.cn"}
+	otherApp := &fakeClient{appID: "cli_app_b", domain: "https://open.feishu.cn"}
+	otherDomain := &fakeClient{appID: "cli_app_a", domain: "https://open.larksuite.com"}
+	queuedRef := NewMessageRef(orig, "ou_owner", "oc_topic", "om_1")
+
+	cases := []struct {
+		name           string
+		hasQueued      bool
+		queuedRecalled bool
+		canceled       bool
+		current        ClientIdentity
+		owner          string
+		chatID         string
+		msgID          string
+		want           bool
+	}{
+		{
+			name:      "same_pointer_live",
+			hasQueued: true, current: orig, owner: "ou_owner", chatID: "oc_topic", msgID: "om_1", want: true,
+		},
+		{
+			name:      "same_app_reconnect_new_client_instance_live",
+			hasQueued: true, current: sameAppReconnected, owner: "ou_owner", chatID: "oc_topic", msgID: "om_1", want: true,
+		},
+		{
+			name:      "same_app_reconnect_untracked_pairing_or_guest",
+			hasQueued: false, current: sameAppReconnected, owner: "", chatID: "oc_p2p", msgID: "om_pair", want: true,
+		},
+		{
+			name:      "cross_app_switch_tracked_fail_closed",
+			hasQueued: true, current: otherApp, owner: "ou_owner", chatID: "oc_topic", msgID: "om_1", want: false,
+		},
+		{
+			name:      "cross_domain_switch_tracked_fail_closed",
+			hasQueued: true, current: otherDomain, owner: "ou_owner", chatID: "oc_topic", msgID: "om_1", want: false,
+		},
+		{
+			name:      "cross_app_switch_untracked_fail_closed",
+			hasQueued: false, current: otherApp, owner: "ou_owner", chatID: "oc_topic", msgID: "om_1", want: false,
+		},
+		{
+			name:      "bot_disabled_nil_client_tracked_fail_closed",
+			hasQueued: true, current: nil, owner: "ou_owner", chatID: "oc_topic", msgID: "om_1", want: false,
+		},
+		{
+			name:      "bot_disabled_nil_client_untracked_fail_closed",
+			hasQueued: false, current: nil, owner: "ou_owner", chatID: "oc_topic", msgID: "om_1", want: false,
+		},
+		{
+			name:      "owner_unpaired_tracked_fail_closed",
+			hasQueued: true, current: sameAppReconnected, owner: "", chatID: "oc_topic", msgID: "om_1", want: false,
+		},
+		{
+			name:      "owner_changed_tracked_fail_closed",
+			hasQueued: true, current: sameAppReconnected, owner: "ou_other", chatID: "oc_topic", msgID: "om_1", want: false,
+		},
+		{
+			name:      "recalled_during_await_blocked",
+			hasQueued: true, queuedRecalled: true, current: sameAppReconnected, owner: "ou_owner", chatID: "oc_topic", msgID: "om_1", want: false,
+		},
+		{
+			name:      "canceled_in_recent_blocked",
+			hasQueued: true, canceled: true, current: sameAppReconnected, owner: "ou_owner", chatID: "oc_topic", msgID: "om_1", want: false,
+		},
+		{
+			name:      "empty_message_id_fail_closed",
+			hasQueued: true, current: sameAppReconnected, owner: "ou_owner", chatID: "oc_topic", msgID: "", want: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := PostAwaitAllowed(tc.hasQueued, tc.queuedRecalled, tc.canceled, queuedRef, tc.current, orig, tc.owner, tc.chatID, tc.msgID)
+			if got != tc.want {
+				t.Fatalf("PostAwaitAllowed(%s) = %t, want %t", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestShouldQueueOwnerMessageAndTopLevelTopicsCommands(t *testing.T) {
+	makeGroupText := func(text string) botcard.MessageEvent {
+		var ev botcard.MessageEvent
+		ev.Sender.SenderType = "user"
+		ev.Message.ChatType = "group"
+		ev.Message.ChatID = "oc_topic"
+		ev.Message.MessageID = "om_cmd"
+		ev.Message.MessageType = "text"
+		ev.Message.Content = botcard.TextContent(text)
+		return ev
+	}
+	makeGroupPost := func(rawPost string) botcard.MessageEvent {
+		ev := makeGroupText("")
+		ev.Message.MessageType = "post"
+		ev.Message.Content = rawPost
+		return ev
+	}
+
+	positive := []struct {
+		name      string
+		ev        botcard.MessageEvent
+		botOpenID string
+	}{
+		{name: "top_level_topics_bare", ev: makeGroupText("/topics"), botOpenID: "ou_bot"},
+		{name: "top_level_topics_on", ev: makeGroupText("/topics on"), botOpenID: "ou_bot"},
+		{name: "top_level_topics_off", ev: makeGroupText("/topics off"), botOpenID: "ou_bot"},
+		{name: "top_level_topics_home", ev: makeGroupText("/topics home"), botOpenID: "ou_bot"},
+		{name: "top_level_topics_space_bind", ev: makeGroupText("/topics space health"), botOpenID: "ou_bot"},
+		{name: "top_level_topics_space_clear", ev: makeGroupText("/topics space off"), botOpenID: "ou_bot"},
+		{name: "top_level_fullwidth_slash_off", ev: makeGroupText("／topics off"), botOpenID: "ou_bot"}, // i18n-ignore: command fixture
+		{name: "top_level_zh_off", ev: makeGroupText("/话题群 关"), botOpenID: "ou_bot"},                   // i18n-ignore: command fixture
+		{name: "top_level_zh_home", ev: makeGroupText("/话题群 主群"), botOpenID: "ou_bot"},                 // i18n-ignore: command fixture
+		{name: "top_level_zh_space", ev: makeGroupText("/话题群 空间 demo"), botOpenID: "ou_bot"},           // i18n-ignore: command fixture
+		{name: "top_level_post_topics_off", ev: makeGroupPost(`{"content":[[{"tag":"text","text":"/topics off"}]]}`), botOpenID: "ou_bot"},
+		{name: "top_level_post_localized_topics_off", ev: makeGroupPost(`{"zh_cn":{"content":[[{"tag":"text","text":"/topics off"}]]}}`), botOpenID: "ou_bot"},
+		{name: "top_level_topics_off_with_uncached_bot_id", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("@_user_1 /topics off")
+			ev.Message.Mentions = []botcard.Mention{{Key: "@_user_1", Name: "Persona"}}
+			return ev
+		}(), botOpenID: ""},
+		{name: "p2p_ordinary_text", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("hello")
+			ev.Message.ChatType = "p2p"
+			return ev
+		}(), botOpenID: "ou_bot"},
+		{name: "threaded_ordinary_text", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("hello in thread")
+			ev.Message.ThreadID = "omt_1"
+			return ev
+		}(), botOpenID: "ou_bot"},
+		{name: "top_level_mentioned_ordinary_text", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("@_user_1 hello")
+			ev.Message.Mentions = []botcard.Mention{{Key: "@_user_1", Name: "Persona", ID: botcard.UserID{OpenID: "ou_bot"}}}
+			return ev
+		}(), botOpenID: "ou_bot"},
+	}
+
+	for _, tc := range positive {
+		t.Run("queue_"+tc.name, func(t *testing.T) {
+			if !ShouldQueueOwnerMessage(tc.ev, tc.botOpenID, true) {
+				t.Fatalf("ShouldQueueOwnerMessage(%s) = false, want true", tc.name)
+			}
+		})
+	}
+
+	negative := []struct {
+		name        string
+		ev          botcard.MessageEvent
+		chatAllowed bool
+	}{
+		{name: "ordinary_unmentioned_top_level_text", ev: makeGroupText("just chatting"), chatAllowed: true},
+		{name: "unknown_topics_subcommand", ev: makeGroupText("/topics status"), chatAllowed: true},
+		{name: "incomplete_topics_space", ev: makeGroupText("/topics space"), chatAllowed: true},
+		{name: "too_many_topics_args", ev: makeGroupText("/topics space a b"), chatAllowed: true},
+		{name: "unlisted_group_topics_off", ev: makeGroupText("/topics off"), chatAllowed: false},
+		{name: "non_user_sender_topics_off", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("/topics off")
+			ev.Sender.SenderType = "app"
+			return ev
+		}(), chatAllowed: true},
+		{name: "image_message", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("/topics off")
+			ev.Message.MessageType = "image"
+			return ev
+		}(), chatAllowed: true},
+		{name: "merge_forward_message", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("/topics off")
+			ev.Message.MessageType = "merge_forward"
+			return ev
+		}(), chatAllowed: true},
+	}
+
+	for _, tc := range negative {
+		t.Run("skip_"+tc.name, func(t *testing.T) {
+			if ShouldQueueOwnerMessage(tc.ev, "ou_bot", tc.chatAllowed) {
+				t.Fatalf("ShouldQueueOwnerMessage(%s) = true, want false", tc.name)
+			}
+		})
+	}
+}
+
+func TestVerifyInboundGateSameAppReconnectAndTopLevelTopicsOffRecall(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+
+	t.Run("same_app_reconnect_preserves_live_message_and_refreshes_client", func(t *testing.T) {
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		oldClient := &fakeClient{
+			appID:  "cli_same",
+			domain: "https://open.feishu.cn",
+			messageFn: func(_ context.Context, messageID string) ([]botcard.Item, error) {
+				close(entered)
+				<-release
+				return []botcard.Item{{MessageID: messageID, Deleted: false}}, nil
+			},
+		}
+		newClient := &fakeClient{appID: "cli_same", domain: "https://open.feishu.cn"}
+
+		var mu sync.Mutex
+		currentClient := oldClient
+		activeClient := oldClient
+		queuedRef := NewMessageRef(oldClient, "ou_me", "oc_topic", "om_live_reconnect")
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			<-entered
+			mu.Lock()
+			currentClient = newClient
+			mu.Unlock()
+			close(release)
+		}()
+
+		ev := makeEvent("om_live_reconnect", strconv.FormatInt(now.Add(-2*time.Minute).UnixMilli(), 10))
+		ev.Message.ChatID = "oc_topic"
+		proceed := VerifyInboundGate(context.Background(), activeClient, ev, now, time.Second, nil, func(apiRecalled bool) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			if apiRecalled {
+				return false
+			}
+			if !PostAwaitAllowed(true, false, false, queuedRef, currentClient, activeClient, "ou_me", ev.Message.ChatID, ev.Message.MessageID) {
+				return false
+			}
+			activeClient = currentClient
+			return true
+		})
+		<-done
+
+		if !proceed {
+			t.Fatal("same-app reconnect dropped live message")
+		}
+		if activeClient != newClient {
+			t.Fatal("active client was not refreshed to the reconnected same-app client")
+		}
+	})
+
+	for _, msgType := range []string{"text", "post"} {
+		t.Run("unmentioned_top_level_topics_off_recalled_during_await_"+msgType, func(t *testing.T) {
+			var ev botcard.MessageEvent
+			ev.Sender.SenderType = "user"
+			ev.Sender.SenderID.OpenID = "ou_me"
+			ev.Message.ChatType = "group"
+			ev.Message.ChatID = "oc_topic"
+			ev.Message.MessageID = "om_top_topics_off_" + msgType
+			ev.Message.MessageType = msgType
+			ev.Message.CreateTime = strconv.FormatInt(now.Add(-2*time.Minute).UnixMilli(), 10)
+			if msgType == "text" {
+				ev.Message.Content = botcard.TextContent("/topics off")
+			} else {
+				ev.Message.Content = `{"content":[[{"tag":"text","text":"/topics off"}]]}`
+			}
+
+			if !ShouldQueueOwnerMessage(ev, "ou_bot", true) {
+				t.Fatalf("top-level unmentioned /topics off (%s) was not queued for recall tracking", msgType)
+			}
+
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			oldClient := &fakeClient{
+				appID:  "cli_same",
+				domain: "https://open.feishu.cn",
+				messageFn: func(_ context.Context, _ string) ([]botcard.Item, error) {
+					close(entered)
+					<-release
+					return nil, &botcard.APIError{Op: "read message", Code: 500, Msg: "temporary outage"}
+				},
+			}
+			newClient := &fakeClient{appID: "cli_same", domain: "https://open.feishu.cn"}
+
+			var mu sync.Mutex
+			currentClient := oldClient
+			queuedRef := NewMessageRef(oldClient, "ou_me", ev.Message.ChatID, ev.Message.MessageID)
+			queuedRecalled := false
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				<-entered
+				mu.Lock()
+				// Even across a same-app reconnect during await, a recall on the new client matches queuedRef.
+				currentClient = newClient
+				if NewMessageRef(currentClient, "ou_me", ev.Message.ChatID, ev.Message.MessageID) == queuedRef {
+					queuedRecalled = true
+				}
+				mu.Unlock()
+				close(release)
+			}()
+
+			proceed := VerifyInboundGate(context.Background(), oldClient, ev, now, time.Second, nil, func(apiRecalled bool) bool {
+				mu.Lock()
+				defer mu.Unlock()
+				if apiRecalled {
+					queuedRecalled = true
+					return false
+				}
+				return PostAwaitAllowed(true, queuedRecalled, false, queuedRef, currentClient, oldClient, "ou_me", ev.Message.ChatID, ev.Message.MessageID)
+			})
+			<-done
+
+			if proceed {
+				t.Fatalf("recalled top-level /topics off (%s) proceeded after fail-open API await", msgType)
+			}
+		})
+	}
+}
+
+func TestMessageInOtherContext(t *testing.T) {
+	cA := &fakeClient{appID: "cli_a", domain: "https://open.feishu.cn"}
+	cB := &fakeClient{appID: "cli_b", domain: "https://open.feishu.cn"}
+	ref1 := NewMessageRef(cA, "ou_me", "oc_topic", "om_1")
+	refOtherChat := NewMessageRef(cA, "ou_me", "oc_p2p", "om_1")
+	refOtherApp := NewMessageRef(cB, "ou_me", "oc_topic", "om_1")
+
+	m := map[MessageRef]bool{ref1: true}
+	if MessageInOtherContext(m, ref1) {
+		t.Fatal("same ref reported as other context")
+	}
+	if !MessageInOtherContext(m, refOtherChat) {
+		t.Fatal("same message id in another chat not detected as other context")
+	}
+	if !MessageInOtherContext(m, refOtherApp) {
+		t.Fatal("same message id in another app not detected as other context")
+	}
+	if MessageInOtherContext(m, NewMessageRef(cA, "ou_me", "oc_p2p", "om_2")) {
+		t.Fatal("different message id reported as other context")
+	}
 }

@@ -297,11 +297,15 @@ func (s *IMAP) WithConnTimeoutRetry(ctx context.Context, a *MailAccount, op stri
 			}
 			step = ""
 			// A try past its time or given up on closed the connection itself: that is no news about the server.
-			// Intentional size-limit aborts (not requesting a fallback reconnect) also close the connection
-			// without retrying or masking the error as UnreachableError.
+			// Intentional size-limit aborts (not requesting a fallback reconnect) and deterministic UIDVALIDITY
+			// conflicts also must not retry or mask the error as UnreachableError.
 			var fallback *reconnectForFallback
 			isFallback := errors.As(err, &fallback)
-			if !errors.Is(err, ErrTimedOut) && (!errors.Is(err, ErrMessageTooLarge) || isFallback) && ctx.Err() == nil && ConnEnded(c, err) {
+			if errors.Is(err, ErrUIDValidityChanged) {
+				if ConnEnded(c, err) {
+					why = s.Discard(a.ID.String(), c)
+				}
+			} else if !errors.Is(err, ErrTimedOut) && (!errors.Is(err, ErrMessageTooLarge) || isFallback) && ctx.Err() == nil && ConnEnded(c, err) {
 				why = s.Discard(a.ID.String(), c)
 				retryable = true
 				lost = !errors.Is(err, ErrMessageTooLarge)

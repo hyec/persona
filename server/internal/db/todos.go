@@ -1147,9 +1147,9 @@ func (d *DB) FailTodoForPlanTask(ctx context.Context, id, startError string, at 
 	return row, err
 }
 
-func checkPlanTaskSettlementTx(ctx context.Context, tx pgx.Tx, planID string, index int, todoID, attemptKey string, run *TodoRun) error {
+func checkPlanTaskSettlementTx(ctx context.Context, tx pgx.Tx, planID string, index int, todoID, attemptKey string, run *TodoRun) (bool, error) {
 	if planID == "" {
-		return nil
+		return false, nil
 	}
 	var state string
 	var raw json.RawMessage
@@ -1158,14 +1158,83 @@ func checkPlanTaskSettlementTx(ctx context.Context, tx pgx.Tx, planID string, in
 		// A missing plan supersedes only a keyed attempt (startAttemptSuperseded): an unkeyed start has no newer
 		// attempt that could settle its to-do, so its definite failure or its link must still land.
 		if attemptKey == "" {
-			return nil
+			return false, nil
 		}
-		return ErrStartAttemptSuperseded
+		return false, ErrStartAttemptSuperseded
 	}
+	if err != nil {
+		return false, err
+	}
+	if err := checkPlanTaskSettlementRaw(state, index, raw, todoID, attemptKey, run); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// rebindPlanTaskRunTx persists the advanced TodoRun on the already-locked started plan task in the
+// same transaction as start_failed -> running recovery so follow-up settlement guards stay aligned.
+func rebindPlanTaskRunTx(ctx context.Context, tx pgx.Tx, planID string, index int, todoID string, run TodoRun) error {
+	raw, err := json.Marshal(run)
 	if err != nil {
 		return err
 	}
-	return checkPlanTaskSettlementRaw(state, index, raw, todoID, attemptKey, run)
+	tag, err := tx.Exec(ctx, `UPDATE task_plans
+		SET tasks = jsonb_set(tasks, ARRAY[$2::integer::text], (tasks->$2::integer) || jsonb_build_object('todo_run', $3::jsonb)),
+			updated_at = clock_timestamp()
+		WHERE id = $1 AND state = 'started' AND tasks->$2::integer->>'todo_id' = $4`,
+		planID, index, raw, todoID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrStartAttemptSuperseded
+	}
+	return nil
+}
+
+// settleRecoveredTodoPlansTx aligns started task plans referencing todoID at priorRun in the same
+// transaction as delayed creation-id start_failed -> running recovery. Matching entries rebind to
+// committedRun and drop stale launch-attempt, queue, and error fields so a late RPC return or
+// queue sweep never observes a run/attempt mismatch.
+func settleRecoveredTodoPlansTx(ctx context.Context, tx pgx.Tx, todoID string, priorRun, committedRun TodoRun) error {
+	priorRaw, err := json.Marshal(priorRun)
+	if err != nil {
+		return err
+	}
+	nextRaw, err := json.Marshal(committedRun)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `SELECT id FROM task_plans
+		WHERE state = 'started' AND jsonb_typeof(tasks) = 'array'
+		  AND tasks @> jsonb_build_array(jsonb_build_object('todo_id', $1::text))
+		ORDER BY id FOR UPDATE`, todoID)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE task_plans p SET tasks = next.tasks,
+			has_queue = COALESCE(jsonb_path_exists(next.tasks, '$[*].queue ? (@.type() == "object")'), false),
+			updated_at = clock_timestamp()
+		FROM (
+			SELECT p2.id, jsonb_agg(
+				CASE
+					WHEN e->>'todo_id' = $1 AND e->'todo_run' = $2::jsonb THEN
+						(e - ARRAY['queue','start_attempt','start_op_id','dispatch_action_key','error','error_code','error_args','retry_with','workspace_error'])
+						|| jsonb_build_object('todo_run', $3::jsonb)
+					ELSE e
+				END ORDER BY o
+			) AS tasks
+			FROM task_plans p2
+			JOIN LATERAL jsonb_array_elements(p2.tasks) WITH ORDINALITY AS a(e, o) ON true
+			WHERE p2.id = ANY($4::text[])
+			GROUP BY p2.id
+		) next WHERE p.id = next.id AND p.tasks IS DISTINCT FROM next.tasks`,
+		todoID, priorRaw, nextRaw, ids)
+	return err
 }
 
 func checkPlanTaskSettlementRaw(state string, index int, raw json.RawMessage, todoID, attemptKey string, run *TodoRun) error {
@@ -1206,7 +1275,7 @@ func (d *DB) failTodoTx(ctx context.Context, tx pgx.Tx, id, startError string, a
 		}
 	}
 	if settlement != nil {
-		if err := checkPlanTaskSettlementTx(ctx, tx, settlement.planID, settlement.index, id, settlement.attemptKey, run); err != nil {
+		if _, err := checkPlanTaskSettlementTx(ctx, tx, settlement.planID, settlement.index, id, settlement.attemptKey, run); err != nil {
 			return nil, err
 		}
 	}
@@ -1872,6 +1941,8 @@ func (d *DB) autoLinkTodoAgent(ctx context.Context, todoID, machineID, sessionID
 	var releasedTodoIDs []string
 	alreadyLinked := errors.New("todo agent link already exists")
 	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		inserted = false
+		releasedTodoIDs = nil
 		targetDoneAt, err := lockTodoAgentMembership(ctx, tx, todoID, machineID, sessionID)
 		if err != nil {
 			return err
@@ -1945,7 +2016,17 @@ func (d *DB) autoLinkTodoAgent(ctx context.Context, todoID, machineID, sessionID
 		if err := checkDispatchLink(ctx, tx, todoID, machineID, sessionID); err != nil {
 			return err
 		}
-		return d.linkTodoRunTx(ctx, tx, todoID, startError, linkedAt, run, source == "assistant_start", false)
+		committedRun, err := d.linkTodoRunTx(ctx, tx, todoID, startError, linkedAt, run, source == "assistant_start", false, allowDone && source == "assistant_start" && startError == "")
+		if err != nil {
+			return err
+		}
+		if committedRun != nil {
+			priorRun := TodoRun{ReopenEpoch: committedRun.ReopenEpoch, RunEpoch: committedRun.RunEpoch - 1}
+			if err := settleRecoveredTodoPlansTx(ctx, tx, todoID, priorRun, *committedRun); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if errors.Is(err, alreadyLinked) {
 		return false, nil, nil
@@ -1993,23 +2074,42 @@ func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, ses
 	}
 	defer conn.Release()
 
+	var expected *TodoRun
+	if len(runs) > 0 {
+		expected = runs[0]
+	}
 	var releasedTodoIDs []string
+	var committedRun *TodoRun
 	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		releasedTodoIDs = nil
+		committedRun = nil
 		targetDoneAt, err := lockTodoAgentMembership(ctx, tx, todoID, machineID, sessionID)
 		if err != nil {
 			return err
 		}
-		var expected *TodoRun
-		if len(runs) > 0 {
-			expected = runs[0]
-		}
+		var planLocked bool
 		if settlement != nil {
-			if err := checkPlanTaskSettlementTx(ctx, tx, settlement.planID, settlement.index, todoID, settlement.attemptKey, expected); err != nil {
+			planLocked, err = checkPlanTaskSettlementTx(ctx, tx, settlement.planID, settlement.index, todoID, settlement.attemptKey, expected)
+			if err != nil {
 				return err
 			}
 		}
+		recoverStartFailed := settlement != nil && !allowDone && startError == ""
 		if targetDoneAt != nil && !allowDone {
-			return ErrTodoCompleted
+			if !recoverStartFailed {
+				return ErrTodoCompleted
+			}
+			edit, err := readTodoStateEdit(ctx, tx, todoID, d.todoState)
+			if err != nil {
+				return err
+			}
+			cancelled, err := edit.row.cancelledFailedStart()
+			if err != nil {
+				return err
+			}
+			if edit.completed() || edit.record.ExecutionState != "start_failed" || cancelled {
+				return ErrTodoCompleted
+			}
 		}
 
 		// Find other active links for this agent and release them.
@@ -2065,10 +2165,22 @@ func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, ses
 		if err := checkDispatchLink(ctx, tx, todoID, machineID, sessionID); err != nil {
 			return err
 		}
-		return d.linkTodoRunTx(ctx, tx, todoID, startError, linkedAt, expected, false, handedOver)
+		committedRun, err = d.linkTodoRunTx(ctx, tx, todoID, startError, linkedAt, expected, false, handedOver, recoverStartFailed)
+		if err != nil {
+			return err
+		}
+		if committedRun != nil && expected != nil && planLocked {
+			if err := rebindPlanTaskRunTx(ctx, tx, settlement.planID, settlement.index, todoID, *committedRun); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if expected != nil && committedRun != nil {
+		*expected = *committedRun
 	}
 	return releasedTodoIDs, nil
 }

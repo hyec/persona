@@ -532,8 +532,19 @@ export function openWaitingSession(session: Session): void {
   } else openAgent(session.machine_id, session.session_id);
 }
 
-export function NeedsYouBody({ item, nested = false, step = false, calmVerify = false, onOpenChat, tray = false }: { item: NeedsYouItem; nested?: boolean; /** A step whose title is not the expanded row's heading. */ step?: boolean; calmVerify?: boolean; onOpenChat?: () => void; /** Drawn by the Needs you tray: a decision offers Later and Don't handle only there (#24222). */ tray?: boolean }) {
+/** The pending cards of a row the hub lists while none of them is the owner's yet. One its supervisor holds is read-only;
+ *  a question the assistant is still looking at can be answered here (lib/supervisor-held.ts). None where the row has a decision, a delivery, a verification or a retry of its own to draw. */
+export function heldCards(item: NeedsYouItem): Interaction[] {
+  if (item.kind !== "task" || !item.held || item.asks.length || item.status === "failed" || item.status === "interrupted") return [];
+  const { todo } = item;
+  return ownerDeliveryApproval(todo) || isDecision(todo) || openAsk(todo) || reviewState(todo) === "user_check" ? [] : item.held;
+}
+
+export function NeedsYouBody({ item: row, nested = false, step = false, calmVerify = false, onOpenChat, tray = false }: { item: NeedsYouItem; nested?: boolean; /** A step whose title is not the expanded row's heading. */ step?: boolean; calmVerify?: boolean; onOpenChat?: () => void; /** Drawn by the Needs you tray: a decision offers Later and Don't handle only there (#24222). */ tray?: boolean }) {
   const rpgIcons = useRpgRoleIcons();
+  // held cards are drawn as the row's asks are: each card itself decides whether it can be answered
+  const held = heldCards(row);
+  const item = held.length && row.kind === "task" ? { ...row, asks: held } : row;
   const rowKey = nested ? undefined : item.key;
   if (item.kind === "plan") return <div><PlanCard plan={item.plan} /><OpenEntry title={t("assistant-tasks.needs_group_another")} onOpen={() => navigate(conversationPage(item.plan.conversation, undefined, item.plan.manager))} /></div>;
   if (item.kind === "message") return <MessageCard item={item.item} />;

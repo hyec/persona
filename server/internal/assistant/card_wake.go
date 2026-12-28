@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
@@ -18,9 +19,7 @@ import (
 	"time"
 )
 
-const (
-	cardWakeTitleQuestionRunes = 120
-)
+const cardWakeTitleQuestionRunes = 120
 
 // cardWake keeps the input the hub sent, keyed by its transcript delivery ID.
 type cardWake struct {
@@ -63,7 +62,7 @@ func (s *Service) cardWakesForRelay(to, delivery string, msg relayMsg) map[strin
 		return nil
 	}
 	signals, _ := decodeDigestSignals(msg.Signals)
-	var wakes map[string]cardWake
+	wakes := make(map[string]cardWake)
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
 	for _, signal := range signals {
@@ -74,9 +73,6 @@ func (s *Service) cardWakesForRelay(to, delivery string, msg relayMsg) map[strin
 			p := s.fleet.interactions[card.ID]
 			if p == nil || p.claimed || p.route == nil || p.route.at() != to || p.route.todo != signal.Todo || (p.ix.Kind != proto.IxQuestion && p.ix.Kind != proto.IxPermission && p.ix.Kind != proto.IxPlan) {
 				continue
-			}
-			if wakes == nil {
-				wakes = make(map[string]cardWake)
 			}
 			src := cardAgentQuestion
 			switch p.ix.Kind {
@@ -115,13 +111,10 @@ func (s *Service) keepCardWakes(ctx context.Context, wakes map[string]cardWake) 
 		}
 		return changed
 	})
-	if err != nil {
-		if errors.Is(err, relay.ErrUnreadable) {
-			return errors.New("the card wake could not be read")
-		}
-		return err
+	if errors.Is(err, relay.ErrUnreadable) {
+		return errors.New("the card wake could not be read")
 	}
-	return nil
+	return err
 }
 
 // retired preserves the identity until expiry so transport reconciliation cannot recreate a handled wake.
@@ -230,12 +223,13 @@ func (s *Service) cardWakeFollowupCopy(ctx context.Context, lang i18n.Lang, mach
 	return title, strings.Join(lines, "\n") + "\n\n" + strings.Join(action, "\n")
 }
 func (s *Service) recoverCardWakes(ctx context.Context, machine string, sess proto.Session) {
-	if missingreply.Stopped(sess) || sess.Status == proto.StatusWorking || sess.Starting || sess.TurnError != "" && sess.TurnErrorKind != proto.TurnErrorNoOutput || backgroundRunning(sess) || len(sess.Queued) > 0 {
+	failed := sess.TurnError != "" && sess.TurnErrorKind != proto.TurnErrorNoOutput
+	if missingreply.Stopped(sess) || sess.Status == proto.StatusWorking || sess.Starting || backgroundRunning(sess) ||
+		len(sess.Queued) > 0 || failed && (sess.TurnErrorResumes || sess.Status == proto.StatusBlocked) {
 		return
 	}
-	recipient := sess.SessionID
-	to := recipient
-	if base, ok := s.backgroundForkBase(ctx, machine, recipient); ok {
+	to := sess.SessionID
+	if base, ok := s.backgroundForkBase(ctx, machine, to); ok {
 		to = base
 	}
 	b := &s.relays
@@ -244,7 +238,7 @@ func (s *Service) recoverCardWakes(ctx context.Context, machine string, sess pro
 	defer b.cardWakeActions.release(to)
 	wakes := map[string]cardWake{}
 	ready := s.cardWakeOutbox().Read(ctx, func(queues map[string][]relayMsg, entries map[string]cardWake) {
-		if len(entries) == 0 || len(queues[to]) > 0 || recipient != to && len(queues[recipient]) > 0 {
+		if len(entries) == 0 || len(queues[to]) > 0 || sess.SessionID != to && len(queues[sess.SessionID]) > 0 {
 			return
 		}
 		for id, wake := range entries {
@@ -260,21 +254,20 @@ func (s *Service) recoverCardWakes(ctx context.Context, machine string, sess pro
 	defer cancel()
 	var page struct{ Items []proto.Item }
 	if err := s.historySource(ctx, machine, DeviceSessionItems, map[string]any{
-		"session_id": recipient, "turns": 3, "lazy_images": true}, &page); err != nil || len(page.Items) >= handoffTurnMost {
+		"session_id": sess.SessionID, "turns": 3, "lazy_images": true}, &page); err != nil || len(page.Items) >= handoffTurnMost {
 		return
 	}
-	turns := cardpolicy.CardWakeTurns(page.Items)
+	turns, latest := cardpolicy.CardWakeTurns(page.Items)
 	for id, wake := range wakes {
-		delivery := wake.Delivery
-		if delivery == "" {
-			delivery = id
-		}
+		delivery, msg := cmp.Or(wake.Delivery, id), wake.Msg
 		turn, delivered := turns[delivery]
-		if !delivered || len(turn) == 0 && sess.TurnErrorKind != proto.TurnErrorNoOutput {
+		if !delivered || failed && (delivery != latest || msg.Owner || msg.CardRouted || msg.Tool != cardAgentPermission) {
 			continue
 		}
-		msg := wake.Msg
-		if channel.Stopped(turn) != "" {
+		if len(turn) == 0 && !failed && sess.TurnErrorKind != proto.TurnErrorNoOutput {
+			continue
+		}
+		if !failed && channel.Stopped(turn) != "" {
 			s.finishCardWake(ctx, id, wake, nil)
 			continue
 		}
@@ -290,13 +283,19 @@ func (s *Service) recoverCardWakes(ctx context.Context, machine string, sess pro
 		if !msg.Owner {
 			s.fleet.mu.Lock()
 			p := s.fleet.interactions[msg.Card]
-			pending := msg.pendingCardWakeAt(p, to, time.Now())
-			if pending {
+			now := time.Now()
+			pending := msg.pendingCardWakeAt(p, to, now)
+			release := pending && failed && p.route.unattended && p.route.delivered
+			if release {
+				p.route.standaloneUntil = now // askTick restores app controls without a push
+			} else if pending {
 				todo = p.route.todo
 			}
 			s.fleet.mu.Unlock()
-			if !pending {
+			if !pending || release {
 				s.finishCardWake(ctx, id, wake, nil)
+			}
+			if !pending || failed {
 				continue
 			}
 		}

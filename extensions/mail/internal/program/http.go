@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	portable "github.com/nwverse/persona-extensions/extensions/mail/internal/mail"
 	"github.com/nwverse/persona-extensions/extensions/mail/internal/program/internal/i18n"
 )
 
@@ -203,6 +205,7 @@ func writeError(w http.ResponseWriter, status int, err error) {
 	var incomplete *IncompleteSearchError
 	var unreachable *UnreachableError
 	var tooLarge *MessageTooLargeError
+	var validity *UIDValidityError
 	switch {
 	case errors.As(err, &unknown):
 		writeCode(w, status, unknown.Code(), unknown)
@@ -216,6 +219,12 @@ func writeError(w http.ResponseWriter, status int, err error) {
 	case errors.As(err, &tooLarge):
 		writeCode(w, status, tooLarge.Code(), tooLarge)
 		return
+	case errors.As(err, &validity):
+		writeCode(w, status, validity.Code(), validity)
+		return
+	case errors.Is(err, ErrUIDValidityChanged):
+		writeCode(w, status, "mail_uid_validity_changed", err)
+		return
 	}
 	writeJSON(w, status, map[string]string{"error": err.Error()})
 }
@@ -228,6 +237,7 @@ func statusFor(err error) int {
 	var incomplete *IncompleteSearchError
 	var unreachable *UnreachableError
 	var tooLarge *MessageTooLargeError
+	var validity *UIDValidityError
 	switch {
 	case errors.As(err, &unknown):
 		return unknown.HTTPStatus()
@@ -237,6 +247,10 @@ func statusFor(err error) int {
 		return unreachable.HTTPStatus()
 	case errors.As(err, &tooLarge):
 		return tooLarge.HTTPStatus()
+	case errors.As(err, &validity):
+		return validity.HTTPStatus()
+	case errors.Is(err, ErrUIDValidityChanged):
+		return http.StatusConflict
 	case errors.Is(err, ErrMessageTooLarge), errors.Is(err, ErrAttachmentTooLarge):
 		return http.StatusRequestEntityTooLarge
 	case errors.As(err, &ue):
@@ -266,13 +280,54 @@ func (s *Service) fail(w http.ResponseWriter, err error) {
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeBodyOptions(w, r, v, false)
+}
+
+func decodeOptionalBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeBodyOptions(w, r, v, true)
+}
+
+func decodeBodyOptions(w http.ResponseWriter, r *http.Request, v any, allowEmpty bool) bool {
+	if r.Body == nil {
+		if allowEmpty {
+			return true
+		}
+		writeError(w, http.StatusBadRequest, errors.New("invalid JSON body: empty body"))
+		return false
+	}
 	defer r.Body.Close()
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	if err := dec.Decode(v); err != nil {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, errors.New("invalid JSON body: "+err.Error()))
+		return false
+	}
+	if allowEmpty && len(bytes.TrimSpace(raw)) == 0 {
+		return true
+	}
+	if err := portable.DecodeStrictJSON(raw, v, true); err != nil {
 		writeError(w, http.StatusBadRequest, errors.New("invalid JSON body: "+err.Error()))
 		return false
 	}
 	return true
+}
+
+func parseOptionalUIDValidity(q url.Values) (uint32, error) {
+	vals := q["uid_validity"]
+	if len(vals) == 0 {
+		return 0, nil
+	}
+	if len(vals) > 1 {
+		return 0, errors.New("invalid uid_validity")
+	}
+	raw := strings.TrimSpace(vals[0])
+	if raw == "" {
+		return 0, nil
+	}
+	v, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil {
+		return 0, errors.New("invalid uid_validity")
+	}
+	return uint32(v), nil
 }
 
 func (s *Service) handleListAccounts(w http.ResponseWriter, r *http.Request) {
@@ -301,7 +356,7 @@ func (s *Service) handleGoogleStart(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		LoginHint string `json:"login_hint"`
 	}
-	if r.ContentLength != 0 && !decodeBody(w, r, &req) {
+	if !decodeOptionalBody(w, r, &req) {
 		return
 	}
 	start, err := s.StartGoogleOAuth(req.LoginHint)
@@ -356,7 +411,7 @@ func (s *Service) handleMicrosoftStart(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		LoginHint string `json:"login_hint"`
 	}
-	if r.ContentLength != 0 && !decodeBody(w, r, &req) {
+	if !decodeOptionalBody(w, r, &req) {
 		return
 	}
 	start, err := s.StartMicrosoftOAuth(r.Context(), req.LoginHint)
@@ -435,7 +490,12 @@ func (s *Service) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("invalid uid"))
 		return
 	}
-	msg, err := s.GetMessage(r.Context(), r.PathValue("aid"), uint32(uid), r.URL.Query().Get("mailbox"))
+	validity, err := parseOptionalUIDValidity(r.URL.Query())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	msg, err := s.GetMessageWithValidity(r.Context(), r.PathValue("aid"), uint32(uid), r.URL.Query().Get("mailbox"), validity)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -604,9 +664,23 @@ func (s *Service) handleSetFlags(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("invalid uid"))
 		return
 	}
+	qValidity, err := parseOptionalUIDValidity(r.URL.Query())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
 	var req SetFlagsRequest
 	if !decodeBody(w, r, &req) {
 		return
+	}
+	if qValidity != 0 {
+		if req.UIDValidity != 0 && req.UIDValidity != qValidity {
+			writeError(w, http.StatusBadRequest, errors.New("invalid uid_validity: body and query disagree"))
+			return
+		}
+		if req.UIDValidity == 0 {
+			req.UIDValidity = qValidity
+		}
 	}
 	if err := s.SetFlags(r.Context(), r.PathValue("aid"), uint32(uid), req); err != nil {
 		s.fail(w, err)

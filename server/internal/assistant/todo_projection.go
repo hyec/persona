@@ -728,10 +728,12 @@ func (s *Service) todoRunsForRows(ctx context.Context, list []listedTodo) todoRu
 func (s *Service) todoFactsWithRuns(ctx context.Context, list []listedTodo, loc *time.Location, runs todoRunInputs) []projection.Facts {
 	facts := make([]projection.Facts, len(list))
 	guardCtx, received := s.closeGuardInputs(ctx, list)
+	inFlight := todolist.ObserveInFlight(ctx, list, func(r listedTodo) (string, bool) { return r.ID, r.DoneAt == nil && !r.Cancelled() }, s.taskStartInFlight)
 	for i := range list {
 		t := &list[i]
 		linked := hasParkInteractionLink(t.Supervision)
 		facts[i] = projectionFacts(*t, runs.sessions, loc)
+		facts[i].StartInFlight = inFlight[t.ID]
 		s.markCloseBlockers(guardCtx, &facts[i], t.Todo, received)
 		if t.DoneAt != nil && t.StartError == "" {
 			continue

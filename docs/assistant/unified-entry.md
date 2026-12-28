@@ -1372,7 +1372,9 @@ permissions and questions go to its supervising conversation (the main conversat
   marked `delegating` and rings nothing: no push, no bot card, no Persona Link notification. A card the supervisor
   holds (any kind but a question) is not the owner's: the apps count no session that waits only on such cards in Needs
   you (the hub's `supervisor_held` count) and offer no buttons to answer it (2026-11-23, D11 of
-  `docs/plans/plan-derived-counts.md`).
+  `docs/plans/plan-derived-counts.md`). When the hub's projection still lists the task in Needs you, the web row draws
+  the held cards read-only, with the tool and command, instead of an empty row (#45596). A question the assistant is
+  still looking at is `delegating` too but not held: its row says so, and the owner can answer it there.
 - **Unattended Assistant permissions** (#18619): A scheduled run's own conversation and conversations the hub
   opened for inbox work, an Agent handoff or an extension use the same active internal reviewer route. The manager
   uses its persisted conversation origin and scheduled run binding to select candidates, then checks the current

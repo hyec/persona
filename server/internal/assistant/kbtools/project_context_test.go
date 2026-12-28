@@ -15,7 +15,15 @@ type workspaceReader struct{ calls int }
 
 func (r *workspaceReader) WorkspacePublications(context.Context) ([]kbwire.WorkspacePublication, error) {
 	r.calls++
-	b := kbwire.WorkspaceBinding{WorkspaceID: "walk", ProjectID: "park", BindingRevision: 1}
+	ws, err := kbwire.ParseWorkspaceID("walk")
+	if err != nil {
+		return nil, err
+	}
+	proj, err := kbwire.ParseProjectID("park")
+	if err != nil {
+		return nil, err
+	}
+	b := kbwire.WorkspaceBinding{WorkspaceID: ws, ProjectID: proj, BindingRevision: 1}
 	return []kbwire.WorkspacePublication{{Binding: b, Published: b, Authorized: true, Brief: "Trail plans"}}, nil
 }
 

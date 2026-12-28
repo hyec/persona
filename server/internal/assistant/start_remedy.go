@@ -400,6 +400,7 @@ func (s *Service) toolTaskRetry(ctx context.Context, self string, args json.RawM
 	s.remedyStep(ctx, p.Conversation, todo.ID, step)
 	pt.Start.Attempt, pt.Start.By = attempt, "assistant"
 	pt.inPane = inPane
+	pt.dropInFlightLocked = startfailure.ChainDrop(pt.dropInFlightLocked, func() { dropRetryingLocked(s.tasks.retrying, todo.ID, st) })
 	s.startPlanTaskAsync(p.ID, p.Conversation, i, pt, true, func() { s.endTaskStart(todo.ID, st, proto.Session{}) })
 	where := "a new tab"
 	if inPane != "" {

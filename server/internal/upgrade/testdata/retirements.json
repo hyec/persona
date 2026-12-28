@@ -201,7 +201,6 @@
           "files": [
             "apple/Shared/Tasks.swift",
             "apple/Shared/TodoModels.swift",
-            "apple/Mac/Sources/PersonaMacKit/HubTodoRoutes.swift",
             "harmony/entry/src/main/ets/models/AssistantFeed.ets",
             "harmony/entry/src/main/ets/models/HubRepository.ets",
             "harmony/entry/src/main/ets/models/TaskRouteCompat.ets",
@@ -241,7 +240,6 @@
           "files": [
             "apple/Persona/Features/Todos/Data/TodosAPI.swift",
             "apple/Shared/TodoModels.swift",
-            "apple/Mac/Sources/PersonaMacKit/HubTodoRoutes.swift",
             "harmony/entry/src/main/ets/models/AssistantFeed.ets",
             "harmony/entry/src/main/ets/models/HubRepository.ets",
             "harmony/entry/src/main/ets/models/TaskRouteCompat.ets",

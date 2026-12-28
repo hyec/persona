@@ -188,8 +188,17 @@ still execute with `fail-fast: false`; these caps trade wall-clock latency for a
 repository control and must be reported separately from test execution. Do not change repository settings/rulesets or procure paid or
 self-hosted capacity as part of these controls.
 
-Server keeps four independent shards (at most two concurrent runners): browser/node, hub/voice/assistant, all other packages, and
-formatting/vet/build/Windows/SDK checks. Every package from `go list ./...` belongs to exactly one test shard, including future packages.
+With tests enabled (the default for a direct dispatch), `.github/workflows/server-test.yml` runs seven matrix jobs.
+The three test groups are `node`, `managers` and `other`. Each package belongs to one group per configuration.
+The `core-node`, `core-managers` and `core-other` jobs run those groups with `persona_core_only`. The seventh job,
+`build`, covers formatting, builds, vet, SDK checks and smoke tests. It exits before the test fixture
+and runs no package shard.
+
+By default `.github/workflows/ci.yml` passes `server_tests: false`. Only `build` and `core-other` run, each with a
+60-minute limit. Both set `CI_SERVER_TESTS=0`, so `core-other` also exits before its test fixture and package shard.
+The core-only hub smoke test and package install check still use their own disposable Postgres databases.
+Locally, `scripts/ci/server.sh all` runs the groups in sequence. The narrower `compile` check exits before any database setup.
+
 Browser tests remain isolated from other packages. `internal/node` runs its roughly 4,300 serial tests in concurrent `go test -run '^(…)$'` partitions, split round-robin from `go test -list`: six on CI's runners, and as many as the usable CPUs up to twelve elsewhere (`internal/assistant` eight up to sixteen; `GO_PARTITION_CPUS` overrides the CPU count, and `scripts/test/test-server.sh` sets 4 so the hub keeps eight and six against its live Postgres, #26368). Every test runs in exactly one, and each partition keeps the shard's `-p` and `-timeout=10m`. Its two partitions reached about 569 and 572 seconds of test time before the unchanged 600-second lane stopped them with subtests still advancing (#12256); its tests mostly wait (about 1,060 s of test time on under a core and a half), and on the CI machine three partitions took 360 s where six take 186 s, without removing a test or lengthening a timeout. `internal/assistant` (about 4,100 serial tests, 570 s in one process on the hub machine, #7644; about 7,300 by 2026-11-22) runs the same way in eight partitions in the managers shard beside `internal/hub` and `internal/modules/voice`: its tests wait on timers and Postgres, not the CPU, and with the test database's `fsync` off eight finished within 165 s where three took up to 500 s. `internal/hub` (about 2,000 tests, 283 s in one process beside them) runs in three (112 s). In the other shard `internal/devices` (about 580 tests, 260 s in one process) and `internal/extmgr` (about 1,040 tests, 145 s) run in three partitions each (106 s and 59 s), beside the shard's other packages at `-p 4`. `scripts/test/go_partitions.py` holds the packages and their split for the shards, the release build (`scripts/release/build_hub_release.py`) and `scripts/test/test-server.sh` on the hub machine and `scripts/test/check-fast.sh`'s Go checks (through `scripts/test/go_test_partitioned.py`, which runs the partitions beside the other packages with the caller's flags and prints each partition's output whole when it ends; it also expands a `./<dir>/...` that covers `internal/assistant` with `go list`, leaving `internal/node` found there to its own split, #12765), so they cannot drift; each serial run had outgrown the ten-minute limits (#5328, #5594, #7644). A plain `go test ./internal/node`, as a PR verifier runs it (no `-run`, `-list`, `-bench`, `-fuzz`, `-v`, `-json`, coverage or profiles), splits itself the same way: its `TestMain` lists the tests and runs them round-robin in concurrent processes of the test binary, half the CPUs, at least three and at most six by default, prints each one's output whole when it ends, keeps go test's cache log, and fails when any partition does (`server/internal/node/partition_test.go`, #5734). A run with `-run` (the partitions above, a helper process) or with `NODE_TEST_PARTITIONS=1` runs in one process; `NODE_TEST_PARTITIONS=n` sets how many share the tests. Go module/build caches are keyed by exact Go version, shard, dependency sums and
 source inputs, with same-shard fallback keys; `-count=1` keeps test execution uncached. Test-event summaries report the slowest real
 tests, rather than inferring runtime from `Sleep` inside fake-clock tests, and end by repeating each failed test with its first lines
@@ -205,9 +214,10 @@ by listing. The warm and listing budgets default to 1200 s and 900 s (`WARM_TIME
 `scripts/ci/server-shards.py`) and accept validated positive-integer overrides `PERSONA_SERVER_WARM_TIMEOUT_SECONDS` and
 `PERSONA_SERVER_LISTING_TIMEOUT_SECONDS`; a timeout reaps the whole process group and prints a redacted, length-bounded tail of the
 phase output (and the package whose listing timed out), so a kill at 124 names the stuck package instead of ending bare. The outer
-`ci_run` budgets in `scripts/ci/server.sh` are 600 s for node and other and 3300 s for managers, raised from 1800 s to measure them under the hosted 60-minute job limit (#28119) (the managers shard held 169 packages
-on 2026-12-07 and was killed at the old 900 s outer bound around 903–917 s after clearing the warm phase); the inner per-partition
-Go `-timeout=10m` and the hosted workflow job-level `timeout-minutes: 20` are unchanged. The core-only sample gate
+`ci_run` limits in `scripts/ci/server.sh` apply to both configurations. Each node or other shard gets 600 s and
+each managers shard gets 3300 s. The Go test timeout is 10 minutes per partition. With tests enabled, the hosted
+job limit is 60 minutes for `managers` and `core-managers` and 20 minutes for each remaining job, including `build`.
+The first applicable deadline wins. The core-only sample gate
 (`scripts/ci/core-sample.py`) derives its expected `dist/<id>-<version>.tar.gz` name from `sdk/examples/quicknotes/persona-extension.json`
 rather than pinning a version, matching `personad extension pack`'s manifest-derived filename.
 
@@ -433,7 +443,9 @@ elsewhere (the gate runs web on a second slot when one is free).
   every package whose tests import any of those (`go list` in `server/`, under a second). check-fast's plan adds the
   packages whose tests read a changed fixture, schema, doc or client source, and the repo-wide guard tests. They run
   against a disposable Postgres the way a server shard does (`scripts/ci/server-shards.py affected`, the partitioned
-  packages in their partitions), with `go vet` for Linux and Windows. A change in an assistant or node component
+  packages in their partitions), with `go vet` for the current Go target. The step labeled Linux inherits
+  `GOOS` and `GOARCH` (Linux on the hosted Ubuntu runners). A second pass selects packages with buildable Go files
+  for `windows/amd64` and vets them for that target. A change in an assistant or node component
   package reaches its root this way, so this gate runs the root package's tests that check-fast's component rules
   leave out ("Fast local checks" below, #22548 and #33387).
 - **Everything else** is check-fast's own plan for the same diff (`scripts/test/check-fast.sh --base <ref> --no-server-go`):

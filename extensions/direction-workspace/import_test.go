@@ -121,18 +121,26 @@ func TestProjectMapping(t *testing.T) {
 			t.Fatal(b)
 		}
 	}
-	// Documented projects.json descriptor aliases and folder identity.
+	// Documented projects.json descriptor aliases and folder identity. The
+	// descriptor "name" is the direction label, never project_name.
 	b, err := mapping([]byte(`[{"project":"park","name":"Park","direction_id":"walk","folder":"trips/directions/walk"}]`),
 		[]string{"walk"}, []string{"trips/directions/walk"})
 	check(t, err)
-	if b.Project != "park" || b.Name != "Park" {
+	if b.Project != "park" || b.Name != "" {
+		t.Fatal(b)
+	}
+	// An explicit project_name alongside the direction label is preserved.
+	b, err = mapping([]byte(`[{"project":"park","project_name":"City park","name":"Park","direction_id":"walk"}]`),
+		[]string{"walk"}, nil)
+	check(t, err)
+	if b.Project != "park" || b.Name != "City park" {
 		t.Fatal(b)
 	}
 	// A projects.json above the workspaces root yields a relative folder suffix.
 	b, err = mapping([]byte(`[{"project":"park","name":"Park","folder":"trips/directions/walk"}]`),
 		nil, []string{"workspaces/trips/directions/walk"})
 	check(t, err)
-	if b.Project != "park" || b.Name != "Park" {
+	if b.Project != "park" || b.Name != "" {
 		t.Fatal(b)
 	}
 	// workspace_id stays a lookup key when stable_workspace_id is chosen.
@@ -182,7 +190,7 @@ func TestImportProjectDescriptors(t *testing.T) {
 					t.Fatalf("ids = %v", ids)
 				}
 				w := load(t, s, tc.id)
-				if w.Project != "field-notes" || w.Name != "Riverside walk" || w.Revision != 1 {
+				if w.Project != "field-notes" || w.Name != "" || w.Revision != 1 {
 					t.Fatalf("project binding not imported: %+v", w.binding)
 				}
 				assertImportUnchanged(t, s, importRoot, tc.id)
@@ -191,18 +199,56 @@ func TestImportProjectDescriptors(t *testing.T) {
 	}
 }
 
+// TestImportDirectionProjectField covers the "project" spelling in
+// direction.json: it binds the project and yields binding_revision >= 1 even
+// without project_id or a projects.json mapping.
+func TestImportDirectionProjectField(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		descriptor string
+	}{
+		{"without projects.json", ""},
+		{"with direction descriptor", `[{"project":"field-notes","name":"Riverside walk","direction_id":"north","folder":"trips/directions/north"}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			s := store(t.TempDir())
+			if tc.descriptor != "" {
+				put(t, filepath.Join(root, "workspaces/projects.json"), tc.descriptor)
+			}
+			put(t, filepath.Join(root, "workspaces/trips/directions/north/direction.json"),
+				`{"direction_id":"north","title":"North trail","project":"field-notes"}`)
+			ids, err := s.importPilot(root)
+			check(t, err)
+			if strings.Join(ids, ",") != "north" {
+				t.Fatalf("ids = %v", ids)
+			}
+			w := load(t, s, "north")
+			if w.Project != "field-notes" || w.Revision < 1 {
+				t.Fatalf("project field not bound: %+v", w.binding)
+			}
+			if w.Name != "" {
+				t.Fatalf("direction name leaked into project_name: %+v", w.binding)
+			}
+			assertImportUnchanged(t, s, root, "north")
+		})
+	}
+}
+
 // TestImportWorkspaceIDAlias covers stable_workspace_id plus workspace_id in
 // both keyed and list mapping forms.
 func TestImportWorkspaceIDAlias(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		raw  string
+		name     string
+		raw      string
+		wantName string
 	}{
-		{"nested directions map", `{"directions":{"lake":{"project_id":"park","project_name":"City park","binding_revision":4}}}`},
-		{"nested workspaces map", `{"workspaces":{"lake":{"project_id":"park","project_name":"City park","binding_revision":4}}}`},
-		{"flat id map", `{"lake":{"project_id":"park","project_name":"City park","binding_revision":4}}`},
-		{"list with project id", `[{"workspace_id":"lake","project_id":"park","project_name":"City park","binding_revision":4}]`},
-		{"list with project aliases", `[{"workspace_id":"lake","project":"park","name":"City park","binding_revision":4}]`},
+		{"nested directions map", `{"directions":{"lake":{"project_id":"park","project_name":"City park","binding_revision":4}}}`, "City park"},
+		{"nested workspaces map", `{"workspaces":{"lake":{"project_id":"park","project_name":"City park","binding_revision":4}}}`, "City park"},
+		{"flat id map", `{"lake":{"project_id":"park","project_name":"City park","binding_revision":4}}`, "City park"},
+		{"list with project id", `[{"workspace_id":"lake","project_id":"park","project_name":"City park","binding_revision":4}]`, "City park"},
+		{"list with project aliases", `[{"workspace_id":"lake","project":"park","project_name":"City park","binding_revision":4}]`, "City park"},
+		{"list with direction name only", `[{"workspace_id":"lake","project":"park","name":"Lake direction","binding_revision":4}]`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -216,7 +262,7 @@ func TestImportWorkspaceIDAlias(t *testing.T) {
 				t.Fatalf("ids = %v", ids)
 			}
 			w := load(t, s, "trail")
-			if w.Project != "park" || w.Name != "City park" || w.Revision != 4 {
+			if w.Project != "park" || w.Name != tc.wantName || w.Revision != 4 {
 				t.Fatalf("workspace_id mapping was not applied: %+v", w.binding)
 			}
 			assertImportUnchanged(t, s, root, "trail")

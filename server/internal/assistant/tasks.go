@@ -328,10 +328,11 @@ type PlanTask struct {
 	// StartOpID is the durable idempotency key for this planned task's in-flight/latest session.start RPC,
 	// persisted before dispatch so automatic retries and manual task_retry reconcile via start.status (#21106).
 	// Hub-owned; incoming tool arguments and plan edits clear or ignore it.
-	StartOpID       string `json:"start_op_id,omitempty"`
-	startAttempt    *taskStartAttempt
-	reconnectReplay bool
-	startSince      time.Time
+	StartOpID          string `json:"start_op_id,omitempty"`
+	startAttempt       *taskStartAttempt
+	reconnectReplay    bool
+	dropInFlightLocked func()
+	startSince         time.Time
 	// preStartSessionIDs and startAttemptAt capture the pre-start session snapshot and start time once on the
 	// first attempt so late-arriving sessions can still be identified across automatic retries (#21106). Never serialized.
 	preStartSessionIDs map[string]bool

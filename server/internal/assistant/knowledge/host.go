@@ -71,8 +71,9 @@ type Host interface {
 	MinutesDaysNow() int
 	RecordingAudioDaysNow() int
 	RecordingHook(e *kb.Engine)
+	// RecordingModuleOn is the module's switch when the assistant started; RecordingOn is whether recording is there now.
+	RecordingModuleOn() bool
 	RecordingOn() bool
-	RecordingRoutes(engine func(http.ResponseWriter, *http.Request) *kb.Engine)
 	RecordingTextDaysNow() int
 	RecordingWait(d time.Duration)
 	TranscriptionReadyCached() bool

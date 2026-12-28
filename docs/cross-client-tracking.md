@@ -1455,11 +1455,11 @@
    - **iOS** (`shipped`): Unified instant Pin / Unpin on iPhone and iPad; deleted `DirectionMembershipSheet` / `DirectionRowIndicator` / `MoveToMenu`, removed All Chats `Directions Only` filter and role-confirmation dialogs, and gated disclosure chevrons and task-board columns on open tasks (#31365, #44883).
    - **Android** (`shipped`): Unified instant Pin / Unpin; deleted `DirectionMembershipSheet`, `DirectionActionConfirmDialog`, and `MoveToDirectionSheet`, removed inline badges and All Chats `Directions` filter, gated disclosure on tasks, and preserved Core UI Governance visibility bindings (#31372, #44895, #44921).
    - **Harmony** (`shipped`): Unified instant Pin / Unpin in a single `Pinned` section; deleted `DirectionMembershipSheet`, retired direction-filing menus/badges/filter chip, and filtered taskless pinned chats from task-board groupings (#31350, #44850).
-   - **Desktop**: Standalone macOS retired inline direction badges and aligned Loom sidebar disclosure and Pin / Unpin (#31365, #44883). Electron follows Web (#31358, #44914).
+   - **Desktop**: Electron follows Web (#31358, #44914). The former Loom-based standalone macOS client was removed in #45641.
 5. **Exit bar**: All clients expose unified instant Pin / Unpin without manual direction-filing UI, unpinning preserves live side supervision, and legacy hubs/clients continue to interoperate during rolling upgrades.
 6. **Evidence**:
    - Issues: [#31269](https://github.com/nwverse/persona/issues/31269), [#32533](https://github.com/nwverse/persona/issues/32533), [#44826](https://github.com/nwverse/persona/issues/44826), [#44914](https://github.com/nwverse/persona/issues/44914), [#44883](https://github.com/nwverse/persona/issues/44883), [#44895](https://github.com/nwverse/persona/issues/44895), [#44921](https://github.com/nwverse/persona/issues/44921), [#44850](https://github.com/nwverse/persona/issues/44850)
-   - Paths: `server/internal/assistant/convpins/integration/service_test.go`, `server/internal/assistant/convpins/integration/postgres_test.go`, `web/src/views/SidebarConversationPins.test.tsx`, `apple/PersonaTests/ConversationPinsTests.swift`, `apple/Mac/Tests/PersonaMacLoomTests/ConversationSidebarTests.swift`, `android/core/data/src/test/kotlin/persona/core/data/AssistantConversationPinsTest.kt`, `harmony/tests/conversation-pins.test.mjs`
+   - Paths: `server/internal/assistant/convpins/integration/service_test.go`, `server/internal/assistant/convpins/integration/postgres_test.go`, `web/src/views/SidebarConversationPins.test.tsx`, `apple/PersonaTests/ConversationPinsTests.swift`, `android/core/data/src/test/kotlin/persona/core/data/AssistantConversationPinsTest.kt`, `harmony/tests/conversation-pins.test.mjs`
 
 ### new-conversation-call
 

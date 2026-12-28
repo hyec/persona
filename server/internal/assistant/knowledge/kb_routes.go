@@ -56,7 +56,6 @@ func (s *Component) routes() {
 		}
 		return hidden, false
 	}
-	s.host.RecordingRoutes(engine)
 	s.recordingResidentRoutes(engine)
 	s.kbSelectionRoutes()
 	s.kbOrganizingRoutes()

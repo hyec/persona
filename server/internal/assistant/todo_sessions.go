@@ -215,7 +215,7 @@ func (s *Service) linkDelayedDoneCreation(machine string, c proto.Session, creat
 func (s *Service) writeDelayedDoneCreation(ctx context.Context, todoID, machine string, c proto.Session, startError string, linkedAt time.Time, run *db.TodoRun) (bool, error) {
 	st := s.todoDB()
 	if st == nil {
-		if err := s.writeTodoAgentLink(ctx, todoID, machine, c.SessionID, c.Title, c.Cwd, c.Agent, startError, "assistant_start", todoID, true); err != nil {
+		if err := s.writeTodoAgentMembership(ctx, todoID, machine, c.SessionID, c.Title, c.Cwd, c.Agent, startError, "assistant_start", todoID, todoAgentLinkMode{allowDone: true, recoverStartFailed: startError == ""}); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -245,6 +245,10 @@ func (s *Service) writeDelayedDoneCreation(ctx context.Context, todoID, machine 
 	}
 	target := s.todos.todos[todoID]
 	if target != nil {
+		if startError == "" && target.failedStart() {
+			s.todos.applyStartFailureLocked(target, nil, "", linkedAt, target.StateRevision+1)
+			s.todos.activeBySession[[2]string{machine, c.SessionID}] = todoID
+		}
 		// The guarded insert proved no target row existed. Keep that rule in memory too: no dismissed row is revived.
 		found := false
 		for _, a := range target.Agents {

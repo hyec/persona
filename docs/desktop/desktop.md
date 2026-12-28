@@ -1,8 +1,8 @@
 # Desktop app and Persona Link
 
-This guide covers the [Electron app](../../desktop/) for macOS and Windows. It loads the hub's web app.
-The [native macOS client](../../apple/Mac/Package.swift) uses Loom and has its own [design and parity plan](../plans/plan-loom-mac.md).
-Both are separate from [Persona Link](../operations/link.md), which connects a computer to the hub.
+This guide covers the [Electron app](../../desktop/) for macOS and Windows, which is the sole desktop client and loads the hub's web app.
+The former Loom-based native macOS client was removed in #45641 ([historical plan](../archive/apple/plan-loom-mac.md)).
+The desktop app is separate from [Persona Link](../operations/link.md), which connects a computer to the hub.
 
 ## Two independent installations
 
@@ -528,6 +528,6 @@ record; this audit does not backdate a new review or imply a prior one.
 
 ## Migration boundaries
 
-The 2026 migration retired the Xcode target in `apple/project.yml`. The separate [Swift package](../../apple/Mac/Package.swift) now uses the same executable name. Persona Link keeps its own Mac menu bar App and Windows tray (`linktray`) for pairing and the connection, with no notifications; the CLI/service works without the desktop app; Mac uses launchd `com.persona.link`, Windows retains its scheduled task.
+The 2026 migration retired the Xcode target in `apple/project.yml`, and the subsequent Loom-based native Mac client was removed in #45641, leaving the Electron app as the sole desktop client. Persona Link keeps its own Mac menu bar App and Windows tray (`linktray`) for pairing and the connection, with no notifications; the CLI/service works without the desktop app; Mac uses launchd `com.persona.link`, Windows retains its scheduled task.
 
 Remaining platform acceptance, signed/notarized artifacts, Windows installation and a published auto-update belong to the migration issue (#6770), not to a claim that the shell or independent Link packaging completes the migration.

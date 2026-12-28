@@ -69,7 +69,7 @@ func (t PlanTask) linkSource() (source, via string) {
 // linkPlanAgent links the agent just started for plan task t to its todo.
 func (s *Service) linkPlanAgent(ctx context.Context, t PlanTask, mid, sid string, allowDone bool) error {
 	source, via := t.linkSource()
-	mode := todoAgentLinkMode{allowDone: allowDone, planID: t.planID, handedOver: t.handedOver}
+	mode := todoAgentLinkMode{allowDone: allowDone, recoverStartFailed: !allowDone, planID: t.planID, handedOver: t.handedOver}
 	if t.deferredStart != nil {
 		mode.linkedAt = &t.deferredStart.linkedAt
 	} else {

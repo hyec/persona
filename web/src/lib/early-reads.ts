@@ -179,7 +179,7 @@ export function prefetchSessionItems(mid: string, sid: string): void {
 
 export function takeEarlyItems(
   path: string, owner: string,
-  { replacing = false, foldBackground = false, query }: { replacing?: boolean; foldBackground?: boolean; query?: string } = {},
+  { replacing = false, foldBackground = false, query, peek }: { replacing?: boolean; foldBackground?: boolean; query?: string; peek?: boolean } = {},
 ): Promise<ItemsPage> | undefined {
   const early = items;
   if (!early) return undefined;
@@ -191,7 +191,7 @@ export function takeEarlyItems(
   // does not change the returned items or folds. fold_classes/fold_background differences never match.
   const expectedQuery = (query ?? itemsPageQuery(foldBackground)).replace("&timeline_meta=1", "");
   if (early.path !== path || replacing || early.query !== expectedQuery) return undefined;
-  items = undefined;
+  if (!peek) items = undefined;
   if (!matches(early, currentContext(owner)) || early.itemRoute !== (managerHeaderFor(path) ?? "")) return undefined;
   return early.answer;
 }

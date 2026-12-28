@@ -47,17 +47,19 @@ func (s *service) connStatus(ctx context.Context, _ wire.ConnectorParams) (wire.
 		st.State = wire.ConnectorStateNotConfigured
 		st.Error = words.text("card_unconfigured")
 		st.Guide = []string{words.text("setup_hint")}
-	case HealthDegraded:
+	case HealthDegraded, HealthStale, HealthFailed:
+		// Keep connector state "ok" so the Hub continues calling inbox.collect to deliver
+		// backup failure, staleness, and degradation alerts (extmgr/inbox_read.go skips
+		// connectors whose state is "error").
 		st.State = wire.ConnectorStateOk
-		st.Error = summarizeProblems(report.Problems)
-	case HealthStale, HealthFailed:
-		st.State = wire.ConnectorStateError
-		st.Error = summarizeProblems(report.Problems)
+		if summary := summarizeProblems(report.Problems); summary != "" {
+			st.Account = truncateRunes(fmt.Sprintf("%s · %s", healthLabel(words, report.Health), summary), 160)
+		}
 		if report.SandboxHint {
 			st.Guide = []string{words.text("sandbox_hint")}
 		}
 	default:
-		st.State = wire.ConnectorStateError
+		st.State = wire.ConnectorStateOk
 	}
 	return st, nil
 }
@@ -84,6 +86,13 @@ func (s *service) connInboxCollect(ctx context.Context, _ wire.ConnectorParams) 
 		eventAt = report.LastRun.UTC()
 	}
 
+	tier := wire.ConnectorTierAction
+	if cfg.TriageRules != "" {
+		// Let the Hub triage model apply the user's custom source rules while keeping
+		// Extra.RuleTier as the fallback when no triage model is configured.
+		tier = ""
+	}
+
 	thing := wire.ConnectorInboxThing{
 		Thread:  AlertThread,
 		Kind:    AlertKind,
@@ -94,8 +103,10 @@ func (s *service) connInboxCollect(ctx context.Context, _ wire.ConnectorParams) 
 		Context: formatAlertContext(words, report, cfg),
 		At:      eventAt,
 		Last:    report.AlertFingerprint(),
-		Tier:    wire.ConnectorTierAction,
+		Tier:    tier,
 		Why:     truncateRunes(preview, 200),
+		Rules:   cfg.TriageRules,
+		Extra:   &wire.ConnectorThingExtra{RuleTier: wire.ConnectorTierAction},
 	}
 	return wire.ConnectorCollectResult{Things: []wire.ConnectorInboxThing{thing}}, nil
 }

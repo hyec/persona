@@ -312,10 +312,6 @@ func (p *assistantProc) idleCompactable() bool {
 	return nodeassistant.IdleCompactable(p, assistantIdleCompact)
 }
 
-func (n *Node) idleReleaseCompactionSuppressed(id string) bool {
-	return nodeassistant.IdleReleaseCompactionSuppressed(w122Deps{n: n}, id)
-}
-
 // compactIdle sends /compact to an idle process before releasing it and reports it as session maintenance.
 func (n *Node) compactIdle(p *assistantProc) {
 	nodeassistant.CompactIdle(w122Deps{n: n}, p)
@@ -332,16 +328,6 @@ func (n *Node) reapAssistants(ctx context.Context) {
 // (idleCompactable) and lets the other idle ones go (reapable).
 func (n *Node) sweepAssistants() {
 	nodeassistant.SweepAssistants(w122Deps{n: n})
-}
-
-// reapIdleProcess releases one reapable process if no operation holds assistantLife, p is still registered for id,
-// and p has not become active again since sweepAssistants inspected it.
-func (n *Node) reapIdleProcess(id string, p *assistantProc) {
-	nodeassistant.ReapIdleProcess(w122Deps{n: n}, id, p)
-}
-
-func (n *Node) reapIdleHeld(id string, p *assistantProc, skipped bool) {
-	nodeassistant.ReapIdleHeld(w122Deps{n: n}, id, p, skipped)
 }
 
 // ---- W12-2 adapters merged from assistant_w12_2_reap_forward.go ----

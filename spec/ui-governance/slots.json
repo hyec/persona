@@ -612,46 +612,6 @@
       }
     },
     {
-      "client": "macos",
-      "surface": "conversation-header",
-      "adapter": "appkit",
-      "binding": {
-        "apple/Mac/Sources/PersonaMac/MainWindow.swift": {"containers": ["openTerminalMenu"]}
-      }
-    },
-    {
-      "client": "macos",
-      "surface": "conversation-row",
-      "adapter": "loom",
-      "binding": {
-        "apple/Mac/Sources/PersonaMacLoom/Screens/sidebar.loom": {"bindings": ["ConversationRow"]}
-      }
-    },
-    {
-      "client": "macos",
-      "surface": "application-menu",
-      "adapter": "appkit",
-      "binding": {
-        "apple/Mac/Sources/PersonaMac/MainMenu.swift": {"containers": ["make"], "bindings": ["add"]}
-      }
-    },
-    {
-      "client": "macos",
-      "surface": "status-menu",
-      "adapter": "appkit",
-      "binding": {
-        "apple/Mac/Sources/PersonaMac/StatusMenu.swift": {"containers": ["update"], "bindings": ["add"]}
-      }
-    },
-    {
-      "client": "macos",
-      "surface": "keyboard-shortcuts",
-      "adapter": "appkit",
-      "binding": {
-        "apple/Mac/Sources/PersonaMacKit/Shortcuts.swift": {"builders": ["Shortcuts"]}
-      }
-    },
-    {
       "client": "watchos",
       "surface": "navigation",
       "adapter": "swiftui",
@@ -1399,6 +1359,90 @@
       ],
       "reason": "U-Web PR 2 (#41609) retires the legacy built-in web/src/modules/health/ workspace trial page alongside Health.tsx in favor of the standalone extensions/health package and the permanent Core read-only history panel. HealthWorkspace.tsx has no live successor header caller, so its source is retired.",
       "issue": "#41609"
+    },
+    {
+      "path": "apple/Mac/Sources/PersonaMac/MainWindow.swift",
+      "slots": [
+        {
+          "client": "macos",
+          "surface": "conversation-header",
+          "adapter": "appkit",
+          "role": "containers",
+          "symbol": "openTerminalMenu"
+        }
+      ],
+      "reason": "The Loom-based native Mac client (apple/Mac/) is removed by user decision in #45641; the Electron desktop app (desktop/) is the sole Mac desktop client and keeps its own registered slots, so MainWindow.swift has no live successor.",
+      "issue": "#45641"
+    },
+    {
+      "path": "apple/Mac/Sources/PersonaMacLoom/Screens/sidebar.loom",
+      "slots": [
+        {
+          "client": "macos",
+          "surface": "conversation-row",
+          "adapter": "loom",
+          "role": "bindings",
+          "symbol": "ConversationRow"
+        }
+      ],
+      "reason": "The Loom-based native Mac client (apple/Mac/) is removed by user decision in #45641; the Electron desktop app (desktop/) is the sole Mac desktop client, so the Loom sidebar screen has no live successor.",
+      "issue": "#45641"
+    },
+    {
+      "path": "apple/Mac/Sources/PersonaMac/MainMenu.swift",
+      "slots": [
+        {
+          "client": "macos",
+          "surface": "application-menu",
+          "adapter": "appkit",
+          "role": "containers",
+          "symbol": "make"
+        },
+        {
+          "client": "macos",
+          "surface": "application-menu",
+          "adapter": "appkit",
+          "role": "bindings",
+          "symbol": "add"
+        }
+      ],
+      "reason": "The Loom-based native Mac client (apple/Mac/) is removed by user decision in #45641; the Electron desktop app (desktop/) owns the macOS application menu, so MainMenu.swift has no live successor.",
+      "issue": "#45641"
+    },
+    {
+      "path": "apple/Mac/Sources/PersonaMac/StatusMenu.swift",
+      "slots": [
+        {
+          "client": "macos",
+          "surface": "status-menu",
+          "adapter": "appkit",
+          "role": "containers",
+          "symbol": "update"
+        },
+        {
+          "client": "macos",
+          "surface": "status-menu",
+          "adapter": "appkit",
+          "role": "bindings",
+          "symbol": "add"
+        }
+      ],
+      "reason": "The Loom-based native Mac client (apple/Mac/) is removed by user decision in #45641; Electron desktop (desktop/) and Persona Link (apple/PersonaLink/) own their own status/tray menus, so StatusMenu.swift has no live successor.",
+      "issue": "#45641"
+    },
+    {
+      "path": "apple/Mac/Sources/PersonaMacKit/Shortcuts.swift",
+      "slots": [
+        {
+          "client": "macos",
+          "surface": "keyboard-shortcuts",
+          "adapter": "appkit",
+          "role": "builders",
+          "symbol": "Shortcuts"
+        }
+      ],
+      "reason": "The Loom-based native Mac client (apple/Mac/) is removed by user decision in #45641; the Electron desktop app (desktop/) handles macOS shortcuts, so Shortcuts.swift has no live successor.",
+      "issue": "#45641"
     }
   ]
 }

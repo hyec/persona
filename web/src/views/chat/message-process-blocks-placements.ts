@@ -60,6 +60,12 @@ export type TurnMemoryPlacementState = "unset" | "pinned" | "hidden";
 export interface ProjectedMessageProcessBlocks {
   /** Visible blocks in vertical top-to-bottom order. `core/message.answer-body` is ALWAYS present. */
   order: readonly MessageProcessBlockID[];
+  /**
+   * Full resolved block order including `core/message.turn-memory` even when `turnMemoryPlacement === "unset"`.
+   * Preserves order-only layout overrides chosen while the pill was hidden so turning on `assistant.memory_turn_display`
+   * renders the capsule at the user's saved position instead of a hardcoded slot.
+   */
+  renderOrder: readonly MessageProcessBlockID[];
   showTurnMemory: boolean;
   /**
    * Explicit Interface Layout preference for `core/message.turn-memory`:
@@ -83,11 +89,15 @@ export interface ProjectedMessageProcessBlocks {
 function describeBlocks(
   order: readonly MessageProcessBlockID[],
   turnMemoryPlacement: TurnMemoryPlacementState = "unset",
+  renderOrder: readonly MessageProcessBlockID[] = turnMemoryPlacement === "unset"
+    ? [MESSAGE_TURN_MEMORY, ...order]
+    : order,
 ): ProjectedMessageProcessBlocks {
   const thinkIdx = order.indexOf(MESSAGE_THINKING_BLOCK);
   const workIdx = order.indexOf(MESSAGE_WORK_STEPS);
   return {
     order,
+    renderOrder,
     showTurnMemory: order.includes(MESSAGE_TURN_MEMORY),
     turnMemoryPlacement,
     showThinkingBlock: thinkIdx >= 0,
@@ -136,7 +146,7 @@ export function projectMessageProcessBlocks(
   const explicitOverride = hasExplicitTurnMemoryVisibilityOverride(placements, formFactor);
   if (!resolved.live) {
     return explicitOverride === "hidden"
-      ? describeBlocks(DEFAULT_PROCESS_BLOCK_ORDER, "hidden")
+      ? describeBlocks(DEFAULT_PROCESS_BLOCK_ORDER, "hidden", DEFAULT_PROCESS_BLOCK_ORDER)
       : DEFAULT_MESSAGE_PROCESS_BLOCKS;
   }
 
@@ -157,12 +167,22 @@ export function projectMessageProcessBlocks(
     if (id === MESSAGE_ANSWER_BODY) return true;
     return resolved.visibility[id] !== "hidden";
   });
+  const renderOrder = fullOrder.filter((id) => {
+    if (id === MESSAGE_ANSWER_BODY) return true;
+    if (id === MESSAGE_TURN_MEMORY) return turnMemoryPlacement !== "hidden";
+    return resolved.visibility[id] !== "hidden";
+  });
+
+  const isDefaultRender =
+    renderOrder.length === RELEASED_PROCESS_BLOCK_ORDER.length
+    && RELEASED_PROCESS_BLOCK_ORDER.every((id, index) => id === renderOrder[index]);
 
   return turnMemoryPlacement === "unset"
+    && isDefaultRender
     && DEFAULT_PROCESS_BLOCK_ORDER.every((id, index) => id === order[index])
     && order.length === DEFAULT_PROCESS_BLOCK_ORDER.length
     ? DEFAULT_MESSAGE_PROCESS_BLOCKS
-    : describeBlocks(order, turnMemoryPlacement);
+    : describeBlocks(order, turnMemoryPlacement, renderOrder);
 }
 
 /**

@@ -169,7 +169,9 @@ describe("core/message.process-blocks placements (#28869 Phase 8-2)", () => {
   it("keeps tool media with work or before the protected reply when work is hidden", () => {
     const stream = (snapshot: PublicPlacements) => {
       const projection = projectMessageProcessBlocks(snapshot, "regular");
-      act(() => root.render(messageStream[MESSAGE_PROCESS_BLOCKS_REGION](projection, <span>media</span>, (id) => <span>{id}</span>)));
+      act(() => root.render(messageStream[MESSAGE_PROCESS_BLOCKS_REGION](projection, <span>media</span>, (id) => (
+        id === MESSAGE_TURN_MEMORY ? null : <span>{id}</span>
+      ))));
       return Array.from(host.children, (el) => el.textContent);
     };
     const hidden = (id: string) => webEntry(id, "hidden");
@@ -562,10 +564,75 @@ describe("core/message.process-blocks placements (#28869 Phase 8-2)", () => {
       await renderSeg();
       expect(host.querySelectorAll('[data-testid="turn-memory-capsule"]')).toHaveLength(0);
 
-      // 7. Resetting override back to unset (no override) restores display when memory_turn_display=true.
+      // 7. Order-only layout override (reordered while hidden, with no visibility override):
+      //    starts with memory_turn_display off (stays hidden), then turning on Settings › Memory=true
+      //    renders the capsule ONCE at the user's saved position (after answer-body), and survives reload.
+      await act(async () => { patchAssistant({ memory_turn_display: false }); });
+      const orderOnlyAfterAnswer: PublicPlacements = {
+        ...adoptedDefaultHidden,
+        layout: {
+          ...adoptedDefaultHidden.layout,
+          overrides: [{
+            scope: uIPlacementScope("web:regular"),
+            region_id,
+            order: [
+              MESSAGE_ANSWER_BODY,
+              MESSAGE_TURN_MEMORY,
+              MESSAGE_THINKING_BLOCK,
+              MESSAGE_WORK_STEPS,
+              MESSAGE_TURN_SOURCES,
+              MESSAGE_TURN_CHANGES,
+            ].map(uIPlacementID),
+          }],
+        },
+      };
+      const orderOnlyProj = projectMessageProcessBlocks(orderOnlyAfterAnswer, "regular");
+      expect(orderOnlyProj.turnMemoryPlacement).toBe("unset");
+      expect(orderOnlyProj.showTurnMemory).toBe(false);
+      expect(orderOnlyProj.order).toEqual([
+        MESSAGE_ANSWER_BODY,
+        MESSAGE_THINKING_BLOCK,
+        MESSAGE_WORK_STEPS,
+        MESSAGE_TURN_SOURCES,
+        MESSAGE_TURN_CHANGES,
+      ]);
+      expect(orderOnlyProj.renderOrder).toEqual([
+        MESSAGE_ANSWER_BODY,
+        MESSAGE_TURN_MEMORY,
+        MESSAGE_THINKING_BLOCK,
+        MESSAGE_WORK_STEPS,
+        MESSAGE_TURN_SOURCES,
+        MESSAGE_TURN_CHANGES,
+      ]);
+      await act(async () => { processPlacementsState.set(orderOnlyAfterAnswer); });
+      await renderSeg();
+      // Still hidden while memory_turn_display is off.
+      expect(host.querySelectorAll('[data-testid="turn-memory-capsule"]')).toHaveLength(0);
+
+      // Turning on memory_turn_display restores the capsule ONCE at the saved order-only position (after answer-body).
+      await act(async () => { patchAssistant({ memory_turn_display: true }); });
+      await renderSeg();
+      const reorderedCapsules = host.querySelectorAll<HTMLElement>('[data-testid="turn-memory-capsule"]');
+      expect(reorderedCapsules).toHaveLength(1);
+      const reorderedAnswer = host.querySelector<HTMLElement>(`[data-ui-placement="${MESSAGE_ANSWER_BODY}"]`)!;
+      expect(Boolean(reorderedAnswer.compareDocumentPosition(reorderedCapsules[0]!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+      // Reload (unmount + remount) keeps the single capsule at the saved order-only position.
+      await act(async () => root.unmount());
+      root = createRoot(host);
+      await renderSeg();
+      const reloadedOrderOnlyCapsules = host.querySelectorAll<HTMLElement>('[data-testid="turn-memory-capsule"]');
+      expect(reloadedOrderOnlyCapsules).toHaveLength(1);
+      const reloadedOrderOnlyAnswer = host.querySelector<HTMLElement>(`[data-ui-placement="${MESSAGE_ANSWER_BODY}"]`)!;
+      expect(Boolean(reloadedOrderOnlyAnswer.compareDocumentPosition(reloadedOrderOnlyCapsules[0]!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+      // 8. Resetting override back to default order restores the single capsule before answer-body when memory_turn_display=true.
       await act(async () => { processPlacementsState.set(adoptedDefaultHidden); });
       await renderSeg();
-      expect(host.querySelectorAll('[data-testid="turn-memory-capsule"]')).toHaveLength(1);
+      const restoredCapsules = host.querySelectorAll<HTMLElement>('[data-testid="turn-memory-capsule"]');
+      expect(restoredCapsules).toHaveLength(1);
+      const restoredAnswer = host.querySelector<HTMLElement>(`[data-ui-placement="${MESSAGE_ANSWER_BODY}"]`)!;
+      expect(Boolean(restoredCapsules[0]!.compareDocumentPosition(restoredAnswer) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     } finally {
       resetStore();
     }

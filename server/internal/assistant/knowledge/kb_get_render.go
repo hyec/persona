@@ -301,7 +301,7 @@ func renderWorkspaceContext(rows []kbwire.WorkspaceContext, budget int) string {
 			break
 		}
 		end := b.Len() + min(left, max(128, left/(len(rows)-i)))
-		fmt.Fprintf(&b, "[%s] ", textfmt.ClipBytes(string(row.WorkspaceID), (end-b.Len())/4))
+		fmt.Fprintf(&b, "[%s] ", textfmt.ClipBytes(row.WorkspaceID.String(), (end-b.Len())/4))
 		write := func(text string, more bool) {
 			n := end - b.Len() - 1
 			if more {

@@ -221,12 +221,90 @@ func TestEvaluateStatusSnapshotFormat(t *testing.T) {
 }
 
 func TestRedactAndTailLines(t *testing.T) {
-	in := "connect postgres://alice:superpass@127.0.0.1:5432/persona Authorization: Bearer abc.def.ghi token=mysecret jd_0123456789abcdef sk-1234567890"
+	in := strings.Join([]string{
+		`connect postgres://alice:superpass@127.0.0.1:5432/persona`,
+		`Authorization: Bearer abc.def.ghi`,
+		`Authorization: Basic dXNlcjpwYXNz`,
+		`token=mysecret`,
+		`PGPASSWORD=my_pg_pass`,
+		`RESTIC_PASSWORD="correct horse battery"`,
+		`AWS_SECRET_ACCESS_KEY='two word key'`,
+		`{"password": "json horse phrase", "api_key": "quoted secret val"}`,
+		`jd_0123456789abcdef sk-1234567890 AKIAIOSFODNN7EXAMPLE`,
+	}, " ")
 	out := RedactSensitive(in)
-	for _, leaked := range []string{"superpass", "abc.def.ghi", "mysecret", "jd_0123456789abcdef", "sk-1234567890"} {
+	for _, leaked := range []string{
+		"superpass", "abc.def.ghi", "dXNlcjpwYXNz", "mysecret",
+		"my_pg_pass", "correct", "horse", "battery",
+		"two word", "json", "phrase", "quoted secret",
+		"jd_0123456789abcdef", "sk-1234567890", "AKIAIOSFODNN7EXAMPLE",
+	} {
 		if strings.Contains(out, leaked) {
 			t.Errorf("RedactSensitive leaked %q in %q", leaked, out)
 		}
+	}
+
+	// Unterminated quoted secrets (e.g. truncated log lines) must still be redacted without
+	// swallowing subsequent safe lines.
+	unterminatedCases := []struct {
+		name     string
+		in       string
+		leaks    []string
+		preserve []string
+	}{
+		{
+			name:  "unterminated_double_quote_single_token",
+			in:    `token:"abc123secret`,
+			leaks: []string{"abc123secret"},
+		},
+		{
+			name:  "unterminated_double_quote_with_spaces",
+			in:    `password:"correct horse battery`,
+			leaks: []string{"correct", "horse", "battery"},
+		},
+		{
+			name:  "unterminated_single_quote_with_spaces",
+			in:    `api_key='two word secret`,
+			leaks: []string{"two", "word", "secret"},
+		},
+		{
+			name:  "unterminated_trailing_backslash",
+			in:    `RESTIC_PASSWORD="trailing\`,
+			leaks: []string{"trailing"},
+		},
+		{
+			name:     "multiline_unterminated_preserves_next_line",
+			in:       "password:\"line1 secret\nbackup completed cleanly ok=true",
+			leaks:    []string{"line1", "secret"},
+			preserve: []string{"backup completed cleanly ok=true"},
+		},
+		{
+			name:     "crlf_unterminated_preserves_next_line",
+			in:       "token=\"crlf secret\r\nnext_line_safe=1",
+			leaks:    []string{"crlf", "secret"},
+			preserve: []string{"next_line_safe=1"},
+		},
+		{
+			name:     "closed_json_preserves_neighbor_fields",
+			in:       `{"password": "escaped \"inner\" secret", "status": "ok"}`,
+			leaks:    []string{"escaped", "inner", "secret"},
+			preserve: []string{`"status": "ok"`},
+		},
+	}
+	for _, tc := range unterminatedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactSensitive(tc.in)
+			for _, leak := range tc.leaks {
+				if strings.Contains(got, leak) {
+					t.Errorf("RedactSensitive(%q) leaked %q in %q", tc.in, leak, got)
+				}
+			}
+			for _, want := range tc.preserve {
+				if !strings.Contains(got, want) {
+					t.Errorf("RedactSensitive(%q) dropped %q in %q", tc.in, want, got)
+				}
+			}
+		})
 	}
 
 	// Write a log larger than maxLogReadBytes and verify tail reads cleanly without partial first line.
@@ -396,5 +474,125 @@ func TestUIActionsAndConfirmGuard(t *testing.T) {
 	// Unknown action returns invalid error.
 	if _, err := svc.handleAction(context.Background(), &ext.UIRequest{UIParams: wire.UIParams{Contribution: PageID, Action: "bogus"}}); err == nil {
 		t.Fatal("expected error for unknown action")
+	}
+}
+
+func TestManifestDeclaresTriageRulesAndFallback(t *testing.T) {
+	var m struct {
+		Contributes struct {
+			Connectors []struct {
+				ID           string   `json:"id"`
+				Capabilities []string `json:"capabilities"`
+			} `json:"connectors"`
+		} `json:"contributes"`
+		Configuration struct {
+			Properties map[string]struct {
+				Type string `json:"type"`
+			} `json:"properties"`
+		} `json:"configuration"`
+	}
+	if err := json.Unmarshal(authorManifest, &m); err != nil {
+		t.Fatalf("unmarshal authorManifest: %v", err)
+	}
+	prop, ok := m.Configuration.Properties["triage_rules"]
+	if !ok || prop.Type != "string" {
+		t.Fatalf("manifest must declare top-level string triage_rules, got %+v (ok=%v)", prop, ok)
+	}
+	if len(m.Contributes.Connectors) != 1 {
+		t.Fatalf("expected 1 connector, got %d", len(m.Contributes.Connectors))
+	}
+	caps := strings.Join(m.Contributes.Connectors[0].Capabilities, ",")
+	for _, want := range []string{"status", "inbox", "fallback"} {
+		if !strings.Contains(caps, want) {
+			t.Fatalf("connector capabilities %q missing %q", caps, want)
+		}
+	}
+}
+
+func TestConnectorStatusStaysOKForAlertableStates(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name      string
+		raw       []byte
+		readErr   error
+		wantState string
+	}{
+		{
+			name:      "failed_backup_stays_ok_for_inbox_collect",
+			raw:       []byte(`{"snapshot":"2026-12-28T033000+0800","started_at":"2026-12-28T03:30:00+08:00","local_ok":false,"remote_ok":false,"error":"pg_dump failed"}`),
+			wantState: wire.ConnectorStateOk,
+		},
+		{
+			name:      "stale_backup_stays_ok_for_inbox_collect",
+			raw:       []byte(`{"snapshot":"2026-12-20T033000+0800","started_at":"2026-12-20T03:30:00+08:00","local_ok":true,"remote_ok":true,"error":null}`),
+			wantState: wire.ConnectorStateOk,
+		},
+		{
+			name:      "degraded_backup_stays_ok_for_inbox_collect",
+			raw:       []byte(`{"snapshot":"2026-12-28T113000+0800","started_at":"2026-12-28T11:30:00+08:00","local_ok":true,"remote_ok":false,"error":"ssh timeout"}`),
+			wantState: wire.ConnectorStateOk,
+		},
+		{
+			name:      "permission_error_stays_ok_so_alert_still_delivers",
+			readErr:   os.ErrPermission,
+			wantState: wire.ConnectorStateOk,
+		},
+		{
+			name:      "unconfigured_is_not_configured",
+			readErr:   os.ErrNotExist,
+			wantState: wire.ConnectorStateNotConfigured,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newService(deps{
+				now:       func() time.Time { return now },
+				homeDir:   func() (string, error) { return "/home/tester", nil },
+				readFile:  func(_ string, _ int64) ([]byte, error) { return tc.raw, tc.readErr },
+				readTail:  readTailLines,
+				triggerer: &fakeRunner{result: TriggerResult{Outcome: TriggerStarted}},
+			})
+			st, err := svc.connStatus(context.Background(), wire.ConnectorParams{Contribution: ConnectorID})
+			if err != nil {
+				t.Fatalf("connStatus err: %v", err)
+			}
+			if st.State != tc.wantState {
+				t.Fatalf("want connector state %q, got %q (account=%q err=%q)", tc.wantState, st.State, st.Account, st.Error)
+			}
+		})
+	}
+}
+
+func TestConnectorForwardsTriageRules(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	failedRaw := []byte(`{"snapshot":"2026-12-28T033000+0800","started_at":"2026-12-28T03:30:00+08:00","local_ok":false,"remote_ok":false,"error":"disk full"}`)
+
+	svc := newService(deps{
+		now:       func() time.Time { return now },
+		homeDir:   func() (string, error) { return "/home/tester", nil },
+		readFile:  func(_ string, _ int64) ([]byte, error) { return failedRaw, nil },
+		readTail:  readTailLines,
+		triggerer: &fakeRunner{result: TriggerResult{Outcome: TriggerStarted}},
+	})
+	cfg, err := ParseConfig(json.RawMessage(`{"triage_rules":"Only local DB failure is action; off-site delay is fyi."}`), "/home/tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.config.Store(&cfg)
+
+	res, err := svc.connInboxCollect(context.Background(), wire.ConnectorParams{Contribution: ConnectorID})
+	if err != nil || len(res.Things) != 1 {
+		t.Fatalf("expected 1 thing, got %d err=%v", len(res.Things), err)
+	}
+	thing := res.Things[0]
+	if thing.Rules != "Only local DB failure is action; off-site delay is fyi." {
+		t.Fatalf("unexpected Rules: %q", thing.Rules)
+	}
+	if thing.Tier != "" {
+		t.Fatalf("expected empty Tier when custom triage_rules are set, got %q", thing.Tier)
+	}
+	if thing.Extra == nil || thing.Extra.RuleTier != wire.ConnectorTierAction {
+		t.Fatalf("expected Extra.RuleTier=%q fallback, got %+v", wire.ConnectorTierAction, thing.Extra)
 	}
 }

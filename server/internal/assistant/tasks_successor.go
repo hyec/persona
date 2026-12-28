@@ -205,6 +205,12 @@ func (s *Service) claimRouteTaskStart(id string) (cur *taskStart, claimed bool) 
 }
 
 // endTaskStart ends task id's start st; agent is the new agent it started, if any. Ending it again does nothing.
+func dropRetryingLocked(retrying map[string]*taskStart, id string, st *taskStart) {
+	if retrying[id] == st {
+		delete(retrying, id)
+	}
+}
+
 func (s *Service) endTaskStart(id string, st *taskStart, agent proto.Session) {
 	s.tasks.mu.Lock()
 	defer s.tasks.mu.Unlock()
@@ -213,9 +219,7 @@ func (s *Service) endTaskStart(id string, st *taskStart, agent proto.Session) {
 		return
 	default:
 	}
-	if s.tasks.retrying[id] == st {
-		delete(s.tasks.retrying, id)
-	}
+	dropRetryingLocked(s.tasks.retrying, id, st)
 	st.agent = agent
 	close(st.done)
 }

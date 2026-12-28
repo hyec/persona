@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { appendFile, mkdir, mkdtemp, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import fs, { appendFile, mkdir, mkdtemp, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -414,4 +415,114 @@ test('snapshot rotates history generation beyond prompt-v3/prompt-v5 and cursorP
   const idePage = await ideStore.items({ session_id: 'cursor-cli-' + cli, limit: 10 })
   assert.notEqual(idePage.history, legacyV5, 'IDE history token must rotate past prompt-v5 after omitting blank wrapper items')
   assert.notEqual(idePage.history, cliPage.history, 'CLI and IDE projection generations must remain distinct')
+})
+
+test('workspace hints prefer full paths, tolerate trailing prose and skip missing directories', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'persona-cursor-path-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const folder = join(root, 'projects', '123', 'agent-transcripts')
+  const spaced = join(root, 'My Projects', 'cursor app')
+  const short = join(root, 'My')
+  const docs = join(root, 'docs')
+  for (const path of [folder, spaced, short, docs]) await mkdir(path, { recursive: true })
+  const noteFile = join(docs, 'README.md')
+  await writeFile(noteFile, 'hi')
+  for (const [hint, expected] of [
+    [short + ' (branch)', short],
+    [spaced + '   ', spaced],
+    [join(root, 'deleted project') + '\nWorkspace Path: ' + spaced, spaced],
+  ]) {
+    await writeFile(join(folder, editor + '.jsonl'), line('user', 'Workspace Path: ' + hint) + '\n')
+    const store = cursorStore(root, { includeIde: true })
+    await store.refresh()
+    assert.equal(store.rows()[0]?.cwd, expected, hint)
+  }
+  // A Workspace Path pointing at a file must not block the later tool file_path pass from resolving its dirname.
+  await writeFile(join(folder, editor + '.jsonl'), [
+    line('user', 'Workspace Path: ' + noteFile),
+    JSON.stringify({ role: 'assistant', message: { content: [{ type: 'tool_use', id: 'c1', name: 'Read', input: { file_path: noteFile } }] } }),
+  ].join('\n') + '\n')
+  const fileFallbackStore = cursorStore(root, { includeIde: true })
+  await fileFallbackStore.refresh()
+  assert.equal(fileFallbackStore.rows()[0]?.cwd, docs)
+})
+
+// Real filesystems cannot reliably produce invalid stat times.
+async function timedTranscript(t, times) {
+  const root = await mkdtemp(join(tmpdir(), 'persona-cursor-times-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const { open, lstat } = fs
+  t.mock.method(fs, 'lstat', async path => {
+    const stats = await lstat(path)
+    return path.endsWith('.jsonl') ? Object.assign(stats, times()) : stats
+  })
+  t.mock.method(fs, 'open', async (...args) => {
+    const file = await open(...args)
+    const stat = file.stat.bind(file)
+    file.stat = async () => Object.assign(await stat(), times())
+    return file
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+  const folder = join(root, 'projects', '123', 'agent-transcripts')
+  await mkdir(folder, { recursive: true })
+  const file = join(folder, editor + '.jsonl')
+  await writeFile(file, [
+    line('user', 'prompt'),
+    JSON.stringify({ role: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read' }] } }),
+    JSON.stringify({ role: 'assistant', timestamp: 1700000000, message: { content: [{ type: 'text', text: 'answer' }] } }),
+  ].join('\n') + '\n')
+  return { root, store: cursorStore(root, { includeIde: true }) }
+}
+
+const invalidTimes = [NaN, Infinity, -Infinity, 9e15, -9e15]
+
+test('stableIso preserves epoch and negative mtimes and omits invalid fallbacks on both item kinds', async t => {
+  const times = {}
+  const { root } = await timedTranscript(t, () => times)
+  for (const mtimeMs of [0, -1, ...invalidTimes]) {
+    times.mtimeMs = mtimeMs
+    const store = cursorStore(root, { includeIde: true })
+    await store.refresh()
+    const { items } = await store.read(store.rows()[0].session_id)
+    assert.deepEqual(items.map(item => item.kind), ['text', 'tool_use', 'text'])
+    for (const item of items.slice(0, 2)) {
+      if (invalidTimes.includes(mtimeMs)) assert.equal('ts' in item, false)
+      else assert.equal(item.ts, new Date(mtimeMs).toISOString())
+    }
+    assert.equal(items[2].ts, '2023-11-14T22:13:20.000Z')
+  }
+})
+
+test('scan omits invalid mtimes and keeps revisions safe for invalid clocks', async t => {
+  const times = {}
+  const { store } = await timedTranscript(t, () => times)
+  for (const bad of [...invalidTimes, 1e13]) {
+    for (const [mtimeMs, ctimeMs, wantRev] of [[bad, 1, 1000], [1, bad, 1000], [bad, bad, 0]]) {
+      Object.assign(times, { mtimeMs, ctimeMs })
+      await store.refresh()
+      const [row] = store.rows()
+      assert.equal(row.rev, wantRev)
+      if (invalidTimes.includes(mtimeMs)) assert.equal('updated_at' in row, false)
+      else assert.equal(row.updated_at, new Date(mtimeMs).toISOString())
+    }
+  }
+})
+
+test('scan prefers the valid duplicate in either traversal order', async t => {
+  const mtimes = []
+  const { root, store } = await timedTranscript(t, () => ({ mtimeMs: mtimes.shift() }))
+  const other = join(root, 'projects', '456', 'agent-transcripts')
+  await mkdir(other, { recursive: true })
+  await writeFile(join(other, editor + '.jsonl'), line('user', 'other') + '\n')
+  for (const pair of [[1, NaN], [NaN, 1]]) {
+    mtimes.push(...pair)
+    await store.refresh()
+    assert.equal(store.rows()[0].updated_at, '1970-01-01T00:00:00.001Z')
+  }
 })

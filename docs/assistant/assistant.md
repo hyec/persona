@@ -3493,6 +3493,8 @@ Assistant MCP tools (`assistant/conversations.go`, descriptions `prompts/mcp/ass
     Untried special digests
     continue to restore for revalidation, and an unresolved supervision relay (tried, durable-doubt, or withdrawn)
     keeps decision-reply interjections pending until that relay is reconciled.
+    An urgent `conversation_send` with `interrupt` does not wait for it: that relay is looked up after the turn, and the
+    interrupt is what ends a turn that hangs. The relay stays queued.
     An uncertain supervision digest stays queued if rechecking its tasks would change the text or destination.
     The node keeps that id for ten minutes or until it restarts. When there is no owner to ask, a possible duplicate
     is preferable to silently losing the relay.

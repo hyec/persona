@@ -673,6 +673,7 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	reg.CanEnable = h.canEnableExtension // the inbox's rules (extension_inbox.go)
 	reg.PlanCandidates = h.extensionPlanCandidates
 	reg.PlanGuard = h.guardExtensionPlan
+	reg.HeldInstall = h.heldInstallRefusal
 	reg.VerifyContribution = h.verifyContribution
 	// A direct usage source's key goes with its HTTPS address (extension_usage_query.go). The voice extension's keys
 	// do not: they stay when its addresses change (#28946).
@@ -743,6 +744,7 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	h.addStandardBuiltins(reg)
 	reg.Bootstraps = h.opts.BuiltinBootstraps
 	loadErr := reg.Load(ctx)
+	h.tellRecordingPackaged(reg) // before anything asks whether recording is present
 	ps.loadFailed.Store(loadErr != nil)
 	if loadErr != nil {
 		h.logf("plugins: %v", loadErr)
@@ -1347,6 +1349,9 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 		// The restore runs before the old program is constructed or started;
 		// its failure is recorded for watchUpgrade's honest verdict.
 		_ = ps.restoreUpgradeBackup(id, *restore)
+	}
+	if ps.h != nil && id == recordingExtensionID { // the old program has stopped; the slot may have changed
+		ps.h.tellRecordingPackaged(ps.reg)
 	}
 	p, epoch := ps.reg.SnapshotExactWithSettingsEpoch(id)
 	if (id == githubwire.ID || id == mailID) && ps.reg.ModuleHeld(id) {

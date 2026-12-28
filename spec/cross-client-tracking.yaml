@@ -2881,7 +2881,7 @@ items:
       harmony:
         status: shipped
         note: "Unified instant Pin / Unpin in a single `Pinned` section; deleted `DirectionMembershipSheet`, retired direction-filing menus/badges/filter chip, and filtered taskless pinned chats from task-board groupings (#31350, #44850)."
-    desktop_note: "Standalone macOS retired inline direction badges and aligned Loom sidebar disclosure and Pin / Unpin (#31365, #44883). Electron follows Web (#31358, #44914)."
+    desktop_note: "Electron follows Web (#31358, #44914). The former Loom-based standalone macOS client was removed in #45641."
     exit_bar: "All clients expose unified instant Pin / Unpin without manual direction-filing UI, unpinning preserves live side supervision, and legacy hubs/clients continue to interoperate during rolling upgrades."
     evidence:
       issues: [31269, 32533, 44826, 44914, 44883, 44895, 44921, 44850]
@@ -2890,7 +2890,6 @@ items:
         - server/internal/assistant/convpins/integration/postgres_test.go
         - web/src/views/SidebarConversationPins.test.tsx
         - apple/PersonaTests/ConversationPinsTests.swift
-        - apple/Mac/Tests/PersonaMacLoomTests/ConversationSidebarTests.swift
         - android/core/data/src/test/kotlin/persona/core/data/AssistantConversationPinsTest.kt
         - harmony/tests/conversation-pins.test.mjs
   - id: new-conversation-call

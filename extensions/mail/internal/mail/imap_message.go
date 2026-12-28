@@ -24,6 +24,31 @@ const MaxMessageBytes = 50 << 20
 // ErrMessageTooLarge reports a message rejected for exceeding the size cap.
 var ErrMessageTooLarge = errors.New("message too large")
 
+// ErrUIDValidityChanged reports that a mailbox's UIDVALIDITY no longer matches
+// the caller-supplied generation, so cached UIDs may refer to different mail.
+var ErrUIDValidityChanged = errors.New("mail: mailbox was renumbered")
+
+// UIDValidityError describes an operation refused because the selected
+// mailbox's UIDVALIDITY did not match the caller's expected value.
+type UIDValidityError struct {
+	Mailbox  string
+	Expected uint32
+	Actual   uint32
+}
+
+func (e *UIDValidityError) Error() string {
+	if e.Expected != 0 || e.Actual != 0 {
+		return fmt.Sprintf("%s (expected uid_validity %d, got %d)", ErrUIDValidityChanged, e.Expected, e.Actual)
+	}
+	return ErrUIDValidityChanged.Error()
+}
+
+func (e *UIDValidityError) Unwrap() error { return ErrUIDValidityChanged }
+
+func (*UIDValidityError) Code() string { return "mail_uid_validity_changed" }
+
+func (*UIDValidityError) HTTPStatus() int { return http.StatusConflict }
+
 // MessageTooLargeError describes a message rejected for exceeding a byte limit.
 type MessageTooLargeError struct {
 	Size  int64 // reported or observed byte size; 0 when unknown
@@ -237,7 +262,7 @@ func (s *IMAP) GetMessage(ctx context.Context, accountID string, uid uint32, mai
 			return FailedAt("select "+mailbox, err)
 		}
 		if validity != 0 && sel.UIDValidity != validity {
-			return FailedAt("select "+mailbox, errors.New("mail: mailbox was renumbered"))
+			return FailedAt("select "+mailbox, &UIDValidityError{Mailbox: mailbox, Expected: validity, Actual: sel.UIDValidity})
 		}
 
 		// Phase 1: check existence and RFC822.SIZE before requesting BODY.PEEK[]
@@ -696,8 +721,12 @@ func (s *IMAP) SetFlags(ctx context.Context, accountID string, uid uint32, req S
 		mailbox = "INBOX"
 	}
 	return s.withConn(ctx, a, "set flags "+mailbox, func(c *imapclient.Client) error {
-		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
+		sel, err := c.Select(mailbox, nil).Wait()
+		if err != nil {
 			return FailedAt("select "+mailbox, err)
+		}
+		if req.UIDValidity != 0 && sel.UIDValidity != req.UIDValidity {
+			return FailedAt("select "+mailbox, &UIDValidityError{Mailbox: mailbox, Expected: req.UIDValidity, Actual: sel.UIDValidity})
 		}
 		set := imap.UIDSetNum(imap.UID(uid))
 		if req.Seen != nil {

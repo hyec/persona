@@ -119,15 +119,13 @@ type pilotMeta struct {
 }
 
 // descriptorBinding applies the documented projects.json aliases. The outer
-// name is the workspace title in direction.json, but the project name in a
-// mapping descriptor, so the fallback is only used while matching mappings.
+// name in a {project, name, direction_id, folder} descriptor is the direction
+// label, not the project display name, so it never maps to project_name; only
+// an explicit project_name decoded into binding is kept.
 func (m pilotMeta) descriptorBinding() binding {
 	b := m.binding
 	if b.Project == "" {
 		b.Project = m.Project
-	}
-	if b.Name == "" {
-		b.Name = m.Name
 	}
 	return b
 }
@@ -268,6 +266,9 @@ func parsePilot(tree fs.FS, dir string) (workspace, error) {
 	}
 	w.Title = cmp.Or(m.Title, m.Name, w.ID)
 	w.binding = m.binding
+	// direction.json may spell the project as "project" even when no
+	// project_id alias is present.
+	w.Project = cmp.Or(w.Project, m.Project)
 	for at := dir; ; at = path.Dir(at) {
 		mappingFile, err := fs.ReadFile(tree, path.Join(at, "projects.json"))
 		if err == nil {

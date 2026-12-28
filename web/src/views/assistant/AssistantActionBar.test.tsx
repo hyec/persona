@@ -2475,6 +2475,82 @@ describe("Assistant Needs you / In progress trays", () => {
     }
   });
 
+  it("says what a supervisor-held tool approval asks when the hub lists its task, and offers Allow / Deny once it is passed up", async () => {
+    const command = "ls scripts && wc -l scripts/build.sh";
+    const approval: Interaction = { id: "ix-held-bash", machine_id: "demo", session_id: "worker", kind: "permission", tool_name: "Bash",
+      tool_input: { command, description: "Count the build script's lines" }, created_at: at };
+    moreSessions = [{ machine_id: "demo", session_id: "worker", title: "Demo agent", cwd: "/demo", state: "needs_you", status: "blocked", updated_at: at, pending_interactions: 1, capabilities: { approve: true } } as Session];
+    todo = { ...todo, view: undefined, phase: "needs_you", needs: { kind: "question", since: at } };
+    const load = async (cards: Interaction[]) => {
+      moreInteractions = cards;
+      await act(async () => {
+        await refresh();
+        await refreshTodos();
+        upsertSession(moreSessions[0]);
+      });
+    };
+    const row = () => host.querySelector<HTMLElement>('[data-needs-row="task:tray-task"]')!;
+    const button = (label: string) => [...row().querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+
+    // no card has reached the page: with a supervisor the row says only that a request waits, else its kind
+    const supervision = todo.supervision;
+    todo = { ...todo, supervision: undefined };
+    await load([]);
+    await act(async () => entry("needs").click());
+    await openRows("task:tray-task");
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(row().textContent).toContain(t("task-glance.needs_question"));
+    });
+    expect(row().textContent).not.toContain(t("assistant-tasks.stopped_unfinished_hint"));
+    todo = { ...todo, supervision: { ...supervision, supervisor: conversation, state: "" } as Todo["supervision"] };
+    await load([]);
+    expect(row().textContent).toContain(t("chat-supervision.signal_needs_you"));
+    expect(row().textContent).not.toContain(t("task-glance.needs_question"));
+
+    await load([{ ...approval, delegating: true }]);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(row().textContent).toContain(command);
+    });
+    expect(row().textContent).toContain(t("chat-delegate.supervisor_held_permission", { tool: "Bash" }));
+    expect(row().querySelector("[data-supervisor-held]")).not.toBeNull();
+    expect(row().querySelector("[data-waiting-task]")).toBeNull();
+    expect(row().querySelector("[data-needs-open-entry]")).not.toBeNull();
+    expect(button(t("chat-interactions.allow"))).toBeUndefined();
+    expect(button(t("chat-interactions.deny"))).toBeUndefined();
+    await act(async () => row().querySelector<HTMLButtonElement>("[data-needs-toggle]")!.click());
+    expect(row().textContent).toContain("Count the build script's lines");
+    expect(row().textContent).toContain(t("chat-delegate.supervisor_held"));
+
+    // a question the assistant looks at first is not held: the row says so and the owner can answer it
+    const question: Interaction = { id: "ix-looking", machine_id: "demo", session_id: "worker", kind: "question", created_at: at, delegating: true,
+      questions: [{ question: "Which report should we use?", options: [{ label: "Weekly" }, { label: "Monthly" }] }] };
+    await load([{ ...approval, delegating: true }, question]);
+    expect(row().textContent).toContain("Which report should we use?");
+    expect(row().textContent).toContain(t("chat-delegate.looking"));
+    expect(row().textContent).not.toContain(t("chat-delegate.supervisor_held"));
+    await load([question]);
+    await openRows("task:tray-task");
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(row().querySelector("[data-delegating]")).not.toBeNull();
+    });
+    expect(row().querySelector("[data-supervisor-held]")).toBeNull();
+    const pick = [...row().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("Weekly"))!;
+    expect(pick.matches(":disabled")).toBe(false);
+    await act(async () => row().querySelector<HTMLButtonElement>("[data-needs-toggle]")!.click());
+
+    await load([approval]);
+    await openRows("task:tray-task");
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(button(t("chat-interactions.allow"))).toBeDefined();
+    });
+    expect(button(t("chat-interactions.deny"))).toBeDefined();
+    expect(row().querySelector("[data-supervisor-held]")).toBeNull();
+  });
+
   it("shows an escalated terminal confirmation (screen) card in main chat Needs you and sends the chosen option, while keeping delegating cards hidden", async () => {
     mainChat = conversation;
     const screenID = "scr_demo_worker_rev1";

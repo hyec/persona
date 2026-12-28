@@ -775,22 +775,6 @@ export function ChatScene({
                   </span>
                 </button>
               )}
-              {shown(turnMemoryEntry) && (
-                <button
-                  type="button"
-                  className="inline-flex max-w-full cursor-pointer items-center gap-1.5 self-start rounded-full border border-line bg-inset px-2.5 py-1 text-left text-label font-medium text-ink-2 transition-colors hover:border-line-strong hover:bg-hover hover:text-ink"
-                  data-turn-memory="2"
-                  data-ui-placement="core/message.turn-memory"
-                  data-ui-focused={focusedItemId === "core/message.turn-memory" ? "true" : undefined}
-                  data-ui-ghost={showHidden && turnMemoryEntry?.visibility === "hidden" ? "true" : undefined}
-                  onClick={pickItem("core/message.process-blocks", "core/message.turn-memory")}
-                >
-                  <Icon name="sparkles" size={13} className="shrink-0 text-ai" />
-                  <span className="min-w-0 truncate tabular-nums">
-                    {t("settings-ui-layout.sample_turn_memory")}
-                  </span>
-                </button>
-              )}
               {verticalProcessBlocks.length > 0 && <div
                 className="flex flex-col gap-2"
                 data-testid="uil-preview-process-blocks"
@@ -800,6 +784,25 @@ export function ChatScene({
                   const id = entry.item.id;
                   const ghost = !entry.item.visibilityLocked && showHidden && entry.visibility === "hidden";
                   const focused = focusedItemId === id;
+                  if (id === "core/message.turn-memory") {
+                    return shown(turnMemoryEntry) && (
+                      <button
+                        key={id}
+                        type="button"
+                        className="inline-flex max-w-full cursor-pointer items-center gap-1.5 self-start rounded-full border border-line bg-inset px-2.5 py-1 text-left text-label font-medium text-ink-2 transition-colors hover:border-line-strong hover:bg-hover hover:text-ink"
+                        data-turn-memory="2"
+                        data-ui-placement={entry.item.id}
+                        data-ui-focused={focused ? "true" : undefined}
+                        data-ui-ghost={ghost ? "true" : undefined}
+                        onClick={pickItem("core/message.process-blocks", entry.item.id)}
+                      >
+                        <Icon name="sparkles" size={13} className="shrink-0 text-ai" />
+                        <span className="min-w-0 truncate tabular-nums">
+                          {t("settings-ui-layout.sample_turn_memory")}
+                        </span>
+                      </button>
+                    );
+                  }
                   if (id === "core/message.thinking-block") {
                     return (
                       <button

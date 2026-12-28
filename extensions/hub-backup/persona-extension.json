@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "hub-backup",
   "name": "Hub 备份",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "icon": "assets/icon.svg",
   "description": "监控 Persona Hub 宿主机上的定时备份状态、查看本地与异机副本及脱敏日志、在界面一键触发 systemd 备份任务，并在备份失败或超期时推送收件箱告警。兼容上游 persona_backup.py 与单快照 status.json；读取宿主机目录或调用 systemd 需关闭该扩展的沙箱限制。",
   "publisher": "nwverse",
@@ -47,7 +47,8 @@
         "name": "Hub 备份",
         "capabilities": [
           "status",
-          "inbox"
+          "inbox",
+          "fallback"
         ],
         "poll_seconds": 900,
         "kinds": [
@@ -105,6 +106,13 @@
         "title": "异机同步异常时告警",
         "description": "开启后，本地备份成功但异机/远端同步失败也会发出收件箱告警。",
         "default": true
+      },
+      "triage_rules": {
+        "type": "string",
+        "title": "收件箱分拣规则",
+        "description": "备份告警按什么分「需要你 / 知悉即可 / 噪音」，用你自己的话写；留空则默认将所有备份失败、超期与异机同步异常归入「需要你」。",
+        "default": "",
+        "maxLength": 4000
       }
     }
   }

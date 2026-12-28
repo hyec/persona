@@ -95,7 +95,7 @@ func (a *app) connectorHandler() ext.Handler {
 				}
 				created, err := a.proposer.Propose(ctx, in)
 				if err != nil {
-					return wire.ConnectorCallResult{}, &ext.Error{Code: mapErrorCode(err), Message: err.Error()}
+					return wire.ConnectorCallResult{}, &ext.Error{Code: mapErrorCode(err), Message: userMessage(err)}
 				}
 				out, _ := json.Marshal(created)
 				return wire.ConnectorCallResult{
@@ -131,7 +131,9 @@ func mapErrorCode(err error) string {
 		return "conflict"
 	case errors.Is(err, ErrExpired):
 		return "expired"
-	default:
+	case errors.Is(err, ErrValidation), errors.Is(err, ErrBadDecisionID):
 		return "invalid"
+	default:
+		return "internal"
 	}
 }

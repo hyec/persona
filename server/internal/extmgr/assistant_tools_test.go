@@ -1092,7 +1092,7 @@ func TestWorkspaceProviderLifecycle(t *testing.T) {
 	}
 	waitLong(t, "project provider", func() bool { return h.extensions.runtimeAt("mcptest") != nil })
 	rows, err := h.WorkspacePublications(ctx)
-	if err != nil || len(rows) != 1 || !rows[0].Authorized || rows[0].Binding != rows[0].Published || rows[0].Binding.ProjectID != "park" || rows[0].Brief != "Weekend" {
+	if err != nil || len(rows) != 1 || !rows[0].Authorized || rows[0].Binding != rows[0].Published || rows[0].Binding.WorkspaceID.String() != "walk" || rows[0].Binding.ProjectID.String() != "park" || rows[0].Brief != "Weekend" {
 		t.Fatalf("provider: %+v %v", rows, err)
 	}
 	if err := h.extensions.reg.RemoveDev("mcptest"); err != nil {

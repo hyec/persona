@@ -242,11 +242,11 @@ type Devices struct {
 	tailcat      tailcatDialer
 	engines      engineChoices
 	// clipboard: the machines the user turned clipboard sharing on for (clipboard.go).
-	clipboard clipboardSwitches
+	clipboard machineSwitches
 	// fileTransfer: the machines the user turned file transfer on for (transfer_settings.go).
-	fileTransfer fileTransferSwitches
+	fileTransfer machineSwitches
 	// orcaChats: the machines the user turned "Start new Agents as Orca chats" on for (orca_chat_starts.go).
-	orcaChats       orcaChatSwitches
+	orcaChats       machineSwitches
 	links           linkSet
 	revoked         revokedBook      // compromised-node revocation blacklist (revoke.go)
 	centerStreams   centerStreamBook // active center-relayed node streams (relay.go, revoke.go)

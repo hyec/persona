@@ -39,6 +39,9 @@ type bundleRef struct {
 // installExtensionPlan validates and commits the members and main package together; no caller installs the main
 // package as a separate operation afterward. Existing consent fields and permission checks are unchanged.
 func (h *Manager) installExtensionPlan(ctx context.Context, id, previewID, digest string, refs []bundleRef, actor string) (*extension.Extension, error) {
+	if err := h.openHeldModules(ctx, previewID, refs); err != nil {
+		return nil, err
+	}
 	ps := h.extensions
 	ps.packageMu.Lock()
 	defer ps.packageMu.Unlock()

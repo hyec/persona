@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
+	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/todo/queuedplans"
 	"github.com/nwverse/persona/server/internal/db"
@@ -243,16 +244,9 @@ func (s *Service) setAdmissionDispatching(todoID string, active bool) {
 	s.tasks.mu.Lock()
 	defer s.tasks.mu.Unlock()
 	if active {
-		if s.tasks.admissionDispatching == nil {
-			s.tasks.admissionDispatching = map[string]int{}
-		}
-		s.tasks.admissionDispatching[todoID]++
-		return
-	}
-	if n := s.tasks.admissionDispatching[todoID]; n <= 1 {
-		delete(s.tasks.admissionDispatching, todoID)
+		livesnapshot.TrackInFlight(&s.tasks.admissionDispatching, todoID)
 	} else {
-		s.tasks.admissionDispatching[todoID] = n - 1
+		livesnapshot.ReleaseInFlight(s.tasks.admissionDispatching, todoID)
 	}
 }
 
@@ -540,10 +534,10 @@ func (s *Service) retryQueuedStart(ctx context.Context, p *TaskPlan, i int, pt P
 	attempted := &atomic.Bool{}
 	pt.Queue = &next
 	pt.launchAttempted = attempted
+	pt.dropInFlightLocked = startfailure.ChainDrop(pt.dropInFlightLocked, func() { livesnapshot.ReleaseInFlight(s.tasks.admissionDispatching, pt.TodoID) })
 	s.logf("task %s: admission queue: retrying start on %s", pt.TodoID, pt.Machine)
 	// The same kind of start the gate refused: a first start that now fails past the gate is told as one (#8092).
 	s.startPlanTaskAsync(p.ID, p.Conversation, i, pt, next.Retry, func() {
-		defer s.setAdmissionDispatching(pt.TodoID, false)
 		s.releaseOrphanedQueueClaim(pt, prev, attempted.Load())
 	})
 }

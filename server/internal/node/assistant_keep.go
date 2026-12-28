@@ -137,11 +137,14 @@ func (k *assistantKeeper) registerSession(p *assistantProc) { // nil-keeper safe
 	}
 	k.sessions.StoreLocked(&k.mu, p.id, p)
 }
-func (n *Node) publishSession(p *assistantProc) {
+func (n *Node) publishSession(p *assistantProc) bool {
 	n.mu.Lock()
-	n.installAdoptedLocked(p.id, p) // keyed view+owner bind for normal starts and W6-3a direct restores (F6)
-	n.keeper().registerSession(p)
-	n.mu.Unlock()
+	defer n.mu.Unlock()
+	installed := n.installAdoptedLocked(p.id, p) // keyed view+owner bind for normal starts and W6-3a direct restores (F6)
+	if installed {                               // false: it exited while it started, and its exit has left the tables already
+		n.keeper().registerSession(p)
+	}
+	return installed
 }
 func (k *assistantKeeper) keep(owner *Node, procs map[string]*assistantProc) (stop []*assistantProc) {
 	k.mu.Lock()
@@ -374,7 +377,7 @@ func (n *Node) resumeAssistants(adopted []*assistantProc) {
 		text, busy := p.partial.String(), p.busy
 		p.mu.Unlock()
 		if busy && text != "" {
-			n.notifyDelta(p.id, text)
+			n.notifyLive(p, text)
 		}
 		n.deltaMu.Unlock()
 		if p.cx != nil {

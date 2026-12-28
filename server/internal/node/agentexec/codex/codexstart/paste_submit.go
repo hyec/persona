@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
@@ -153,6 +154,23 @@ func TypeAndSubmit(ctx context.Context, pane, text string, shows func(draft, pas
 		p.OnError(pane, err)
 	}
 	return p.Uncertain(err)
+}
+
+// SubmitQuestionReply submits an answer after the caller has checked the composer.
+// Herdr Core only supports whole prompts; an ambiguous prompt must never be retried
+// with separate paste or Enter operations. Other hosts keep their checked paste.
+func SubmitQuestionReply(ctx context.Context, pane, text string,
+	typeReply func(context.Context, string, string, func(string, string) bool) error,
+	prompt func(context.Context, string, string) error,
+	refusal, uncertain func(error) error) error {
+	if host.ParsePane(pane).Kind != host.HerdrCore {
+		return typeReply(ctx, pane, text, BoxShows)
+	}
+	err := prompt(ctx, pane, text)
+	if refused := refusal(err); refused != nil {
+		return refused
+	}
+	return uncertain(err)
 }
 
 // ConfirmSubmittedPorts are the node-owned terminal/clock boundaries ConfirmSubmitted needs.

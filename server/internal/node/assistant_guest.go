@@ -223,9 +223,6 @@ func (n *Node) validateGuestRuntimePolicy(isRoom bool, kind string, tools []stri
 }
 func guestPathCaseFold() bool       { return nodeassistant.W122GuestPathFold() }
 func foldGuestPath(p string) string { return nodeassistant.W122GuestFoldPath(p) }
-func guestPathCandidatesIn(p string, pass *codexListPass) []string {
-	return nodeassistant.W122GuestPathCandidates(p, guestPathResolver(pass))
-}
 func guestPathResolver(pass *codexListPass) assistant.PathResolver {
 	if pass == nil {
 		return nodeassistant.W122GuestDefaultPathResolver()

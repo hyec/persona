@@ -18,6 +18,7 @@ const (
 	maxStaleAfterHours     = 720
 	defaultLogTailLines    = 15
 	maxLogTailLines        = 50
+	maxTriageRulesRunes    = 4000
 )
 
 var systemdUnitPattern = regexp.MustCompile(`^[A-Za-z0-9@._-]{1,128}\.service$`)
@@ -54,6 +55,7 @@ type Config struct {
 	StaleAfterHours int
 	LogTailLines    int
 	AlertOnDegraded bool
+	TriageRules     string
 }
 
 type rawConfig struct {
@@ -63,6 +65,7 @@ type rawConfig struct {
 	StaleAfterHours *int    `json:"stale_after_hours"`
 	LogTailLines    *int    `json:"log_tail_lines"`
 	AlertOnDegraded *bool   `json:"alert_on_degraded"`
+	TriageRules     *string `json:"triage_rules"`
 }
 
 // ParseConfig parses and normalizes extension configuration once at the protocol boundary.
@@ -127,6 +130,11 @@ func ParseConfig(raw json.RawMessage, homeDir string) (Config, error) {
 		alertDegraded = *in.AlertOnDegraded
 	}
 
+	triageRules := ""
+	if in.TriageRules != nil {
+		triageRules = truncateRunes(strings.TrimSpace(*in.TriageRules), maxTriageRulesRunes)
+	}
+
 	return Config{
 		StatusFile:      statusPath,
 		LogFile:         logPath,
@@ -134,6 +142,7 @@ func ParseConfig(raw json.RawMessage, homeDir string) (Config, error) {
 		StaleAfterHours: staleHours,
 		LogTailLines:    tailLines,
 		AlertOnDegraded: alertDegraded,
+		TriageRules:     triageRules,
 	}, nil
 }
 

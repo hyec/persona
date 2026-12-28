@@ -168,23 +168,25 @@ func decodeStrictJSON(w http.ResponseWriter, body io.ReadCloser, dst any) error 
 func writeDomainError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
-		writeJSON(w, http.StatusNotFound, apiError{Code: "not_found", Error: err.Error()})
+		writeJSON(w, http.StatusNotFound, apiError{Code: "not_found", Error: userMessage(err)})
 	case errors.Is(err, ErrAlreadyExecuting):
-		writeJSON(w, http.StatusConflict, apiError{Code: "already_executing", Error: err.Error()})
+		writeJSON(w, http.StatusConflict, apiError{Code: "already_executing", Error: userMessage(err)})
 	case errors.Is(err, ErrDuplicateProposal):
-		writeJSON(w, http.StatusConflict, apiError{Code: "duplicate", Error: err.Error()})
+		writeJSON(w, http.StatusConflict, apiError{Code: "duplicate", Error: userMessage(err)})
 	case errors.Is(err, ErrDeckFull):
-		writeJSON(w, http.StatusConflict, apiError{Code: "deck_full", Error: err.Error()})
+		writeJSON(w, http.StatusConflict, apiError{Code: "deck_full", Error: userMessage(err)})
 	case errors.Is(err, ErrInvalidTransition):
-		writeJSON(w, http.StatusConflict, apiError{Code: "invalid_transition", Error: err.Error()})
+		writeJSON(w, http.StatusConflict, apiError{Code: "invalid_transition", Error: userMessage(err)})
 	case errors.Is(err, ErrExpired):
-		writeJSON(w, http.StatusGone, apiError{Code: "expired", Error: err.Error()})
+		writeJSON(w, http.StatusGone, apiError{Code: "expired", Error: userMessage(err)})
 	case errors.Is(err, ErrHighRiskRejected):
-		writeJSON(w, http.StatusUnprocessableEntity, apiError{Code: "high_risk_rejected", Error: err.Error()})
+		writeJSON(w, http.StatusUnprocessableEntity, apiError{Code: "high_risk_rejected", Error: userMessage(err)})
 	case errors.Is(err, ErrCategoryCooldown):
-		writeJSON(w, http.StatusTooManyRequests, apiError{Code: "category_cooldown", Error: err.Error()})
+		writeJSON(w, http.StatusTooManyRequests, apiError{Code: "category_cooldown", Error: userMessage(err)})
+	case errors.Is(err, ErrValidation), errors.Is(err, ErrBadID), errors.Is(err, ErrBadDecisionID):
+		writeJSON(w, http.StatusBadRequest, apiError{Code: "invalid", Error: userMessage(err)})
 	default:
-		writeJSON(w, http.StatusBadRequest, apiError{Code: "invalid", Error: err.Error()})
+		writeJSON(w, http.StatusInternalServerError, apiError{Code: "internal", Error: "internal error"})
 	}
 }
 

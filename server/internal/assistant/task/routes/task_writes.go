@@ -189,5 +189,5 @@ func Capabilities() []string {
 	return []string{assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskReadRoutes,
 		assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskInbox, assistantwire.CapabilityTaskSearch,
 		assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskConversationFilter,
-		assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2}
+		assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2, assistantwire.CapabilityTaskKernelReady}
 }

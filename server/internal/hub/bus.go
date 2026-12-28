@@ -230,7 +230,7 @@ type busPresence struct {
 	Since    time.Time `json:"since"`
 	// component is the immutable declaration from a component's latest hello.
 	component *componentInfo
-	// tasksKernel is the opt-in from the latest accepted snapshot on this connection.
+	// tasksKernel starts with the manager hello opt-in and follows accepted snapshots.
 	tasksKernel bool
 	writerEpoch int64
 	probation   bool
@@ -637,6 +637,7 @@ func (h *Hub) swapActiveBusConnLocked(c *busConn, p busPresence, epoch int64) (o
 	if old == c {
 		p.Since, p.tasksKernel = prev.Since, prev.tasksKernel
 	} else if c.ident.Role == bus.RoleManager {
+		p.tasksKernel = slices.Contains(p.Capabilities, assistantwire.CapabilityTaskKernelReady)
 		// Bind reports and disconnects to the accepted epoch before exposing the new connection.
 		h.beginDeviceConnection(c.ident.ID, epoch)
 	}

@@ -76,6 +76,12 @@ const NON_CONTENT_SELECTOR = [
   "[data-mermaid-source-head]",
   "[data-quote-copy]",
   "[data-quote-fold]",
+  "[data-reply-bar]",
+  "[data-reply-touch-bar]",
+  "[data-side-bar]",
+  "[data-reply-model]",
+  "[data-latest-time]",
+  "[data-reaction-badge]",
   "[data-html-card-actions]",
   "[data-html-floating-bar]",
 ].join(", ");
@@ -520,24 +526,37 @@ function restoreLeadingListStarts(container: Element, inner: readonly Element[],
   }
 }
 
+/** Strip trailing blank lines caused by cross-block selection artifacts while keeping internal breaks and indentation. */
+function stripTrailingLineBreaks(text: string): string {
+  return text.replace(/(?:\r?\n[ \t]*)+$/, "");
+}
+
 /** Copy the exact range, keeping the semantic elements omitted by Range.cloneContents(). */
 export function copySelection(text: string, range?: Range): Promise<boolean> {
-  if (!range || range.collapsed || !range.commonAncestorContainer.isConnected) return copyText(text);
-  const common = asElement(range.commonAncestorContainer);
+  const plain = stripTrailingLineBreaks(text);
+  if (!range || range.collapsed || !range.commonAncestorContainer.isConnected) return copyText(plain);
+  const working = range.cloneRange();
+  const inPre = Boolean(asElement(working.startContainer)?.closest("pre"));
+  const startContainer = working.startContainer;
+  const startOffset = working.startOffset;
+  trimRangeEndpoints(working);
+  if (inPre) working.setStart(startContainer, startOffset);
+  const effective = working.collapsed ? range : working;
+  const common = asElement(effective.commonAncestorContainer);
   const scope = common?.closest(".prose-j, [data-bubble-text], [data-answer], [data-user-bubble]") ?? null;
   const contents = document.createElement("div");
-  contents.append(range.cloneContents());
-  restoreLeadingListStarts(contents, ancestorChain(range.startContainer, common), range);
+  contents.append(effective.cloneContents());
+  restoreLeadingListStarts(contents, ancestorChain(effective.startContainer, common), effective);
 
   let wrapped: Element = contents;
-  for (const ancestor of ancestorChain(range.commonAncestorContainer, scope)) {
+  for (const ancestor of ancestorChain(effective.commonAncestorContainer, scope)) {
     if (!ancestor.matches("a, b, blockquote, code, del, em, h1, h2, h3, h4, h5, h6, i, li, ol, p, pre, s, strong, sub, sup, table, tbody, td, th, thead, tr, u, ul")) continue;
     const shell = ancestor.cloneNode(false) as Element;
-    if (ancestor instanceof HTMLOListElement) restoreListStart(ancestor, shell, range);
+    if (ancestor instanceof HTMLOListElement) restoreListStart(ancestor, shell, effective);
     shell.append(wrapped);
     wrapped = shell;
   }
-  return copyRichClipboard({ text, html: clipboardHtml(wrapped) });
+  return copyRichClipboard({ text: plain, html: clipboardHtml(wrapped) });
 }
 
 /** Rebuild structural wrappers above `commonAncestorContainer` (e.g. <ol start>, <ul>, <table> + <thead>, .code-block, <blockquote>)

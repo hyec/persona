@@ -3,6 +3,9 @@ package cardpolicy
 import (
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestRoutedWakeAt(t *testing.T) {
@@ -59,5 +62,29 @@ func TestWakeRecoverableWindow(t *testing.T) {
 	}
 	if WakeRecoverable(false, "to", "to", old, now) {
 		t.Fatal("a wake past the keep window is not recoverable")
+	}
+}
+
+func TestCardWakeLatestInput(t *testing.T) {
+	relay := proto.Item{Role: "user", Kind: proto.KindText, Text: prompts.RelayMessageText("review", nil, "relay-card")}
+	output := proto.Item{Role: "assistant", Kind: proto.KindText, Text: "reviewing"}
+	for _, tc := range []struct {
+		name string
+		next proto.Item
+		want string
+	}{
+		{"response", output, "relay-card"},
+		{"tool result", proto.Item{Role: "user", Kind: proto.KindToolResult, ToolUseID: "tool"}, "relay-card"},
+		{"new wake", proto.Item{Wake: true}, ""},
+		{"owner paste", proto.Item{Role: "user", Kind: proto.KindText, ClientMsgID: "owner", Text: relay.Text}, ""},
+		{"queued", proto.Item{Role: "user", Kind: proto.KindText, Queued: true, Text: relay.Text}, ""},
+		{"new relay without output", proto.Item{Role: "user", Kind: proto.KindText, Text: prompts.RelayMessageText("review", nil, "relay-next")}, "relay-next"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			turns, latest := CardWakeTurns([]proto.Item{relay, output, tc.next})
+			if latest != tc.want || len(turns["relay-card"]) == 0 {
+				t.Fatalf("latest = %q, want %q with original turn preserved", latest, tc.want)
+			}
+		})
 	}
 }

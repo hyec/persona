@@ -304,7 +304,7 @@ func (f *fakeHub) MinutesDaysNow() int                                          
 func (f *fakeHub) RecordingAudioDaysNow() int                                           { return 0 }
 func (f *fakeHub) RecordingHook(*kb.Engine)                                             {}
 func (f *fakeHub) RecordingOn() bool                                                    { return false }
-func (f *fakeHub) RecordingRoutes(func(http.ResponseWriter, *http.Request) *kb.Engine)  {}
+func (f *fakeHub) RecordingModuleOn() bool                                              { return false }
 func (f *fakeHub) RecordingTextDaysNow() int                                            { return 0 }
 func (f *fakeHub) RecordingWait(time.Duration)                                          {}
 func (f *fakeHub) TranscriptionReadyCached() bool                                       { return false }
