@@ -240,6 +240,14 @@
       "license_url": "https://raw.githubusercontent.com/nwverse/persona/main/LICENSE",
       "license_file": "assets/LICENSE",
       "attribution": "Original geometric artwork drawn for Graft Conflict Radar."
+    },
+    "hub-backup-original": {
+      "repository": "https://github.com/nwverse/persona",
+      "revision": "main",
+      "license": "MIT",
+      "license_url": "https://raw.githubusercontent.com/nwverse/persona/main/LICENSE",
+      "license_file": "assets/LICENSE",
+      "attribution": "Original shield and database artwork for Hub Backup."
     }
   },
   "icons": {
@@ -1948,6 +1956,17 @@
       "height": 512,
       "trademark_owner": "None",
       "usage": "Original telemetry pulse and bar chart icon for Model Vitals."
+    },
+    "hub-backup": {
+      "path": "assets/icon.svg",
+      "source_id": "hub-backup-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/hub-backup/assets/icon.svg",
+      "sha256": "591d2063b336195c9ec5fbd55baa2c4b45902183895ce1653718cacbb61e1b3d",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original shield and database symbol for the Hub Backup extension."
     }
   }
 }

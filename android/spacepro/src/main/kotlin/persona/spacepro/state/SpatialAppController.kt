@@ -257,6 +257,15 @@ class SpatialAppController(
         onConcreteParityObservedLocked = { hubGen ->
             extensionMarketsCoordinator.onOwnerlessDetailInvalidatedLocked(hubGen)
         },
+        onSnapshotTodoMutationSeqsLocked = { todosCoordinator.snapshotTodoMutationSeqsLocked() },
+        onCurrentTodoMutationSeqLocked = { todoId -> todosCoordinator.currentTodoMutationSeqLocked(todoId) },
+        onSnapshotTodoHydrationSeqsLocked = { todosCoordinator.snapshotTodoHydrationSeqsLocked() },
+        onCurrentTodoHydrationSeqLocked = { todoId -> todosCoordinator.currentTodoHydrationSeqLocked(todoId) },
+        onCurrentTodoHydratedCacheVersionLocked = { todoId -> todosCoordinator.currentTodoHydratedCacheVersionLocked(todoId) },
+        onNoteTodoMutatedLocked = { todoId -> todosCoordinator.noteExternalTodoMutationLocked(todoId) },
+        onCurrentTodoInvalidationGenLocked = { todoId -> todosCoordinator.currentTodoInvalidationGenLocked(todoId) },
+        onInvalidateTodoDetailReadLocked = { todoId -> todosCoordinator.invalidateTodoDetailReadLocked(todoId) },
+        onCancelSupersededDetailReadLocked = { todoId -> todosCoordinator.cancelSupersededDetailReadLocked(todoId) },
         defaultManagerDiscovery = assistantDefaultManagerDiscovery,
     )
 
@@ -614,6 +623,9 @@ class SpatialAppController(
         activeTasksApiLocked = { runtime.activeTasksApi },
         onTodosChanged = { hubGen ->
             if (runtime.isCurrentHubGen(hubGen)) refreshHubParity()
+        },
+        onRelinquishOptimisticDoneLocked = { todoId ->
+            parityCoordinator.relinquishOptimisticDoneLocked(todoId)
         },
     )
 
@@ -1920,6 +1932,8 @@ class SpatialAppController(
 
     fun dismissTodosFeedback(expectedHubGen: Long? = null) =
         todosCoordinator.dismissFeedback(expectedHubGen)
+    fun loadTodoDetail(todoId: String, force: Boolean = false, expectedHubGen: Long? = null) =
+        todosCoordinator.loadTodoDetail(todoId, force, expectedHubGen)
     fun updateTodoDetails(todoId: String, title: String?, notes: String?, expectedHubGen: Long? = null) =
         todosCoordinator.updateTodoDetails(todoId, title, notes, expectedHubGen)
     fun setTodoPriority(todoId: String, priority: String, expectedHubGen: Long? = null) =

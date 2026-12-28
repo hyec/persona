@@ -94,7 +94,7 @@ export function earlyAssistantScript(): string {
         "X-Persona-Features": ${JSON.stringify(CLIENT_FEATURES.join(","))}
       };
       if (manager) headers[${JSON.stringify(MANAGER_HEADER)}] = manager;
-      var url = apiBase + "/api/v1/assistant?startup=1";
+      var url = apiBase + "/api/v1/assistant?startup=1&view=main-route";
       var controller = new AbortController();
       var abort = function () { controller.abort(); };
       var at = Date.now();

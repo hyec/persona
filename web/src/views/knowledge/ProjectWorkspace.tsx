@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { t } from "../../i18n";
-import { api, enc, errorText, isAbort } from "../../lib/api";
+import { api, enc, isAbort } from "../../lib/api";
+import { plainErrorText } from "./plain-error";
 import { conversationPage } from "../../lib/conversation-page";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { openPanel } from "../../lib/panel";
@@ -214,7 +215,7 @@ export function RenameProject({ project, name, auth, current, onSaved }: Scope &
       await api(`/kb/projects/${enc(project)}`, { ...auth, method: "PUT", json: { name: draft.trim() } });
       if (current()) { setDraft(undefined); onSaved(); }
     } catch (err) {
-      if (current()) toast(errorText(err), "error");
+      if (current()) toast(plainErrorText(err), "error");
     } finally { setBusy(false); }
   };
   const label = t("knowledge-projecttree.rename");

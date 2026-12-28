@@ -41,7 +41,9 @@ afterEach(() => {
 const SAMPLE_MEMORIES: TurnMemoryInjection[] = [
   { summary: "前端构建使用 pnpm --dir web run build，不跑全量测试", source: "local_kb" },
   { summary: "发布窗口固定在周二上午 10:00，需先过增量门禁", source: "project_shared" },
-  { summary: "偏好先给结论再附证据路径，输出保持简洁", source: "hindsight" },
+  { summary: "偏好先给结论再附证据路径，输出保持简洁", source: "extension" },
+  // Records persisted before the neutral label keep the old plugin-specific value.
+  { summary: "旧版 hindsight 记录仍正常显示", source: "hindsight" },
 ];
 
 describe("TurnMemoryInjections", () => {
@@ -52,7 +54,7 @@ describe("TurnMemoryInjections", () => {
     const capsule = host.querySelector<HTMLButtonElement>('[data-testid="turn-memory-capsule"]');
     expect(capsule).not.toBeNull();
     expect(capsule!.getAttribute("aria-expanded")).toBe("false");
-    expect(capsule!.textContent).toContain("已参考 3 条记忆");
+    expect(capsule!.textContent).toContain("已参考 4 条记忆");
     // Lazy DisclosureBody does not mount list items while collapsed.
     expect(host.querySelector('[data-testid="turn-memory-list"]')).toBeNull();
 
@@ -61,16 +63,20 @@ describe("TurnMemoryInjections", () => {
     await flush();
     expect(capsule!.getAttribute("aria-expanded")).toBe("true");
     const rows = [...host.querySelectorAll<HTMLLIElement>('[data-testid="turn-memory-list"] li')];
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
     expect(rows[0].dataset.memorySource).toBe("local_kb");
     expect(rows[0].textContent).toContain("本地知识库");
     expect(rows[0].textContent).toContain(SAMPLE_MEMORIES[0].summary);
     expect(rows[1].dataset.memorySource).toBe("project_shared");
     expect(rows[1].textContent).toContain("项目共享");
     expect(rows[1].textContent).toContain(SAMPLE_MEMORIES[1].summary);
-    expect(rows[2].dataset.memorySource).toBe("hindsight");
-    expect(rows[2].textContent).toContain("Hindsight");
+    // Current extension source and legacy hindsight records share the generic label.
+    expect(rows[2].dataset.memorySource).toBe("memory");
+    expect(rows[2].textContent).toContain("记忆");
     expect(rows[2].textContent).toContain(SAMPLE_MEMORIES[2].summary);
+    expect(rows[3].dataset.memorySource).toBe("memory");
+    expect(rows[3].textContent).toContain("记忆");
+    expect(rows[3].textContent).toContain(SAMPLE_MEMORIES[3].summary);
 
     // Collapse again.
     await act(async () => capsule!.click());
@@ -115,7 +121,7 @@ describe("TurnMemoryInjections", () => {
       },
     ];
     const seg = segments(items)[0];
-    expect(seg.memoryInjections).toHaveLength(3);
+    expect(seg.memoryInjections).toHaveLength(4);
 
     await import("./TurnSources");
     Object.assign(getState(), { assistant: { machine_id: "m1", conversations: [], memory_turn_display: true } });

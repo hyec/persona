@@ -1,7 +1,8 @@
 // The knowledge page's dialogs: "Tag" (importance, relevance, tags, a project's kind and status), one day of a chat's
 // archive opened at a found message, and one archived Moments post.
 import { useEffect, useRef, useState } from "react";
-import { api, enc, errorText, isAbort } from "../../lib/api";
+import { api, enc, isAbort } from "../../lib/api";
+import { plainErrorText } from "./plain-error";
 import {
   dayTitle,
   dropTitle,
@@ -87,7 +88,7 @@ export function TagEditor({ entry, auth, open, onClose, onSaved }: { entry: KBEn
       onSaved();
       onClose();
     } catch (e) {
-      setError(errorText(e));
+      setError(plainErrorText(e));
     } finally {
       setSaving(false);
     }
@@ -180,7 +181,7 @@ export function DayDialog({ chat, chatName, auth, day, focus, query, onClose }: 
     const ac = new AbortController();
     api<KBDay>(`/kb/chats/${enc(chat)}/days/${enc(shown)}`, { ...auth, signal: ac.signal })
       .then(setPage)
-      .catch((e) => !isAbort(e) && setError(errorText(e)));
+      .catch((e) => !isAbort(e) && setError(plainErrorText(e)));
     return () => ac.abort();
   }, [chat, shown, auth]);
   const msgs = page?.messages ?? [];
@@ -251,7 +252,7 @@ export function MomentDialog({ moment, auth, onClose }: { moment: KBMomentRef | 
     const ac = new AbortController();
     api<{ markdown: string }>(`/kb/moments/${enc(moment.id)}`, { ...auth, signal: ac.signal })
       .then((r) => setMd(dropTitle(r.markdown ?? "").trim()))
-      .catch((e) => !isAbort(e) && setError(errorText(e)));
+      .catch((e) => !isAbort(e) && setError(plainErrorText(e)));
     return () => ac.abort();
   }, [moment, auth]);
   return (

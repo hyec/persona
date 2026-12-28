@@ -291,6 +291,9 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		if err := s.normalizePlacementConstraints(ctx, t); err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
+		if err := t.normalizeToolEnv(); err != nil {
+			return "", fmt.Errorf("task %d: %w", i+1, err)
+		}
 		if err := t.normalizeMachinePolicy(); err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}

@@ -1970,25 +1970,23 @@ func (s *Service) profileRoutes() {
 			apierr.WriteJSON(w, s.mainConversation().Execution(r.Context()))
 			return
 		}
-		archived := r.URL.Query().Get("archived")
-		space := r.URL.Query().Get("space")
+		archived, space := r.URL.Query().Get("archived"), r.URL.Query().Get("space")
 		if !s.trackKnown(r.Context(), space) {
 			apierr.Write(w, http.StatusBadRequest, fmt.Errorf("space %q: not a registered space", space))
 			return
 		}
 		isExt := r.Header.Get(RoleHeader) == roleExtension
 		topicsFilter := strings.TrimSpace(r.URL.Query().Get("topics"))
-		if topicsFilter != "" {
-			if isExt {
-				apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-model_pick.err_role"))
-				return
-			}
-			if topicsFilter != topics.FilterNeedsAction {
-				topics.WriteError(w, errors.New("invalid conversation topics filter"))
+		if !topics.ValidProfileFilter(w, topicsFilter, isExt) {
+			return
+		}
+		tag := strings.TrimSpace(r.URL.Query().Get("tag"))
+		if settings.WantsMainRoute(r, fullRole(r)) {
+			if v, ok := s.savedSettings(r.Context()); ok && v.Main != "" && v.MainMachineID != "" {
+				settings.WriteMainRoute(w, s.managerIdentity(), v.Main, s.confirmedMainMachine(r.Context(), v), s.resolvedMainBackgroundFolded(r.Context(), quietOn(v.MainBackgroundFolded)), v.mainBackgroundToNotifications())
 				return
 			}
 		}
-		tag := strings.TrimSpace(r.URL.Query().Get("tag"))
 		serve := func(w http.ResponseWriter, r *http.Request) {
 			cfg, membership, ok := s.settingsAndMembership(r.Context())
 			caps := convpins.Capabilities(r, space == "" && settings.Conditional(s.store()))

@@ -246,6 +246,7 @@ type PlanTask struct {
 	Goal                        string                     `json:"goal,omitempty"`
 	OutOfBounds                 []string                   `json:"out_of_bounds,omitempty"`
 	BoundaryConstraints         *proto.BoundaryConstraints `json:"boundary_constraints,omitempty"`
+	ToolEnv                     map[string]string          `json:"tool_env,omitempty"`
 	Continues                   string                     `json:"continues,omitempty"`
 	ContinuesWhy                string                     `json:"continues_why,omitempty"`
 	HandoffID                   string                     `json:"handoff_id,omitempty"`

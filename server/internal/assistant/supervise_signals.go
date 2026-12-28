@@ -951,11 +951,61 @@ func (s *Service) retractSuperviseSignalLocked(g superviseSignal) {
 	b.mu.Unlock()
 }
 
-// retractSupervisedIdle retires every idle stretch that exists when an agent resumes. The turn-ledger receipt lands
-// before any other durable form is discarded, so a restart cannot replay an idle that was only recorded there. A later
-// idle has a new key and stays pending; mixed queue messages keep and regather their unrelated signals. False leaves
-// every durable form available for retry when the ledger cannot be read or written.
+func isTurnScopedReport(g superviseSignal) bool {
+	if g.Kind != sigReport || g.DeliveryAssociationPR != "" {
+		return false
+	}
+	for _, prefix := range []string{"missing-delivery-pr:", "promise:", "wait-until-dialog@", "agent-wait-linked@", "closeout-wait@"} {
+		if strings.HasPrefix(g.Key, prefix) {
+			return false
+		}
+	}
+	return true
+}
+
+func isTurnScopedIdle(g superviseSignal) bool {
+	return g.Kind == sigIdle && !g.decisionHandback() && !g.supervisorFollowUp()
+}
+
+func parseSignalTimestamp(raw string) time.Time {
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+func signalTurnTime(g superviseSignal) time.Time {
+	if g.Kind == sigReport {
+		keyAt := parseSignalTimestamp(strings.TrimPrefix(g.Key, supervisequeue.ReadonlyStopKey))
+		if !g.LatestReportAt.IsZero() || !keyAt.IsZero() {
+			return maxTime(g.LatestReportAt, keyAt)
+		}
+		return g.At
+	}
+	if g.Kind == sigIdle {
+		if keyAt := parseSignalTimestamp(strings.TrimPrefix(g.Key, "supervisor-follow-up:")); !keyAt.IsZero() {
+			return keyAt
+		}
+		return g.At
+	}
+	return g.At
+}
+
+// retractSupervisedIdle retires every idle stretch and prior-turn report that exists when an agent resumes. The
+// turn-ledger receipt lands before any other durable form is discarded, so a restart cannot replay an idle or stale
+// report that was only recorded there. A later signal has a new key and stays pending; mixed queue messages keep and
+// regather their unrelated signals. False leaves every durable form available for retry when the ledger cannot be
+// read or written.
 func (s *Service) retractSupervisedIdle(ctx context.Context, todoID string) bool {
+	return s.retractSupervisedTurnSignals(ctx, todoID, time.Time{}, false)
+}
+
+// retractSupervisedTurnSignals retracts pending/queued/outbox sigIdle and turn-scoped sigReport signals for todoID
+// belonging to the prior/same turn. When fromDirective is true, only signals emitted at or before cutoff are
+// retracted so newer reports emitted after the supervisor directive stay pending. When fromDirective is false (working
+// resume), reports emitted after the latest directive whose turn has not yet ended are preserved.
+func (s *Service) retractSupervisedTurnSignals(ctx context.Context, todoID string, cutoff time.Time, fromDirective bool) bool {
 	b := &s.supervise
 	// A restore holds pendingLoadMu from its durable snapshot through insertion. Take it before dedupMu, matching
 	// retractStartUnknowns and simulateSupervisionRestart, so an older snapshot cannot land after this retraction.
@@ -963,14 +1013,64 @@ func (s *Service) retractSupervisedIdle(ctx context.Context, todoID string) bool
 	defer b.pendingLoadMu.Unlock()
 	b.dedupMu.Lock()
 	defer b.dedupMu.Unlock()
-	keys := map[string]struct{}{}
+	turns := &s.tasks.turns
+	turns.mu.Lock()
+	if !s.turnsReadLocked(ctx) {
+		turns.mu.Unlock()
+		return false
+	}
+	directiveAt := turns.doc.Directives[todoID]
+	var ledgerSig *turnSignal
+	if entry, ok := turns.doc.Turns[todoID]; ok && entry.Signal != nil {
+		cp := *entry.Signal
+		ledgerSig = &cp
+	}
+	shouldRetract := func(g superviseSignal) bool {
+		if g.Todo != todoID {
+			return false
+		}
+		if g.Kind == sigIdle && !g.decisionHandback() {
+			if fromDirective && g.supervisorFollowUp() {
+				return false
+			}
+			if !cutoff.IsZero() {
+				sigTime := signalTurnTime(g)
+				if sigTime.IsZero() || sigTime.After(cutoff) {
+					return false
+				}
+			}
+			return true
+		}
+		if isTurnScopedReport(g) {
+			repAt := signalTurnTime(g)
+			if fromDirective {
+				return !cutoff.IsZero() && (repAt.IsZero() || !repAt.After(cutoff))
+			}
+			// On working resume, preserve a report emitted AFTER a supervisor directive if no turn has ended since
+			// that report (e.g. a delayed taskWorking callback for the turn initiated by the directive).
+			if !directiveAt.IsZero() && repAt.After(directiveAt) && !s.turnEndedSinceLocked(todoID, repAt) {
+				return false
+			}
+			return true
+		}
+		return false
+	}
+	type signalRef struct {
+		id  string
+		key string
+	}
+	collected := map[signalRef]superviseSignal{}
 	collect := func(g superviseSignal) {
-		if g.Todo == todoID && g.Kind == sigIdle && !g.decisionHandback() {
-			keys[g.Key] = struct{}{}
+		if shouldRetract(g) {
+			collected[signalRef{id: g.id(), key: g.Key}] = g
 		}
 	}
+	if ledgerSig != nil {
+		collect(superviseSignal{Todo: todoID, Kind: ledgerSig.Kind, Key: ledgerSig.Key, Machine: ledgerSig.Machine, Recipient: ledgerSig.Recipient})
+	}
+	turns.mu.Unlock()
 	b.mu.Lock()
-	if g, ok := b.pending[todoID+"|"+sigIdle]; ok {
+	for _, g := range b.pending {
 		collect(g)
 	}
 	for _, queue := range b.queued {
@@ -980,13 +1080,13 @@ func (s *Service) retractSupervisedIdle(ctx context.Context, todoID string) bool
 	}
 	b.mu.Unlock()
 	s.superviseOutbox().Read(context.Background(), func(queues map[string][]relayMsg, pending map[string]superviseSignal) {
-		if g, ok := pending[todoID+"|"+sigIdle]; ok {
+		for _, g := range pending {
 			collect(g)
 		}
 		for _, queue := range queues {
 			for _, msg := range queue {
 				signals, structured := decodeDigestSignals(msg.Signals)
-				if !structured && legacyIdleMessage(msg.Text, todoID) {
+				if !structured && legacyIdleMessage(msg.Text, todoID) && (cutoff.IsZero() || msg.At.IsZero() || !msg.At.After(cutoff)) {
 					collect(superviseSignal{Todo: todoID, Kind: sigIdle, Key: "legacy-idle@" + todoID, At: msg.At})
 				}
 				for _, g := range signals {
@@ -995,25 +1095,19 @@ func (s *Service) retractSupervisedIdle(ctx context.Context, todoID string) bool
 			}
 		}
 	})
-	turns := &s.tasks.turns
-	turns.mu.Lock()
-	if !s.turnsReadLocked(ctx) {
-		turns.mu.Unlock()
-		return false
+	refs := make([]signalRef, 0, len(collected))
+	for ref := range collected {
+		refs = append(refs, ref)
 	}
-	if entry, ok := turns.doc.Turns[todoID]; ok && entry.Signal != nil {
-		sig := entry.Signal
-		collect(superviseSignal{Todo: todoID, Kind: sig.Kind, Key: sig.Key, Machine: sig.Machine})
-	}
-	turns.mu.Unlock()
-	ordered := make([]string, 0, len(keys))
-	for key := range keys {
-		ordered = append(ordered, key)
-	}
-	slices.Sort(ordered)
-	old := make([]superviseSignal, 0, len(ordered))
-	for _, key := range ordered {
-		old = append(old, superviseSignal{Todo: todoID, Kind: sigIdle, Key: key})
+	slices.SortFunc(refs, func(a, b signalRef) int {
+		if c := strings.Compare(a.id, b.id); c != 0 {
+			return c
+		}
+		return strings.Compare(a.key, b.key)
+	})
+	old := make([]superviseSignal, 0, len(refs))
+	for _, ref := range refs {
+		old = append(old, collected[ref])
 	}
 	if !s.turnsToldDurably(ctx, old) {
 		return false
@@ -1203,6 +1297,9 @@ func (s *Service) signalReplacing(old *superviseSignal, g superviseSignal) bool 
 	}
 	if g.At.IsZero() {
 		g.At = time.Now()
+	}
+	if g.Rewound.IsZero() && s.turnSignalSuppressed(context.Background(), g) {
+		return false
 	}
 	s.restoreSupervisePending(context.Background())
 	g, allowed := s.taskResultReviewSignal(context.Background(), g)

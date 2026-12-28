@@ -155,6 +155,7 @@
   "admission_swap_memory": "交换区已用 {used}（占 {memory} 内存的 {percent}%，上限 {limit}），可用内存只剩 {available}。",
   "admission_direction_full": "这个方向已经有 {running} 个 Agent 在跑，达到上限 {limit}。",
   "admission_launcher_group_full": "启动器组 {group} 已经有 {running} 个任务在跑，达到上限 {limit}。",
+  "admission_resource_lock_busy": "主机 {machine} 上的独占资源锁 {lock} 正被另一个运行中的任务占用。",
   "admission_runtime_pool_full": "这台电脑上启动器 {launcher} 的运行时同时运行的任务已满（{busy}/{limit}）。",
   "admission_refused": "电脑 {machine} 现在不能启动这个 Agent：{reason}{recommend}",
   "admission_recommend": "推荐电脑：{machine}。",

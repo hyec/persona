@@ -2,7 +2,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Todo } from "../../lib/todos";
+import type { Todo, TodoDecisionLaterReceipt } from "../../lib/todos";
 
 vi.hoisted(() => {
   window.matchMedia = ((media: string) => ({
@@ -223,6 +223,69 @@ it.each([
     },
   };
   expect(todoWithDetail(olderRow, { ...snapshot, data: full }).supervision).toBe(full.supervision);
+});
+
+it("keeps the detail's ask and decision review while a background refresh is in flight (Core task summary)", () => {
+  const ask = { outcome: "accept", verdict: "needs_user", asked_at: at, summary: "Check the result" };
+  const detailTodo: Todo = {
+    ...full,
+    ask,
+    decision_review: { review_at: at, dismissal_id: "dismiss-1" },
+    decision_later: { round_at: at, later_until: "2026-12-02T08:00:00Z", receipt: "later-1" as TodoDecisionLaterReceipt },
+  };
+  const summaryRow: Todo = {
+    id: row.id, manager: row.manager, title: row.title, created_at: at, updated_at: at, phase: "pending_review", ask_pending: true,
+  };
+  const merged = todoWithDetail(summaryRow, { loading: true, data: detailTodo });
+  expect(merged.ask).toEqual(ask);
+  expect(merged.decision_review).toEqual({ review_at: at, dismissal_id: "dismiss-1" });
+  expect(merged.decision_later).toEqual(detailTodo.decision_later);
+});
+
+it("drops the detail's ask when a Core task summary has no open ask pending", () => {
+  const detailTodo: Todo = { ...full, ask: { outcome: "accept", verdict: "needs_user", asked_at: at, summary: "Check the result" } };
+  const summaryRow: Todo = { id: row.id, manager: row.manager, title: row.title, created_at: at, updated_at: at, phase: "working" };
+  expect(todoWithDetail(summaryRow, { loading: true, data: detailTodo }).ask).toBeUndefined();
+});
+
+it("honors a row that carries the decision fields and omits them", () => {
+  const detailTodo: Todo = {
+    ...full,
+    ask: { outcome: "accept", verdict: "needs_user", asked_at: at, summary: "Check the result" },
+    decision_review: { review_at: at, dismissal_id: "dismiss-1" },
+    decision_later: { round_at: at, later_until: "2026-12-02T08:00:00Z", receipt: "later-1" as TodoDecisionLaterReceipt },
+  };
+  const merged = todoWithDetail({ ...row, notes: "Review the build output" }, { loading: true, data: detailTodo });
+  expect(merged.ask).toBeUndefined();
+  expect(merged.decision_review).toBeUndefined();
+  expect(merged.decision_later).toBeUndefined();
+});
+
+it.each([
+  ["a row carrying the fields", false],
+  ["a Core summary row", true],
+])("honors an explicit clear of the decision fields (%s)", (_name, summaryOnly) => {
+  const detailTodo: Todo = {
+    ...full,
+    ask: { outcome: "accept", verdict: "needs_user", asked_at: at, summary: "Check the result" },
+    decision_review: { review_at: at, dismissal_id: "dismiss-1" },
+    decision_later: { round_at: at, later_until: "2026-12-02T08:00:00Z", receipt: "later-1" as TodoDecisionLaterReceipt },
+  };
+  const base: Todo = summaryOnly
+    ? { id: row.id, manager: row.manager, title: row.title, created_at: at, updated_at: at, phase: "needs_you", ask_pending: true }
+    : { ...row, notes: "Review the build output" };
+  const cleared: Todo = { ...base, ask: undefined, decision_review: undefined, decision_later: undefined };
+  const merged = todoWithDetail(cleared, { loading: true, data: detailTodo });
+  expect(merged.ask).toBeUndefined();
+  expect(merged.decision_review).toBeUndefined();
+  expect(merged.decision_later).toBeUndefined();
+});
+
+it("keeps the list's ask when it carries one during a background refresh", () => {
+  const listAsk = { outcome: "decide", verdict: "Pick one", asked_at: at, summary: "From the list" };
+  const detailTodo: Todo = { ...full, ask: { outcome: "decide", verdict: "Pick one", asked_at: at, summary: "From the detail" } };
+  const merged = todoWithDetail({ ...row, ask: listAsk }, { loading: true, data: detailTodo });
+  expect(merged.ask).toEqual(listAsk);
 });
 
 it("distinguishes authoritative cleared list from older hub list lacking close_guard on detail refresh failure", () => {

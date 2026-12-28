@@ -537,7 +537,7 @@ func (s *Service) stopOrphanTurn1Replacement(ctx context.Context, mid, sid strin
 	sctx, scancel := context.WithTimeout(ctx, 10*time.Second)
 	defer scancel()
 	if err := s.stopContinuedAgent(sctx, TodoAgent{MachineID: mid, SessionID: sid}, proto.Session{MachineID: mid, SessionID: sid, Status: proto.StatusWorking}, true, nil); err != nil &&
-		!stopErrSaysSessionGone(err, sid) && !taskapp.IsNoTerminalStopError(err) {
+		!taskapp.StopErrSaysSessionGone(err, sid) && !taskapp.IsNoTerminalStopError(err) {
 		s.logf("turn1 failover: stop orphan %s/%s: %v", mid, short(sid), err)
 	}
 }
@@ -789,7 +789,7 @@ func (s *Service) tryWorkTurn1Failover(ctx context.Context, machine string, c pr
 			sctx, scancel := context.WithTimeout(linkCtx, 10*time.Second)
 			err := s.stopContinuedAgent(sctx, oldAgent, c, true, nil)
 			scancel()
-			if err != nil && !stopErrSaysSessionGone(err, oldAgent.SessionID) && !taskapp.IsNoTerminalStopError(err) {
+			if err != nil && !taskapp.StopErrSaysSessionGone(err, oldAgent.SessionID) && !taskapp.IsNoTerminalStopError(err) {
 				return fmt.Errorf("stop old session %s/%s: %w", machine, short(c.SessionID), err)
 			}
 			s.endSessionCards(machine, c.SessionID)

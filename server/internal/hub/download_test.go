@@ -91,6 +91,8 @@ func (f *downloadNode) handle(ctx context.Context, method string, params json.Ra
 		}
 		f.thumbs = append(f.thumbs, p)
 		switch {
+		case strings.Contains(p.Path, ".persona/agy-profiles"):
+			return nil, &rpc.Error{Code: proto.CodeMachineFileBoundary, Message: "this path holds secrets and is not readable remotely"}
 		case strings.HasSuffix(p.Path, ".bin"):
 			return nil, &rpc.Error{Code: proto.CodeNoThumbnail, Message: "no thumbnail for x.bin"}
 		case p.ETag == "r1-256":
@@ -445,5 +447,34 @@ func TestThumbnailRejectsSVGAndMalformedMIMEAndSandboxesValidImages(t *testing.T
 				t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
 			}
 		})
+	}
+}
+
+func TestDownloadAndThumbMapBoundaryErrorTo403(t *testing.T) {
+	node := &downloadNode{
+		fail: func(p proto.FileChunkRequest) error {
+			return &rpc.Error{Code: proto.CodeMachineFileBoundary, Message: "this path holds secrets and is not readable remotely"}
+		},
+	}
+	hub := downloadHub(t, node)
+	for _, route := range []string{
+		"/api/v1/machines/m1/file/thumb?path=~/.persona/agy-profiles/oauth/home/.gemini/antigravity-cli/brain/s/a.png&size=256",
+		"/api/v1/machines/m1/file/download?path=~/.persona/agy-profiles/oauth/home/.gemini/antigravity-cli/brain/s/a.png&inline=1",
+	} {
+		rec := httptest.NewRecorder()
+		hub.ServeHTTP(rec, httptest.NewRequest("GET", route, nil))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s: status = %d, want 403 (body=%s)", route, rec.Code, rec.Body.String())
+		}
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: invalid JSON body %q: %v", route, rec.Body.String(), err)
+		}
+		if body["code"] != proto.CodeMachineFileBoundary {
+			t.Fatalf("%s: code = %v, want %q", route, body["code"], proto.CodeMachineFileBoundary)
+		}
+		if body["retryable"] != false {
+			t.Fatalf("%s: retryable = %v, want false", route, body["retryable"])
+		}
 	}
 }

@@ -977,10 +977,20 @@ data class SpatialHistoryCursorProgress(
     val nextCursor: TodoHistoryCursor?,
 )
 
+/** Per-to-do on-demand detail read state so narrow Core task summaries never overwrite unknown notes. */
+data class SpatialTodoDetailEntry(
+    val loading: Boolean = false,
+    val loadedRevision: String? = null,
+    val error: String? = null,
+)
+
 /** State for Wave 35 Deep Todos Workbench (edit, priority, due, seen, delete, Done history, decisions, batch queue & watch controls). */
 data class SpatialTodosWorkbenchState(
     val mutatingTodoIds: Set<String> = emptySet(),
     val editSaveEpoch: Long = 0L,
+    val editSaveEpochsByTodoId: Map<String, Long> = emptyMap(),
+    val detailNeededTodoIds: Set<String> = emptySet(),
+    val detailByTodoId: Map<String, SpatialTodoDetailEntry> = emptyMap(),
     val historyTodos: List<Todo> = emptyList(),
     /** Client-side paging progress per manager key (`""` for default manager), bound to the server start cursor. */
     val historyCursorProgress: Map<String, SpatialHistoryCursorProgress> = emptyMap(),

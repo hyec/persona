@@ -331,11 +331,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	out.Now = time.Now().In(loc)
 	out.Language = answerLanguage(s.hello(ctx).Locale)
 	outward := isOutwardReader(ctx) || s.outwardReader(ctx, machine, self)
-	var inherited map[string]bool
-	if mainKnown && !outward && !main {
-		inherited = s.routineChecks(ctx).Select(ctx, machine, self, out.Asked)
-	}
-	cs.asked.SelectForRound(&out, machine, self, askSnapshotMax, outward, inherited)
+	cs.asked.Select(&out, machine, self, askSnapshotMax, outward || s.schedule().QuestionRound(ctx, machine, self))
 	recentConv := cmp.Or(self, scope)
 	if recentConv == "" && (main || mainKnown) {
 		recentConv = cfg.Main

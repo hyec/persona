@@ -242,6 +242,7 @@ type sessionStartParams struct {
 	ContentTaint            *proto.ContentTaint        `json:"content_taint,omitzero"`
 	ClearContentTaint       bool                       `json:"clear_content_taint,omitempty"`
 	BoundaryConstraints     *proto.BoundaryConstraints `json:"boundary_constraints,omitempty"`
+	ToolEnv                 map[string]string          `json:"tool_env,omitempty"`
 	Async                   bool                       `json:"async"`
 	DeferMCP                bool                       `json:"defer_mcp"` // a supervised agy start links its role before MCP and the first prompt
 	Title                   *string                    `json:"title"`
@@ -572,6 +573,13 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 				}
 			}()
 		}
+	}
+	if len(p.ToolEnv) > 0 {
+		normToolEnv, err := proto.SanitizeToolEnv(p.ToolEnv)
+		if err != nil {
+			return nil, refusal("invalid_params", err.Error(), nil)
+		}
+		ctx = withStartToolEnv(ctx, normToolEnv)
 	}
 	if p.ContentTaint.Active() || p.ClearContentTaint {
 		ct, clr := p.ContentTaint.Clone(), p.ClearContentTaint

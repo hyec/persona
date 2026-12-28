@@ -74,6 +74,8 @@ type admissionLimits struct {
 	Launcher string
 	// Dynamic is the resolved slot mode; Workload is the declared session class ("" means standard).
 	Dynamic, Workload string
+	// ResourceLock names an optional host-scoped exclusive lock (e.g. "docker-pg16") held for this task.
+	ResourceLock string
 }
 
 // withLauncher resets lim.Groups to launcher's global launcher group (if any); call before withPoolLimit.
@@ -94,11 +96,12 @@ type admissionBook struct {
 	cached          *AdmissionSettings
 	at              time.Time
 	gen             uint64
-	machineClaims   map[string]int
-	directionClaims map[string]int
-	groupClaims     map[string]int // by launcher group name
-	reservations    loadadmit.Reservations
-	loads           loadadmit.LoadHistory
+	machineClaims      map[string]int
+	directionClaims    map[string]int
+	groupClaims        map[string]int    // by launcher group name
+	resourceLockClaims map[[2]string]int // by (canonical machine, normalized resource lock)
+	reservations       loadadmit.Reservations
+	loads              loadadmit.LoadHistory
 }
 
 func (s *Service) groupClaims(groupName string) int {
@@ -593,12 +596,20 @@ func (s *Service) claimIfAllowed(ctx context.Context, machineID, direction strin
 	if s.admission.groupClaims == nil {
 		s.admission.groupClaims = map[string]int{}
 	}
+	if s.admission.resourceLockClaims == nil {
+		s.admission.resourceLockClaims = map[[2]string]int{}
+	}
 	s.admission.machineClaims[machineID]++
 	if lim.Dynamic == admissionline.DynamicSlotsOn || lim.SessionMemoryBytes() != nil {
 		s.admission.reservations.NoteBytes(machineID, loadadmit.SessionBudget(lim.Workload, lim.SessionMemoryBytes()), time.Now())
 	}
 	if direction != "" {
 		s.admission.directionClaims[direction]++
+	}
+	var lockKey [2]string
+	if lock := strings.ToLower(strings.TrimSpace(lim.ResourceLock)); lock != "" {
+		lockKey = s.resourceLockKey(machineID, lock)
+		s.admission.resourceLockClaims[lockKey]++
 	}
 	claimedGroups := admissionline.ClaimNames(lim.Groups)
 	for _, group := range claimedGroups {
@@ -618,12 +629,76 @@ func (s *Service) claimIfAllowed(ctx context.Context, machineID, direction strin
 		if direction != "" && s.admission.directionClaims[direction] > 0 {
 			s.admission.directionClaims[direction]--
 		}
+		if lockKey != ([2]string{}) && s.admission.resourceLockClaims[lockKey] > 0 {
+			s.admission.resourceLockClaims[lockKey]--
+		}
 		for _, group := range claimedGroups {
 			if s.admission.groupClaims[group] > 0 {
 				s.admission.groupClaims[group]--
 			}
 		}
 	}, nil
+}
+
+// claimWithMemoryReclaim attempts claimIfAllowed and, when denied for memory/swap pressure, runs an active idle-agent
+// reclaim pass on machineID and re-checks admission once before returning the refusal.
+func (s *Service) claimWithMemoryReclaim(ctx context.Context, machineID, direction string, lim admissionLimits) (func(), *i18n.Message) {
+	release, violation := s.claimIfAllowed(ctx, machineID, direction, lim)
+	if violation != nil && admissionline.IsMemoryPressureRefusal(violation.Key) {
+		if s.reclaimIdleAgentsOnMemoryPressure(ctx, machineID) > 0 {
+			release, violation = s.claimIfAllowed(ctx, machineID, direction, lim)
+		}
+	}
+	return release, violation
+}
+
+func (s *Service) resourceLockKey(machineID, lock string) [2]string {
+	return [2]string{s.canonical(machineID), strings.ToLower(strings.TrimSpace(lock))}
+}
+
+func (s *Service) resourceLockCountLocked(machineID, lock string) int {
+	lock = strings.ToLower(strings.TrimSpace(lock))
+	if lock == "" {
+		return 0
+	}
+	canon := s.canonical(machineID)
+	s.todos.mu.RLock()
+	defer s.todos.mu.RUnlock()
+	count := 0
+	for _, t := range s.todos.todos {
+		if t == nil || t.DoneAt != nil || t.Cancelled() || !strings.EqualFold(t.ResourceLock, lock) {
+			continue
+		}
+		if slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
+			return a.active() && s.canonical(a.MachineID) == canon
+		}) {
+			count++
+		}
+	}
+	return count
+}
+
+func (s *Service) resourceLockViolationLocked(p *placement, machineID, lock string) *i18n.Message {
+	lock = strings.ToLower(strings.TrimSpace(lock))
+	if lock == "" {
+		return nil
+	}
+	key := s.resourceLockKey(machineID, lock)
+	if s.resourceLockCountLocked(machineID, lock)+s.admission.resourceLockClaims[key] > 0 {
+		msg := admissionline.Message(admissionline.ResourceLockBusyKey, i18n.Args{"lock": lock, "machine": machineID})
+		p.violation(machineID, msg)
+		return msg
+	}
+	return nil
+}
+
+func (s *Service) resourceLockViolation(ctx context.Context, machineID, lock string) *i18n.Message {
+	if strings.TrimSpace(lock) == "" {
+		return nil
+	}
+	s.admission.mu.Lock()
+	defer s.admission.mu.Unlock()
+	return s.resourceLockViolationLocked(placementOf(ctx), machineID, lock)
 }
 
 func (s *Service) placementViolation(ctx context.Context, machine, direction string, lim admissionLimits) *i18n.Message {
@@ -638,6 +713,9 @@ func (s *Service) placementViolationLocked(p *placement, machine, direction stri
 	first := s.groupViolationLocked(lim)
 	p.violation(machine, first)
 	if why := s.machineViolationWith(p, machine, lim, s.admission.machineClaims[machine]); first == nil {
+		first = why
+	}
+	if why := s.resourceLockViolationLocked(p, machine, lim.ResourceLock); first == nil {
 		first = why
 	}
 	if direction != "" && lim.DirectionCap > 0 {

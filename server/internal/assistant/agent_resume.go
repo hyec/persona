@@ -346,8 +346,14 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 	if task != nil {
 		resumeTodoID = task.todo.ID
 		sctx = context.WithValue(sctx, placementTaskKey{}, task.todo.ID)
+		if len(task.todo.ToolEnv) > 0 {
+			startParams["tool_env"] = maps.Clone(task.todo.ToolEnv)
+		}
 	} else if t, ok := s.openTodoOfAgent(am.ID, c.SessionID); ok {
 		resumeTodoID = t.ID
+		if len(t.ToolEnv) > 0 {
+			startParams["tool_env"] = maps.Clone(t.ToolEnv)
+		}
 	}
 	if err := checkStopLossStart(s, sctx, resumeTodoID, am.ID, cmp.Or(c.Launcher, c.Agent), c.Model); err != nil {
 		sendNote.sent(sctx, err)
@@ -401,7 +407,9 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 		}
 		s.logf("resume %s on %s: context %d of %d, compacted before the text: %v", short(c.SessionID), am.ID, c.ContextTokens, c.ContextWindow, sent.Compacted)
 		if sent.Compacted {
+			s.compactionCycles.RecordCompaction(am.ID, c.SessionID, time.Now())
 			compacted = fmt.Sprintf(" Its context was nearly full (%d of %d tokens), so it compacted it with its own /compact first.", c.ContextTokens, c.ContextWindow)
+			compacted = agentdelivery.AppendCheckpointHandoffAdvice(compacted, &s.compactionCycles, am.ID, c.SessionID)
 		}
 	} else {
 		sendNote.sent(sctx, err)

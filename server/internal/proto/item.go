@@ -480,7 +480,7 @@ type MemoryInjectionSource string
 
 const (
 	MemoryInjectionSourceLocalKB       MemoryInjectionSource = "local_kb"
-	MemoryInjectionSourceHindsight     MemoryInjectionSource = "hindsight"
+	MemoryInjectionSourceExtension     MemoryInjectionSource = "extension"
 	MemoryInjectionSourceProjectShared MemoryInjectionSource = "project_shared"
 )
 

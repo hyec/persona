@@ -155,6 +155,7 @@
   "admission_swap_memory": "スワップが {used} に達し（メモリー {memory} の {percent}%、上限 {limit}）、空きメモリーは {available} しかありません。",
   "admission_direction_full": "この方向のエージェントは既に {running} 個実行中で、上限 {limit} に達しています。",
   "admission_launcher_group_full": "ランチャーグループ {group} のタスクは既に {running} 件実行中で、上限 {limit} に達しています。",
+  "admission_resource_lock_busy": "ホスト {machine} のリソースロック {lock} は別の実行中タスクが使用中です。",
   "admission_runtime_pool_full": "このコンピューターのランチャー {launcher} のランタイムは同時実行数の上限に達しています（{busy}/{limit}）。",
   "admission_refused": "コンピューター {machine} ではこのエージェントを開始できません：{reason}{recommend}",
   "admission_recommend": " 推奨コンピューター：{machine}。",

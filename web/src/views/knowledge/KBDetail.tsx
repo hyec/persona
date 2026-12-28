@@ -3,7 +3,8 @@
 // related entries by kind, code directories, a chat's last 7 days (a row an Inbox item holds opens it) and the folder (docs/apple/ios.md "Information
 // architecture", knowledge base). "Tag" in the header.
 import { useCallback, useId, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { api, ApiError, credentialOwner, enc, errorText, getToken, isAbort, subscribeCredentialOwner } from "../../lib/api";
+import { api, ApiError, credentialOwner, enc, getToken, isAbort, subscribeCredentialOwner } from "../../lib/api";
+import { plainErrorText } from "./plain-error";
 import { MANAGER_HEADER, shownManager, useChosenManager, useKnownDefault } from "../../lib/manager-choice";
 import { useProjectWorkspace } from "../../lib/project-workspace";
 import { Tabs, TabPanel } from "../../ui/Tabs";
@@ -201,7 +202,7 @@ function OwnedEntryDetail({ kind, id, query, reloadKey, listCollapsed, onToggleL
       if (!valid()) return false;
       const missing = err instanceof ApiError && err.status === 404;
       setGone(missing);
-      if (!isAbort(err)) setError(errorText(err));
+      if (!isAbort(err)) setError(plainErrorText(err));
       throw err;
     }
   }, [kind, id, query, auth, current]);
@@ -211,7 +212,7 @@ function OwnedEntryDetail({ kind, id, query, reloadKey, listCollapsed, onToggleL
     setReloadError("");
     const ac = new AbortController();
     void load(ac.signal).catch((err) => {
-      if (!ac.signal.aborted && !isAbort(err)) setReloadError(err instanceof ApiError && err.status === 404 ? t("not-found.kb_gone") : errorText(err));
+      if (!ac.signal.aborted && !isAbort(err)) setReloadError(err instanceof ApiError && err.status === 404 ? t("not-found.kb_gone") : plainErrorText(err));
     });
     return () => { ac.abort(); request.current++; };
   }, [load, reloadKey, retry]);
@@ -277,7 +278,7 @@ function OwnedEntryDetail({ kind, id, query, reloadKey, listCollapsed, onToggleL
     try {
       await askPersona(askPersonaText(e, d));
     } catch (err) {
-      toast(t("knowledge-kbdetail.send_failed", { error: errorText(err) }), "error");
+      toast(t("knowledge-kbdetail.send_failed", { error: plainErrorText(err) }), "error");
     } finally {
       setAsking(false);
     }

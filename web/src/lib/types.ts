@@ -1059,7 +1059,7 @@ export interface Item {
   memory_injections?: TurnMemoryInjection[];
 }
 
-export type TurnMemorySource = "local_kb" | "hindsight" | "project_shared" | (string & {});
+export type TurnMemorySource = "local_kb" | "extension" | "project_shared" | (string & {});
 
 export interface TurnMemoryInjection {
   summary: string;

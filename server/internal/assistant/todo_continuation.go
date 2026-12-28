@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -142,12 +143,17 @@ func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req to
 	}
 	resolvedCopy := resolved
 	resolvedCopy.BoundaryConstraints = bc.Clone()
+	var pc *assistantwire.PlacementConstraints
+	if todo.ResourceLock != "" {
+		pc = &assistantwire.PlacementConstraints{ResourceLock: todo.ResourceLock}
+	}
 	return ownerTodoHandoffPlan{
 		pred: pred, targetLauncher: launcher, targetAgent: targetAgent,
 		task: PlanTask{
 			Title: todo.Title, Prompt: prompt, Machine: m.ID, MachinePolicy: machineFixed, Cwd: targetCwd,
 			Launcher: taskLauncher, Runtime: resolved.Runtime, Channel: resolved.Channel, Tier: resolved.Preset,
 			Model: taskModel, Effort: resolved.Effort, Speed: resolved.Speed, Permission: effectivePerm, Dispatch: dispatch,
+			PlacementConstraints: pc, ToolEnv: maps.Clone(todo.ToolEnv),
 			Readonly: effectivePerm == "plan", BoundaryConstraints: bc.Clone(), Continues: todo.ID, ReuseTodo: todo.ID, TodoID: todo.ID,
 			OwnerStarted: true, HandoffOperationID: opID, preservePermission: true, Resolved: &resolvedCopy,
 		},

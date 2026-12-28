@@ -1719,6 +1719,13 @@ recording gap intervals with `kb_get`.
   unknown cutoff. A previously saved `one_line` keeps its own cutoff and shows `summary_edited` until refreshed.
   The existing pipeline can refresh an unlocked one-line field. A locked line retains its text, cutoff and maintainer.
 
+To maintain the summary yourself, set `summary_policy` to `"off"` through the owner's project HTTP PUT or
+`kb_update` with `kind="projects"`. Background refreshes still extract structured fields, but leave `summary.md`,
+`one_line` and their evidence records untouched. Project matching, links, milestones, worker memory and
+`retire_memory` keep working. You can still edit the summary directly. The project detail and `kb_get` show
+the override. Send `"auto"` or `""` to restore the default for future refreshes. Omitting the field leaves
+the setting unchanged. Existing field locks still apply.
+
 When the authoritative knowledge lives elsewhere, set `project_mode: "reference-only"` through the owner's HTTP PUT
 or `kb_update`. Add external HTTP(S) pointers with `source_urls`, alongside a name, aliases or routing fields.
 `source_urls` replaces the list, an empty list clears it, and omitting it preserves it. The list accepts up to 30
@@ -1764,7 +1771,7 @@ Every write path (`kb.update`, HTTP `PUT`, the assistant's `kb_update`) takes on
 | recordings | `projects` / `remove_projects` |
 
 The user's paths (HTTP `PUT`, `kb_update`) also take `lock_lists` and the kind's `allow_*` lists ("Removed links" above).
-For projects the owner can also send `project_mode` and `source_urls` ("Project freshness and reference-only sources").
+For projects the owner can also send `project_mode`, `summary_policy` and `source_urls` ("Project freshness and reference-only sources").
 These settings are unavailable to extensions. `one_line` has no public write field. Unknown keys are rejected.
 
 A person's `summary` and `log` used to be dropped without a word (and `summary` was even locked, for nothing): summary.md is written from what is known of the person. What an extension knows of them goes in its `profile`.

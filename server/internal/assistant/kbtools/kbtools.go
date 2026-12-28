@@ -321,7 +321,7 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		if err := knowledge.DecodeParams(name, args, &a); err != nil {
 			return "", err
 		}
-		if err := kb.ValidateTimelineAckPayload(args); err != nil {
+		if err := kb.ValidateUserUpdatePayload(args); err != nil {
 			return "", err
 		}
 		if a.AckTimelineThrough == nil && a.LockLists == nil { // a removal keeps out just that link; locking a whole list is the user's choice in the app

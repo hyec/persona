@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/codexrewrite"
@@ -357,7 +358,7 @@ func (n *Node) newCodexThreads(w *panes.Wait, held codexHeld) []newThread {
 				return a.PaneID, true
 			}
 			return "", false
-		})
+		}, localpath.SameDir)
 	var lazy []codexask.LazyThread
 	scanBy := time.Now().Add(n.codexHomeListBudget())
 	for _, home := range n.codexRolloutHomes(w.Pane()) {

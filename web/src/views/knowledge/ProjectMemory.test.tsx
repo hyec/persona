@@ -159,6 +159,15 @@ describe("ProjectMemory", () => {
     expect(host.textContent).toContain("Ship the memory route behind full credentials.");
   });
 
+  it("strips a trailing HTTP status tail from the default load error text", async () => {
+    await mount({
+      list: vi.fn(async () => { throw new ApiError(500, "boom", { user_message: "Project memory could not be loaded." }); }),
+      retire: vi.fn(),
+    });
+    expect(host.textContent).toContain("Project memory could not be loaded.");
+    expect(host.textContent).not.toContain("HTTP 500");
+  });
+
   it("asks before retiring, sends the optional reason, removes immediately and adopts the hub list", async () => {
     let resolveDelete!: (value: ProjectMemoryRetireResponse) => void;
     const pending = new Promise<ProjectMemoryRetireResponse>((res) => { resolveDelete = res; });

@@ -3,7 +3,8 @@
 // and strictly isolates reads & writes per assistant + credential owner.
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import { credentialOwner, errorText, isAbort, subscribeCredentialOwner } from "../../lib/api";
+import { credentialOwner, isAbort, subscribeCredentialOwner } from "../../lib/api";
+import { plainErrorText } from "./plain-error-text";
 import { useShownManager } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
 import { refreshAssistant } from "../../lib/store";
@@ -71,13 +72,13 @@ const buildUndoRequest = (presetId: OnboardPresetId, changes: readonly OnboardPr
 
 function mapSliceError(err: unknown): Slice<never> {
   const kind = classifySetupError(err);
-  return kind === "forbidden" ? { status: "forbidden" } : kind === "unsupported" ? { status: "unsupported" } : kind === "unavailable" ? { status: "disabled" } : { status: "error", message: errorText(err) };
+  return kind === "forbidden" ? { status: "forbidden" } : kind === "unsupported" ? { status: "unsupported" } : kind === "unavailable" ? { status: "disabled" } : { status: "error", message: plainErrorText(err) };
 }
 
 // A protocol mismatch from our own validator carries an English engineering sentence; replace it with the same plain
-// wording for every language. Real ApiErrors already localize through errorText.
+// wording for every language. Real ApiErrors already localize through plainErrorText, without a status tail.
 function setupErrorDetail(err: unknown): string {
-  return err instanceof SetupProtocolError ? t("settings-quickstart.response_unexpected") : errorText(err);
+  return err instanceof SetupProtocolError ? t("settings-quickstart.response_unexpected") : plainErrorText(err);
 }
 
 export interface QuickStartSetupSectionProps { manager?: string; linkedManager?: string; onIntegrations: () => void }

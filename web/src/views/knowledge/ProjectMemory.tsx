@@ -5,7 +5,8 @@
 // without it answers 404/405/501 and the section stays hidden, exactly like the lessons section.
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
-import { ApiError, errorText, isAbort } from "../../lib/api";
+import { ApiError, isAbort } from "../../lib/api";
+import { plainErrorText } from "./plain-error";
 import { ago } from "../../lib/format";
 import { onHubEvent } from "../../lib/store";
 import { Button, Dialog } from "../../ui/atoms";
@@ -71,7 +72,7 @@ export interface ProjectMemoryDeps {
   subscribeChanged?: (listener: () => void) => () => void;
   now?: number | (() => number);
   formatAgo?: (iso: string) => string;
-  /** Format thrown errors (defaults to api.errorText). */
+  /** Format thrown errors (defaults to plainErrorText). */
   formatError?: (error: unknown) => string;
   /** Error observer for a failed background read or retire. */
   onError?: (message: string) => void;
@@ -102,11 +103,11 @@ function formatRecordedAt(
 }
 
 function safeFormatError(fmt: ((error: unknown) => string) | undefined, error: unknown): string {
-  if (!fmt) return errorText(error);
+  if (!fmt) return plainErrorText(error);
   try {
     return fmt(error);
   } catch {
-    return errorText(error);
+    return plainErrorText(error);
   }
 }
 

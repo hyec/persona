@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -947,6 +948,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	s.setPlanThen(ctx, m.ID, params, t.Capability)
 	if assistantwire.TaskEnforcesReadonly(t.Readonly, t.Resolved) {
 		params["enforce_readonly"] = true
+	}
+	if len(t.ToolEnv) > 0 {
+		params["tool_env"] = maps.Clone(t.ToolEnv)
 	}
 	if t.BoundaryConstraints.Active() {
 		if err := s.requireNodeBoundary(m, t.BoundaryConstraints); err != nil {

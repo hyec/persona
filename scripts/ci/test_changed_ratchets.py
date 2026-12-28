@@ -3014,7 +3014,7 @@ class CoreUIGovernanceTests(CommandCase):
         self.assertEqual(run_check()[0], 0)
         self.write(catalog, set_recommended(catalog_source, "core/navigation.theme", "hidden"))
         self.write(registry.PROJECTIONS, (self.repo / registry.PROJECTIONS).read_text(encoding="utf-8").replace(
-            "core/navigation.theme=pinned", "core/navigation.theme=hidden"))
+            "core/navigation.theme=more", "core/navigation.theme=hidden"))
         self.commit("Remove an optional shortcut by default")
         self.assertEqual(run_check()[0], 0)
         self.write(catalog, set_recommended(catalog_source, "core/navigation.fullscreen", "more"))

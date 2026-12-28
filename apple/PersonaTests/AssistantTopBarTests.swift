@@ -728,7 +728,7 @@ struct AssistantTopBarTests {
         #expect(AssistantTopBar.usesMoshiBar(sidebarIsColumn: true))
         #expect(AssistantTopBar.usesMoshiBar(sidebarIsColumn: false))
 
-        // Pure percentage helper never prepends "left" / "还剩", while ContextUsage.label keeps its existing full wording.
+        // Pure percentage helper never prepends "left" / 「还剩」, while ContextUsage.label keeps its existing full wording.
         let usage = try #require(ContextUsage(tokens: 22_000, window: 200_000))
         #expect(usage.percentLabel == "89%")
         #expect(!usage.percentLabel.contains("还剩"))

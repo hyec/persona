@@ -153,6 +153,11 @@ func digestFingerprint(e prompts.SuperviseEntry, g superviseSignal) (string, str
 
 func keyIsNews(kind string) bool { return supervisequeue.IsKeyNewsKind(kind) }
 
+func turnReportIdleDedupKey(todoID string) string {
+	key, _ := json.Marshal([]string{"turn-report-idle", todoID})
+	return string(key)
+}
+
 func keptUntilChange(g superviseSignal) bool {
 	return supervisequeue.IsKeptUntilChange(g.Kind, g.Report, g.Key)
 }
@@ -222,6 +227,7 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 	// that fingerprint's stretch is still one of its unacknowledged predecessors; a real predecessor ACK removes it.
 	var pending map[string]superviseSignal
 	queued, onWay := make(map[[3]string]bool), []superviseSignal{}
+	batchTurn := map[string]superviseFingerprint{}
 	if !s.superviseOutbox().Read(ctx, func(queues map[string][]relayMsg, entries map[string]superviseSignal) {
 		pending = maps.Clone(entries)
 		for msg, batch := range queuedSupervision(queues) {
@@ -250,6 +256,17 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 		} else if owned {
 			continue
 		}
+		if g := signals[i]; g.Rewound.IsZero() && s.turnSignalSuppressed(ctx, g) {
+			continue
+		}
+		if g := signals[i]; g.Todo != "" && (isTurnScopedReport(g) || isTurnScopedIdle(g)) {
+			if prevTurn, hasPrevTurn := previous[turnReportIdleDedupKey(g.Todo)]; hasPrevTurn && prevTurn.Hash != "" && prevTurn.Hash != g.Kind {
+				sigTime := signalTurnTime(g)
+				if !sigTime.IsZero() && !sigTime.After(prevTurn.At) {
+					continue
+				}
+			}
+		}
 		current, undelivered := pending[signals[i].id()]
 		short := "rewound|" + signals[i].own()
 		if !signals[i].Rewound.IsZero() { // the message that left the fingerprint is gone: this one leaves its key, as it has no words
@@ -263,6 +280,11 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 		}
 		key, hash := digestFingerprint(entry, signals[i])
 		seen, ok := next[key]
+		if ok && isTurnScopedReport(signals[i]) {
+			if directiveAt := s.turnDirectiveAt(ctx, signals[i].Todo); !directiveAt.IsZero() && signalTurnTime(signals[i]).After(directiveAt) && !seen.At.After(directiveAt) {
+				ok = false
+			}
+		}
 		if !ok && signals[i].Kind == sigReport && strings.HasPrefix(signals[i].Key, "missing-delivery-pr:") {
 			legacy := signals[i]
 			legacy.Key = "" // the old generic fingerprint did not include a report key
@@ -334,6 +356,26 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 			fingerprint.Todo = g.Todo
 		}
 		next[key] = fingerprint
+		if g := signals[i]; g.Todo != "" && (isTurnScopedReport(g) || isTurnScopedIdle(g)) {
+			turnKey := turnReportIdleDedupKey(g.Todo)
+			turnAt := signalTurnTime(g)
+			if g.Kind == sigIdle && g.At.After(turnAt) {
+				turnAt = g.At
+			}
+			if turnAt.IsZero() {
+				turnAt = now.UTC()
+			}
+			turnKind := g.Kind
+			if prevInBatch, exists := batchTurn[turnKey]; exists {
+				if prevInBatch.Hash != "" && prevInBatch.Hash != turnKind {
+					turnKind = "both"
+				}
+				turnAt = maxTime(prevInBatch.At, turnAt)
+			}
+			fp := superviseFingerprint{Hash: turnKind, At: turnAt.UTC(), Todo: g.Todo}
+			batchTurn[turnKey] = fp
+			next[turnKey] = fp
+		}
 		out, kept, outKeys = append(out, entry), append(kept, signals[i]), append(outKeys, key)
 	}
 	if len(dir) > 0 && dir[0] != nil && delivery == digestDelivery && len(out) > 0 && cfg.SupervisionDirectionDenoise != nil && *cfg.SupervisionDirectionDenoise &&

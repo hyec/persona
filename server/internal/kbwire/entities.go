@@ -37,6 +37,8 @@ type Detail struct {
 	ProjectMode string            `json:"project_mode,omitempty"`
 	Freshness   *ProjectFreshness `json:"freshness,omitempty"`
 	Sources     []ProjectSource   `json:"sources,omitempty"`
+	// SummaryPolicy is omitted when project summaries update automatically.
+	SummaryPolicy string `json:"summary_policy,omitempty"`
 	// Links are the linked projects, chats and people, named and ranked.
 	Links []Entry `json:"links,omitempty"`
 	// Removed: the links the user removed by hand (meta's excluded), named as Links are; automatic organizing leaves

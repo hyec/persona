@@ -1,0 +1,111 @@
+{
+  "manifest_version": 1,
+  "id": "hub-backup",
+  "name": "Hub 备份",
+  "version": "0.1.0",
+  "icon": "assets/icon.svg",
+  "description": "监控 Persona Hub 宿主机上的定时备份状态、查看本地与异机副本及脱敏日志、在界面一键触发 systemd 备份任务，并在备份失败或超期时推送收件箱告警。兼容上游 persona_backup.py 与单快照 status.json；读取宿主机目录或调用 systemd 需关闭该扩展的沙箱限制。",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/nwverse/persona/tree/main/extensions/hub-backup",
+  "tags": [
+    "备份",
+    "运维",
+    "告警"
+  ],
+  "engines": {
+    "extension_protocol": 1
+  },
+  "runtime": {
+    "command": {
+      "linux-amd64": "bin/hub-backup-linux-amd64",
+      "linux-arm64": "bin/hub-backup-linux-arm64",
+      "darwin-amd64": "bin/hub-backup-darwin-amd64",
+      "darwin-arm64": "bin/hub-backup-darwin-arm64"
+    },
+    "rpc": "stdio"
+  },
+  "activation_events": [
+    "on_startup"
+  ],
+  "contributes": {
+    "ui": [
+      {
+        "id": "hub-backup",
+        "title": "Hub 备份",
+        "placement": "extension_page"
+      },
+      {
+        "id": "hub-backup-summary",
+        "title": "Hub 备份",
+        "placement": "overview_card",
+        "opens": "hub-backup"
+      }
+    ],
+    "connectors": [
+      {
+        "id": "hubbackup",
+        "name": "Hub 备份",
+        "capabilities": [
+          "status",
+          "inbox"
+        ],
+        "poll_seconds": 900,
+        "kinds": [
+          "backup_alert"
+        ],
+        "kind_descriptions": {
+          "backup_alert": "Hub 定时备份失败、异机同步异常或超过阈值未更新时的收件箱告警"
+        }
+      }
+    ]
+  },
+  "configuration": {
+    "type": "object",
+    "properties": {
+      "status_file": {
+        "type": "string",
+        "title": "备份状态文件路径",
+        "description": "宿主机上的 status.json 路径（支持 ~/ 前缀），同时兼容 persona_backup.py 与单快照状态文件。",
+        "default": "~/.local/state/persona-backup/status.json",
+        "maxLength": 512
+      },
+      "log_file": {
+        "type": "string",
+        "title": "备份日志路径（可选）",
+        "description": "留空则不读取日志；填写后在详情页展示经过脱敏处理的尾部日志行。",
+        "default": "",
+        "maxLength": 512
+      },
+      "systemd_unit": {
+        "type": "string",
+        "title": "手动触发的 systemd 服务名（可选）",
+        "description": "点击「立即备份」时以 systemctl --user start --no-block 启动的 .service 单元名；留空则隐藏触发按钮（只读模式）。",
+        "default": "persona-backup.service",
+        "pattern": "^$|^[A-Za-z0-9@._-]{1,128}\\.service$",
+        "maxLength": 140
+      },
+      "stale_after_hours": {
+        "type": "integer",
+        "title": "超期告警阈值（小时）",
+        "description": "距离最近一次成功备份超过该小时数时标记为超期并发送收件箱告警。",
+        "default": 36,
+        "minimum": 1,
+        "maximum": 720
+      },
+      "log_tail_lines": {
+        "type": "integer",
+        "title": "日志尾部展示行数",
+        "description": "在详情页展示的最近日志行数；设为 0 关闭日志预览。",
+        "default": 15,
+        "minimum": 0,
+        "maximum": 50
+      },
+      "alert_on_degraded": {
+        "type": "boolean",
+        "title": "异机同步异常时告警",
+        "description": "开启后，本地备份成功但异机/远端同步失败也会发出收件箱告警。",
+        "default": true
+      }
+    }
+  }
+}

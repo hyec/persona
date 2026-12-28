@@ -7,7 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -118,10 +119,16 @@ func (s *Service) Methods(rawManifest []byte) ext.Handler {
 			if err != nil {
 				return mailwire.HTTPResponse{}, err
 			}
-			r.Header = p.Header
-			w := httptest.NewRecorder()
+			if p.Header != nil {
+				r.Header = p.Header
+			}
+			limit := int64(maxMessageResponseBytes)
+			if isAttachmentRequest(r) {
+				limit = maxAttachmentHTTPResponseBytes
+			}
+			w := newBoundedResponseRecorder(limit, r.Method == http.MethodHead)
 			handler.ServeHTTP(localWriter{w, lang}, r)
-			return mailwire.HTTPResponse{Code: w.Code, Header: w.Header(), Body: w.Body.Bytes()}, nil
+			return w.response(), nil
 		}),
 		"mail.accounts": ext.Method(func(context.Context, wire.Empty) ([]MailAccount, error) { return s.ListAccounts() }),
 		"mail.add":      ext.Method(func(_ context.Context, p AddAccountRequest) (*MailAccount, error) { return s.AddAccount(p) }),
@@ -174,6 +181,110 @@ type localWriter struct {
 }
 
 func (w localWriter) Lang() i18n.Lang { return w.lang }
+
+// maxAttachmentHTTPResponseBytes allows a full MaxSavedAttachment download plus
+// modest multipart/byteranges framing while staying safely under the RPC frame limit.
+const maxAttachmentHTTPResponseBytes = MaxSavedAttachment + (64 << 10)
+
+var errHTTPResponseTooLarge = errors.New("response too large")
+
+// boundedResponseRecorder captures one mail.http response up to limit bytes.
+// If a handler declares or writes past limit, it stops buffering immediately
+// and returns a clean 413 JSON response with fresh headers.
+type boundedResponseRecorder struct {
+	limit       int64
+	isHead      bool
+	code        int
+	header      http.Header
+	snapHeader  http.Header
+	wroteHeader bool
+	overflowed  bool
+	body        bytes.Buffer
+}
+
+func newBoundedResponseRecorder(limit int64, isHead bool) *boundedResponseRecorder {
+	return &boundedResponseRecorder{
+		limit:  limit,
+		isHead: isHead,
+		code:   http.StatusOK,
+		header: make(http.Header),
+	}
+}
+
+func (r *boundedResponseRecorder) Header() http.Header { return r.header }
+
+func (r *boundedResponseRecorder) WriteHeader(code int) {
+	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+		return
+	}
+	if r.wroteHeader {
+		return
+	}
+	r.wroteHeader = true
+	r.code = code
+	r.snapHeader = r.header.Clone()
+	if !r.isHead {
+		if cl := r.snapHeader.Get("Content-Length"); cl != "" {
+			if n, err := strconv.ParseInt(strings.TrimSpace(cl), 10, 64); err == nil && n > r.limit {
+				r.overflowed = true
+			}
+		}
+	}
+}
+
+func (r *boundedResponseRecorder) Write(p []byte) (int, error) {
+	if r.overflowed {
+		return 0, errHTTPResponseTooLarge
+	}
+	if !r.wroteHeader {
+		if r.header.Get("Content-Type") == "" {
+			r.header.Set("Content-Type", http.DetectContentType(p))
+		}
+		r.WriteHeader(http.StatusOK)
+		if r.overflowed {
+			return 0, errHTTPResponseTooLarge
+		}
+	}
+	if r.isHead {
+		return len(p), nil
+	}
+	if int64(len(p)) > r.limit-int64(r.body.Len()) {
+		r.overflowed = true
+		r.body = bytes.Buffer{}
+		return 0, errHTTPResponseTooLarge
+	}
+	return r.body.Write(p)
+}
+
+func (r *boundedResponseRecorder) response() mailwire.HTTPResponse {
+	if r.overflowed {
+		h := make(http.Header)
+		h.Set("Content-Type", "application/json; charset=utf-8")
+		h.Set("X-Content-Type-Options", "nosniff")
+		var body []byte
+		if !r.isHead {
+			body = []byte(`{"code":"mail_response_too_large","error":"response too large"}` + "\n")
+		}
+		return mailwire.HTTPResponse{
+			Code:   http.StatusRequestEntityTooLarge,
+			Header: h,
+			Body:   body,
+		}
+	}
+	hdr := r.snapHeader
+	if hdr == nil {
+		hdr = r.header.Clone()
+	}
+	var body []byte
+	if !r.isHead {
+		body = r.body.Bytes()
+	}
+	return mailwire.HTTPResponse{
+		Code:   r.code,
+		Header: hdr,
+		Body:   body,
+	}
+}
 
 func moveRPCError(ctx context.Context, err error) error {
 	failure := moveResponseError(err)

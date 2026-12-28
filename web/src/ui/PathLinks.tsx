@@ -9,7 +9,7 @@ import { resolveRef, windowsFilePath } from "../lib/machine-refs";
 import { htmlFileViewPath, isHtmlFilePath, machinePath } from "../lib/machine-route";
 import { openPanel, useReadOnlyFile, type Panel } from "../lib/panel";
 import { decodeURIComponentSafe } from "../lib/uri";
-import { fileOpenRoutePath } from "../lib/url-sign-reads";
+import { fileOpenRoutePath } from "../lib/url-sign";
 import { ReplyStreaming } from "./reply-streaming";
 import { useReviewSourceContext } from "./review-source-context";
 import { PATH_LINE_END, findPathRefs, splitAtRefs, uniquePaths, type PathRef } from "../lib/path-refs";

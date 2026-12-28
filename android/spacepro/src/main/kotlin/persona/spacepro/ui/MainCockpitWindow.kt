@@ -604,6 +604,9 @@ private fun CockpitContent(
     val todosDeepCallbacks = remember(controller, hubGen) {
         TodosDeepCallbacks(
             onDismissFeedback = { controller.dismissTodosFeedback(expectedHubGen = hubGen) },
+            onLoadTodoDetail = { id, force ->
+                controller.loadTodoDetail(id, force, expectedHubGen = hubGen)
+            },
             onUpdateDetails = { id, title, notes ->
                 controller.updateTodoDetails(id, title, notes, expectedHubGen = hubGen)
             },

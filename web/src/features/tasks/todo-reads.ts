@@ -284,7 +284,21 @@ export function todoWithDetail(row: Todo | undefined, detail: Snapshot<Todo | nu
   if (!detail.loading && !detail.error && !rowIsNewer && !reread) return full;
   const listCloseGuardAuthoritative = row.close_guard !== undefined || row.close_guard_known === true || row.view !== undefined;
   const preservedCloseGuard = listCloseGuardAuthoritative ? {} : { close_guard: full.close_guard };
-  if (row.notes !== undefined) return rowIsNewer ? row : { ...row, ...preservedCloseGuard, supervision: full.supervision };
+  // Only a Core task summary structurally omits the detail-only decision fields, so it inherits the detail's while a
+  // background refresh is in flight and the owner's card does not flicker away and back. A row that carries the fields
+  // (detail, card or legacy) states their absence itself, an explicit own undefined is a confirmed clear
+  // (reconcileTodoAnswerRow, DecisionLater.saved), and the summary's ask_pending disproves an ask when absent.
+  const has = (key: "ask" | "decision_review" | "decision_later") => Object.prototype.hasOwnProperty.call(row, key);
+  const summaryOnly = row.phase !== undefined && row.notes === undefined && row.card_version === undefined
+    && row.notes_preview === undefined;
+  const decision = summaryOnly
+    ? {
+        ask: has("ask") || row.ask_pending !== true ? row.ask : full.ask,
+        decision_review: has("decision_review") ? row.decision_review : full.decision_review,
+        decision_later: has("decision_later") ? row.decision_later : full.decision_later,
+      }
+    : { ask: row.ask, decision_review: row.decision_review, decision_later: row.decision_later };
+  if (row.notes !== undefined) return rowIsNewer ? row : { ...row, ...preservedCloseGuard, ...decision, supervision: full.supervision };
   return {
     ...row,
     manager: row.manager ?? full.manager,
@@ -293,6 +307,7 @@ export function todoWithDetail(row: Todo | undefined, detail: Snapshot<Todo | nu
     lineage: full.lineage ?? row.lineage,
     planned_run: full.planned_run,
     ...preservedCloseGuard,
+    ...decision,
     supervision: rowIsNewer ? mergeProjectedSupervision(row.supervision, full.supervision) : full.supervision,
   };
 }

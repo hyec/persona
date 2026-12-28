@@ -76,6 +76,8 @@ internal data class ConversationGroups(
 
     val pinnedKeys: Set<SessionKey> get() = pinned.mapTo(HashSet()) { it.key }
 
+    val groupedIds: Set<String> get() = sidebarGroups.flatMapTo(HashSet()) { section -> section.items.map(Session::sessionId) }
+
     val groupDefinitions: List<ConversationGroup> get() = sidebarGroups.map { it.group }
 
     fun conversationHome(session: Session) =

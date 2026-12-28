@@ -2406,7 +2406,27 @@ extension ChatLines {
 
     /// Minimum distance from the newest end above which `rebuildListPreservingPosition` restores by row anchor
     /// instead of direct pixel offset.
-    nonisolated static let directOffsetRestoreFloor: CGFloat = 400
+    nonisolated static let directOffsetRestoreFloor: CGFloat = ChatListRebuildRestore.directOffsetRestoreFloor
+
+    /// Selects a visible non-newest row in the current viewport (falling back to drawn non-newest rows) to anchor
+    /// position restoration if direct pixel restoration cannot reach `savedGap` on a freshly rebuilt list.
+    nonisolated static func visibleReadingAnchorID(
+        stackRowIDs: [String],
+        visibleLines: [String],
+        drawnLines: [String],
+        newestID: String
+    ) -> String? {
+        func pick(from candidates: [String]) -> String? {
+            let set = Set(candidates)
+            guard !set.isEmpty else { return nil }
+            let ordered = stackRowIDs.filter { set.contains($0) && $0 != newestID }
+            if !ordered.isEmpty {
+                return ordered[ordered.count / 2]
+            }
+            return candidates.first { $0 != newestID }
+        }
+        return pick(from: visibleLines) ?? pick(from: drawnLines)
+    }
 
     /// Selects the row ID to re-anchor on if `rebuildListPreservingPosition` restores via `position.scrollTo(id:anchor:)`.
     /// When the user is already scrolled far away from the newest end, anchoring on `newestID` yanks the list back
@@ -2422,16 +2442,12 @@ extension ChatLines {
         newestID: String
     ) -> String {
         guard savedGap > max(viewportHeight, directOffsetRestoreFloor) else { return newestID }
-        func pick(from candidates: [String]) -> String? {
-            let set = Set(candidates)
-            guard !set.isEmpty else { return nil }
-            let ordered = stackRowIDs.filter { set.contains($0) && $0 != newestID }
-            if !ordered.isEmpty {
-                return ordered[ordered.count / 2]
-            }
-            return candidates.first { $0 != newestID }
-        }
-        return pick(from: visibleLines) ?? pick(from: drawnLines) ?? newestID
+        return visibleReadingAnchorID(
+            stackRowIDs: stackRowIDs,
+            visibleLines: visibleLines,
+            drawnLines: drawnLines,
+            newestID: newestID
+        ) ?? newestID
     }
 }
 
@@ -2492,8 +2508,10 @@ enum ChatStackRow: Identifiable {
             case .work, .workStep, .workEnd, .agentOut, .agents, .toolRun, .collaboration,
                  .day, .modeChange, .apiError, .recaps, .quick, .placeMap,
                  .supervision, .backgroundGroup, .backgroundFold, .backgroundFoldStatus,
-                 .supervisionInput, .viewed, .turnChanges, .toolViews:
+                 .supervisionInput, .viewed, .turnChanges:
                 return true
+            case .toolViews(_, let views):
+                return views.contains(where: ToolViews.hasDrawableContent)
             case .modelChange:
                 return line.modelNames != nil
             #if canImport(PersonaAgentSwitch)

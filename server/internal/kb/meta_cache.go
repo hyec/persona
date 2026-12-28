@@ -113,7 +113,7 @@ func metaEntryBytes(path string, typed any) int64 {
 		}
 	case Project:
 		n += int64(len(v.Slug) + len(v.Name) + len(v.Kind) + len(v.Status) + len(v.MergedInto) +
-			len(v.Goal) + len(v.MyRole) + len(v.Note) + len(v.OneLine) + len(v.Pinned) + len(v.Mode) + len(v.SummaryOrigin))
+			len(v.Goal) + len(v.MyRole) + len(v.Note) + len(v.OneLine) + len(v.Pinned) + len(v.Mode) + len(v.SummaryPolicy) + len(v.SummaryOrigin))
 		addStrings(v.Aliases)
 		addStrings(v.People)
 		addStrings(v.Chats)

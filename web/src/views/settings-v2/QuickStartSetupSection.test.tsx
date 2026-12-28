@@ -465,6 +465,26 @@ describe("QuickStartSetupSection", () => {
     expect(onboardingError!.textContent).not.toContain("invalid onboarding reply");
   });
 
+  it("strips the trailing HTTP status tail from a failed preset preview", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const p = new URL(String(input), "http://localhost").pathname;
+      if (p.endsWith("/assistant")) return json({ manager: "assistant-a" });
+      if (p.endsWith("/onboard-presets")) return json(CATALOG);
+      if (p.endsWith("/capability-matrix")) return json({}, 404);
+      if (p.endsWith("/onboarding")) return json(onboardingReply("not_started", undefined, {}, false));
+      if (p.endsWith("/onboard-presets/preview")) return json({ user_message: "Preview could not be prepared." }, 500);
+      return json({}, 404);
+    }));
+    await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="daily"]')!.click());
+    await flush();
+    const previewError = host.querySelector("[data-preview-error]");
+    expect(previewError).not.toBeNull();
+    expect(previewError!.textContent).toContain("Preview could not be prepared.");
+    expect(previewError!.textContent).not.toMatch(/HTTP\s*\d{3}/);
+  });
+
   it("shows a failed preset apply error exactly once when another preset was applied before", async () => {
     let applyCalls = 0;
     const changes: OnboardPresetDiff[] = [

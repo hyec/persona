@@ -187,6 +187,10 @@ type Todo struct {
 	// ConversationID: optional originating conversation linked to this to-do (1:N, supporting cross-direction rooms),
 	// decoupled from origin, direction_id, supervision, and todo_agents; omitted when unset (#21058).
 	ConversationID string `json:"conversation_id,omitempty"`
+	// ResourceLock names an exclusive host-scoped lock (e.g. "docker-pg16") held across the task's active run.
+	ResourceLock string `json:"resource_lock,omitempty"`
+	// ToolEnv carries per-task validated tool version/binary env overrides (e.g. YCT_DEVELOPER_BIN).
+	ToolEnv map[string]string `json:"tool_env,omitempty"`
 	// WaitingKind and WaitingOn: optional structured waiting-on state on the to-do, distinct from interaction-card
 	// execution_wait_actor and automated dependency blockers; omitted when unset (#21058).
 	WaitingKind string `json:"waiting_kind,omitempty"`

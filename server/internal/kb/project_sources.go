@@ -14,6 +14,16 @@ import (
 )
 
 const referenceOnly = "reference-only"
+const summaryOff = "off"
+
+func validateSummaryPolicy(policy string) error {
+	switch policy {
+	case "", "auto", summaryOff:
+		return nil
+	default:
+		return fmt.Errorf("%w: summary_policy must be auto or off", ErrInvalidProjectSource)
+	}
+}
 
 // ErrReferenceOnly reports that a project only accepts pointers and routing metadata.
 var ErrReferenceOnly = errors.New("project is reference-only")
@@ -63,9 +73,9 @@ func canonicalSourceURL(raw string) (id, link string) {
 // projectSourceUpdate validates a policy change before any link, file or lock can be written.
 // The caller holds applyMu, as do other user and extension updates.
 func (e *Engine) projectSourceUpdate(id string, u *UserUpdate) error {
-	if u.ProjectMode != nil || u.SourceURLs != nil {
+	if u.ProjectMode != nil || u.SummaryPolicy != nil || u.SourceURLs != nil {
 		if u.MergeInto != "" {
-			return fmt.Errorf("%w: set project_mode or source_urls separately from merge_into", ErrInvalidProjectSource)
+			return fmt.Errorf("%w: set project_mode, summary_policy or source_urls separately from merge_into", ErrInvalidProjectSource)
 		}
 	}
 	if u.ProjectMode != nil && *u.ProjectMode != referenceOnly && *u.ProjectMode != "full" {

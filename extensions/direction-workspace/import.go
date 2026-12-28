@@ -113,25 +113,51 @@ type pilotMeta struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
 	Name      string `json:"name"`
+	Folder    string `json:"folder"`
+	Project   string `json:"project"`
 	binding
 }
 
-// mapping accepts a keyed map or a list of direction records.
-// A path in the mapping is never opened.
-func mapping(raw []byte, keys ...string) (binding, error) {
+// descriptorBinding applies the documented projects.json aliases. The outer
+// name is the workspace title in direction.json, but the project name in a
+// mapping descriptor, so the fallback is only used while matching mappings.
+func (m pilotMeta) descriptorBinding() binding {
+	b := m.binding
+	if b.Project == "" {
+		b.Project = m.Project
+	}
+	if b.Name == "" {
+		b.Name = m.Name
+	}
+	return b
+}
+
+// mapping accepts a keyed map or a list of direction records. ids match the
+// direction identifiers and folders are slash paths relative to the mapping
+// file directory. A path in the mapping is never opened.
+func mapping(raw []byte, ids, folders []string) (binding, error) {
 	var list []pilotMeta
 	if json.Unmarshal(raw, &list) == nil {
 		var match binding
 		for _, item := range list {
+			matched := false
 			for _, key := range []string{item.Stable, item.Workspace, item.Direction, item.ID} {
-				if key != "" && slices.Contains(keys, key) {
-					if match.Project != "" && match != item.binding {
-						return binding{}, errors.New("ambiguous project mapping")
-					}
-					match = item.binding
+				if key != "" && slices.Contains(ids, key) {
+					matched = true
 					break
 				}
 			}
+			if !matched && folderMatches(item.Folder, folders) {
+				matched = true
+			}
+			if !matched {
+				continue
+			}
+			b := item.descriptorBinding()
+			if match.Project != "" && match != b {
+				return binding{}, errors.New("ambiguous project mapping")
+			}
+			match = b
 		}
 		return match, nil
 	}
@@ -141,24 +167,89 @@ func mapping(raw []byte, keys ...string) (binding, error) {
 	}
 	for _, group := range []string{"directions", "projects", "workspaces"} {
 		if nested, ok := m[group]; ok {
-			return mapping(nested, keys...)
+			return mapping(nested, ids, folders)
 		}
 	}
-	for _, key := range keys {
-		v, ok := m[key]
-		if !ok || key == "" {
-			continue
-		}
+	decode := func(v json.RawMessage) (binding, error) {
 		var b binding
 		if json.Unmarshal(v, &b.Project) == nil {
 			return b, nil
 		}
-		if err := json.Unmarshal(v, &b); err != nil {
+		var item pilotMeta
+		if err := json.Unmarshal(v, &item); err != nil {
 			return binding{}, err
 		}
-		return b, nil
+		return item.descriptorBinding(), nil
+	}
+	for _, key := range ids {
+		if key == "" {
+			continue
+		}
+		if v, ok := m[key]; ok {
+			return decode(v)
+		}
+	}
+	for _, folder := range folders {
+		if cleanFolder(folder) == "" {
+			continue
+		}
+		if v, ok := m[folder]; ok {
+			return decode(v)
+		}
 	}
 	return binding{}, nil
+}
+
+// folderMatches compares a descriptor folder with the direction directory
+// relative to the nearest projects.json. The documented folder is relative
+// to the workspaces root, which can sit above or below that file, so exact
+// paths and whole-segment suffixes both identify the same directory.
+func folderMatches(folder string, rels []string) bool {
+	f := cleanFolder(folder)
+	if f == "" {
+		return false
+	}
+	for _, rel := range rels {
+		r := cleanFolder(rel)
+		if r == "" || r == "." {
+			continue
+		}
+		if f == r || strings.HasSuffix(r, "/"+f) || strings.HasSuffix(f, "/"+r) {
+			return true
+		}
+	}
+	return false
+}
+
+func cleanFolder(folder string) string {
+	folder = strings.TrimSpace(folder)
+	if folder == "" || path.IsAbs(folder) {
+		return ""
+	}
+	for _, segment := range strings.Split(folder, "/") {
+		if segment == ".." {
+			return ""
+		}
+	}
+	clean := path.Clean(folder)
+	if clean == "." || clean == ".." {
+		return ""
+	}
+	return clean
+}
+
+// dirRelative returns the slash path of dir below base. The lookup walks
+// ancestors of dir, so base is always a segment boundary prefix.
+func dirRelative(base, dir string) string {
+	base = path.Clean(base)
+	dir = path.Clean(dir)
+	if base == "." {
+		return dir
+	}
+	if dir == base {
+		return "."
+	}
+	return strings.TrimPrefix(dir, base+"/")
 }
 
 func parsePilot(tree fs.FS, dir string) (workspace, error) {
@@ -180,7 +271,9 @@ func parsePilot(tree fs.FS, dir string) (workspace, error) {
 	for at := dir; ; at = path.Dir(at) {
 		mappingFile, err := fs.ReadFile(tree, path.Join(at, "projects.json"))
 		if err == nil {
-			b, err := mapping(mappingFile, w.ID, m.Direction, m.ID, path.Base(dir))
+			rel := dirRelative(at, dir)
+			keys := []string{w.ID, m.Stable, m.Workspace, m.Direction, m.ID, path.Base(dir)}
+			b, err := mapping(mappingFile, keys, []string{rel})
 			if err != nil {
 				return w, err
 			}

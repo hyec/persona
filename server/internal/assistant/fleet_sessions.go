@@ -87,6 +87,7 @@ func (s *Service) setSessionsFromNode(machine string, list []proto.Session, p lo
 		list[i].Title = transcript.Title(list[i].Title)
 	}
 	for _, sess := range list {
+		s.compactionCycles.ObserveSession(machine, sess.SessionID, sess.Compaction.Running(), now)
 		if roundbind.IsStandaloneCompactionRow(sess.Compaction, sess.Status, sess.UpdatedAt) {
 			continue // standalone maintenance has no work edge
 		}

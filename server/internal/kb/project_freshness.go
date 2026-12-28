@@ -549,6 +549,7 @@ func (e *Engine) projectDetail(d *Detail) (*Project, error) {
 	}
 	p.Slug = d.ID
 	d.ProjectMode = p.Mode
+	d.SummaryPolicy = p.SummaryPolicy
 	d.Freshness, d.Log = e.projectFreshness(&p, d.Summary)
 	d.Log = d.Log[max(0, len(d.Log)-30):]
 	return &p, nil

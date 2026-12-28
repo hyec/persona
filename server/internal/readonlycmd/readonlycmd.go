@@ -73,7 +73,12 @@ func (policy scope) evaluatePathsWithGlob(raw json.RawMessage, cwd string, exter
 			return policy.readPath(target, cwd, false)
 		}
 	}
-	segments, ok := shellread.CheckedPipelineWithOptions(line, stdinStage, check, inputCheck, allowInnerGlob)
+	var segments [][]string
+	if external != nil {
+		segments, ok = shellread.CheckedPipelineForDispatch(line, stdinStage, check, inputCheck, allowInnerGlob)
+	} else {
+		segments, ok = shellread.CheckedPipelineWithOptions(line, stdinStage, check, inputCheck, allowInnerGlob)
+	}
 	verdict := syntax
 	if ok {
 		// Node-local dispatch can propagate a validated literal `cd` through the
@@ -2499,45 +2504,29 @@ func (policy scope) safeReadonlyFilterWithFiles(words []string, cwd string) bool
 		}
 		return true
 	}
-	query := shellread.StreamFilter
-	if query(words) {
+	if shellread.StreamFilter(words) {
 		return true
 	}
-	splitQuery := query
-	isAwk := words[0] == "awk"
-	for split := len(words) - 1; split >= 2; split-- {
-		if !splitQuery(words[:split]) {
-			continue
-		}
-		rest := words[split:]
-		afterDashDash := false
-		if rest[0] == "--" {
-			afterDashDash = true
-			rest = rest[1:]
-		}
-		if len(rest) == 0 {
-			continue
-		}
-		allOK := true
-		for _, f := range rest {
-			if !afterDashDash && strings.HasPrefix(f, "-") {
-				allOK = false
-				break
-			}
-			if isAwk && strings.Contains(f, "=") {
-				allOK = false
-				break
-			}
-			if !policy.readPath(f, cwd, false) {
-				allOK = false
-				break
-			}
-		}
-		if allOK {
-			return true
+	if policy.stdinOnly {
+		return false
+	}
+	var files []string
+	var ok bool
+	switch words[0] {
+	case "sed":
+		files, ok = shellread.SedFiles(words[1:])
+	case "awk":
+		files, ok = shellread.AwkFiles(words[1:])
+	}
+	if !ok || len(files) == 0 {
+		return false
+	}
+	for _, f := range files {
+		if !policy.readPath(f, cwd, false) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // Additional stdin consumers still pass through the full argument checks.

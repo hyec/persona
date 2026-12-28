@@ -13,6 +13,8 @@ import (
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/workspace"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // maxFileBytes caps what the phone can pull in one request: a bigger text file comes in pages (`offset`, `next`).
@@ -117,6 +119,15 @@ func (n *Node) statPath(asked, cwd string) PathStat {
 
 // readMissing is workspace.ReadMissing under the root's name for it.
 func readMissing(err error) error { return workspace.ReadMissing(err) }
+
+// readBoundary maps off-limits secret-path refusals to CodeMachineFileBoundary at the RPC boundary
+// so the hub answers 403 Forbidden instead of 502 Bad Gateway while internal callers keep errOffLimits.
+func readBoundary(err error) error {
+	if errors.Is(err, errOffLimits) {
+		return &rpc.Error{Code: proto.CodeMachineFileBoundary, Message: err.Error()}
+	}
+	return err
+}
 
 // fileRevision is workspace.FileRevision for root callers outside this slice.
 func fileRevision(st os.FileInfo) string { return workspace.FileRevision(st) }

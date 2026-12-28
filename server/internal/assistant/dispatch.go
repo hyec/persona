@@ -170,6 +170,10 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	if a.Machine == "" || a.Cwd == "" || a.Prompt == "" {
 		return "", errors.New("machine, cwd and prompt are required; nothing was started")
 	}
+	normToolEnv, err := proto.SanitizeToolEnv(a.ToolEnv)
+	if err != nil {
+		return "", fmt.Errorf("tool_env: %v; nothing was started", err)
+	}
 	if strings.EqualFold(a.Machine, "auto") {
 		from, ok := s.machineByName(ctx, machine)
 		if !ok {
@@ -268,6 +272,9 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	title := localTabName(a.Prompt)
 	params := map[string]any{"cwd": a.Cwd, "tab_name": title, "title": title, "title_placeholder": true,
 		"prompt": s.withCloseoutBrief(sctx, am.ID, prompts.RenderDispatchTask(from), false)}
+	if len(normToolEnv) > 0 {
+		params["tool_env"] = maps.Clone(normToolEnv)
+	}
 	if resolved.Runtime == "" && launch.Resolved != nil {
 		resolved = *launch.Resolved
 	}

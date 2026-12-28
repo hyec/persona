@@ -820,6 +820,7 @@ struct ChatView: View {
             offeredNext = nil
             dock = QuestionDockState()
             scratch.scrollGesture.reset()
+            scratch.olderPaging.reset()
             scratch.visibleLines.removeAll()
             visiblePlanCallID = nil
             editBranches.resetForSessionSwitch()
@@ -2678,7 +2679,7 @@ struct ChatView: View {
             newestAlone: newestAlone,
             newestDrawn: newestDrawn,
             newestExpectedVisible: newestExpected,
-            spacing: Theme.Space.l,
+            spacing: Self.rowSpacing,
             slack: Self.startSlack
         )
     }
@@ -2714,7 +2715,7 @@ struct ChatView: View {
                 anchorID: beforeID,
                 anchorMaxY: before.maxY,
                 visibleMaxY: gap + visibleHeight,
-                spacing: Theme.Space.l,
+                spacing: Self.rowSpacing,
                 knownNextHeight: knownNextHeight,
                 assistantStyle: assistant
             ) {
@@ -2780,14 +2781,24 @@ struct ChatView: View {
         #endif
         let savedGap = max(0, pin.measuredNewestGap ?? scratch.newestGap)
         let viewportHeight = max(pin.list?.bounds.height ?? 0, scratch.listFrame.height)
-        let anchorID = ChatLines.misplacedStartAnchorID(
+        let stackRowIDs = scratch.stackRows.map(\.id)
+        var anchorID = ChatLines.misplacedStartAnchorID(
             savedGap: savedGap,
             viewportHeight: viewportHeight,
-            stackRowIDs: scratch.stackRows.map(\.id),
+            stackRowIDs: stackRowIDs,
             visibleLines: scratch.visibleLines,
             drawnLines: scratch.drawnLines,
             newestID: newest.id
         )
+        if savedGap > ChatListRebuildRestore.snapTolerance, anchorID == newest.id,
+           let readingAnchor = ChatLines.visibleReadingAnchorID(
+               stackRowIDs: stackRowIDs,
+               visibleLines: scratch.visibleLines,
+               drawnLines: scratch.drawnLines,
+               newestID: newest.id
+           ) {
+            anchorID = readingAnchor
+        }
         rebuildListPreservingPosition(
             anchorID: anchorID,
             reason: "misplaced newest end: sentinel at \(start), newest line at \(placed) pt"
@@ -2827,33 +2838,71 @@ struct ChatView: View {
         let savedGap = max(0, pin.measuredNewestGap ?? scratch.newestGap)
         let wasFollowing = follow.follows
         let viewportHeight = max(oldList?.bounds.height ?? 0, scratch.listFrame.height)
+        let restore = ChatListRebuildRestore.plan(
+            savedGap: savedGap,
+            wasFollowing: wasFollowing,
+            viewportHeight: viewportHeight,
+            anchorID: anchorID
+        )
         scratch.startY = 0
         scratch.newestLineSpan = nil
         scratch.beforeNewestSpan = nil
         scratch.drawnLines = []
         Self.landingLog.notice("\(reason, privacy: .public); built again (gap \(Int(savedGap.rounded()), privacy: .public) pt)")
-        listBuild += 1
-        if savedGap <= 5 || wasFollowing {
+        switch restore {
+        case .snapToNewest:
+            listBuild += 1
             setFollow { $0.follow() }
             position.scrollTo(edge: .top)
             return
+        case .directOffset, .anchorRow:
+            // Forget any retained `.top` edge before recreating the ScrollView so the new UIScrollView is not pinned
+            // to the newest end while the scrolled reading offset is restored.
+            position = ScrollPosition(idType: String.self)
+            listBuild += 1
         }
         land {
             for _ in 0..<10 {
                 try await Task.sleep(for: .milliseconds(30))
                 guard scratch.presentationActive, shownKey == key, !scratch.userDragging, entry == nil, landing == nil else { return }
                 if let newList = pin.list, newList !== oldList {
-                    try await Task.sleep(for: .milliseconds(30))
-                    guard scratch.presentationActive, shownKey == key, pin.list === newList, !scratch.userDragging,
-                          !newList.isTracking, !newList.isDecelerating else { return }
-                    if savedGap <= max(viewportHeight, ChatLines.directOffsetRestoreFloor) {
-                        position = ScrollPosition(idType: String.self)
-                        let target = min(ChatJumpRun.newest(newList) + savedGap, ChatJumpRun.oldest(newList))
-                        newList.setContentOffset(CGPoint(x: newList.contentOffset.x, y: target), animated: false)
-                        reconcileNewestGeometry()
-                    } else if let anchorID {
+                    switch restore {
+                    case .snapToNewest:
+                        return
+                    case .directOffset(let gap, let fallbackAnchorID):
+                        // Wait for the rebuilt flipped LazyVStack to lay out enough content height to hold `gap`
+                        // rather than clamping immediately to `oldest == newest` (the bottom).
+                        for _ in 0..<10 {
+                            try await Task.sleep(for: .milliseconds(30))
+                            guard scratch.presentationActive, shownKey == key, pin.list === newList, !scratch.userDragging,
+                                  !newList.isTracking, !newList.isDecelerating else { return }
+                            if let target = ChatListRebuildRestore.directTarget(
+                                newest: ChatJumpRun.newest(newList),
+                                oldest: ChatJumpRun.oldest(newList),
+                                savedGap: gap
+                            ) {
+                                newList.setContentOffset(CGPoint(x: newList.contentOffset.x, y: target), animated: false)
+                                reconcileNewestGeometry()
+                                return
+                            }
+                        }
+                        if let fallbackAnchorID {
+                            setFollow { $0.read() }
+                            position.scrollTo(id: fallbackAnchorID, anchor: .center)
+                        } else if let target = ChatListRebuildRestore.fallbackDirectTarget(
+                            newest: ChatJumpRun.newest(newList),
+                            oldest: ChatJumpRun.oldest(newList),
+                            savedGap: gap
+                        ) {
+                            newList.setContentOffset(CGPoint(x: newList.contentOffset.x, y: target), animated: false)
+                            reconcileNewestGeometry()
+                        }
+                    case .anchorRow(let id):
+                        try await Task.sleep(for: .milliseconds(30))
+                        guard scratch.presentationActive, shownKey == key, pin.list === newList, !scratch.userDragging,
+                              !newList.isTracking, !newList.isDecelerating else { return }
                         setFollow { $0.read() }
-                        position.scrollTo(id: anchorID, anchor: .center)
+                        position.scrollTo(id: id, anchor: .center)
                     }
                     return
                 }
@@ -3043,19 +3092,41 @@ struct ChatView: View {
         #endif
     }
 
-    /// Bound on automatic top-fill pages per chat visit, so a folded viewport that stays blank cannot page forever.
-    nonisolated static let autoOlderPageLimit = 4
+    /// Bound on consecutive automatic top-fill pages per scroll gesture, so a folded viewport that stays blank cannot
+    /// page forever without user interaction.
+    nonisolated static let autoOlderPageLimit = ChatOlderPagingBudget.defaultLimit
     nonisolated static func autoOlderFillAllowed(used: Int, hasMore: Bool, loading: Bool) -> Bool {
-        hasMore && !loading && used < autoOlderPageLimit
+        ChatOlderPagingBudget.autoFillAllowed(used: used, hasMore: hasMore, loading: loading, limit: autoOlderPageLimit)
+    }
+
+    /// Requests a wider turn window when the oldest visible row is a collapsed background fold so older hubs that
+    /// slice `turns` before background folding clear consecutive background runs cleanly.
+    static func olderPageTurns(for lines: [ChatLine]) -> Int {
+        let oldest = lines.first {
+            if case .day = $0.content { return false }
+            return true
+        }
+        let foldedBackground: Bool
+        switch oldest?.content {
+        case .backgroundGroup, .backgroundFold, .supervision:
+            foldedBackground = true
+        default:
+            foldedBackground = false
+        }
+        return ChatOlderPagingBudget.pageTurns(oldestIsFoldedBackground: foldedBackground)
     }
 
     private func prefetchOlder() {
         let store = store
         guard userScrolled else { return }
         if store.hasMore, !store.isLoadingOlder {
-            guard Self.autoOlderFillAllowed(used: scratch.autoOlderPages, hasMore: store.hasMore, loading: store.isLoadingOlder) else { return }
-            scratch.autoOlderPages += 1
-            Task { await model.loadOlder(shownKey) }
+            guard scratch.olderPaging.begin(hasMore: store.hasMore, loading: store.isLoadingOlder) else { return }
+            let key = shownKey
+            let turns = Self.olderPageTurns(for: scratch.lines)
+            Task { @MainActor in
+                defer { scratch.olderPaging.finish() }
+                _ = await model.loadOlder(key, turns: turns)
+            }
             return
         }
         #if canImport(PersonaAgentSwitch)
@@ -4920,7 +4991,7 @@ struct ChatView: View {
                           questionLayout: ChatQuestionReadLayout?) -> some View {
         let rows = store.rows
         let newestID = lines.last?.id
-        return LazyVStack(alignment: .leading, spacing: Theme.Space.m) {
+        return LazyVStack(alignment: .leading, spacing: Self.rowSpacing) {
             // Newest first (the list is drawn upside down): the end sentinel, live text, unsent messages, lines (a failed
             // message among them, before the first line written after it).
             // It takes no room: past it come only the rows' spacing and the list's room at its end (`endRoom`).
@@ -5030,12 +5101,11 @@ struct ChatView: View {
                     .task(id: "\(rows.first?.id ?? "")|\(store.earlierBefore ?? 0)|\(earlierLegTaskKey)|\(userScrolled)") {
                         guard userScrolled else { return }
                         if store.hasMore {
-                            guard Self.autoOlderFillAllowed(used: scratch.autoOlderPages, hasMore: store.hasMore,
-                                                            loading: store.isLoadingOlder) else { return }
-                            scratch.autoOlderPages += 1
-                            await model.loadOlder(shownKey)
+                            guard scratch.olderPaging.begin(hasMore: store.hasMore, loading: store.isLoadingOlder) else { return }
+                            defer { scratch.olderPaging.finish() }
+                            await model.loadOlder(shownKey, turns: Self.olderPageTurns(for: lines))
                         } else if store.showingEarlierHistory && store.earlierBefore != nil {
-                            await model.loadOlder(shownKey)
+                            await model.loadOlder(shownKey, turns: Self.olderPageTurns(for: lines))
                         } else {
                             #if canImport(PersonaAgentSwitch)
                             if let next = scratch.nextEngineWindow,
@@ -5279,7 +5349,12 @@ struct ChatView: View {
             // The oldest dozen lines start loading the page before them: by the time you reach the top it is usually
             // there (pages with screenshots run to megabytes and take seconds). Here, not an `onAppear` on every row:
             // each row the lazy list made while scrolling then ran an action and an update of the page for nothing.
-            if lines.prefix(12).contains(where: { ids.contains($0.id) }) { prefetchOlder() }
+            let oldestWindow = lines.prefix(12)
+            if oldestWindow.contains(where: { ids.contains($0.id) }) {
+                prefetchOlder()
+            } else if !oldestWindow.isEmpty {
+                scratch.olderPaging.oldestEdgeCleared()
+            }
             mendMissingRowSoon()
             #if os(iOS)
             scratch.observeQuestionReads(questionLayout)
@@ -5463,7 +5538,7 @@ struct ChatView: View {
             userInputIndex = nil
             navigationJump = nil
             scrub = EdgeScrubState()
-            scratch.autoOlderPages = 0
+            scratch.olderPaging.reset()
             frozen = nil
             userScrolled = false
             quoteFlash = nil
@@ -5764,6 +5839,17 @@ struct ChatView: View {
             entry = nil // the user scrolls on their own: no landing on the saved place after this
             userScrolled = true
             setFollow { $0.touched() } // nothing changes until the finger lets go
+        }
+        if phase == .interacting || step.flick {
+            scratch.olderPaging.userDragged()
+            if scratch.olderPaging.shouldPrefetchOnDrag(
+                hasMore: store.hasMore,
+                loading: store.isLoadingOlder,
+                oldestLines: scratch.lines.prefix(12).map(\.id),
+                drawnLines: scratch.drawnLines
+            ) {
+                prefetchOlder()
+            }
         }
     }
 
@@ -6932,6 +7018,9 @@ struct ChatView: View {
     }
     /// Opt-in wide reading measure on unfolded Duo / iPad (matches Web `VisualizationCard.WIDE_MAX`).
     static let wideReadableWidth: CGFloat = 1024
+    /// Spacing between direct rows in `chatRows`'s flipped `LazyVStack`; shared by `startMisplaced`,
+    /// `blankRowAboveAnchorID`, `newestGap`, and `WorkCardSlice.bridge` so layout checks never drift from the stack.
+    nonisolated static let rowSpacing: CGFloat = Theme.Space.m
     /// The list's margin at its newest end (its top: the list is upside down): scrolled to the end, the newest message
     /// stands clearly off the footer, so the end reads as the end (#2016). It scrolls with the rows; a little way up
     /// they reach the footer as before.
@@ -6939,7 +7028,7 @@ struct ChatView: View {
     /// From the newest row's bottom to the footer's first row at the end: the rows' spacing (#1108) and `endRoom`; the
     /// end marker takes no room and the footer adds none. The first message of a new conversation is laid out with it
     /// before the chat takes over (`FirstMessagePending`, #1911).
-    static let newestGap: CGFloat = Theme.Space.m + endRoom
+    static let newestGap: CGFloat = rowSpacing + endRoom
     /// From the top of Persona's footer to its composer at the default text size: the capsule row's 8 pt margin, a 28 pt
     /// capsule and the footer's 12 pt (`AssistantActionBar`). Larger text makes the row taller, and the list then ends a
     /// little above the composer, where `FooterFog` is already solid.
@@ -7109,7 +7198,7 @@ struct ChatView: View {
     /// header shows its own).
     /// Top inset applied directly inside `sideHeader` when `pinsSideTop` clears the container's top safe area,
     /// matching `AssistantView.pinDuoSideTop` (`Theme.Space.s`) so Persona and Agent capsules align flush with the
-    /// left sidebar `"助手"` header (`y ≈ 10 pt`) without clipping or drifting low.
+    /// left sidebar's Assistant header (`y ≈ 10 pt`) without clipping or drifting low.
     private var sideHeaderTopInset: CGFloat {
         #if os(iOS)
         pinsSideTop ? Theme.Space.s : 0
@@ -8341,7 +8430,7 @@ struct ChatView: View {
         key = next
         entry = nil // a saved place not reached in the last chat is not looked for in this one
         scratch.entryPages = 0
-        scratch.autoOlderPages = 0
+        scratch.olderPaging.reset()
         _ = takeMessageJump() // switched to by a hub link to one of its messages
         userScrolled = false
         settled = false
@@ -11459,8 +11548,8 @@ struct WorkCardSlice: View {
     var top: Bool
     var bottom: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// Half the list's spacing (`LazyVStack(spacing: Theme.Space.m)`): the slices meet in the middle of each gap.
-    static let bridge: CGFloat = Theme.Space.m / 2
+    /// Half the list's spacing (`ChatView.rowSpacing`): the slices meet in the middle of each gap.
+    static let bridge: CGFloat = ChatView.rowSpacing / 2
     static let radius = Theme.Radius.card
     /// Side padding inside a card. The timeline's icon column uses `iconLeading` instead.
     static let inset: CGFloat = Theme.Space.m
@@ -12617,7 +12706,7 @@ final class ChatScratch {
     /// Where the lazy stack last placed its first row, the end sentinel, from the stack's top (0 when laid out right;
     /// `ChatView.mendMisplacedStart`), and when the list was last built again for it.
     var startY: CGFloat = 0
-    /// Content-space span of the newest transcript line (`Theme.Space.l` past the sentinel or preceding pending row).
+    /// Content-space span of the newest transcript line (`ChatView.rowSpacing` past the sentinel or preceding pending row).
     var newestLineSpan: ChatRowSpan?
     /// Content-space span of the pending/undelivered row immediately preceding the newest transcript line, if any.
     var beforeNewestSpan: ChatRowSpan?
@@ -12664,8 +12753,8 @@ final class ChatScratch {
     /// The saved place's search for older pages (`ChatView.searchOlderForEntry`).
     var entryPages = 0
     var entrySearching = false
-    /// Automatic older-page fills used in this chat visit (bounded by `ChatView.autoOlderPageLimit`).
-    var autoOlderPages = 0
+    /// Per-gesture automatic older-page fill budget (`ChatOlderPagingBudget`).
+    var olderPaging = ChatOlderPagingBudget()
     /// Last time the user scrolled or touched the header: the chrome folds itself after a few idle seconds.
     var lastActivity = Date.now
     var linesKey: LinesKey?

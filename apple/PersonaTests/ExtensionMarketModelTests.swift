@@ -418,7 +418,7 @@ struct ExtensionViewModelTests {
         let json = #"""
         {"markets":[
             {"id":"official","spec":"github:nwverse/persona-extensions","name":"Official","official":true,"has_token":false},
-            {"id":"broken","spec":"github:nwverse/broken","name":"Broken","official":true,"has_token":false,"error":"offline"},
+            {"id":"broken","spec":"github:example/broken-market","name":"Broken","official":true,"has_token":false,"error":"offline"},
             {"id":"community","spec":"https://plugins.example.com/","name":"Community","official":false,"has_token":false}
         ],
         "extensions":[

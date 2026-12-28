@@ -27,6 +27,7 @@ type DispatchStartArgs struct {
 	Capability           string                `json:"capability"`
 	Tier                 string                `json:"tier"`
 	PlacementConstraints *PlacementConstraints `json:"placement_constraints"`
+	ToolEnv              map[string]string     `json:"tool_env,omitempty"`
 	MessageID            DispatchMessageID     `json:"message_id"`
 	Worktree             struct {
 		Branch string `json:"branch"`

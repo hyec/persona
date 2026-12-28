@@ -3132,5 +3132,25 @@
         "モデル"
       ]
     }
+  },
+  "hub-backup": {
+    "en": {
+      "name": "Hub Backup",
+      "description": "Monitor scheduled Persona Hub backups on the Hub host, inspect local and off-site copies with redacted logs, trigger a systemd backup unit on demand, and receive Inbox alerts on failure or staleness.",
+      "tags": [
+        "Backup",
+        "Operations",
+        "Alerts"
+      ]
+    },
+    "ja": {
+      "name": "Hub バックアップ",
+      "description": "Hub ホスト上の定期バックアップ状態を監視し、ローカルおよびオフサイト複製やマスク済みログを確認できます。systemd バックアップの手動実行や、失敗・期限超過時の受信トレイ通知に対応します。",
+      "tags": [
+        "バックアップ",
+        "運用",
+        "アラート"
+      ]
+    }
   }
 }

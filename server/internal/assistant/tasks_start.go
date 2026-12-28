@@ -35,7 +35,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/repositorywire"
@@ -233,6 +232,9 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		if err := s.normalizePlacementConstraints(ctx, &p.Tasks[i]); err != nil {
 			return nil, planInvalid{err}
 		}
+		if err := p.Tasks[i].normalizeToolEnv(); err != nil {
+			return nil, planInvalid{err}
+		}
 		if err := p.Tasks[i].normalizeMachinePolicy(); err != nil {
 			return nil, planInvalid{err}
 		}
@@ -289,6 +291,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		p.Tasks[i].Permission = strings.TrimSpace(p.Tasks[i].Permission)
 		if task.Continues != "" {
 			if prevTodo, ok := s.todoNow(task.Continues); ok {
+				inheritTodoDispatchIsolation(prevTodo, task)
 				resolvedLauncher := cmp.Or(task.Launcher, preview.Launcher)
 				providerSwitch := s.isProviderSwitchContinuation(ctx, prevTodo, task.Machine, resolvedLauncher) || task.HandoffOperationID != ""
 				if providerSwitch && dispatchcap.ReadonlyIntent(task.Readonly, task.Permission, task.Capability) {
@@ -540,6 +543,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		}
 		t.TodoID = todo.ID
 		t.TodoWriteSeq = s.trevision.writes.Load()
+		s.setTodoDispatchIsolation(todo.ID, t.PlacementConstraints, t.ToolEnv)
 		// A plan that asked for a collaboration-role pipeline creates its durable document as part of the same start.
 		// A newly launched Stage 0 uses that stage's prompt, runtime and model as the Agent's first message; a reused,
 		// already linked to-do gets the prompt through the production dispatch path.
@@ -1039,26 +1043,6 @@ func (s *Service) todoAgentConfirmedMissing(ctx context.Context, a TodoAgent) bo
 	return taskapp.SessionConfirmedMissing(err)
 }
 
-// agyCompanionIDRe is the Antigravity companion row id agy-<conversation-uuid> shape the node's
-// agyConversationID recognizes. For this id the node's plain "invalid session id" stop answer is not
-// proof the conversation is gone: a live pane normally carries it only as an alias, and when two panes
-// report one conversation the node leaves that alias off both rows. Pane/worker-derived agy ids (the
-// form a task links, e.g. the short agy-<8hex> worker id) are instead checked by the node's agyPaneRow,
-// so the same text is an id-specific "no such live pane" answer for them.
-var agyCompanionIDRe = lazyre.New(`^agy-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-
-// Only session.stop can give a legacy, pane-specific absence answer.
-func stopErrSaysSessionGone(err error, sessionID string) bool {
-	return taskapp.StopConfirmsGone(err, sessionID, legacyAgyPaneID)
-}
-
-// legacyAgyPaneID reports whether id is an Antigravity pane/worker-derived row id: agy-prefixed but not
-// the companion agy-<conversation-uuid> shape. Only this form may use the node's legacy empty-code
-// invalid-id text as an authoritative gone signal.
-func legacyAgyPaneID(id string) bool {
-	return strings.HasPrefix(id, "agy-") && !agyCompanionIDRe.MatchString(id)
-}
-
 func (s *Service) claimTodoTakeover(id string) error {
 	s.tasks.mu.Lock()
 	defer s.tasks.mu.Unlock()
@@ -1195,7 +1179,7 @@ func (s *Service) stopContinuedTaskAgents(ctx context.Context, todo Todo) ([]Tod
 			stopped = append(stopped, a)
 			continue
 		}
-		if agyCompanionIDRe.MatchString(a.SessionID) && s.otherTodoOwnsNamedSession(ctx, a, todo.ID) {
+		if taskapp.AgyCompanionIDRe.MatchString(a.SessionID) && s.otherTodoOwnsNamedSession(ctx, a, todo.ID) {
 			// The exact-id guard misses the agy companion-uuid vs live pane-row alias split: the node
 			// would resolve the uuid to that other to-do's pane and quit its Agent. Release only this
 			// stale link without the stop, as in the exact-id cross-to-do case.
@@ -1214,7 +1198,7 @@ func (s *Service) stopContinuedTaskAgents(ctx context.Context, todo Todo) ([]Tod
 		}
 		liveRow, isStopped, listed, listErr := s.todoAgentStopPresenceRow(ctx, a)
 		if err := taskapp.StopContinuedTaskAgent(ctx, todo.ID, a.MachineID, a.SessionID,
-			agyCompanionIDRe.MatchString(a.SessionID), todo.Supervision != nil && todo.Supervision.state(todo) == reviewTimedOut,
+			taskapp.AgyCompanionIDRe.MatchString(a.SessionID), todo.Supervision != nil && todo.Supervision.state(todo) == reviewTimedOut,
 			sess, hasSess, liveRow, isStopped, listed, listErr,
 			s.sessionUnresolvedApproval,
 			func() error {
@@ -1229,7 +1213,7 @@ func (s *Service) stopContinuedTaskAgents(ctx context.Context, todo Todo) ([]Tod
 			},
 			func() { s.endSessionCards(a.MachineID, a.SessionID) },
 			func(target proto.Session) error { return s.stopContinuedAgent(ctx, a, target, listed, listErr) },
-			func(err error) bool { return stopErrSaysSessionGone(err, a.SessionID) },
+			func(err error) bool { return taskapp.StopErrSaysSessionGone(err, a.SessionID) },
 			s.logf); err != nil {
 			return nil, err
 		}
@@ -2389,6 +2373,10 @@ func (s *Service) reconcileBeforeManualRetry(ctx context.Context, planID string,
 		return nil, false, retryRefused{fmt.Errorf("could not confirm whether the previous start on %s is still pending or created a session; retry after its status becomes available instead of starting a duplicate", m.Name)}
 	}
 	attachExisting := func(row proto.Session) (json.RawMessage, bool, error) {
+		// Only a start the node was told to hold read-only: one held by its instructions alone reports the launcher's own mode.
+		if assistantwire.TaskEnforcesReadonly(t.Readonly, t.Resolved) && startfailure.SessionReportsWritable(row) {
+			return nil, false, retryRefused{i18n.Err("assistant-tasks.start_outcome_unknown")}
+		}
 		reopened, run, ok, err := s.reopenFailedTodo(ctx, cur.ID, *cur.DoneAt)
 		if err != nil {
 			return nil, false, err

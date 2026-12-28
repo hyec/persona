@@ -120,3 +120,31 @@ func TestKBProjectFreshnessHTTPAndRPC(t *testing.T) {
 		t.Fatalf("policy or historical data lost: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestKBProjectSummaryPolicyHTTP(t *testing.T) {
+	s := newKBService(t, newFakeHub())
+	do := func(method, body, role string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, "/api/v1/kb/projects/garden", strings.NewReader(body))
+		r.Header.Set(assistantwire.RoleHeader, role)
+		w := httptest.NewRecorder()
+		serveHTTP(s, w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d %s", method, body, w.Code, w.Body)
+		}
+		return w
+	}
+	do(http.MethodPut, `{"summary_policy":"off","summary":"Owner copy"}`, "", http.StatusOK)
+	do(http.MethodPut, `{"summary_policy":"auto"}`, roleExtension, http.StatusForbidden)
+	do(http.MethodPut, `{"summary_policy":"unknown"}`, "", http.StatusBadRequest)
+	do(http.MethodPut, `{"summary_policy":null}`, "", http.StatusBadRequest)
+	w := do(http.MethodGet, "", "", http.StatusOK)
+	var result assistantwire.KBGetResult
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.Detail == nil || result.Detail.SummaryPolicy != "off" || result.Detail.Summary != "Owner copy\n" {
+		t.Fatalf("project detail: %s, %v", w.Body, err)
+	}
+	do(http.MethodPut, `{"summary_policy":""}`, "", http.StatusOK)
+	if w := do(http.MethodGet, "", "", http.StatusOK); strings.Contains(w.Body.String(), "summary_policy") {
+		t.Fatalf("override still present: %s", w.Body)
+	}
+}

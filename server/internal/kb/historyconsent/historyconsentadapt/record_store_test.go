@@ -125,9 +125,10 @@ func TestSafeIDPathIsolationPermissionsAndMultiSource(t *testing.T) {
 	data := t.TempDir()
 	at := instant.At(time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC))
 
+	// Use source IDs that remain distinct even on case-insensitive filesystems (e.g. macOS APFS).
 	sources := []string{
 		"alpha",
-		"Alpha",
+		"beta",
 		"../../etc/passwd",
 		strings.Repeat("\u4e2d", 60), // 180 bytes of 3-byte UTF-8 runes; must truncate to valid UTF-8 <= 120 bytes
 	}
@@ -190,6 +191,24 @@ func TestSafeIDPathIsolationPermissionsAndMultiSource(t *testing.T) {
 		if got.ID().Wire() != src {
 			t.Fatalf("LoadPlan(%q) returned source %q", src, got.ID().Wire())
 		}
+	}
+
+	// Verify exact mixed-case SourceID preservation in an isolated single-source directory so
+	// case-insensitive filesystems never map two sources onto the same plan file.
+	caseDir := t.TempDir()
+	const mixedSource = "Alpha-Mixed"
+	mixedPlan := historyconsent.NewPlan(historyconsentadapt.SourceID(mixedSource))
+	if err := historyconsentadapt.SavePlan(caseDir, mixedPlan); err != nil {
+		t.Fatalf("SavePlan(%q): %v", mixedSource, err)
+	}
+	mixedOpt, err := historyconsentadapt.LoadPlan(caseDir, mixedSource)
+	if err != nil || mixedOpt.IsNone() {
+		t.Fatalf("LoadPlan(%q) = (%v, %v)", mixedSource, mixedOpt, err)
+	}
+	var gotMixed historyconsent.Plan
+	mixedOpt.Match(func(p historyconsent.Plan) { gotMixed = p }, func() {})
+	if gotMixed.ID().Wire() != mixedSource {
+		t.Fatalf("LoadPlan(%q) returned source %q", mixedSource, gotMixed.ID().Wire())
 	}
 }
 

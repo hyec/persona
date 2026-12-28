@@ -495,15 +495,17 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 		"assistant-tasks.admission_stale",
 		"assistant-tasks.admission_no_metrics",
 		"assistant-tasks.admission_no_cores",
-		"assistant-tasks.admission_memory_ambiguous":
+		"assistant-tasks.admission_memory_ambiguous",
+		admissionline.ResourceLockBusyKey:
 		if gateOff {
 			return true
 		}
 		lim := s.limitsForAt(ctx, now, pt.Machine, direction, pt.Project, cfg)
 		if pt.PlacementConstraints != nil {
 			lim.Workload = pt.PlacementConstraints.Workload
+			lim.ResourceLock = pt.PlacementConstraints.ResourceLock
 		}
-		return s.machineViolation(ctx, pt.Machine, lim) == nil
+		return s.machineViolation(ctx, pt.Machine, lim) == nil && s.resourceLockViolation(ctx, pt.Machine, lim.ResourceLock) == nil
 	}
 	return false
 }

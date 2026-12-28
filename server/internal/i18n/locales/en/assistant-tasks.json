@@ -155,6 +155,7 @@
   "admission_swap_memory": "Swap has reached {used} ({percent}% of {memory}, limit {limit}) and only {available} of memory is free.",
   "admission_direction_full": "This direction already has {running} agents running, at its limit of {limit}.",
   "admission_launcher_group_full": "Launcher group {group} already has {running} tasks running, at its limit of {limit}.",
+  "admission_resource_lock_busy": "Host resource lock {lock} on {machine} is already held by another running task.",
   "admission_runtime_pool_full": "The Agent runtime for launcher {launcher} on this computer is already running as many tasks as it can ({busy} of {limit}).",
   "admission_refused": "Computer {machine} cannot start this agent: {reason}.{recommend}",
   "admission_recommend": " Recommended computer: {machine}.",

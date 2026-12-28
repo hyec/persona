@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -174,6 +175,64 @@ func (s *Service) normalizePlacementConstraints(ctx context.Context, t *PlanTask
 		t.PlacementConstraints = normalized
 	}
 	return err
+}
+
+// normalizeToolEnv validates and normalizes optional per-task tool_env overrides on t.
+func (t *PlanTask) normalizeToolEnv() error {
+	if t == nil || len(t.ToolEnv) == 0 {
+		if t != nil {
+			t.ToolEnv = nil
+		}
+		return nil
+	}
+	norm, err := proto.SanitizeToolEnv(t.ToolEnv)
+	if err != nil {
+		return err
+	}
+	t.ToolEnv = norm
+	return nil
+}
+
+// inheritTodoDispatchIsolation carries host resource_lock and tool_env overrides from prevTodo onto continuation task t.
+func inheritTodoDispatchIsolation(prevTodo Todo, t *PlanTask) {
+	if t == nil {
+		return
+	}
+	if len(prevTodo.ToolEnv) > 0 {
+		t.ToolEnv = proto.MergeToolEnv(prevTodo.ToolEnv, t.ToolEnv)
+	}
+	if prevTodo.ResourceLock != "" {
+		if t.PlacementConstraints == nil {
+			t.PlacementConstraints = &assistantwire.PlacementConstraints{ResourceLock: prevTodo.ResourceLock}
+		} else if t.PlacementConstraints.ResourceLock == "" {
+			cp := *t.PlacementConstraints
+			cp.ResourceLock = prevTodo.ResourceLock
+			t.PlacementConstraints = &cp
+		}
+	}
+}
+
+// setTodoDispatchIsolation attaches resource_lock and validated tool_env to the open Todo row on start.
+func (s *Service) setTodoDispatchIsolation(todoID string, pc *assistantwire.PlacementConstraints, toolEnv map[string]string) {
+	lock := ""
+	if pc != nil {
+		lock = pc.ResourceLock
+	}
+	if todoID == "" || (lock == "" && len(toolEnv) == 0) {
+		return
+	}
+	s.todos.mu.Lock()
+	defer s.todos.mu.Unlock()
+	t := s.todos.todos[todoID]
+	if t == nil {
+		return
+	}
+	if lock != "" {
+		t.ResourceLock = lock
+	}
+	if len(toolEnv) > 0 {
+		t.ToolEnv = maps.Clone(toolEnv)
+	}
 }
 
 func (s *Service) isHubDevice(ctx context.Context, d Device) bool {

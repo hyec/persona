@@ -809,6 +809,12 @@ func editTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 	if err := checkAppointment(ctx, cur); err != nil {
 		return nil, err
 	}
+	// The caller may still hold the creation time in nanoseconds. Match pgx's
+	// timestamptz encoding only here, against the locked PostgreSQL row.
+	if e.ExpectedUpdatedAt != nil {
+		expected := e.ExpectedUpdatedAt.Truncate(time.Microsecond)
+		e.ExpectedUpdatedAt = &expected
+	}
 	if err := e.CheckRevision(cur.UpdatedAt); err != nil {
 		return nil, err
 	}

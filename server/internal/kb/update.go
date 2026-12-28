@@ -873,6 +873,12 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 				p.Mode = ""
 			}
 		}
+		if uu.SummaryPolicy != nil {
+			p.SummaryPolicy = *uu.SummaryPolicy
+			if p.SummaryPolicy == "auto" {
+				p.SummaryPolicy = ""
+			}
+		}
 		if uu.SourceURLs != nil {
 			p.SourceURLs = uu.SourceURLs
 		}
