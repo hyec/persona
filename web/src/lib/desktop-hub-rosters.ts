@@ -13,16 +13,19 @@ export function useDesktopSnapshot<T>(
   read: (() => T) | undefined,
   listen: ((update: (value: T) => void) => () => void) | undefined,
   empty: T,
+  clean?: (value: T) => T,
 ): T {
   const store = useMemo(() => {
-    let snapshot = read && listen ? read() : empty;
+    const normalize = (value: T) => (clean ? clean(value) : value);
+    let snapshot = typeof read === "function" && typeof listen === "function" ? normalize(read()) : empty;
     return {
       get: () => snapshot,
       subscribe: (notify: () => void) => {
-        if (!read || !listen) return () => {};
+        if (typeof read !== "function" || typeof listen !== "function") return () => {};
         const update = (value: T) => {
-          if (sameValue(snapshot, value)) return;
-          snapshot = value;
+          const next = normalize(value);
+          if (sameValue(snapshot, next)) return;
+          snapshot = next;
           notify();
         };
         const off = listen(update);
@@ -30,7 +33,7 @@ export function useDesktopSnapshot<T>(
         return off;
       },
     };
-  }, [read, listen, empty]);
+  }, [read, listen, empty, clean]);
   return useSyncExternalStore(store.subscribe, store.get, () => empty);
 }
 

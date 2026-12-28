@@ -1,7 +1,7 @@
 // The account menu's rows for the other hubs (#1014, lib/hubs.ts). Kept apart from Hubs.tsx so the first screen, which
 // draws that menu in the assistant switcher, does not load Settings' hub list and dialogs (and SettingsParts with them,
 // #13319).
-import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import type { DesktopBridge, DesktopSwitchHubResult } from "../../../spec/desktop-bridge";
 import { here, hubTitle, loadHubs, onHubsChange, switchURL, type SavedHub } from "../lib/hubs";
 import { sameValue } from "../lib/stable-lines";
@@ -44,9 +44,7 @@ export function useHubBadges(deps?: {
   readonly enabled?: boolean;
 }): Readonly<Record<string, number>> {
   const bridge = deps?.enabled === false ? undefined : deps?.bridge ?? (typeof window === "undefined" ? undefined : window.personaDesktop);
-  const badges = useDesktopSnapshot(bridge?.hubBadges, bridge?.onHubBadgesChange, EMPTY_HUB_BADGES);
-  const normalized = useMemo(() => cleanHubBadges(badges), [badges]);
-  return normalized;
+  return useDesktopSnapshot(bridge?.hubBadges, bridge?.onHubBadgesChange, EMPTY_HUB_BADGES, cleanHubBadges);
 }
 
 function cleanHubBadges(value: Readonly<Record<string, number>> | undefined): Readonly<Record<string, number>> {
