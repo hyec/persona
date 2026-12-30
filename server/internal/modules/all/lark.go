@@ -78,6 +78,7 @@ func init() {
 			ExtensionID:    successorExtensionID,
 			ContributionID: capabilitywire.ContributionID(channel.Feishu),
 		},
+		WakeConnectorID: "larkx",
 		NewMeetingService: func(h botport.MeetingHost) botport.MeetingService {
 			if h == nil {
 				return meetingbot.NewService(nil)

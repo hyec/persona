@@ -206,6 +206,12 @@ class FixtureBackend:
         wanted = set(int(p) for p in positions)
         return [m for m in self._history_messages() if m["chat"] == chat and m["position"] in wanted]
 
+    def bot_identities(self, chatter_ids):
+        return {}
+
+    def bot_chat(self, chat):
+        return {}
+
     def chat_info(self, chat):
         for item in self._feed_items():
             if item["id"] == chat:

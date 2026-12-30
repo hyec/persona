@@ -1432,6 +1432,7 @@ def normalize(msg, extract_key):
         "recalled": bool(msg.get("is_removed") or msg.get("recalled")),
         "deleted": bool(msg.get("is_deleted") or msg.get("deleted") or msg.get("is_no_trace_removed")),
         "media": media, "mentions": mentions, "markdown": markdown or "", "parts": parts,
+        "history_only": bool(msg.get("history_only")),
     }
     if chat_type not in (1, 2, 3):
         out["chat_kind_unknown"] = True
@@ -3524,6 +3525,83 @@ class RealBackend:
                 if cid:
                     by_id.setdefault(cid, info)
         return {cid: _chat_info(by_id.get(cid)) for cid in ids}
+
+    def bot_identities(self, chatter_ids):
+        ids = list(dict.fromkeys(chatter_ids))
+        if not ids:
+            return {}
+        result = self._api_call("chatters.PullChattersByIdsRequest", {"chatterIds": ids, "needBotInfo": True}) or {}
+        chatters = {str(key): value for key, value in (result.get("chatters") or {}).items()}
+        bots = {str(key): value for key, value in (result.get("botInfo") or {}).items()}
+        out = {}
+        for uid in ids:
+            if (chatters.get(uid) or {}).get("type") not in (2, "BOT"):
+                continue
+            app = ((bots.get(uid) or {}).get("appStatus") or {}).get("cliId")
+            out[uid] = app if isinstance(app, str) and re.fullmatch(r"cli_[A-Za-z0-9_-]+", app) else ""
+        return out
+
+    def bot_chat(self, chat):
+        chat = str(chat)
+        resp = self._api_call("chats.PullChatsByIdsRequest", {"chatIds": [chat]}) or {}
+        chats = {str(key): value for key, value in (resp.get("chats") or {}).items()}
+        info = chats.get(chat) or next((row for row in chats.values()
+                                       if isinstance(row, dict) and str(row.get("id")) == chat), {})
+        normalized = _chat_info(info)
+        if normalized.get("kind") != "group":
+            return {}
+        settings = info.get("chatEntitySetting") or {}
+        return {"kind": "group", "name": normalized.get("name", ""),
+                "open_chat_id": normalized.get("open_chat_id", ""), "owner_id": _clean_id(info.get("ownerId")),
+                "is_admin": bool(info.get("isAdmin")),
+                "approval": settings.get("addMemberApplySetting"),
+                "permission": settings.get("addMemberPermissionSetting")}
+
+    def bot_in_chat(self, chat, bot):
+        resp = self._api_call("chats.CheckChattersInChatRequest", {"chatId": chat, "chatterIds": [bot]}) or {}
+        members = {str(key): value for key, value in (resp.get("chatters") or {}).items()}
+        value = members.get(bot)
+        if type(value) is not bool:
+            raise ValueError("membership response did not name the bot")
+        return value
+
+    def invite_bot(self, chat, bot, me, *, approval, with_pick=False):
+        params = {"chatId": str(chat), "chatterIds": [str(bot)]}
+        if approval:
+            params.update(ways=2, inviterId=str(me))
+            return self._membership_write("chats.PutAddChatChatterApplyRequest", params)
+
+        method = "chats.PutChatChatterRequest"
+        params["isInviteAtChatters"] = True
+        if not with_pick:
+            try:
+                result = self._membership_write(method, params)
+            except SendRejectedError:
+                with_pick = True
+        if with_pick:
+            result = self._membership_write(method, {
+                **params, "pickEntities": [{"pickType": 1, "pickIds": [str(bot)]}],
+            })
+        info = (result or {}).get("chat")
+        return _chat_info(info) if info else {}
+
+    def _membership_write(self, method, params):
+        from larkx.proto import gateway, proto_pb2
+        from larkx.proto.ids import generate_long_request_id
+
+        cmd, request, resp_cls = gateway.resolve_cmd(method)
+        body = gateway.request_from_dict(request, params)
+        packet = gateway.build_packet(cmd, generate_long_request_id(), req_msg=body)
+        raw = self._client._gateway_post(packet)
+        if not raw:
+            raise ValueError("missing bot invitation receipt")
+        response = proto_pb2.Packet()
+        response.ParseFromString(raw)
+        if response.status:
+            raise SendRejectedError(status=response.status)
+        if resp_cls is not None and response.payload:
+            return gateway.response_to_dict(resp_cls, response.payload)
+        return {}
 
     def user_name(self, user, chat):
         return self._client.get_user_name(user, chat)

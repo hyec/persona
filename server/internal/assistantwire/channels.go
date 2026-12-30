@@ -2,6 +2,7 @@ package assistantwire
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -351,8 +352,25 @@ type FeishuMessage struct {
 	// (#11803); FeishuFromGroupMention is the owner's top-level "@bot …" (empty thread_id) in an opted-in ordinary group;
 	// FeishuFromTopicAnswer is an unmentioned owner reply in a topic of a require_owner_mention group admitted solely to
 	// settle a waiting single-question card. "" for the usual two.
-	From string `json:"from,omitempty"`
+	From string             `json:"from,omitempty"`
+	Wake *FeishuMentionWake `json:"wake,omitempty"`
 }
+
+// FeishuMentionWake carries the owner question and untrusted data read by the mention connector.
+type FeishuMentionWake struct {
+	Question    string         `json:"question"`
+	LarkxChatID FeishuChatID   `json:"larkx_chat_id"`
+	ThreadID    FeishuThreadID `json:"thread_id,omitempty"` // verified open-platform thread, set by the hub
+	Quote       string         `json:"quote,omitempty"`
+	Context     string         `json:"context,omitempty"`
+	Images      []proto.Image  `json:"images,omitempty"`
+}
+
+// FeishuFromMentionWake is the paired owner's structured mention from LarkAgentX.
+const FeishuFromMentionWake = "mention_wake"
+
+// FeishuMentionWakeSynthetic identifies a read source with no open-platform anchor.
+func FeishuMentionWakeSynthetic(id string) bool { return strings.HasPrefix(id, "bw_") }
 
 // OwnerApprovalProof is the hub-authenticated location and exact text of an
 // owner's direct reply. It is returned only after the matching one-use owner

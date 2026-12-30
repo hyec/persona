@@ -1,4 +1,6 @@
 {
+  "mention_invite_pending_approval": "我已申请入群。群里批准后，请再 @ 我一次。",
+  "mention_invite_restricted": "我没能加入这个群。如果群规则允许，请让群管理员添加我，再 @ 我一次。",
   "pair_hint": "还没配对：在 Persona App 的「设置 › 连接器 › 飞书机器人」里点「配对」，把显示的 6 位配对码发给我。",
   "pair_save_failed": "未能保存配对。请在验证码过期前重新发送同一个验证码。",
   "pair_wrong": "验证码不对，还可试 {n} 次。",

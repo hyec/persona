@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"maps"
 	"regexp"
 	"slices"
@@ -308,6 +309,70 @@ func ParseContent(msgType, content string, mentions []Mention) Content {
 	c.Text = strings.TrimSpace(nameMentionKeys(c.Text, mentions))
 	return c
 }
+
+// BotMentionText removes only the named bot's structured AT elements, preserving other words and mentions.
+func BotMentionText(msgType, content string, mentions []Mention, botOpenID string) string {
+	var bot []Mention
+	for _, m := range mentions {
+		if m.ID.OpenID == botOpenID && botOpenID != "" {
+			bot = append(bot, m)
+		}
+	}
+	if len(bot) == 0 {
+		return ""
+	}
+	switch msgType {
+	case "text":
+		var v struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal([]byte(content), &v) != nil {
+			return ""
+		}
+		var b strings.Builder
+		last := 0
+		for _, span := range mentionKeyPattern.FindAllStringIndex(v.Text, -1) {
+			token := v.Text[span[0]:span[1]]
+			if slices.ContainsFunc(bot, func(m Mention) bool { return m.Key == token }) {
+				b.WriteString(v.Text[last:span[0]])
+				last = span[1]
+			}
+		}
+		if last == 0 {
+			return ""
+		}
+		b.WriteString(v.Text[last:])
+		return strings.TrimSpace(nameMentionKeys(b.String(), mentions))
+	case "post":
+		c := parsePost(content, mentions)
+		if c.post == nil {
+			return ""
+		}
+		var lines []string
+		removed := false
+		for _, paragraph := range c.post.Content {
+			remaining := slices.DeleteFunc(slices.Clone(paragraph), func(n richNode) bool {
+				if n.Tag != "at" || n.UserID == "" {
+					return false
+				}
+				found := slices.ContainsFunc(bot, func(m Mention) bool {
+					return n.UserID == m.ID.OpenID || n.UserID == m.Key || n.UserID == m.ID.UserID || n.UserID == m.ID.UnionID
+				})
+				removed = removed || found
+				return found
+			})
+			var b strings.Builder
+			writeNodes(&b, remaining, mentions, nil)
+			lines = append(lines, b.String())
+		}
+		if removed {
+			return strings.TrimSpace(nameMentionKeys(strings.Join(lines, "\n"), mentions))
+		}
+	}
+	return ""
+}
+
+var mentionKeyPattern = lazyre.New(`@_user_[0-9]+`)
 
 // nameMentionKeys puts "@<name>" in place of each mention's key in text, in one pass and a key only as a whole:
 // "@_user_1" is not the start of "@_user_10" (the key is not followed by another digit). A mention without a key is

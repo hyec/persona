@@ -1,4 +1,6 @@
 {
+  "mention_invite_pending_approval": "I sent a request to join the group. Please mention me again after the group approves it.",
+  "mention_invite_restricted": "I couldn't join the group. If the group allows it, ask an admin to add me and then mention me again.",
   "pair_hint": "Not paired yet. In the Persona app, go to Settings › Connectors › Lark bot, tap Pair, and send me the 6-digit code it shows.",
   "pair_save_failed": "Couldn't save the pairing. Please try sending the same code again before it expires.",
   "pair_wrong": "That code is wrong. You have {n} more tries.",

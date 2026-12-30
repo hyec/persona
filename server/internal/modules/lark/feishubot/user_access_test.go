@@ -200,3 +200,94 @@ func TestWithConsole(t *testing.T) {
 		t.Fatalf("an empty console = %q, want the domain's (\"\")", got)
 	}
 }
+
+func TestBotChatsUsesTenantTokenAndStopsAtThreePages(t *testing.T) {
+	var pages atomic.Int32
+	tokens := []string{"", "second + page", "third / page", "fourth"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			_, _ = io.WriteString(w, `{"code":0,"tenant_access_token":"app-token","expire":3600}`)
+		case "/open-apis/im/v1/chats":
+			page := int(pages.Add(1)) - 1
+			q := r.URL.Query()
+			if page >= 3 {
+				t.Error("fetched beyond third page")
+				http.NotFound(w, r)
+				return
+			}
+			if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer app-token" ||
+				q.Get("page_token") != tokens[page] || q.Get("page_size") != "100" || q.Get("user_id_type") != "open_id" {
+				t.Error("wrong bot chat list request")
+			}
+			const prefix = "oc_test_"
+			rows := make([]map[string]string, 100)
+			for i := range rows {
+				rows[i] = map[string]string{"chat_id": prefix + strconv.Itoa(page*100+i), "owner_id": "ou_owner", "name": "Example group"}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{
+				"items": rows, "has_more": true, "page_token": tokens[page+1],
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	got, err := New("cli_test", "test-secret", srv.URL).WithHTTP(srv.Client()).BotChats(t.Context())
+	if err != nil || len(got) != 300 || pages.Load() != 3 {
+		t.Fatalf("listed %d chats in %d pages, err=%v", len(got), pages.Load(), err)
+	}
+	if last := got[299]; last.ChatID() != "oc_test_299" || last.OwnerID() != "ou_owner" || last.Name() != "Example group" {
+		t.Fatalf("unexpected group projection: %+v", last)
+	}
+}
+
+func TestGroupMessagesAsUserNormalizesEveryPage(t *testing.T) {
+	for _, numPages := range []int{1, 3} {
+		t.Run(strconv.Itoa(numPages), func(t *testing.T) {
+			start := time.UnixMilli(1_700_000_000_816)
+			end := start.Add(30 * time.Second)
+			var pages atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				page := int(pages.Add(1))
+				q := r.URL.Query()
+				if r.Method != http.MethodGet || r.URL.Path != "/open-apis/im/v1/messages" ||
+					r.Header.Get("Authorization") != "Bearer owner-token" || q.Get("container_id") != "oc_test" ||
+					q.Get("container_id_type") != "chat" || q.Get("user_id_type") != "open_id" ||
+					q.Get("start_time") != strconv.FormatInt(start.Unix()-1, 10) ||
+					q.Get("end_time") != strconv.FormatInt(end.Unix()+1, 10) || q.Get("page_size") != "50" {
+					t.Errorf("unexpected group history query: %v", q)
+				}
+				if page > 1 && q.Get("page_token") != strconv.Itoa(page-1) {
+					t.Errorf("wrong page token on page %d", page)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{
+					"items": []map[string]any{
+						{"message_id": "om_" + strconv.Itoa(page), "create_time": strconv.FormatInt(start.UnixMilli(), 10),
+							"mentions": []map[string]string{
+								{"id": "ou_bot"}, {"id": "cli_test"},
+								{"id": "ou_explicit", "id_type": "user_id"},
+							}},
+						{"chat_id": "oc_explicit", "message_id": "om_explicit"},
+					},
+					"has_more": page < numPages, "page_token": strconv.Itoa(page),
+				}})
+			}))
+			defer srv.Close()
+			items, err := New("cli_test", "test-secret", srv.URL).WithHTTP(srv.Client()).
+				GroupMessagesAsUser(t.Context(), "owner-token", "oc_test", start, end)
+			if err != nil || len(items) != 2*numPages || int(pages.Load()) != numPages {
+				t.Fatalf("items=%d pages=%d err=%v", len(items), pages.Load(), err)
+			}
+			for page := range numPages {
+				item := items[2*page]
+				if item.ChatID != "oc_test" || !item.At().Equal(start) || item.MessageID != "om_"+strconv.Itoa(page+1) ||
+					len(item.Mentions) != 3 || item.Mentions[0].IDType != "open_id" ||
+					item.Mentions[1].IDType != "" || item.Mentions[2].IDType != "user_id" ||
+					items[2*page+1].ChatID != "oc_explicit" {
+					t.Errorf("page %d: unexpected normalization: %+v", page+1, item)
+				}
+			}
+		})
+	}
+}

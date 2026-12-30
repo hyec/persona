@@ -1,5 +1,11 @@
 # larkx changelog
 
+## 0.32.0 - 2026-12-30
+
+- Add opt-in group wake for structured mentions of the paired Feishu bot. `bot_mention_wake` defaults to `false`. When enabled, the connector can invite the bot or request approval under the group's rules.
+- Recover the original mention even when Feishu does not return an open chat ID. The hub correlates official events and authorized group history, then uses the existing direct reply path.
+- Add signed external mention hooks through `mention_hook_targets`, independently of paired-bot wake.
+
 ## 0.31.1 - 2026-12-30
 
 - Restore Feishu's standard `Typing` emoji key across reaction counts, owner reactions, `my_reactions`, `guest_pace` owner-reaction checks, and `reaction_triggers` instead of dropping it as a pseudo-reaction. Bot or other-user `Typing` reactions remain excluded from owner-scoped paths (`user == me`), pull-path membership checks now reuse strict wire ID/user validation (`_wire_id` / `_wire_users`), and `guest_pace` excludes auto-react/progress markers case-insensitively while preserving original reaction keys.

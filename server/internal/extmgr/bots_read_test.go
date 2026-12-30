@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +29,6 @@ func (w *botWorld) readOn(t *testing.T) {
 // The switch is off by default: the owner's "@bot /read …" in a group that is not opted in is dropped without a word,
 // as any other command there, and in a topic of an opted-in group it is an ordinary topic message.
 func TestReadGroupOffByDefault(t *testing.T) {
-	needsLarkModule(t)
 	w := newBotWorld(t)
 	w.pair(t)
 	w.topicsOn(t, topicChat)
@@ -311,4 +311,23 @@ func TestReadHeldPressIsTheOwnersOnly(t *testing.T) {
 	if len(got) != 1 || json.Unmarshal(got[0], &a) != nil || a.Action != "" || !strings.Contains(string(a.Event), "rd-example") {
 		t.Fatalf("handed %s", got)
 	}
+}
+
+func TestBotMentionWakeSyntheticSourcePermitsOneGroupCard(t *testing.T) {
+	w := newBotWorld(t)
+	w.pair(t)
+	raw := json.RawMessage(`{"wake":{"app_id":"cli_test","open_chat_id":"oc_ask","larkx_message_id":"7400000000000000001","larkx_chat_id":"7200000000000000001","question":"check","invite_status":"joined","invited":true,"create_time_ms":` + strconv.FormatInt(time.Now().UnixMilli(), 10) + `}}`)
+	if _, _, err := w.h.bots.wakes.WakeChannelCall(w.h.wakeHost(), "larkx", "larkx", "feishu_bot_wake", raw, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	ids := w.handed()
+	if len(ids) != 1 || !assistantwire.FeishuMentionWakeSynthetic(ids[0]) {
+		t.Fatalf("handed = %v, want one synthetic source", ids)
+	}
+	post := map[string]any{"chat_id": askChat, "reply_to": ids[0], "card": `{"elements":[]}`}
+	w.feishu(t, assistantwire.FeishuPost, post)
+	if w.sendErr(assistantwire.FeishuPost, post) == nil || w.sendErr(assistantwire.FeishuReact, map[string]any{"message_id": ids[0], "emoji": "OnIt"}) == nil {
+		t.Fatal("synthetic sources may only fund one group card")
+	}
+	w.api.find(t, "POST /open-apis/im/v1/messages ", askChat, "interactive")
 }

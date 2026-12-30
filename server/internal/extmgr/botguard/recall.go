@@ -6,7 +6,6 @@ package botguard
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -83,49 +82,8 @@ func IsExecutableTopicsCommand(ev botcard.MessageEvent) bool {
 	if content.Forward {
 		return false
 	}
-	return isTopicsCommandText(content.Text, msg.Mentions)
-}
-
-func isTopicsCommandText(text string, mentions []botcard.Mention) bool {
-	t := strings.TrimSpace(text)
-	for stripped := true; stripped; {
-		stripped = false
-		for _, m := range mentions {
-			for _, tok := range []string{m.Key, "@" + m.Name} {
-				if tok != "" && tok != "@" && strings.HasPrefix(t, tok) {
-					t, stripped = strings.TrimSpace(strings.TrimPrefix(t, tok)), true
-				}
-			}
-		}
-	}
-	if after, found := strings.CutPrefix(t, "／"); found { // i18n-ignore: the full-width slash
-		t = "/" + after
-	}
-	word, ok := strings.CutPrefix(t, "/")
-	if !ok {
-		return false
-	}
-	fields := strings.Fields(word)
-	if len(fields) == 0 || len(fields) > 3 {
-		return false
-	}
-	switch strings.ToLower(fields[0]) {
-	case "topics", "话题群": // i18n-ignore: the command's own name
-	default:
-		return false
-	}
-	if len(fields) == 3 {
-		switch strings.ToLower(fields[1]) {
-		case "space", "空间": // i18n-ignore: the command's own words
-			return strings.TrimSpace(fields[2]) != ""
-		}
-		return false
-	}
-	switch strings.ToLower(strings.Join(fields[1:], "")) {
-	case "", "on", "开", "off", "关", "关闭", "home", "主群": // i18n-ignore: the command's own words
-		return true
-	}
-	return false
+	_, _, ok := ParseTopicsCommand(content.Text, msg.Mentions)
+	return ok
 }
 
 // ShouldQueueOwnerMessage reports whether an owner message must be tracked in the pending

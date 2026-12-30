@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "larkx",
   "name": "飞书（LarkAgentX）",
-  "version": "0.31.1",
+  "version": "0.32.0",
   "description": "用 LarkAgentX 以你本人的身份接飞书：扫码登录即可同步现有会话和未读消息，全部历史聊天、实时消息与云文档/Wiki 可进知识库并抓事件进收件箱（支持隐私排除会话、自动表情确认、飞书已读自动结单与实时快照），支持在 Persona 内原生打开飞书文档（docx/wiki/docs）与助手读取文档正文，经手机确认后以你的身份发送、编辑、转发或撤回；支持消息/文档搜索、上下文与完整话题回溯、已读状态查询、在任意会话里以触发前缀（默认 /agent）或 @自己交给助手、按规则授权受信任发送人触发完整助手，以及按人和群设置白名单访客的提问范围、话题和回复模式。走逆向的网页版协议，不是官方接口。",
   "publisher": "nwverse",
   "homepage": "https://github.com/cv-cat/LarkAgentX",
@@ -239,6 +239,13 @@
         "description": "你用触发前缀（默认 /agent）、@自己或已启用原会话回复的表情触发规则发起请求时，助手在回复末尾加上这句 AI 代答标识（若 routes.json 的 agent_defaults.suffix 另行配置则以其为准）。推送和未单独设置末尾的访客私聊回复也使用这句。去掉首尾空白后不足 4 个字符时使用默认标识。以这句结尾的消息不会再次触发助手或命令钩子。",
         "maxLength": 100,
         "default": "🤖 AI 代答，仅供参考"
+      },
+      "bot_mention_wake": {
+        "type": "boolean",
+        "title": "群内 @机器人自动入群与回复",
+        "section": "channel",
+        "description": "默认关闭。开启后，你可以用飞书的 @ 功能在群里向已配对的 Persona 机器人提问。需要入群时，Persona 会用你的账号发出邀请，并遵循群审批规则。关闭后，已配置的外部提及钩子仍可使用。",
+        "default": false
       },
       "agent_mention": {
         "type": "boolean",
@@ -899,6 +906,19 @@
         "section": "advanced",
         "description": "给某条命令单独指定同一台机器上的接收地址。每项写一行 JSON，例如 {\"command\":\"/weather\",\"url\":\"http://127.0.0.1:8080/hook\",\"reply\":true}。地址只能是 http://127.0.0.1、http://localhost 或 http://[::1] 加端口（沙盒里会自动改成 host.persona.internal）。请求格式和签名与上面的 /命令 Hook 相同；reply 为 true 时只发一次，等对方在 20 秒内回复，再把回复的文字发回原会话（不带 AI 代答后缀），对方回 204 或空内容就不回；reply 为 false 或不写时只投递，失败会重试。reply 为 true 时还可以写 forward_from（会话 id 列表，最多 20 个）：对方回 {\"forward\":{\"message_id\":\"…\"}} 时，把这些会话里一条已收到的消息以你的身份原生转发回原会话（命令在话题里时转发进该话题），每条命令最多一次；不写就不能转发。同一条命令同时写在 /命令 Hook 里时，以这里为准。留空不开。",
         "items": {"type": "string", "pattern": "^\\{[^\\r\\n]*\\}$"},
+        "maxItems": 20,
+        "uniqueItems": true,
+        "default": []
+      },
+      "mention_hook_targets": {
+        "type": "array",
+        "title": "按机器人身份的 Mention Hook",
+        "section": "advanced",
+        "description": "每项填单行 JSON，包含 app_id 或 chatter_id 及 url。本人在群里 @对应机器人时，消息会以 trigger=mention 发到匹配的签名 Hook。地址限本机或共享 command_hook_url 的同源地址。",
+        "items": {
+          "type": "string",
+          "pattern": "^\\{[^\\r\\n]*\\}$"
+        },
         "maxItems": 20,
         "uniqueItems": true,
         "default": []

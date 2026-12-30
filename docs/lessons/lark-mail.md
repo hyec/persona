@@ -2,6 +2,13 @@
 
 Pitfalls, odd behavior and the trade-offs made at the time (originally in `CLAUDE.md`; index in `docs/lessons/README.md`). Put new lessons in the matching section; if none fits, start a new one.
 
+## Feishu mentions across the account and bot APIs
+
+LarkAgentX reports numeric message ids. The bot replies to open-platform message ids, including messages
+sent before it joined. Correlate using the verified sender, group, structured mention, question and Unix
+milliseconds. Inspect the gateway packet status for invitation writes because a decoded protobuf payload
+alone can come from a refused request.
+
 ## Bot HTTP rejections with JSON bodies
 
 A gateway can reject a bot request with valid JSON that omits Feishu's `code`, or even contains `code: 0` (#12643).
@@ -424,3 +431,9 @@ against the same subscription and folder keys. An empty account list must preser
 
 Keep one `ErrMaybeSent` identity from SMTP through the program. Two errors with the same text can take different
 branches in `errors.Is` and drop the Message-ID before the manager records the outcome.
+
+## Bot mentions before joining a group
+
+`PullChatsByIdsRequest` can omit the open chat ID on both sides of a successful invite. Test membership and ID
+availability independently. Keep the numeric IDs for the invitation and require a unique official event or owner
+history match before replying to the original message.

@@ -1,5 +1,13 @@
 {
   "configuration": {
+    "bot_mention_wake": {
+      "title": "Wake the paired bot when mentioned",
+      "description": "When enabled, mention your paired Feishu bot in a group to ask it a question. If needed, Persona invites the bot using your account and follows the group's approval rules. Off by default."
+    },
+    "mention_hook_targets": {
+      "title": "Bot mention hooks",
+      "description": "Enter one JSON object per line with app_id or chatter_id and url. Requires a hook signing secret. Use a local HTTP address or the HTTPS host and port of the shared command hook URL. Uses the command hook context and quote settings."
+    },
     "agent_command_threads": {
       "title": "Custom command conversations",
       "description": "One entry per command such as /work, or a single-line JSON rule, for example {\"command\":\"/work\",\"mode\":\"per_chat_ttl\",\"ttl_hours\":72,\"group\":\"work\",\"reset_flag\":\"--new\",\"ack_text\":\"Got it\",\"reply_in_thread\":true}. The optional reply_in_thread must be a native boolean: true opens a thread under the request for this command's acknowledgement and final answer, false quotes the current request in the main chat stream, and omitting it follows the global agent_reply_in_thread setting. A request already inside a topic always stays in that topic regardless of this value. Plain commands and global rules share history across chats; per_chat_ttl isolates by chat for a fixed lifetime; per_message starts a fresh conversation per message. Commands are case-insensitive, enabled command hooks take precedence, and reserved commands cannot be configured. Leave the list empty to disable custom commands."

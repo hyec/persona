@@ -371,6 +371,12 @@ func (f feishuSink) answer(ctx context.Context, r *channel.Run, answer, note str
 		f.finishReactions(ctx, r, final, end, waiting)
 		return nil
 	}
+	// A wake without an open message id has exactly one send. Refer to the request on that card.
+	if question := r.Ext[readWakeQuoteKey]; question != "" && len(cards) != 0 {
+		cards = cards[:1]
+		cards[0].card.Note(botcard.EscapeMarkdown(question))
+		cards[0].fallback = question + "\n\n" + cards[0].fallback
+	}
 	to := runTo(r.Ext)
 	if strictTopic {
 		to.NoDetour = true
@@ -565,7 +571,7 @@ func (f feishuSink) finishReactions(ctx context.Context, r *channel.Run, final b
 		return
 	}
 	for _, m := range append(r.Folded, channel.Folded{ReplyTo: r.ReplyTo, Ext: r.Ext}) {
-		if m.ReplyTo == "" {
+		if m.ReplyTo == "" || assistantwire.FeishuMentionWakeSynthetic(m.ReplyTo) {
 			continue
 		}
 		if rx := m.Ext["reaction"]; rx != "" {

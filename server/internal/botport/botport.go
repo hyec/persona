@@ -246,6 +246,8 @@ type Provider struct {
 	SyncSuccessor capabilitywire.SuccessorDecl
 	// BotSuccessor names the verified extension that may take the bot capability and its reserved channel.
 	BotSuccessor capabilitywire.SuccessorDecl
+	// WakeConnectorID authorizes one installed extension and its own channel to hand off a paired-bot mention.
+	WakeConnectorID string
 	// NewMeetingService constructs the manager's meeting session service (nil falls back to NopMeetingService).
 	NewMeetingService func(host MeetingHost) MeetingService
 }
@@ -271,6 +273,11 @@ func InBuild() bool { return provided != nil }
 // manager asks before it makes anything of the port (the constructors below are called only after it). A switched-off
 // module is absent exactly as one built out.
 func Available(s moduleswitch.Set) bool { return provided != nil && switched.On(s) }
+
+// AllowsWakeConnector checks both identities against the composition registry's connector declaration.
+func AllowsWakeConnector(extensionID, channelID string) bool {
+	return provided != nil && extensionID != "" && extensionID == provided.WakeConnectorID && channelID == extensionID
+}
 
 // SyncSuccessorDeclaration reports the verified extension that may take the sync over, when the build declares one.
 func SyncSuccessorDeclaration() (capabilitywire.SuccessorDecl, bool) {

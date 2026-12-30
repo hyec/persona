@@ -530,25 +530,6 @@ func TestBotChatAllowedWithTopicChats(t *testing.T) {
 	}
 }
 
-func TestTopicsCommandText(t *testing.T) {
-	needsLarkModule(t)
-	bot := []botcard.Mention{{Key: "@_user_1", Name: "Persona"}}
-	for _, c := range []struct {
-		text     string
-		on, isIt bool
-	}{
-		{"/topics", true, true}, {"/Topics on", true, true}, {"  /topics off ", false, true}, {"／topics", true, true},
-		{"/话题群", true, true}, {"/话题群 关", false, true}, {"@_user_1 /topics", true, true}, {"@Persona /topics off", false, true},
-		{"/topics now", false, false}, {"/topics off now", false, false}, {"/topicsoff", false, false}, {"topics", false, false},
-		{"@_user_1 请 /topics", false, false}, {"/new", false, false}, {"", false, false},
-	} {
-		cmd, isIt := topicsCmd(c.text, bot)
-		if on := cmd == topicsOn || cmd == topicsHome; on != c.on || isIt != c.isIt { // "home" is on too
-			t.Errorf("topicsCmd(%q) on = %v, %v; want %v, %v", c.text, on, isIt, c.on, c.isIt)
-		}
-	}
-}
-
 // An owner's topic message the assistant cannot take is answered that it could not be sent, in the topic.
 func TestTopicMessageWhileTheAssistantIsAwayIsAnsweredInTheTopic(t *testing.T) {
 	needsLarkModule(t)

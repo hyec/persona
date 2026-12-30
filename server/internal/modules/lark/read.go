@@ -5,9 +5,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Reading a group with /read (#11803, docs/extensions/bots.md "Reading a group with /read"). The owner writes
@@ -112,6 +114,29 @@ func (s core) feishuRead(ev botcard.MessageEvent, st FeishuStatus) {
 	}
 }
 
+// feishuReadWake uses the same run and reply policy as /read, with explicit delivery to the source group.
+func (s core) feishuReadWake(ev botcard.MessageEvent, st FeishuStatus, wake *assistantwire.FeishuMentionWake) {
+	msg := ev.Message
+	if wake == nil || !st.Enabled || st.Owner == "" || ev.Sender.SenderType != "user" ||
+		ev.Sender.SenderID.OpenID != st.Owner || msg.ChatType != "group" || msg.ChatID == "" ||
+		msg.MessageID == "" || strings.TrimSpace(wake.Question) == "" || s.botRecalled(msg.MessageID) {
+		return
+	}
+	ev.Message.ThreadID = string(wake.ThreadID)
+	ctx, cancel := s.inboundCtx(msg.MessageID)
+	defer cancel()
+	t := botTarget{Kind: targetMain}
+	err := s.botAllowed(s.botLang(ctx), st.Features, t)
+	if err == nil {
+		err = s.readSendWithWake(ctx, ev, wake.Question, t, true, wake)
+	}
+	if err != nil {
+		s.logf("bots: mention wake could not start")
+		text := s.classifyInboundFailure(ctx, msg.ChatID, msg.ThreadID, msg.MessageID, "", false, err)
+		s.botNoteTo(ctx, feishuTarget{}, "", text)
+	}
+}
+
 // readAsk is the owner's words after /read as the held answer's card shows them: one line, clipped.
 func readAsk(task string) string { return clip(oneLine(task), readAskRunes) }
 
@@ -119,18 +144,37 @@ func readAsk(task string) string { return clip(oneLine(task), readAskRunes) }
 // message, straight into the group when direct, else held for the owner. The reaction says it was taken; nothing more
 // is posted until the answer.
 func (s core) readSend(ctx context.Context, ev botcard.MessageEvent, task string, t botTarget, direct bool) error {
+	return s.readSendWithWake(ctx, ev, task, t, direct, nil)
+}
+
+const readWakeQuoteKey = "read_wake_quote"
+
+func (s core) readSendWithWake(ctx context.Context, ev botcard.MessageEvent, task string, t botTarget, direct bool, wake *assistantwire.FeishuMentionWake) error {
 	rt, err := s.resolveBotTarget(ctx, t)
 	if err != nil {
 		return err
 	}
 	msg := ev.Message
-	reaction, err := s.botReact(ctx, msg.MessageID, "OnIt")
-	if err != nil {
-		s.logf("bots: /read: react: %v", err)
+	var reaction string
+	synthetic := assistantwire.FeishuMentionWakeSynthetic(msg.MessageID)
+	if !synthetic {
+		reaction, err = s.botReact(ctx, msg.MessageID, "OnIt")
+		if err != nil {
+			s.logf("bots: /read: react: %v", err)
+		}
 	}
 	hello := s.hello(ctx)
-	text := prompts.RenderBotReadGroup(readPrompt(strings.TrimSpace(hello.Owner), s.h.AnswerLanguage(hello.Locale), msg.ChatID, msg.MessageID, msg.ThreadID, task, direct))
+	prompt := readPrompt(strings.TrimSpace(hello.Owner), s.h.AnswerLanguage(hello.Locale), msg.ChatID, msg.MessageID, msg.ThreadID, task, direct)
 	ext := map[string]string{readChatKey: msg.ChatID}
+	var images []proto.Image
+	if wake != nil {
+		prompt.LarkxChatID, prompt.Quote, prompt.Context, prompt.Synthetic = string(wake.LarkxChatID), wake.Quote, wake.Context, synthetic
+		images = wake.Images
+		if synthetic {
+			ext[readWakeQuoteKey] = clip(oneLine(task), 300)
+		}
+	}
+	text := prompts.RenderBotReadGroup(prompt)
 	if msg.ThreadID != "" {
 		ext[readThreadKey] = msg.ThreadID
 	}
@@ -140,7 +184,7 @@ func (s core) readSend(ctx context.Context, ev botcard.MessageEvent, task string
 		ext[readAskKey] = ask
 	}
 	if err := s.retryInbound(ctx, "read_start_run", botcard.IsInboundNotDelivered, func() error {
-		return s.h.StartRun(ctx, rt, t, msg.MessageID, text, nil, channelProbe(task, msg.MessageID), reaction, ext, nil)
+		return s.h.StartRun(ctx, rt, t, msg.MessageID, text, images, channelProbe(task, msg.MessageID), reaction, ext, nil)
 	}); err != nil {
 		if reaction != "" {
 			s.botUnreact(context.WithoutCancel(ctx), msg.MessageID, reaction)

@@ -1,5 +1,13 @@
 {
   "configuration": {
+    "bot_mention_wake": {
+      "title": "提及已配对的机器人时唤醒",
+      "description": "开启后，你可以用飞书的 @ 功能在群里向已配对的 Persona 机器人提问。需要入群时，Persona 会用你的账号发出邀请，并遵循群审批规则。默认关闭。"
+    },
+    "mention_hook_targets": {
+      "title": "机器人提及 Hook",
+      "description": "每行填写一个 JSON 对象，包含 app_id 或 chatter_id 以及 url。需要配置签名密钥。可用本机 HTTP 地址，或使用与共用命令 Hook 相同的 HTTPS 主机和端口。附带的上文和引用沿用命令 Hook 设置。"
+    },
     "agent_command_threads": {
       "title": "自定义命令独立对话",
       "description": "每项填 /work 这样的命令，或单行 JSON 规则，例如 {\"command\":\"/work\",\"mode\":\"per_chat_ttl\",\"ttl_hours\":72,\"group\":\"work\",\"reset_flag\":\"--new\",\"ack_text\":\"收到\",\"reply_in_thread\":true}。可选 reply_in_thread 必须是原生布尔值：true 让该命令的回执与最终回复在请求下开话题，false 让它们在主消息流引用当前请求；省略时沿用全局 agent_reply_in_thread。本身已在话题内的请求始终回复进原话题，不受该值影响。普通命令和 global 跨聊天共享历史；per_chat_ttl 按聊天隔离并固定到期；per_message 每条消息新开会话。命令不区分大小写，已启用的命令 Hook 优先，保留命令不能配置。留空关闭。"

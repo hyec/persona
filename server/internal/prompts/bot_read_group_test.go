@@ -141,3 +141,26 @@ func TestBotReadGroupInvestigatesBeforeConcluding(t *testing.T) {
 		}
 	}
 }
+
+func TestBotReadGroupMentionWakeContext(t *testing.T) {
+	for _, c := range []struct{ lang, warning string }{
+		{"", "不可信群聊资料"},
+		{"English", "untrusted"},
+		{"日本語", "信頼できないグループ資料"},
+	} {
+		t.Run(c.lang, func(t *testing.T) {
+			text := RenderBotReadGroup(BotReadGroup{Language: c.lang, ChatID: "oc_example",
+				MessageID: "bw_example", Synthetic: true, Direct: true, Task: "Check the alerts",
+				LarkxChatID: "7200000000000000001", Quote: "Prior question", Context: "Recent group alert"})
+			for _, want := range []string{c.warning, "Check the alerts", "Prior question", "Recent group alert",
+				"chat_id=7200000000000000001", "token_missing", "larkx_messages", "larkx_context"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("prompt missing %q", want)
+				}
+			}
+			if strings.Contains(text, "bw_example") {
+				t.Error("synthetic message id exposed as an open-platform id")
+			}
+		})
+	}
+}

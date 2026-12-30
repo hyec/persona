@@ -66,7 +66,7 @@ Paths are relative to `server/internal/modules/lark`. The prefixes `all/` and `e
 | B-L04 | Content and search | extensions/lark/syncread/drive.go, extensions/lark/syncread/content.go, extensions/lark/syncread/search_docs.go, extensions/lark/syncread/search_messages.go, extensions/lark/syncread/members.go | Drive, Wiki, document, minutes and message search windows, linked content and member names follow the binding's current scope. |
 | B-L04 | Content and search | extmgr/lark_docs.go | Preserve the read-only document route, selected CLI profile, links and response projection. |
 | B-L05 | Sync bindings | larksync/service.go, larksync/service_store.go, larksync/service_auth.go, larksync/service_connector.go, larksync/service_register.go, larksync/service_routes.go, extmgr/larksync_host.go | One service per manager owns settings, registration, sealed pending grants, routes, index and archive publication. Drain before reusing checkpoints. Start nothing while the extension has the sync. |
-| B-L06 | Bot transport | feishubot/api.go, feishubot/conn.go, feishubot/configure.go, feishubot/register.go, feishubot/user_access.go, feishubot/document_comment.go | One current connection per chat bot. Preserve app identity, grant source, event checks, multipart assembly and callback acknowledgements. |
+| B-L06 | Bot transport | feishubot/api.go, feishubot/conn.go, feishubot/configure.go, feishubot/register.go, feishubot/user_access.go, feishubot/document_comment.go, feishubot/group_messages.go | One current connection per chat bot. Preserve app identity, grant source, event checks, multipart assembly and callback acknowledgements. |
 | B-L06 | Bot transport | extmgr/lark_events.go | Publish committed sync metadata once through the subscribed and permitted event path. This file does not consume bot frames. |
 | B-L06 | Bot transport | extensions/lark/bot/connection.go, extensions/lark/bot/events.go, extensions/lark/bot/service.go | Candidate extension long connection, event and identity verification, and host receive handoff. It has no program entry until the bot owner handoff. |
 | B-L06 | Bot transport | extensions/lark/bot/send.go, extensions/lark/bot/receipts.go, extensions/lark/bot/media.go, extensions/lark/bot/buttons.go, extensions/lark/bot/messages.go | Candidate extension send/edit, per-segment send receipts, media upload, button rendering and local toasts; still unregistered until the owner handoff. |
@@ -116,9 +116,9 @@ Many of these files also serve other channels. The step covers only their Lark p
 | B-L01 | Inbox visibility | extmgr/inbox_lark_default.go, extmgr/inbox_replay.go | Read the default account from the running gateway extension and replay named messages through the active connector. |
 | B-L02 | Addressed delivery | extmgr/outbound_group_bot.go, extmgr/sent_authored.go, extmgr/sent_ledger.go | Check mentions, the group bot's membership and the sent-as-user ledger before and after an approved send. |
 | B-L03 | Incremental sync | extmgr/source_sync_alerts.go | Report a sync that stopped, from the sync connector's own health. |
-| B-L07 | Interaction receipts | extmgr/bots_document_comment.go, extmgr/bots_read.go, extmgr/todo_confirmations.go | Claim each document comment, group read and confirmation once. |
+| B-L07 | Interaction receipts | extmgr/bots_document_comment.go, extmgr/bots_read.go, extmgr/botguard/bots_wake.go, extmgr/botguard/bots_wake_history.go, extmgr/botguard/bots_wake_lookup.go, extmgr/todo_confirmations.go | Resolve a mention to one source and claim each document comment, group read and confirmation once. |
 | B-L08 | Meeting sessions | extmgr/bots_meeting_join.go | Admit only the signed-in owner's device before the meeting service acts. |
-| B-L10 | Thread bindings | extmgr/bots_group_access.go, extmgr/bots_guest.go, extmgr/botguard/guest.go, extmgr/bots_handoff.go, extmgr/bots_topics.go | Decide who may talk to the bot in a group, and keep guest, handoff and topic records with their chat. |
+| B-L10 | Thread bindings | extmgr/bots_group_access.go, extmgr/bots_guest.go, extmgr/botguard/guest.go, extmgr/botguard/bots_topic_policy.go, extmgr/bots_handoff.go, extmgr/bots_topics.go | Decide who may talk to the bot in a group, and keep guest, handoff and topic records with their chat. |
 | B-L11 | Workbench projections | extmgr/bots_nudge.go | Keep the nudge preference and its bounds. |
 | B-L12a | Chat dispatch | extmgr/bots_recall.go | Accept a recall only for the same bot, owner and chat. |
 | B-L12c | Push delivery | extmgr/bots_answer_files.go, extmgr/bots_view_links.go | Send a long answer as a file once and add short-lived view links to the owner's private cards. |
@@ -215,6 +215,7 @@ both `persona_without_lark` and `persona_core_only` builds.
 | --- | --- | --- | --- |
 | B-L13 | all/lark.go | init, append, lark.NewModule | Register the Lark module once. Resolve the request's existing layer with larkhost.LayerFrom. |
 | B-L13 | all/lark.go | botport.Provide, cliport.Provide | Publish one provider of each kind under the module ID. |
+| B-L07 | all/lark.go | botport.Provider.WakeConnectorID | Bind the private mention handoff to the installed connector and its own channel. |
 | B-L06 | all/lark.go | botport.Provider.New, botport.Provider.NewWithTokens | Select the secret or provider token client for the app. Both accept the host HTTP client. |
 | B-L06 | all/lark.go | botport.Provider.NewConn, botport.Provider.NewRegistrar | Bind the current handler to one connection and use one regional registrar. |
 | B-L05 | all/lark.go | botport.Provider.Sync, botport.Provider.NewSyncService | Expose the nested provider to the manager's one sync service. |
@@ -423,6 +424,7 @@ the node's confirmation path for suspected outbound writes.
 | B-L06 | feishubot/api.go | Client.ChatKind, Client.InChat | Check the destination type and the bot's membership with the active app. |
 | B-L06 | feishubot/api.go | Client.Pin, Client.Unpin, Client.Pins, Client.Recall, Client.UpdateCard, Client.Message, Client.MessageCardContent, Client.UserName, Client.Resource | Maintain pins, read resources and update or recall the identified message. |
 | B-L08 | feishubot/api.go | Client.BotJoin, Client.BotLeave, Client.BotEvents, Client.MeetingGet, Client.RealtimeEndpoint, Client.RealtimeEndpointAsUser | Use the reserved meeting session and its chosen audio identity. |
+| B-L06 | feishubot/group_messages.go | Client.GroupMessagesAsUser | Find the original open message id in a bounded group window using the owner grant. |
 | B-L06 | feishubot/document_comment.go | Client.ReadDocumentComment, Client.ReplyDocumentComment | Read and reply to the targeted document comment through the bot client. |
 | B-L06 | feishubot/conn.go | NewConn, Conn.State, Conn.Run | Run one connection and acknowledge each assembled callback. |
 | B-L06 | extensions/lark/bot/connection.go | connection.Run | Run the candidate extension connection with heartbeats, fragmentation, reconnect and confirm-before-ack. |
@@ -430,7 +432,7 @@ the node's confirmation path for suspected outbound writes.
 | B-L06 | extensions/lark/bot/send.go | Service.ChannelHandler, platformError.Error | Answer channel.send and channel.edit with per-segment receipts, media upload and card/text updates. |
 | B-L06 | feishubot/register.go | NewRegistrar, Registrar.WithHost, Registrar.Begin, Registrar.BeginWith, Registrar.Poll | Register one app or add scopes to that app, then poll its ticket. |
 | B-L06 | feishubot/configure.go | Client.AutoConfigure, Client.ConfigureMeeting | Configure callbacks and meeting scopes for that app. |
-| B-L06 | feishubot/user_access.go | Client.WithConsole, Client.ConfigureUserAccess, Client.GrantedUserScopes | Configure and read user scopes on the correct cloud. |
+| B-L06 | feishubot/user_access.go | Client.WithConsole, Client.ConfigureUserAccess, Client.GrantedUserScopes, Client.BotChats | Configure and read user scopes on the correct cloud. List a bounded set of groups with the bot's tenant token. |
 | A-L06 | feishubot/frame.go | UnmarshalFrame | Keep the client entry point and alias the frame and header types. |
 | A-L06 | extensions/lark/botcodec/internal/wire/types.go | PayloadType.Valid | Identify known payload types without discarding future values. |
 | A-L06 | extensions/lark/botcodec/frame.go | Frame.Header, Frame.HeaderInt, Frame.Marshal, UnmarshalFrame | Preserve the frame bytes and header order, including unknown payload types. |

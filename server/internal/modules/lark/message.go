@@ -75,6 +75,10 @@ func (s core) FeishuMessage(ctx context.Context, p FeishuMessage) error {
 			s.feishuElsewhere(ev, st) // the owner's "@bot /ai …" from a group that is not opted in (elsewhere.go)
 			return
 		}
+		if p.From == assistantwire.FeishuFromMentionWake {
+			s.feishuReadWake(ev, st, p.Wake)
+			return
+		}
 		if p.From == FeishuFromRead {
 			s.feishuRead(ev, st) // the owner's "@bot /read …" from a group (read.go)
 			return

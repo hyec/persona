@@ -25,6 +25,9 @@ CONTEXT = "command_hook_context"
 QUOTE = "command_hook_quote"
 SECRET = "command_hook_secret"
 TARGETS = "command_hook_targets"
+MENTION_TARGETS = "mention_hook_targets"
+APP_ID = re.compile(r"cli_[A-Za-z0-9_-]+")
+CHATTER_ID = re.compile(r"[1-9][0-9]{0,31}")
 COMMANDS_MOST = 20
 TARGETS_MOST = 20
 CONTEXT_MOST = 20
@@ -81,10 +84,11 @@ class Hooks:
     why, for the connector's status, unless nothing was set at all."""
 
     def __init__(self, commands=(), url="", secret="", context=0, quote=True, log=None, post=None, sleep=None,
-                 clock=None, environ=None, targets=(), fetch=None):
+                 clock=None, environ=None, targets=(), fetch=None, mention_targets=()):
         self.commands, ignored = parse_commands(commands)
         self.targets, self.problems = parse_targets(targets)
         self.secret = secret or ""
+        self.mention_targets = parse_mention_targets(mention_targets, url) if self.secret else {}
         self.context = _bounded(context, 0, CONTEXT_MOST)
         self.quote = quote is not False
         problem = ""
@@ -112,7 +116,8 @@ class Hooks:
     def from_config(cls, config, secrets, log=None):
         config, secrets = config or {}, secrets or {}
         return cls(config.get(COMMANDS) or (), config.get(URL) or "", secrets.get(SECRET) or "",
-                   config.get(CONTEXT) or 0, config.get(QUOTE, True), log, targets=config.get(TARGETS) or ())
+                   config.get(CONTEXT) or 0, config.get(QUOTE, True), log, targets=config.get(TARGETS) or (),
+                   mention_targets=config.get(MENTION_TARGETS) or ())
 
     @property
     def problem(self):
@@ -149,6 +154,9 @@ class Hooks:
         else:
             work, args = self.deliver, (payload, target.url if target is not None else None)
         threading.Thread(target=work, args=args, name="larkx-hook", daemon=True).start()
+
+    def dispatch_mention(self, payload, url):
+        threading.Thread(target=self.deliver, args=(payload, url), name="larkx-mention-hook", daemon=True).start()
 
     def _headers(self, payload, body):
         timestamp = str(int(self._clock()))
@@ -187,7 +195,7 @@ class Hooks:
         """POSTs payload, trying again after a failed connection, a timeout, 429 or 5xx. True when it was accepted.
         The log names the command and the outcome only: never the address, which may carry a token, or the text."""
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        command = payload.get("command") or ""
+        command = payload.get("command") or payload.get("trigger") or ""
         url = dial_url(url or self.url, self._environ)
         tries = 0
         for wait in RETRY_SECONDS + [None]:
@@ -284,6 +292,43 @@ def _target(value):
     except ValueError:
         return None
     return Target(command, url, reply, frozenset(chat.strip() for chat in sources)) if url else None
+
+
+def parse_mention_targets(values, shared_url=""):
+    """Use local hook addresses or the remote origin already granted by the shared hook URL."""
+    try:
+        shared = hook_origin(parse_url(shared_url))
+    except ValueError:
+        shared = None
+    targets = {}
+    for entry in values[:TARGETS_MOST] if isinstance(values, (list, tuple)) else ():
+        try:
+            value = json.loads(entry) if isinstance(entry, str) else entry
+            if not isinstance(value, dict) or len(value) != 2 or not isinstance(value.get("url"), str):
+                continue
+            identity = value.get("app_id", value.get("chatter_id"))
+            pattern = APP_ID if "app_id" in value else CHATTER_ID
+            if not isinstance(identity, str) or not pattern.fullmatch(identity):
+                continue
+            url = parse_url(value["url"])
+            if not url:
+                continue
+            try:
+                parse_local_url(url)
+            except ValueError:
+                if hook_origin(url) != shared:
+                    continue
+            targets.setdefault(identity, url)
+        except ValueError:
+            continue
+    return targets
+
+
+def hook_origin(url):
+    if not url:
+        return None
+    u = urlsplit(url)
+    return u.scheme, u.hostname, u.port or (443 if u.scheme == "https" else 80)
 
 
 def command_request(text, command):

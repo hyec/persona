@@ -1,5 +1,13 @@
 {
   "configuration": {
+    "bot_mention_wake": {
+      "title": "メンションでペアリング済みボットを起動",
+      "description": "オンにすると、グループでペアリング済みの Feishu ボットをメンションして質問できます。必要な場合は、グループの承認ルールに従ってあなたのアカウントでボットを招待します。初期設定はオフです。"
+    },
+    "mention_hook_targets": {
+      "title": "ボットのメンションフック",
+      "description": "app_id または chatter_id と url を含む JSON オブジェクトを1行ずつ入力します。署名シークレットが必須です。ローカルの HTTP アドレス、または共通のコマンドフックと同じ HTTPS ホストとポートを指定します。文脈と引用はコマンドフックの設定に従います。"
+    },
     "agent_command_threads": {
       "title": "カスタムコマンドの専用スレッド",
       "description": "/work のようなコマンドを1件ずつ、または1行の JSON ルールで指定します。例: {\"command\":\"/work\",\"mode\":\"per_chat_ttl\",\"ttl_hours\":72,\"group\":\"work\",\"reset_flag\":\"--new\",\"ack_text\":\"Got it\",\"reply_in_thread\":true}。任意の reply_in_thread はネイティブの真偽値でなければなりません。true はそのコマンドの ack と最終返信を要求配下のスレッドで行い、false はメインチャットで現在の要求を引用します。省略時はグローバルの agent_reply_in_thread に従います。すでにトピック内の要求は、この値によらず常に元のトピックへ返信されます。通常コマンドと global ルールはチャットをまたいで履歴を共有し、per_chat_ttl はチャットごとに固定期間で分離、per_message はメッセージごとに新しい会話を開始します。コマンドは大文字小文字を区別せず、有効なコマンド Hook が優先され、予約コマンドは設定できません。空欄で無効になります。"

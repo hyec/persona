@@ -145,6 +145,11 @@ func (h *Manager) extensionChannelCall(ctx context.Context, extensionID, method 
 	if err := own(ctx, nil); err != nil {
 		return nil, refusal(err)
 	}
+	if p.Record.Enabled {
+		if result, handled, err := h.botWakeChannelCall(ctx, extensionID, id, method, params); handled {
+			return result, err
+		}
+	}
 	switch method {
 	case channel.MReceive:
 		var envelope struct {

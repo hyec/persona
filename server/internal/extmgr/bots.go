@@ -207,6 +207,8 @@ const (
 )
 
 type botHub struct {
+	wakes     botguard.WakeState
+	wakeWait  func(context.Context, time.Duration) bool
 	mu        sync.Mutex
 	loaded    bool
 	loading   bool

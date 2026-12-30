@@ -4,9 +4,43 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/botcard"
 )
+
+// BotChats lists up to three pages of groups using the bot's tenant access.
+func (c *Client) BotChats(ctx context.Context) ([]botcard.BotChatSummary, error) {
+	query := url.Values{"user_id_type": {"open_id"}, "page_size": {"100"}}
+	var chats []botcard.BotChatSummary
+	for range 3 {
+		var out struct {
+			Items []struct {
+				ChatID  string `json:"chat_id"`
+				Name    string `json:"name"`
+				OwnerID string `json:"owner_id"`
+			} `json:"items"`
+			HasMore   bool   `json:"has_more"`
+			PageToken string `json:"page_token"`
+		}
+		if err := c.call(ctx, "list bot chats", http.MethodGet, "/open-apis/im/v1/chats?"+query.Encode(), nil, &out); err != nil {
+			return nil, err
+		}
+		for _, item := range out.Items[:min(len(out.Items), 100)] {
+			chats = append(chats, botcard.NewBotChatSummary(item.ChatID, item.Name, item.OwnerID))
+		}
+		if !out.HasMore {
+			break
+		}
+		if out.PageToken == "" || out.PageToken == query.Get("page_token") {
+			return nil, errors.New("list bot chats: invalid page token")
+		}
+		query.Set("page_token", out.PageToken)
+	}
+	return chats, nil
+}
 
 // Reading as the owner (docs/extensions/bots.md "Reading as you: daily sync"): the user OAuth that lets the app read
 // as the person who authorizes it needs two things on the app first, the user scopes and the page the authorization

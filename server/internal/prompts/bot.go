@@ -39,21 +39,23 @@ func RenderBotMessage(m BotMessage) string { return render("bot/message", m) }
 // run. The answer goes to the owner's private chat first and into the group only when the owner posts it (#14437), or,
 // with Direct, straight under the owner's message: either way the whole group may read it.
 type BotReadGroup struct {
-	Owner     string // optional owner name
-	Language  string // owner language; empty is the Chinese original
-	ChatID    string
-	MessageID string // the owner's /read message
-	ThreadID  string // its topic, "" outside one
-	Task      string // the owner's words after the command; "" when none
-	Dir       string // where its images and files are downloaded, on the computer the conversation runs on
-	Default   int    // messages read when the task names no range
-	Most      int    // messages read at the very most
-	FileMB    int    // a file larger than this is not downloaded
-	TotalMB   int    // nor any once the downloads add up to this
-	Images    int    // images looked at, at most
-	Minutes   int    // about how long the investigation after the read may take
-	Calls     int    // and how many tool calls it may make, reading and downloads not counted
-	Direct    bool   // the answer goes straight into the group (the read_group_direct switch)
+	Owner                       string // optional owner name
+	Language                    string // owner language; empty is the Chinese original
+	ChatID                      string
+	MessageID                   string // the owner's /read message
+	ThreadID                    string // its topic, "" outside one
+	Task                        string // the owner's words after the command; "" when none
+	Dir                         string // where its images and files are downloaded, on the computer the conversation runs on
+	Default                     int    // messages read when the task names no range
+	Most                        int    // messages read at the very most
+	FileMB                      int    // a file larger than this is not downloaded
+	TotalMB                     int    // nor any once the downloads add up to this
+	Images                      int    // images looked at, at most
+	Minutes                     int    // about how long the investigation after the read may take
+	Calls                       int    // and how many tool calls it may make, reading and downloads not counted
+	LarkxChatID, Quote, Context string // untrusted data from the mention connector
+	Synthetic                   bool   // no open-platform source message id was available
+	Direct                      bool   // the answer goes straight into the group (the read_group_direct switch)
 }
 
 func RenderBotReadGroup(m BotReadGroup) string { return render("bot/read_group", m) }

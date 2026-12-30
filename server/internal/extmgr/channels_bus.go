@@ -230,6 +230,12 @@ func (h *Manager) feishuCall(ctx context.Context, method string, params json.Raw
 			if !h.useAISourceReply(a.ReplyTo, false) {
 				return nil, errBotSourceReply
 			}
+			if assistantwire.FeishuMentionWakeSynthetic(a.ReplyTo) {
+				// The fallback grant is a single card send with a deterministic key. It cannot reply under a
+				// synthetic id or fall back again through a second group send.
+				id, err := api.Send(ctx, "chat_id", chatID, botcard.TypeInteractive, a.Card, strings.TrimPrefix(a.ReplyTo, "bw_"))
+				return map[string]any{"message_id": id}, feishuCoded(err)
+			}
 			id, err := h.botPostJSONKeyedOpt(ctx, api, chatID, a.ReplyTo, a.Card, a.Fallback, callerKey(a.UUID, feishuMaxUUID-4), a.InThread, true)
 			return map[string]any{"message_id": id}, err
 		}
@@ -249,6 +255,9 @@ func (h *Manager) feishuCall(ctx context.Context, method string, params json.Raw
 		}
 		return map[string]any{"message_id": id}, err
 	case assistantwire.FeishuText:
+		if assistantwire.FeishuMentionWakeSynthetic(a.ReplyTo) {
+			return nil, errBotSourceReply
+		}
 		if a.Guest != "" {
 			return h.guestText(ctx, api, a.Guest, a.ChatID, a.ReplyTo, a.Text, a.FullAnswer)
 		}
@@ -554,7 +563,10 @@ func (h *Manager) checkReactTarget(ctx context.Context, api botport.Client, set 
 	if messageID == "" {
 		return errors.New("feishu: a reaction needs a message")
 	}
-	if set.aiSource(messageID, h.bots.clock().UTC()) != nil {
+	if src := set.aiSource(messageID, h.bots.clock().UTC()); src != nil {
+		if assistantwire.FeishuMentionWakeSynthetic(messageID) || set.groupChatBlocked(src.ChatID) {
+			return errBotSourceReply
+		}
 		return nil
 	}
 	_, err := h.checkReplyParent(ctx, api, set, messageID)
