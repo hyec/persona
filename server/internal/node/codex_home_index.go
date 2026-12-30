@@ -332,7 +332,7 @@ func (n *Node) liveCodexHomeReady(id string, deadline time.Time, pass *rolloutRo
 		// the Codex registry. The normal transcript lookup revalidates that
 		// path; it needs no inferred home or new public identity here.
 		n.mu.Lock()
-		path := n.paths[id]
+		path := n.localTranscripts.Paths().Path(id)
 		n.mu.Unlock()
 		return path != ""
 	}

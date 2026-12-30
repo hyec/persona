@@ -18,8 +18,8 @@ type HeldBots struct {
 }
 
 // KeepsChatTitle is the title policy, the one that decides about the title of a card (#50636): whether the title of the chat
-// that is session on machine is kept back from what is said of it, or it cannot be told. folder is the bot's home folder,
-// where its chats run, for a chat no list has. Either can be empty.
+// that is session on machine is kept back from what is said of it, or it cannot be told. folder is where that chat runs, for
+// one no list has. Either is empty while it is not known; with neither known it cannot be told.
 type KeepsChatTitle func(machine, session, folder string) bool
 
 // UseTitles has the rows made from now on ask keeps, and answers how the sources look the rows up.
@@ -78,11 +78,13 @@ func (h *HeldBots) Hold(machine, machineName string, roster proto.OrcaBotRoster,
 	return changed
 }
 
-// rowOf is the row of held on machine, with the titles of the chats that the title policy lets it have.
+// rowOf is the row of held on machine, with the titles of the chats that the title policy lets it have: asked of the chat a
+// title is of, which is not always the one that has the card.
 func (h *HeldBots) rowOf(machine string, held heldBot) BotRow {
 	row := RowOfBot(wireids.MachineID(machine), held.machineName, held.bot, !held.away).WithChats(held.chats && !held.away)
-	for i, w := range row.bot.Waiting { // the row's own, made just now
-		if h.keeps == nil || h.keeps(machine, w.SessionID.String(), held.bot.Folder) {
+	for i, w := range held.bot.Waiting { // the row has one for each, its own
+		session, folder := w.Origin(held.bot.SessionID)
+		if h.keeps == nil || h.keeps(machine, session.String(), folder) {
 			row.bot.Waiting[i].ChatTitle = ""
 		}
 	}

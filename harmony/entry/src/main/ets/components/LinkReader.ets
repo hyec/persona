@@ -10,7 +10,7 @@ import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironm
 export struct LinkReader {
   @Require @Param address: string;
   @Param signedUrl: boolean = false;
-  @Param onResign?: () => Promise<string>;
+  @Param onResign: (() => Promise<string>) | undefined = undefined;
   @Event onHost: (host: string) => void = () => {};
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private paneWidth: number = 0;

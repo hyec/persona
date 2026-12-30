@@ -32,7 +32,7 @@ func TestSessionWatchOutlivesTheWatchRequest(t *testing.T) {
 		`{"type":"user","uuid":"u1","timestamp":"2026-11-06T03:00:00Z","message":{"role":"user","content":"first"}}`,
 		`{"type":"assistant","uuid":"a1","timestamp":"2026-11-06T03:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"first reply"}]}}`,
 		`{"type":"system","subtype":"turn_duration","uuid":"d1","timestamp":"2026-11-06T03:00:03Z","durationMs":3000}`)
-	n.paths[watchedSession] = tp
+	n.localTranscripts.Paths().SetNow(watchedSession, tp)
 	call, hub := servedNode(t, n)
 	if err := call("session.watch", map[string]any{"session_id": watchedSession, "since_seq": 0}); err != nil {
 		t.Fatal(err)

@@ -17,7 +17,7 @@ func TestProjectDirsInPassMemoized(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, ".claude", "projects"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{home: home, dir: filepath.Join(home, "node"), paths: map[string]string{}}
+	n := &Node{home: home, dir: filepath.Join(home, "node")}
 	testSetScan(n, func() map[int]claude.ProcEnv { return map[int]claude.ProcEnv{} })
 
 	p := newListRound()

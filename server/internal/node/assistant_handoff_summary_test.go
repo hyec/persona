@@ -60,9 +60,9 @@ func TestAssistantHandoffPreservesMixedLanguageSummaryAboveRuneGate(t *testing.T
 	path := writeClaudeCompactTranscript(t, id, summary)
 	n := assistantNode(t)
 	n.state.put(id, sessionState{IsMain: true})
-	n.paths[id] = path
-	n.pathsAt = map[string]time.Time{id: time.Now()}
-	n.files[id] = transcript.NewFile(path)
+	n.localTranscripts.Paths().SetNow(id, path)
+	n.localTranscripts.Paths().ReplaceTimestamps(map[string]time.Time{id: time.Now()})
+	n.localTranscripts.Files().Put(id, transcript.NewFile(path))
 
 	handoff, err := n.assistantHandoff(context.Background(), id, false)
 	if err != nil {
@@ -104,8 +104,8 @@ func TestAssistantHandoffReferenceOnly(t *testing.T) {
 	n := assistantNode(t)
 	path := writeClaudeCompactTranscript(t, id, "Not requested")
 	n.state.put(id, sessionState{IsMain: true})
-	n.paths[id] = path
-	n.pathsAt = map[string]time.Time{id: time.Now()}
+	n.localTranscripts.Paths().SetNow(id, path)
+	n.localTranscripts.Paths().ReplaceTimestamps(map[string]time.Time{id: time.Now()})
 	check := func(want string) {
 		t.Helper()
 		raw, err := nodeCall(t, n, "assistant.handoff", map[string]any{"session_id": id, "reference_only": true})

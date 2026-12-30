@@ -61,7 +61,7 @@ func (n *Node) searchClaudeCandidates(ctx context.Context) []sessionexec.SearchC
 		sessionsearch.PutCachedCandidate(p, st, id, title, cwd, eligible)
 		seen[id] = true
 		if eligible {
-			n.setPath(id, p)
+			n.localTranscripts.Paths().SetNow(id, p)
 			out = append(out, sessionexec.SearchCandidate{ID: id, Harness: "claude", Cwd: cwd, Title: title, Mtime: st.ModTime(), Path: p})
 		}
 	}

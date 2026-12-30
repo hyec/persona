@@ -87,8 +87,8 @@ func TestAssistantLauncherProfileSwitchBoundaries(t *testing.T) {
 	ageTranscript(t, private, id)
 	writeProfileTranscript(t, filepath.Join(n.home, ".claude"), cwd, id)
 	n.mu.Lock()
-	delete(n.pathsAt, id)
-	delete(n.paths, id)
+	n.localTranscripts.Paths().ForgetFresh(id)
+	n.localTranscripts.Paths().Delete(id)
 	n.mu.Unlock()
 	if got, err := n.assistantProfileSelection(context.Background(), id, "claude", "", true); err != nil || got != "default" {
 		t.Fatalf("moved transcript: %q %v", got, err)

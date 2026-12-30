@@ -29,7 +29,7 @@ func TestSendThroughClaudeDesktopWindows(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"type":"user","message":{"role":"user","content":"hello"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.paths[id] = path
+	n.localTranscripts.Paths().SetNow(id, path)
 	inbox := newFakeInbox(t, path)
 	opened := 0
 	t.Cleanup(desktop.OverrideOpenLinkForTest(func(_ context.Context, link string) error {

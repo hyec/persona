@@ -173,6 +173,8 @@ nonisolated struct TokenCalendarLayout: Equatable, Sendable {
     private(set) var hours: UsageHours?
     /// Today's, the last 3 and the last 7 days' tokens by project (#16530); nil from a hub without them (no section).
     private(set) var projects: UsageProjects?
+    /// Persona Year in Review summary during the Dec 20 – Jan 10 window (#50694); nil outside the window or on older hubs.
+    private(set) var annualReview: AnnualReview?
     /// The page's read failed and it has nothing to show.
     private(set) var failed = false
     @ObservationIgnored private let api: () -> APIClient?
@@ -207,12 +209,13 @@ nonisolated struct TokenCalendarLayout: Equatable, Sendable {
         }
     }
 
-    /// Loads days, hours (including today's pace) and projects concurrently.
+    /// Loads days, hours (including today's pace), projects, and (inside the window) annual review concurrently.
     func loadAll(daysCount: Int = yearDays) async {
         async let d: Void = loadDays(daysCount)
         async let h: Void = loadHours()
         async let p: Void = loadProjects()
-        _ = await (d, h, p)
+        async let a: Void = loadAnnualReview()
+        _ = await (d, h, p, a)
     }
 
     /// Refreshes hourly usage (and today's pace) every minute while the page is in front (docs/apple/performance.md P9).
@@ -227,6 +230,16 @@ nonisolated struct TokenCalendarLayout: Equatable, Sendable {
     func loadProjects() async {
         guard let api = api() else { return }
         if let fresh = try? await api.usageProjects(), !fresh.ranges.isEmpty, fresh != projects { projects = fresh }
+    }
+
+    /// Loads the annual review summary only while inside the conservative local window (Dec 19 – Jan 11) so the rest
+    /// of the year incurs zero extra requests. Older hubs (404/501) silently leave `annualReview` nil.
+    func loadAnnualReview(now: Date = .now, calendar: Calendar = .autoupdatingCurrent) async {
+        guard AnnualReviewWindow.mayBeInWindow(date: now, calendar: calendar) else { return }
+        guard let api = api() else { return }
+        if let fresh = await api.usageAnnualReview(), fresh != annualReview {
+            annualReview = fresh
+        }
     }
 }
 
@@ -459,6 +472,11 @@ struct TokenUsageContent: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: Theme.Space.l) {
+            if let review = usage.annualReview, review.canShowBanner {
+                AnnualReviewBannerCard(review: review) {
+                    AnnualReviewCoordinator.shared.present(review)
+                }
+            }
             if let days = usage.days {
                 totals(days)
                 if let projects = usage.projects {

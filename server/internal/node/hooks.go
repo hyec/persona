@@ -394,7 +394,7 @@ func (n *Node) rememberTranscript(in hookInput) {
 	if in.TranscriptPath == "" || !validID(string(in.SessionID)) {
 		return
 	}
-	n.setPath(string(in.SessionID), in.TranscriptPath)
+	n.localTranscripts.Paths().SetNow(string(in.SessionID), in.TranscriptPath)
 }
 
 func (n *Node) notifyHookEvent(ctx context.Context, req sockRequest, in hookInput, stopSig string) {

@@ -9,7 +9,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
-	"github.com/nwverse/persona/server/internal/transcript"
 	"io"
 	"log"
 	"os"
@@ -228,7 +227,7 @@ func controlTranscript(t *testing.T, f *cliFixture, id string) {
 		t.Fatal(err)
 	}
 	f.n.mu.Lock()
-	f.n.paths[id] = path
+	f.n.localTranscripts.Paths().SetNow(id, path)
 	f.n.mu.Unlock()
 }
 
@@ -739,7 +738,7 @@ func writeRefusalTranscript(t *testing.T, n *Node, id string, lines ...string) s
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.paths[id] = path
+	n.localTranscripts.Paths().SetNow(id, path)
 	return path
 }
 
@@ -823,8 +822,7 @@ const testToneCard = "<tone-card name=\"Short\">\nKey points first, no greetings
 
 func assistantNode(t *testing.T) *Node {
 	t.Helper()
-	return &Node{home: t.TempDir(), paths: map[string]string{}, files: map[string]*transcript.File{},
-		panes: boundPanes(nil), state: &stateFile{Sessions: map[string]sessionState{}}, logger: log.New(io.Discard, "", 0),
+	return &Node{home: t.TempDir(), panes: boundPanes(nil), state: &stateFile{Sessions: map[string]sessionState{}}, logger: log.New(io.Discard, "", 0),
 		metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}} // a model recovery reads the transcript's meta (#10277)
 }
 

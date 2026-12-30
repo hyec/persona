@@ -41,7 +41,7 @@ func TestAssistantClassificationRespectsHostPane(t *testing.T) {
 				if err := os.WriteFile(p, nil, 0o600); err != nil {
 					t.Fatal(err)
 				}
-				n.paths[id] = p
+				n.localTranscripts.Paths().SetNow(id, p)
 			} else {
 				n.state.put(id, sessionState{Cwd: filepath.Join(home, ".persona", "assistant")})
 			}

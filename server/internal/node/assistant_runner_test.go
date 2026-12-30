@@ -199,7 +199,7 @@ func TestAssistantRunnerCacheWarmTripPropagatesAndBypasses(t *testing.T) {
 	}
 	path := filepath.Join(cwd, id+".jsonl")
 	writeFile(t, path, `{"type":"user","message":{"role":"user","content":"initial turn"}}`+"\n")
-	f.n.setPath(id, path)
+	f.n.localTranscripts.Paths().SetNow(id, path)
 
 	for i := range 2 {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, cacheBase(first)+"/v1/messages", strings.NewReader(cacheFixtureBody))

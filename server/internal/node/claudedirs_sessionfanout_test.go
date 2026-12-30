@@ -19,7 +19,7 @@ import (
 func fanoutTestNode(t *testing.T, roots ...string) (*Node, *int) {
 	t.Helper()
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	n := &Node{home: t.TempDir(), dir: t.TempDir(), paths: map[string]string{}}
+	n := &Node{home: t.TempDir(), dir: t.TempDir()}
 	n.claudeDirs = newTestClaudeDirs(n)
 
 	var freshScans int

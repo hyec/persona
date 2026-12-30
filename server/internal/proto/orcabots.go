@@ -76,6 +76,20 @@ type OrcaBotWaiting struct {
 	Closed       bool              `json:"closed,omitempty"`
 	OnlyInOrca   bool              `json:"only_in_orca,omitempty"`
 	LastActiveMs int64             `json:"last_active_ms,omitempty"`
+	// RaisedIn is the Persona session of the chat it was raised in, whose title ChatTitle is, and RaisedFolder where that chat
+	// runs. Each is left out while the computer does not know it, and both by an older node (Origin).
+	RaisedIn     wireids.SessionID `json:"raised_in,omitempty"`
+	RaisedFolder string            `json:"raised_folder,omitempty"`
+}
+
+// Origin is the chat w was raised in, by its Persona session and its folder, each "" while not known. home is the session of
+// the bot's open Home Chat: a card goes there when no list has the chat it is from, so an older node's word that it is there
+// does not say where it is from.
+func (w OrcaBotWaiting) Origin(home wireids.SessionID) (session wireids.SessionID, folder string) {
+	if w.RaisedIn != "" || w.RaisedFolder != "" || w.SessionID == home {
+		return w.RaisedIn, w.RaisedFolder
+	}
+	return w.SessionID, ""
 }
 
 // OrcaBotChats is what agentbot.chats answers: all of one bot's chats, its open Home Chat first, then by their last

@@ -32,7 +32,7 @@ func subagentFixture(t *testing.T) (*Node, string) {
 	if err := os.WriteFile(tp, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.paths[subParent] = tp
+	n.localTranscripts.Paths().SetNow(subParent, tp)
 	return n, filepath.Join(dir, "agent-"+subAgent+".jsonl")
 }
 

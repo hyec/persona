@@ -52,8 +52,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -658,6 +660,10 @@ private fun AnnualReviewMonthBars(
     val minActivePx = with(density) { Tokens.Space.s.toPx() }
     val emptyBarPx = with(density) { Tokens.Size.bar.toPx() }
     val activeBucket = months.firstOrNull { it.month == selectedMonth } ?: months.firstOrNull()
+    val selectedIndex = months.indexOfFirst { it.month == selectedMonth }.takeIf { it >= 0 }
+    val previousMonthLabel = stringResource(R.string.assistant_annual_review_month_previous)
+    val nextMonthLabel = stringResource(R.string.assistant_annual_review_month_next)
+    val selectMonthLabel = stringResource(R.string.assistant_annual_review_month_select)
     val chartDescription = activeBucket?.let { bucket ->
         stringResource(
             R.string.assistant_annual_review_month_bar_desc,
@@ -672,7 +678,30 @@ private fun AnnualReviewMonthBars(
                 .fillMaxWidth()
                 .height(Tokens.Size.box120)
                 .testTag("annual-review-month-bars")
-                .semantics { contentDescription = chartDescription }
+                .semantics {
+                    contentDescription = chartDescription
+                    if (months.isNotEmpty()) {
+                        val current = selectedIndex ?: 0
+                        customActions = listOfNotNull(
+                            if (current > 0) {
+                                CustomAccessibilityAction(previousMonthLabel) {
+                                    onSelect(months[current - 1].month)
+                                    true
+                                }
+                            } else {
+                                null
+                            },
+                            if (current < months.lastIndex) {
+                                CustomAccessibilityAction(nextMonthLabel) {
+                                    onSelect(months[current + 1].month)
+                                    true
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                }
                 .pointerInput(months) {
                     fun pickAt(x: Float) {
                         if (months.isEmpty() || size.width <= 0) return
@@ -723,12 +752,26 @@ private fun AnnualReviewMonthBars(
             months.forEach { bucket ->
                 val isPeak = bucket.month == peakMonth
                 val isSelected = bucket.month == selectedMonth
+                val monthDesc = stringResource(
+                    R.string.assistant_annual_review_month_bar_desc,
+                    formatAnnualReviewMonth(year, bucket.month, zone),
+                    TokenFormat.count(bucket.totalTokens),
+                )
                 Text(
                     bucket.month.toString(),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("annual-review-month-${bucket.month}")
-                        .semantics { selected = isSelected },
+                        .semantics {
+                            contentDescription = monthDesc
+                            selected = isSelected
+                            customActions = listOf(
+                                CustomAccessibilityAction(selectMonthLabel) {
+                                    onSelect(bucket.month)
+                                    true
+                                },
+                            )
+                        },
                     style = PersonaTheme.type.micro.copy(
                         fontWeight = if (isSelected || isPeak) FontWeight.Bold else FontWeight.Medium,
                     ),

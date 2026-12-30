@@ -17,6 +17,7 @@ import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
 import { nativeEnvironment } from '../platform/NativeEnvironment';
 import { archiveBaseName, isArchiveFile } from '../core/FileArchive';
+import { resolveHTMLDocumentPath, resolveHTMLSiblingRequestPath } from '../core/HTMLFileResources';
 import { ArchivePreviewView } from './ArchivePreviewView';
 import { ReviewCenterPage } from './ReviewCenterPage';
 import { ReviewShareSheet } from './ReviewShareSheet';
@@ -94,9 +95,17 @@ export struct RemoteDocumentPage {
   private loadedModel: ClientModel | undefined = undefined;
   private releaseReviewStore: (() => void) | undefined = undefined;
 
+  private rowCwd(row: ResourceRow = this.row): string {
+    return Wire.text(row.readData(), 'cwd').trim();
+  }
+
+  private resolvedDocumentPath(row: ResourceRow = this.row): string {
+    return resolveHTMLDocumentPath(row.path || '', this.rowCwd(row));
+  }
+
   private targetKey(): string {
     const scope = typeof this.model.scope === 'function' ? this.model.scope() : (this.model.profile?.id || '');
-    return this.row.key() + '|' + scope + '|' + String(this.model.demo);
+    return this.row.key() + '|' + this.rowCwd() + '|' + scope + '|' + String(this.model.demo);
   }
 
   private resetForTargetChange(): void {
@@ -201,7 +210,7 @@ export struct RemoteDocumentPage {
   }
 
   private async load(): Promise<void> {
-    const owner = this.model, row = this.row;
+    const owner = this.model, row = this.row, cwd = this.rowCwd(row);
     const revision = ++this.revision, key = row.key(), generation = owner.connectionGeneration(), scope = owner.scope();
     this.loadedModel = owner;
     this.loadedTargetKey = this.targetKey();
@@ -213,7 +222,7 @@ export struct RemoteDocumentPage {
       return;
     }
     this.loading = true;
-    const valid = (): boolean => this.visible && this.active && revision === this.revision && this.model === owner && this.row.key() === key && owner.owns(generation, scope);
+    const valid = (): boolean => this.visible && this.active && revision === this.revision && this.model === owner && this.row.key() === key && this.rowCwd() === cwd && owner.owns(generation, scope);
     try {
       const document = await loadRemoteDocument(owner, row, valid);
       if (valid()) this.document = document;
@@ -227,12 +236,16 @@ export struct RemoteDocumentPage {
   private async fetchSiblingResource(path: string): Promise<Uint8Array | undefined> {
     const owner = this.model, row = this.row;
     if (!row.machine || row.manager !== owner.profile.manager) return undefined;
+    const cwd = this.rowCwd(row);
+    const requestPath = resolveHTMLSiblingRequestPath(path, row.path || '', cwd);
+    if (!requestPath) return undefined;
+    const cwdQuery = cwd ? '&cwd=' + segment(cwd) : '';
     const revision = this.revision, key = row.key(), generation = owner.connectionGeneration(), scope = owner.scope(), repo = owner.repo();
     const valid = (): boolean =>
-      this.visible && this.active && revision === this.revision && this.model === owner && this.row.key() === key && owner.owns(generation, scope) && owner.repo() === repo;
+      this.visible && this.active && revision === this.revision && this.model === owner && this.row.key() === key && this.rowCwd() === cwd && owner.owns(generation, scope) && owner.repo() === repo;
     try {
       if (owner.demo) {
-        const result = await repo.call('/api/v1/machines/' + segment(row.machine) + '/file?path=' + segment(path));
+        const result = await repo.call('/api/v1/machines/' + segment(row.machine) + '/file?path=' + segment(requestPath) + cwdQuery);
         if (!valid()) return undefined;
         if (typeof result['data'] === 'string' && (result['data'] as string).length > 0) {
           return decodeBase64ForResource(result['data'] as string);
@@ -240,7 +253,7 @@ export struct RemoteDocumentPage {
         const text = Wire.text(result, 'text');
         return text ? encodeUtf8ForResource(text) : undefined;
       }
-      const response = await repo.transport.requestBytes('/api/v1/machines/' + segment(row.machine) + '/file/download?path=' + segment(path));
+      const response = await repo.transport.requestBytes('/api/v1/machines/' + segment(row.machine) + '/file/download?path=' + segment(requestPath) + cwdQuery);
       if (!valid()) return undefined;
       return new Uint8Array(response.data);
     } catch (_) {
@@ -251,15 +264,15 @@ export struct RemoteDocumentPage {
   private async preview(): Promise<void> {
     const document = this.document, host = this.getUIContext().getHostContext();
     if (!document || !host || this.opening) return;
-    const owner = this.model, key = this.row.key();
+    const owner = this.model, key = this.row.key(), cwd = this.rowCwd();
     const revision = this.revision, generation = owner.connectionGeneration(), scope = owner.scope();
     const valid = (): boolean =>
-      this.visible && this.active && revision === this.revision && this.model === owner && this.row.key() === key && owner.owns(generation, scope);
+      this.visible && this.active && revision === this.revision && this.model === owner && this.row.key() === key && this.rowCwd() === cwd && owner.owns(generation, scope);
     this.opening = true;
     try {
       await previewDocument(host as common.UIAbilityContext, owner.profile.hubId || owner.profile.id, document.data, document.name, document.mime, valid);
     } catch (_) {
-      if (this.visible && revision === this.revision && this.model === owner && this.row.key() === key) this.error = 'preview_unavailable';
+      if (this.visible && revision === this.revision && this.model === owner && this.row.key() === key && this.rowCwd() === cwd) this.error = 'preview_unavailable';
     } finally {
       if (revision === this.revision) this.opening = false;
     }
@@ -270,9 +283,12 @@ export struct RemoteDocumentPage {
     if (!row.machine || !row.path || this.archiveDownloading) return;
     const host = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
     if (!host) return;
+    const readCwd = (target: ResourceRow): string =>
+      typeof target.readData === 'function' ? Wire.text(target.readData(), 'cwd').trim() : '';
+    const cwd = readCwd(row);
     const revision = this.revision, key = row.key(), generation = owner.connectionGeneration(), scope = owner.scope(), repo = owner.repo();
     const targetName = archiveBaseName(row.path || row.title) || 'archive';
-    const valid = (): boolean => this.visible && this.active && revision === this.revision && this.model === owner && this.row.key() === key && owner.owns(generation, scope);
+    const valid = (): boolean => this.visible && this.active && revision === this.revision && this.model === owner && this.row.key() === key && readCwd(this.row) === cwd && owner.owns(generation, scope);
     this.archiveDownloading = true;
     this.archiveDownloadError = '';
     try {
@@ -282,7 +298,6 @@ export struct RemoteDocumentPage {
         bytes = doc.data;
       } else {
         if (!owner.features.includes('file_download')) throw new Error('preview_unavailable');
-        const cwd = Wire.text(row.readData(), 'cwd').trim();
         const cwdQuery = cwd ? '&cwd=' + segment(cwd) : '';
         const response = await repo.transport.requestBytes(
           '/api/v1/machines/' + segment(row.machine) + '/file/download?path=' + segment(row.path) + cwdQuery,
@@ -309,7 +324,7 @@ export struct RemoteDocumentPage {
         }
       }
     } catch (error) {
-      if (this.visible && revision === this.revision && this.model === owner && this.row.key() === key) {
+      if (this.visible && revision === this.revision && this.model === owner && this.row.key() === key && readCwd(this.row) === cwd) {
         this.archiveDownloadError = error instanceof Error && error.message === 'request_updated' ? 'request_updated' : 'preview_unavailable';
       }
     } finally {
@@ -334,7 +349,7 @@ export struct RemoteDocumentPage {
           machineId: this.row.machine,
           filePath: this.row.path,
           fileName: this.row.title || archiveBaseName(this.row.path),
-          cwd: '',
+          cwd: this.rowCwd(),
           active: this.active, placementFormFactor: this.placementFormFactor,
           isCompact: nativeEnvironment.isCompactSlab,
           downloadingWhole: this.archiveDownloading,
@@ -359,7 +374,7 @@ export struct RemoteDocumentPage {
       if (this.document) {
         RichFileContentView({
           fileName: this.document.name,
-          filePath: this.row.path,
+          filePath: this.resolvedDocumentPath() || this.row.path,
           modePlacement: secondaryPlacementLayout(this.model.publicPlacementRead, this.placementFormFactor, 'filePreview')
             .visibility.get('core/files.view-mode') ?? 'pinned',
           mime: this.document.mime,

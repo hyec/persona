@@ -237,8 +237,9 @@ func TestToolViewsAttachCorrelateAcrossTranscriptPagesFoldsAndWatches(t *testing
 	}
 
 	const sid = "s-tv"
-	n := &Node{home: dir, paths: map[string]string{}, files: map[string]*transcript.File{sid: transcript.NewFile(path)},
+	n := &Node{home: dir,
 		panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), state: &stateFile{Sessions: map[string]sessionState{}}}
+	n.localTranscripts.Files().Put(sid, transcript.NewFile(path))
 
 	// Queue two views (route + cli), then verify BeforeSeq > 0 (allowBind=false) never steals them onto old history!
 	routeRes := proto.ToolResult{ToolViews: []wire.View{testMapView("v-drive", "Drive")}}
@@ -336,7 +337,7 @@ func TestToolViewsWatchPushSplitBatchesAndSizeAccounting(t *testing.T) {
 	}
 	const sid = "s-push"
 	f := transcript.NewFile(path)
-	n.files[sid] = f
+	n.localTranscripts.Files().Put(sid, f)
 	if _, err := f.Refresh(); err != nil {
 		t.Fatal(err)
 	}

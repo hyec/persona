@@ -178,17 +178,20 @@ def build_packages(work, env, update_url):
     full_env = dict(env, CGO_ENABLED="0", GOOS="linux", GOARCH=ARCH)
     core_env = dict(env, LDFLAGS=ldflags)
 
-    # Build the full edition (publish.sh's go build line) and the core edition concurrently.
+    # Build the full edition (publish.sh's go build line) and the core edition.
+    # Full compiles first so every shared non-module Go package populates GOCACHE before core_edition.sh builds the
+    # core-tagged binaries, avoiding duplicate parallel compilation of identical packages on a shared runner.
     # Passing all ./cmd/<program> targets to one `go build -o <dir>/` invocation shares the Go package graph load and
-    # compiles and links every full binary in parallel; core_edition.sh builds the core-tagged binaries alongside it.
-    def build_full():
-        stage = work / "full/stage"
-        stage.mkdir(parents=True)
-        must(["go", "build", "-tags", tags, "-trimpath", "-ldflags", ldflags, "-o", str(stage) + "/",
-              *(f"./cmd/{program}" for program in PROGRAMS)],
-             900, "build full edition programs", cwd=SERVER, env=full_env)
-        for program in PROGRAMS:
-            shutil.move(str(stage / program), str(full / f"{program}-{PLAT}"))
+    # links every binary in parallel.
+    stage = work / "full/stage"
+    stage.mkdir(parents=True)
+    must(["go", "build", "-tags", tags, "-trimpath", "-ldflags", ldflags, "-o", str(stage) + "/",
+          *(f"./cmd/{program}" for program in PROGRAMS)],
+         900, "build full edition programs", cwd=SERVER, env=full_env)
+    for program in PROGRAMS:
+        shutil.move(str(stage / program), str(full / f"{program}-{PLAT}"))
+
+    def pack_full():
         binaries = sorted(full.iterdir())
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(binaries)) as gz_pool:
             list(gz_pool.map(lambda binary: must(["gzip", "-n", "-9", "-k", str(binary)], 300, "gzip"), binaries))
@@ -203,10 +206,11 @@ def build_packages(work, env, update_url):
         must([str(ROOT / "scripts/release/core_edition.sh"), "build", str(core), f"linux/{ARCH}"], 900,
              "build the core edition", cwd=ROOT, env=core_env)
 
+    # Overlap full gzip/manifest generation with core compilation.
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        full_future = pool.submit(build_full)
+        pack_future = pool.submit(pack_full)
         core_future = pool.submit(build_core)
-        full_future.result()
+        pack_future.result()
         core_future.result()
 
     must([str(ROOT / "scripts/release/core_edition.sh"), "pack", str(core), version, build, commit, "release", str(full)],

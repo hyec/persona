@@ -190,7 +190,7 @@ func (r codexRunner) checkpoint(p *nodeassistant.Process, cursor uint64, detach 
 	}
 	if o := ownerOf(p, nil); o != nil {
 		o.mu.Lock()
-		h.ThreadPath = o.paths[h.Proc.Conv]
+		h.ThreadPath = o.localTranscripts.Paths().Path(h.Proc.Conv)
 		o.mu.Unlock()
 	}
 	if detach {
@@ -265,11 +265,7 @@ func (r codexRunner) restore(ctx context.Context, n *Node, entry sessionhost.Hos
 	runner.Attach(client, meta, entry.OutSeq)
 	if h.ThreadPath != "" {
 		n.mu.Lock()
-		n.paths[id] = h.ThreadPath
-		if n.pathsAt == nil {
-			n.pathsAt = map[string]time.Time{}
-		}
-		n.pathsAt[id] = time.Now()
+		n.localTranscripts.Paths().Set(id, h.ThreadPath, time.Now())
 		n.mu.Unlock()
 	}
 	// Prepare can stop an unregistered process as soon as it is visible.

@@ -17,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 func TestSessionListIdleClaudeSharesListPass(t *testing.T) {
@@ -25,8 +24,7 @@ func TestSessionListIdleClaudeSharesListPass(t *testing.T) {
 	home := t.TempDir()
 	usageTempRootsAre(t, home)
 	n := &Node{
-		home: home, dir: t.TempDir(), files: map[string]*transcript.File{}, paths: map[string]string{},
-		pathsAt: map[string]time.Time{}, panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil),
+		home: home, dir: t.TempDir(), panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil),
 		metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}, panePIDs: map[string]panePID{},
 		modes: map[string]sessionModes{}, driving: map[string]bool{},
 		hooks: newHookTurns(), runtimes: newRuntimeRegistry(), state: &stateFile{Sessions: map[string]sessionState{}},

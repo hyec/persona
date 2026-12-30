@@ -211,6 +211,36 @@ nonisolated extension APIClient {
         try Task.checkCancellation()
         return response.usage
     }
+    /// Persona Year in Review summary (`GET /api/v1/usage/annual-review[?year=YYYY]`, #50668). Decoded off the main
+    /// actor; silently returns `nil` on 404/501 from older hubs or transient network failures so the app never alerts.
+    func usageAnnualReview(year: Int? = nil) async -> AnnualReview? {
+        let query = year.map { ["year": String($0)] } ?? [:]
+        do {
+            let review = try await currentAssistantSettings().getDecodedOffMain(
+                "/api/v1/usage/annual-review",
+                query: query,
+                as: AnnualReview.self
+            )
+            guard !Task.isCancelled else { return nil }
+            return review
+        } catch {
+            return nil
+        }
+    }
+    /// Persists the monotonic cross-device `seen_year` (`PUT /api/v1/usage/annual-review/seen`, #50668).
+    /// Silently returns `nil` on 404/501/403 or network errors so dismissing or sending a letter is never blocked.
+    func markAnnualReviewSeen(year: Int) async -> Int? {
+        do {
+            let reply: AnnualReviewSeenReply = try await currentAssistantSettings().put(
+                "/api/v1/usage/annual-review/seen",
+                body: AnnualReviewSeenRequest(year: year),
+                as: AnnualReviewSeenReply.self
+            )
+            return reply.seenYear
+        } catch {
+            return nil
+        }
+    }
     /// Whether this device has the Home Screen widgets, alone: while its app is not open, the hub wakes it to write them
     /// again when the agents' counts change (#5721). An older hub keeps the field and does nothing with it.
     func setHasWidgets(device: String, _ has: Bool) async throws {

@@ -22,7 +22,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/testhome"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // hubEnd wires n.peer to a fake hub that records transcript and live-text events.
@@ -147,7 +146,7 @@ func testNodeBeforePrepareHome(t testing.TB) (*Node, string) {
 	// Register directory removal before cleanup so it runs after the conversations stop.
 	_ = t.TempDir()
 	home := shortTempDir(t)
-	n := (&Node{home: home, allowTempCodexHomes: true, dir: filepath.Join(home, ".persona"), paths: map[string]string{}, files: map[string]*transcript.File{},
+	n := (&Node{home: home, allowTempCodexHomes: true, dir: filepath.Join(home, ".persona"),
 		panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), watches: map[string]*watch{}, state: &stateFile{Sessions: map[string]sessionState{}},
 		// The scripted shell is ready as soon as the fake creates it. Tests of shell readiness opt back into
 		// observation with watchShell (shellsettle_test.go).
@@ -359,10 +358,10 @@ func TestParsedTranscriptsAreEvicted(t *testing.T) {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if len(n.files) != maxFiles {
-		t.Fatalf("%d parsed transcripts kept, want %d", len(n.files), maxFiles)
+	if n.localTranscripts.Files().Count() != maxFiles {
+		t.Fatalf("%d parsed transcripts kept, want %d", n.localTranscripts.Files().Count(), maxFiles)
 	}
-	if n.files[id(0)] == nil || n.files[id(1)] == nil || n.files[id(total-1)] == nil || n.files[id(2)] != nil {
+	if n.localTranscripts.Files().Get(id(0)) == nil || n.localTranscripts.Files().Get(id(1)) == nil || n.localTranscripts.Files().Get(id(total-1)) == nil || n.localTranscripts.Files().Get(id(2)) != nil {
 		t.Fatal("want the watched one, the live one and the newest kept, the oldest offline one dropped")
 	}
 }

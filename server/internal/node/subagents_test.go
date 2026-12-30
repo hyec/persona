@@ -18,7 +18,7 @@ import (
 func TestBackgroundAgentStop(t *testing.T) {
 	n, parent, dir := subagentTree(t)
 	n.bgScans = map[string]*bgScan{}
-	path := n.paths[parent]
+	path := n.localTranscripts.Paths().Path(parent)
 	writeSubagent(t, dir, "child", `{"toolUseId":"start","requestShape":"background"}`, time.Minute)
 	writeFile(t, path, `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Agent","id":"start","input":{}}]}}
 {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"start","content":[{"type":"text","text":"Async agent launched\nagentId: child"}]}]},"toolUseResult":{"agentId":"child","isAsync":true,"status":"async_launched"}}
@@ -98,7 +98,7 @@ func subagentTree(tb testing.TB) (*Node, string, string) {
 	if err := os.WriteFile(tp, []byte("{}\n"), 0o600); err != nil {
 		tb.Fatal(err)
 	}
-	return &Node{home: home, paths: map[string]string{parent: tp}}, parent, dir
+	return &Node{home: home}, parent, dir
 }
 
 // writeSubagent writes agent-<id>.jsonl, last touched age ago, and its meta.
@@ -416,7 +416,7 @@ func TestSubagentListsStepsLastToolAndContentTime(t *testing.T) {
 	if os.WriteFile(jp, []byte(lines), 0o600) != nil || os.WriteFile(filepath.Join(dir, "agent-s1.meta.json"), []byte(`{"agentType":"general-purpose","description":"示例：跑测试","toolUseId":"toolu_p1"}`), 0o600) != nil {
 		t.Fatal("write subagent files")
 	}
-	n := &Node{home: home, paths: map[string]string{parent: tp}}
+	n := &Node{home: home}
 	subs := n.subagents(parent)
 	if len(subs) != 1 {
 		t.Fatalf("listed %+v", subs)
@@ -691,7 +691,7 @@ func TestSubagentHandbackIsNoStep(t *testing.T) {
 	if os.WriteFile(filepath.Join(dir, "agent-h1.jsonl"), []byte(lines), 0o600) != nil || os.WriteFile(filepath.Join(dir, "agent-h1.meta.json"), []byte(`{"agentType":"general-purpose","description":"run two commands","toolUseId":"toolu_p2"}`), 0o600) != nil {
 		t.Fatal("write subagent files")
 	}
-	n := &Node{home: home, paths: map[string]string{parent: tp}}
+	n := &Node{home: home}
 	subs := n.subagents(parent)
 	if len(subs) != 1 {
 		t.Fatalf("listed %+v", subs)

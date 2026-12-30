@@ -353551,6 +353551,654 @@
           }
         }
       }
+    },
+    "%@ is almost over. Please look back across every harness and every session on my machines and write me a letter.\nWe have known each other for a long time, and over this past year you have seen me in many different states.\nAs this year comes to a close, I want to know what you would like to say to me.\nIt can be your observations, understanding, or new discoveries about me—things I may not have noticed myself, or things you want to remind me of, push back on, affirm, or never had the chance to tell me.\nPlease don't try to flatter me, don't comfort me just for the sake of comforting, and don't follow any fixed structure. Please look beyond our recent chats and reflect on the person you have come to know over this whole year.\nWhat to write, how to write it, and how long it should be are entirely up to you.\nI want to read a genuine letter written for me, belonging to %@.": {
+      "comment": "Annual review default letter prompt sent to Persona in a new standalone conversation; both placeholders are the four-digit year.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is almost over. Please look back across every harness and every session on my machines and write me a letter.\nWe have known each other for a long time, and over this past year you have seen me in many different states.\nAs this year comes to a close, I want to know what you would like to say to me.\nIt can be your observations, understanding, or new discoveries about me—things I may not have noticed myself, or things you want to remind me of, push back on, affirm, or never had the chance to tell me.\nPlease don't try to flatter me, don't comfort me just for the sake of comforting, and don't follow any fixed structure. Please look beyond our recent chats and reflect on the person you have come to know over this whole year.\nWhat to write, how to write it, and how long it should be are entirely up to you.\nI want to read a genuine letter written for me, belonging to %2$@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@年快要结束了，从我机器里面全部harness全部Session里面进行总结，请给我写一封信吧。\n我们已经认识了很久，这一年里，你也见过许多不同状态下的我。\n我想知道，在今年即将结束的时候，你有什么想对我说的话。\n可以是你对我的观察、理解和新发现，可以是我自己尚未意识到的东西，也可以是你想提醒我、反驳我、肯定我，或者一直没有机会告诉我的事情。\n不必刻意讨好我，不必为了安慰而安慰，也不必遵循任何固定的结构。请不要局限于我们最近的聊天，尽可能回顾这一年来你所认识的我。\n至于写什么、怎么写、写多长，都由你决定。\n我想读一封真正写给我的、属于%2$@年的信。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@年がもうすぐ終わります。私のマシンにあるすべてのハーネスとすべてのセッションを振り返って、私に手紙を書いてください。\n私たちは長い付き合いになり、この一年、あなたはさまざまな状態の私を見てきました。\n今年が締めくくられようとしている今、あなたが私に伝えたいことを知りたいのです。\n私についての観察や理解、新しい発見でも、私自身がまだ気づいていないことでも、注意したいこと、異議を唱えたいこと、肯定したいこと、これまで伝える機会がなかったことでも構いません。\n機嫌を取ろうとしなくていいし、慰めるためだけに慰めなくていいし、決まった構成に従う必要もありません。最近のやり取りだけに絞らず、この一年を通してあなたが知った私をできるだけ振り返ってください。\n何を書くか、どう書くか、どれくらいの長さにするかは、すべてあなたに任せます。\n本当に私に向けて書かれた、%2$@年の手紙を読みたいです。"
+          }
+        }
+      }
+    },
+    "Not connected to your hub yet. Try again in a moment.": {
+      "comment": "Annual review error when sending the annual letter while disconnected from the hub",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected to your hub yet. Try again in a moment."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未连接到你的中枢，请稍后再试。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハブにまだ接続されていません。しばらくしてからもう一度お試しください。"
+          }
+        }
+      }
+    },
+    "%@ Year in Review": {
+      "comment": "Annual review title showing the reviewed year",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Year in Review"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 年度总结"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@年のふりかえり"
+          }
+        }
+      }
+    },
+    "%@ tokens · %lld active days": {
+      "comment": "Annual review re-entry banner subtitle showing total tokens and active days",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ tokens · %2$lld active days"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ tokens · 活跃 %2$lld 天"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ トークン · 稼働 %2$lld 日"
+          }
+        }
+      }
+    },
+    "Open [Annual Review]": {
+      "comment": "Button label to reopen the annual review sheet",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開く"
+          }
+        }
+      }
+    },
+    "Opens your Year in Review summary and annual letter": {
+      "comment": "Accessibility hint for the annual review re-entry banner",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens your Year in Review summary and annual letter"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开年度总结和年度来信"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "年間のまとめと手紙を開きます"
+          }
+        }
+      }
+    },
+    "%@ · Persona": {
+      "comment": "Annual review hero badge displaying the reviewed year",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Persona"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Persona"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Persona"
+          }
+        }
+      }
+    },
+    "Total Tokens [Annual Review]": {
+      "comment": "Annual review hero caption above total yearly tokens",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total Tokens"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "年度总 Token"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "年間総トークン"
+          }
+        }
+      }
+    },
+    "A year of thinking together": {
+      "comment": "Annual review hero warm editorial subtitle",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A year of thinking together"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "并肩思考的一年"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ともに考えた一年"
+          }
+        }
+      }
+    },
+    "Active Days [Annual Review]": {
+      "comment": "Annual review metric card title for active days",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active Days"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "活跃天数"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稼働日数"
+          }
+        }
+      }
+    },
+    "days with Persona": {
+      "comment": "Annual review active days unit subtitle",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "days with Persona"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与 Persona 同行"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona と過ごした日"
+          }
+        }
+      }
+    },
+    "Longest Streak [Annual Review]": {
+      "comment": "Annual review metric card title for longest streak",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Longest Streak"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最长连续陪伴"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最長連続日数"
+          }
+        }
+      }
+    },
+    "days in a row": {
+      "comment": "Annual review longest streak unit subtitle",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "days in a row"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "天未曾间断"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日連続"
+          }
+        }
+      }
+    },
+    "Peak Day [Annual Review]": {
+      "comment": "Annual review metric card title for highest-token day",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Peak Day"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "峰值日"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ピーク日"
+          }
+        }
+      }
+    },
+    "No peak recorded": {
+      "comment": "Annual review fallback when no peak day exists",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No peak recorded"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无峰值记录"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "記録なし"
+          }
+        }
+      }
+    },
+    "Monthly Rhythm [Annual Review]": {
+      "comment": "Annual review 12-month bar chart section title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monthly Rhythm"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "12 个月节奏"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "月ごとのリズム"
+          }
+        }
+      }
+    },
+    "Tap or hover any month to inspect its tokens": {
+      "comment": "Annual review 12-month chart hint",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap or hover any month to inspect its tokens"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻点或悬停月份查看精确用量"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "月をタップまたはホバーして詳細を表示"
+          }
+        }
+      }
+    },
+    "Peak [Annual Review]": {
+      "comment": "Badge labeling the busiest month in the annual review",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Peak"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "年度峰值"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ピーク"
+          }
+        }
+      }
+    },
+    "Top Agents & Harnesses": {
+      "comment": "Annual review breakdown card title for agents",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Top Agents & Harnesses"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常用 Agent / Harness"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "よく使った Agent / Harness"
+          }
+        }
+      }
+    },
+    "Top Computers": {
+      "comment": "Annual review breakdown card title for machines",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Top Computers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主力设备"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "よく使ったコンピュータ"
+          }
+        }
+      }
+    },
+    "Top Models": {
+      "comment": "Annual review breakdown card title for AI models",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Top Models"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常用模型"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "よく使ったモデル"
+          }
+        }
+      }
+    },
+    "Top Projects": {
+      "comment": "Annual review breakdown card title for projects",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Top Projects"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重点项目"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主なプロジェクト"
+          }
+        }
+      }
+    },
+    "A Letter for %@": {
+      "comment": "Annual review letter stationery section title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Letter for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写给 %@ 年的一封信"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@年のあなたへの手紙"
+          }
+        }
+      }
+    },
+    "Invite Persona to look back across your whole year and write you an honest, personal letter in a fresh conversation.": {
+      "comment": "Annual review letter stationery description",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invite Persona to look back across your whole year and write you an honest, personal letter in a fresh conversation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让 Persona 回顾这一整年里不同状态下的你，在一个全新独立对话里，认真给你写一封属于今年的信。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この一年の歩みを振り返り、新しい会話で Persona からあなたへ率直な手紙を書いてもらいます。"
+          }
+        }
+      }
+    },
+    "Preview or edit letter prompt": {
+      "comment": "Annual review collapsible toggle to inspect or customize the letter prompt",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview or edit letter prompt"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看或微调来信提示词"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手紙のプロンプトを確認・編集"
+          }
+        }
+      }
+    },
+    "Reset to default": {
+      "comment": "Annual review button to restore default letter prompt",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset to default"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复默认"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デフォルトに戻す"
+          }
+        }
+      }
+    },
+    "Ask Persona to Write My %@ Letter": {
+      "comment": "Annual review primary action button to send the annual letter prompt in a new conversation",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask Persona to Write My %@ Letter"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请 Persona 给我写一封 %@ 年的信"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona に %@年の手紙を書いてもらう"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

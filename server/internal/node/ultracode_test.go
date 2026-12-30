@@ -179,7 +179,7 @@ func TestHerdrUltracodeRejectionAndModelChange(t *testing.T) {
 	n, f, home := herdrNode(t)
 	cwd := mkdir(t, filepath.Join(home, "project"))
 	path := writeTranscript(t, home, cwd, sidA, time.Now(), `{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","version":"2.1.318","message":{"model":"sonnet","content":[{"type":"text","text":"Done"}]}}`)
-	n.paths[sidA] = path
+	n.localTranscripts.Paths().SetNow(sidA, path)
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusDone, "w1:p1", "w1:t1", "w1", cwd, ""))
 	plain, ansi := screenFixture(t, "claude-2.1.312-empty-162.txt"), screenFixture(t, "claude-2.1.312-empty-162.ansi")
 	f.setScreens("w1:p1", plain, ansi)
@@ -209,7 +209,7 @@ func TestHerdrUltracodeVersionUsesSessionInsteadOfDefault(t *testing.T) {
 	n, f, home := herdrNode(t)
 	cwd := mkdir(t, filepath.Join(home, "project"))
 	path := writeTranscript(t, home, cwd, sidA, time.Now(), `{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","version":"2.1.283","message":{"model":"opus","content":[{"type":"text","text":"Done"}]}}`)
-	n.paths[sidA] = path
+	n.localTranscripts.Paths().SetNow(sidA, path)
 	n.claudeV.set("2.1.318")
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusDone, "w1:p1", "w1:t1", "w1", cwd, ""))
 	if err := requestUltra(t, n, true); err == nil || !strings.Contains(err.Error(), "升级") {

@@ -30,7 +30,7 @@ func imageSession(t *testing.T, n *Node, home, id string) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, id+".jsonl")
-	n.paths[id] = path
+	n.localTranscripts.Paths().SetNow(id, path)
 	return path
 }
 

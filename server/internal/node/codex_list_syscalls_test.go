@@ -209,7 +209,7 @@ func TestToolLoopOfInUsesPass(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.setPath(id, path)
+	n.localTranscripts.Paths().SetNow(id, path)
 
 	pass := newListRound()
 	statCalls := map[string]int{}

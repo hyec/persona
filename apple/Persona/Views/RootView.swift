@@ -174,6 +174,8 @@ struct RootView: View {
         // Top-level confirmations, send-refusal alerts, and Save-to-Files resumption: isolated in a child view so modal
         // and download-state changes do not invalidate `RootView` (#48751).
         .background { RootModalPresentationDriver() }
+        // Year in Review once-per-year auto-presentation and sheet host, isolated from `RootView` redraws (#50694, P5).
+        .background { AnnualReviewPresentationDriver() }
         .extensionThemes()
         .extensionSystemPresentation()
         // A new style, Theme Color or persona rebuilds the whole tree (tokens are static); the open tab and chat are remembered.

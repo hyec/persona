@@ -2,9 +2,9 @@
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 lane="${1:-all}"
-usage='Usage: scripts/ci/server.sh [all|compile|build|build-compile|build-windows|build-modules|build-smoke|build-samples|build-n1|node|managers|managers-large|other|core-node|core-managers|core-managers-large|core-other]'
+usage='Usage: scripts/ci/server.sh [all|compile|build|build-compile|build-windows|build-tags|build-modules-1|build-modules-2|build-modules-3|build-modules-4|build-modules-5|build-archguard|build-smoke|build-core-sample|build-schedule-sample|build-n1|node|managers|managers-large|other|core-node|core-managers|core-managers-large|core-other]'
 [ "$#" -le 1 ] || { printf '%s\n' "$usage" >&2; exit 2; }
-case "$lane" in all|compile|build|build-compile|build-windows|build-modules|build-smoke|build-samples|build-n1|node|managers|managers-large|other|core-node|core-managers|core-managers-large|core-other) ;; *) printf 'Unknown server lane: %s\n%s\n' "$lane" "$usage" >&2; exit 2 ;; esac
+case "$lane" in all|compile|build|build-compile|build-windows|build-tags|build-modules-1|build-modules-2|build-modules-3|build-modules-4|build-modules-5|build-archguard|build-smoke|build-core-sample|build-schedule-sample|build-n1|node|managers|managers-large|other|core-node|core-managers|core-managers-large|core-other) ;; *) printf 'Unknown server lane: %s\n%s\n' "$lane" "$usage" >&2; exit 2 ;; esac
 # Go's build cache key holds each package's directory unless -trimpath is set: add it, so checkouts and worktrees
 # share compiled packages (#10614). The helper keeps the caller's GOFLAGS; vet clears -ldflags on its command line.
 GOFLAGS=$(sh scripts/test/go_trimpath.sh)
@@ -40,9 +40,9 @@ compile_steps() {
 }
 
 build_tags_steps() {
-  # Build release-tagged programs for the current Go target and darwin/arm64. The tunnel tests exercise
-  # the tailscale.com subset selected by server/build-tags.txt.
-  ci_run 'Server programs with build-tags.txt' 600 bash -c 'cd server && t="$(cat build-tags.txt)" && go build -tags "$t" ./cmd/... && GOOS=darwin GOARCH=arm64 go build -tags "$t" ./cmd/...'
+  # Build release-tagged programs for the current Go target and darwin/arm64 concurrently, then run the tunnel tests
+  # exercising the tailscale.com subset selected by server/build-tags.txt.
+  ci_run 'Server programs with build-tags.txt' 600 bash -ec 'cd server; t="$(cat build-tags.txt)"; go build -tags "$t" ./cmd/... & p1=$!; GOOS=darwin GOARCH=arm64 go build -tags "$t" ./cmd/... & p2=$!; rc=0; wait "$p1" || rc=$?; wait "$p2" || rc=$?; exit "$rc"'
   ci_run 'Tunnel tests with build-tags.txt' 300 bash -c 'cd server && go test -tags "$(cat build-tags.txt)" -count=1 -timeout=4m ./internal/buildtags/... ./internal/tunnel/...'
 }
 
@@ -60,15 +60,18 @@ build_smoke_steps() {
 build_modules_steps() {
   # Each module left out on its own (server/internal/modules/<id>/module.json, so a module that moves is covered with no
   # edit here; a "-" in the id is "_" in its tag): the server builds and the module list passes with bounded concurrency
-  # (CI_SERVER_MODULE_JOBS, default 6 workers x -p 6, ordered output replay, strict failure aggregation). The guards
+  # (CI_SERVER_MODULE_JOBS, default 2 workers x -p 4, ordered output replay, strict failure aggregation). The guards
   # (internal/archguard) pass once, untagged, after the parallel module builds: no tag changes them (#30089).
   ci_run 'Builds without each module' 900 python3 scripts/ci/server-module-builds.py
 }
 
-build_samples_steps() {
+build_core_sample_steps() {
   # The Quick notes sample on a persona_core_only hub with a disposable Postgres: absent, installed (flag, navigation
   # entry, route, stored value), switched off (entry points gone, stored file unchanged), on again and uninstalled.
   ci_run 'Core-only sample extension' 900 python3 scripts/ci/core-sample.py
+}
+
+build_schedule_sample_steps() {
   # The Reminders sample's scheduled jobs and alert categories (#13402): the stretch job runs once per forced
   # occurrence across a blue-green hub switch and a SIGKILL restart with no duplicate run, the durable check retries
   # an interrupted mid-run occurrence at attempt 2 with the same run id, a switched-off category answers muted,
@@ -93,19 +96,33 @@ if [ "$lane" = build-compile ]; then
 fi
 if [ "$lane" = build-windows ]; then
   compile_windows_step
+  exit 0
+fi
+if [ "$lane" = build-tags ]; then
   build_tags_steps
   exit 0
 fi
-if [ "$lane" = build-modules ]; then
-  build_modules_steps
+case "$lane" in
+  build-modules-[1-5])
+    shard_idx="${lane#build-modules-}"
+    ci_run "Builds without each module (${shard_idx}/5)" 900 python3 scripts/ci/server-module-builds.py --shard "${shard_idx}/5" --skip-archguard
+    exit 0
+    ;;
+esac
+if [ "$lane" = build-archguard ]; then
+  ci_run 'Untagged server archguard' 600 python3 scripts/ci/server-module-builds.py --archguard-only
   exit 0
 fi
 if [ "$lane" = build-smoke ]; then
   build_smoke_steps
   exit 0
 fi
-if [ "$lane" = build-samples ]; then
-  build_samples_steps
+if [ "$lane" = build-core-sample ]; then
+  build_core_sample_steps
+  exit 0
+fi
+if [ "$lane" = build-schedule-sample ]; then
+  build_schedule_sample_steps
   exit 0
 fi
 if [ "$lane" = build-n1 ]; then
@@ -117,7 +134,8 @@ if [ "$lane" = all ] || [ "$lane" = build ]; then
   build_tags_steps
   build_smoke_steps
   build_modules_steps
-  build_samples_steps
+  build_core_sample_steps
+  build_schedule_sample_steps
   build_n1_steps
 fi
 if [ "$lane" = build ]; then exit 0; fi

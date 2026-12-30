@@ -210,7 +210,7 @@ func TestCodexAssistantRewindRevertAndRollbackFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			n.mu.Lock()
-			if p.ID() != sid || n.paths[sid] != rollout || n.paths[rawID] != "" {
+			if p.ID() != sid || n.localTranscripts.Paths().Path(sid) != rollout || n.localTranscripts.Paths().Path(rawID) != "" {
 				n.mu.Unlock()
 				t.Fatal("resuming an alternate home lost the public session ID")
 			}
@@ -252,7 +252,7 @@ func TestCodexAssistantRewindRevertAndRollbackFallback(t *testing.T) {
 			}
 			n.mu.Lock()
 			ctxStillSent := len(n.ctxSent[sid]) > 0
-			publicPath, rawPath := n.paths[sid], n.paths[rawID]
+			publicPath, rawPath := n.localTranscripts.Paths().Path(sid), n.localTranscripts.Paths().Path(rawID)
 			n.mu.Unlock()
 			if ctxStillSent {
 				t.Fatal("expected n.ctxSent cleared after codex assistant rewind")

@@ -1109,7 +1109,7 @@ struct SDKTelemetryTests {
         #expect(o["dsn"] == SDKTelemetry.dsn && o["urlSession"] == "app")
         #expect(o["release"]?.hasPrefix("persona-ios@") == true && o["release"]?.contains("+") == true)
         // no screen reports its full display (#36930); the app's helper controllers are no screens
-        #expect(o["fullDisplay"] == "false" && o["swizzleExcludes"] == "MenuIslandController,PromptLine,TabBarHider")
+        #expect(o["fullDisplay"] == "false" && o["swizzleExcludes"] == "MenuIslandController,PhoneCaptureMarkController,PromptLine,TabBarHider")
         for off in ["sendDefaultPii", "attachScreenshot", "attachViewHierarchy", "propagateTraceparent", "memoryIntrospection", "logs"] {
             #expect(o[off] == "false", "\(off)")
         }

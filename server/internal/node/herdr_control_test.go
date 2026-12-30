@@ -393,7 +393,7 @@ func TestHerdrResumeWithoutTranscriptDropsTaskInstructionsAndKeepsSpaceFolder(t 
 			if tc.refusalOnly {
 				path := writePruneFile(t, refusalTurnLines("one"))
 				n.mu.Lock()
-				n.paths[run] = path
+				n.localTranscripts.Paths().SetNow(run, path)
 				n.mu.Unlock()
 			}
 			f.reply("workspace.list", map[string]any{"workspaces": []any{}})

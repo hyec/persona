@@ -28,7 +28,7 @@ func handTypedSession(t *testing.T, name string, screen string) (n *Node, f *fak
 	project := mkdir(t, filepath.Join(profile, "projects", nodeassistant.W122GuestClaudeProjectName(cwd)))
 	path := filepath.Join(project, startID+".jsonl")
 	writeFile(t, path, strings.ReplaceAll(strings.Replace(forkLines, `"uuid":"u1"`, `"uuid":"u1","cwd":`+strconv.Quote(cwd), 1), `"S"`, strconv.Quote(startID)))
-	n.setPath(startID, path)
+	n.localTranscripts.Paths().SetNow(startID, path)
 	n.claudeV.set("2.1.320")
 	writeFile(t, filepath.Join(n.hooksPlugin("claude"), "hooks", "hooks.json"), `{"hooks":{}}`)
 	seedLiveAgent(n, startID, host.Agent{Agent: "claude", AgentStatus: proto.StatusDone, PaneID: "w1:p1", Cwd: cwd})

@@ -171,7 +171,7 @@ func TestRequestedModelFollowsAConfirmedTerminalSwitch(t *testing.T) {
 	n, f, home := herdrNode(t)
 	cwd := mkdir(t, filepath.Join(home, "project"))
 	path := writeTranscript(t, home, cwd, sidA, time.Now(), `{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"model":"launch-model","content":[{"type":"text","text":"Done"}]}}`)
-	n.paths[sidA] = path
+	n.localTranscripts.Paths().SetNow(sidA, path)
 	n.state.put(sidA, sessionState{Launcher: "claude", Model: "launch-model", ModelFingerprint: "fp-config", Cwd: cwd})
 	n.hooks = newHookTurns()
 	n.hooks.Agent(sidA, os.Getpid(), procStartMark(os.Getpid()), time.Now()) // this test process is the running claude

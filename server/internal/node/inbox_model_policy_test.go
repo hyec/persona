@@ -441,7 +441,7 @@ func inboxResumeTranscript(t *testing.T, n *Node, id string) {
 	if err := os.WriteFile(path, []byte(`{"type":"user","permissionMode":"plan","message":{"role":"user","content":"Earlier investigation"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.setPath(id, path)
+	n.localTranscripts.Paths().SetNow(id, path)
 }
 
 // A stopped handling chat applies the current AI-twin setting when its next message resumes it. Plan and unknown

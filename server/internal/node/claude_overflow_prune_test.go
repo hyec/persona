@@ -20,14 +20,14 @@ import (
 func TestOverflowHealClearsTheCaches(t *testing.T) {
 	n := assistantNode(t)
 	path := writePruneFile(t, overflowTurnLines("one", "first", overflowFixtureText, false))
-	n.paths[pruneID] = path
+	n.localTranscripts.Paths().SetNow(pruneID, path)
 	n.metas[path] = quickMeta{}
 	pruned, hasClean := n.healClaudeContextOverflowTranscript(pruneID)
 	if !pruned || hasClean {
 		t.Fatalf("pruned=%v hasClean=%v", pruned, hasClean)
 	}
 	n.mu.Lock()
-	_, hasPath := n.paths[pruneID]
+	_, _, _, hasPath := n.localTranscripts.Paths().Get(pruneID)
 	_, hasMeta := n.metas[path]
 	n.mu.Unlock()
 	if hasPath || hasMeta {
@@ -46,7 +46,7 @@ func TestOverflowHealClearsTheCaches(t *testing.T) {
 func TestOverflowHealSkipsSessionOpenElsewhere(t *testing.T) {
 	n, _, home := herdrNode(t)
 	path := writePruneFile(t, append(cleanTurn("one"), overflowTurnLines("x", "req", overflowFixtureText, true)...))
-	n.paths[pruneID] = path
+	n.localTranscripts.Paths().SetNow(pruneID, path)
 	n.metas[path] = quickMeta{}
 	writeClaudeSession(t, home, os.Getpid(), pruneID, "sdk-cli") // this test process is alive
 	before := readPruneFile(t, path)
@@ -86,7 +86,7 @@ func TestAssistantCompactWarmOverflowHealsAndColdStarts(t *testing.T) {
 	}
 	original := readPruneFile(t, path)
 	f.n.mu.Lock()
-	f.n.paths[id] = path
+	f.n.localTranscripts.Paths().SetNow(id, path)
 	f.n.metas[path] = quickMeta{}
 	f.n.ctxSent = map[string]map[string]string{id: {"persona-context": "seen"}}
 	f.n.mu.Unlock()
@@ -168,7 +168,7 @@ func TestAssistantCompactWarmOverflowExternalClaudeElsewhereSkipsKill(t *testing
 	}
 	before := readPruneFile(t, path)
 	f.n.mu.Lock()
-	f.n.paths[id] = path
+	f.n.localTranscripts.Paths().SetNow(id, path)
 	f.n.metas[path] = quickMeta{}
 	f.n.mu.Unlock()
 
@@ -212,7 +212,7 @@ func TestAssistantCompactWarmOverflowWithTasksKeepsProcess(t *testing.T) {
 	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Stdin: in}, agentexec.ProcessRun{Tasks: []string{"tail -f deploy.log"}}, modelExecution{})
 	n.processes.Register(id, "", p)
 	path := writePruneFile(t, append(cleanTurn("one"), overflowTurnLines("x", "req", overflowFixtureText, false)...))
-	n.paths[id] = path
+	n.localTranscripts.Paths().SetNow(id, path)
 	before := readPruneFile(t, path)
 
 	if err := n.assistantCompact(context.Background(), id, true); err != nil {
@@ -246,7 +246,7 @@ func TestAssistantCompactWarmOverflowNonClaudeUnaffected(t *testing.T) {
 	p := testProc(agentexec.ProcessStart{ID: id, Agent: "codex", Cwd: t.TempDir(), Stdin: in})
 	n.processes.Register(id, "", p)
 	path := writePruneFile(t, append(cleanTurn("one"), overflowTurnLines("x", "req", overflowFixtureText, false)...))
-	n.paths[id] = path
+	n.localTranscripts.Paths().SetNow(id, path)
 	before := readPruneFile(t, path)
 
 	if err := n.assistantCompact(context.Background(), id, false); err != nil {
@@ -277,7 +277,7 @@ func TestAssistantCompactFirstTurnOverflowSettlesDone(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := readPruneFile(t, path)
-	n.paths[id] = path
+	n.localTranscripts.Paths().SetNow(id, path)
 	n.metas[path] = quickMeta{}
 	n.ctxSent = map[string]map[string]string{id: {"persona-context": "seen"}}
 	n.state.put(id, sessionState{
@@ -389,7 +389,7 @@ func TestAssistantCompactWarmOverflowQueuedMessageNotKilled(t *testing.T) {
 	queued := holdsInput(t, p, true, agentexec.ProcessInput{Text: "the message already delivered to Claude"})
 	n.processes.Register(id, "", p)
 	path := writePruneFile(t, append(cleanTurn("one"), overflowTurnLines("x", "req", overflowFixtureText, true)...))
-	n.paths[id] = path
+	n.localTranscripts.Paths().SetNow(id, path)
 	before := readPruneFile(t, path)
 
 	if err := n.assistantCompact(context.Background(), id, true); err != nil {

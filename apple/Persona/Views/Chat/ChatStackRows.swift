@@ -325,11 +325,11 @@ enum ChatStackRow: Identifiable {
         case .line(let line):
             switch line.content {
             case .row(.assistant(let item)):
-                return assistantStyle || !(item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                return assistantStyle || VisibleText.any(item.text) // every row, on each visibility change: no copy of its text
             case .answerPart:
                 return true
             case .row(.user(let item)):
-                return !line.hidesPrompt && !(item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                return !line.hidesPrompt && VisibleText.any(item.text)
             case .row(.recap), .row(.page):
                 return true
             case .row(.image(let item)):

@@ -288,7 +288,7 @@ func TestStoppedAssistantConversationStaysPut(t *testing.T) {
 	}
 	path := writeDrift(t, home, sidA, assistant, skill)
 	n.mu.Lock()
-	n.paths[sidA] = path
+	n.localTranscripts.Paths().SetNow(sidA, path)
 	n.processes.Register(sidA, "", testProc(agentexec.ProcessStart{ID: sidA, Cwd: assistant, Agent: "claude"}))
 	n.mu.Unlock()
 	row := func() proto.Session {

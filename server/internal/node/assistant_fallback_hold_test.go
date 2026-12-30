@@ -187,7 +187,7 @@ func TestAssistantGatewayQuotaKeepsTheResetWait(t *testing.T) {
 	if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.paths[id] = path
+	n.localTranscripts.Paths().SetNow(id, path)
 	if kinds := n.claudeResultKinds(id); assistantRecoverable(true, gateway, kinds) {
 		t.Fatalf("the gateway quota started local recovery: kinds %v", kinds)
 	}

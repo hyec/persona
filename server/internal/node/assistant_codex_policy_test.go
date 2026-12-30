@@ -164,7 +164,7 @@ func TestCodexUnsetPermissionsDeferToLauncher(t *testing.T) {
 		if err := os.WriteFile(rollout, history, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		n.paths[testThread] = rollout
+		n.localTranscripts.Paths().SetNow(testThread, rollout)
 		n.state.put(testThread, sessionState{Launcher: "cx_test", Cwd: cwd})
 		n.processes.Register(testThread, "", p)
 		if mode, _ := n.modesOf(testThread); mode != "auto" {
@@ -197,7 +197,7 @@ func TestCodexPersistedModeSurvivesRestartAndAppliesNextTurn(t *testing.T) {
 	if err := os.WriteFile(rollout, history, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.paths[testThread] = rollout
+	n.localTranscripts.Paths().SetNow(testThread, rollout)
 	const other = "11111111-2222-3333-4444-555555555555"
 	initial := sessionState{Launcher: "cx_test", Cwd: cwd, AppMode: "default", IsMain: true, StartedAt: time.Now().UTC()}
 	n.state.put(testThread, initial)

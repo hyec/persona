@@ -22,10 +22,12 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/hub/clientop"
+	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/hub/routeowner"
+	"github.com/nwverse/persona/server/internal/hub/transcripttext"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -57,10 +59,11 @@ type assistantState struct {
 	toolsFresh bool
 
 	helloMu       sync.Mutex
-	lastHello     string      // the hello answer it last got (manager.hello, manager.updated), as JSON
-	updating      atomic.Bool // a manager.updated check is on its way
-	skipTaskDelay atomic.Bool // tests: settle tasks immediately for this hub's assistant
-
+	lastHello     string                 // the hello answer it last got (manager.hello, manager.updated), as JSON
+	updating      atomic.Bool            // a manager.updated check is on its way
+	skipTaskDelay atomic.Bool            // tests: settle tasks immediately for this hub's assistant
+	replyNotices  transcripttext.Notices // what the managers' feeds said of placeholders' recovery notices (http.go)
+	tasks         federation.Validators  // which manager answers each merged task list was built from (task_reads.go)
 }
 
 // authorizeProjectTodo asks the managers whose ptc_ credential tok is (httpauth/ptc.go); the verdict's manager decides.

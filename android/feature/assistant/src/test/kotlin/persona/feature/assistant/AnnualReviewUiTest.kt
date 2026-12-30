@@ -2,6 +2,7 @@ package persona.feature.assistant
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -129,13 +131,20 @@ class AnnualReviewUiTest {
             click(Offset(width * (2.5f / 12f), centerY))
         }
         rule.onNodeWithTag("annual-review-month-3").assertIsSelected()
+        val selectSixth = rule.onNodeWithTag("annual-review-month-6")
+            .fetchSemanticsNode()
+            .config[SemanticsActions.CustomActions]
+            .first()
+        rule.runOnIdle { assertTrue(selectSixth.action()) }
+        rule.onNodeWithTag("annual-review-month-6").assertIsSelected()
 
         rule.onNodeWithTag("annual-review-list").performScrollToNode(hasTestTag("annual-review-letter-card"))
         rule.onNodeWithTag("annual-review-prompt-toggle").performClick()
         rule.onNodeWithTag("annual-review-prompt-field").assertExists()
 
+        rule.onNodeWithTag("annual-review-list").performScrollToKey("bottom-inset")
         rule.onNodeWithTag("annual-review-send-letter").performClick()
-        rule.waitForIdle()
+        rule.waitUntil(5_000) { sentPrompt != null }
         assertTrue(sentPrompt.orEmpty().contains("2026"))
         assertEquals(rule.activity.getString(R.string.assistant_annual_review_letter_prompt, 2026), sentPrompt)
     }

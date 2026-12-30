@@ -282,7 +282,7 @@ func TestAssistantAsidePreservesModeEffortLauncherAndCwd(t *testing.T) {
 			t.Fatal(err)
 		}
 		n.mu.Lock()
-		n.paths[id] = rollout
+		n.localTranscripts.Paths().SetNow(id, rollout)
 		n.mu.Unlock()
 		n.state.put(id, sessionState{
 			Cwd:         "/work/codex",

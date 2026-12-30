@@ -10,11 +10,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/pushcrypto"
 	"github.com/nwverse/persona/server/internal/relay"
+	"github.com/nwverse/persona/server/internal/relayproto"
 )
 
 // relayAPNs is APNs behind a real relay.Server.
@@ -48,18 +51,36 @@ func (f *relayAPNs) Send(_ context.Context, r apns.Request) (apns.Result, error)
 
 func (f *relayAPNs) wait(t *testing.T, n int) []apns.Request {
 	t.Helper()
-	for range 300 {
+	var out []apns.Request
+	waitUntil(t, fmt.Sprintf("want %d pushes at the relay's APNs", n), func() bool {
 		f.mu.Lock()
+		defer f.mu.Unlock()
 		if len(f.got) >= n {
-			out := append([]apns.Request(nil), f.got...)
-			f.mu.Unlock()
-			return out
+			out = append([]apns.Request(nil), f.got...)
+			return true
 		}
-		f.mu.Unlock()
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("want %d pushes at the relay's APNs, got %d", n, len(f.got))
-	return nil
+		return false
+	})
+	return out
+}
+
+func attachDirectAPNs(t *testing.T, h *Hub, topic string, handler http.Handler) {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	requireNoError(t, err)
+	h.push.direct = apns.NewWithKey(apnsConfig{KeyID: "K", TeamID: "T", Topic: topic}, key)
+	h.push.direct.Base = srv.URL
+}
+
+func openSealed(t *testing.T, priv *ecdh.PrivateKey, sealed []byte) map[string]any {
+	t.Helper()
+	plain, err := pushcrypto.Open(priv, sealed)
+	requireNoError(t, err)
+	var p map[string]any
+	_ = json.Unmarshal(plain, &p)
+	return p
 }
 
 // relayHub: a hub without apns.json and a phone registered with a relay (as the app does: its grant, its key).
@@ -72,26 +93,19 @@ func relayHub(t *testing.T) (*Hub, *relayAPNs, *ecdh.PrivateKey) {
 func relayHubVia(t *testing.T, front func(http.Handler) http.Handler) (*Hub, *relayAPNs, *ecdh.PrivateKey) {
 	t.Helper()
 	h := newTestHub(t)
-	if h.push.direct != nil {
-		t.Fatal("test hub has an APNs key")
-	}
+	requireEqual(t, h.push.direct == nil, true, "test hub has an APNs key")
 	f := &relayAPNs{}
 	rs, err := relay.New(relay.Config{Topics: []string{"app.example"}}, f, bytes.Repeat([]byte{3}, 32), t.Logf)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	var handler http.Handler = rs.Handler()
 	if front != nil {
 		handler = front(handler)
 	}
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	// The phone registers with the relay itself.
 	resp, err := srv.Client().Post(srv.URL+"/relay/v1/register", "application/json",
 		strings.NewReader(`{"apns_token":"a1b2c3d4e5f60718a1b2c3d4e5f60718","env":"sandbox","topic":"app.example"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	var reg struct{ Grant string }
 	_ = json.NewDecoder(resp.Body).Decode(&reg)
 	resp.Body.Close()
@@ -105,74 +119,45 @@ func relayHubVia(t *testing.T, front func(http.Handler) http.Handler) (*Hub, *re
 func opened(t *testing.T, priv *ecdh.PrivateKey, r apns.Request) map[string]any {
 	t.Helper()
 	var env map[string]any
-	if err := json.Unmarshal(r.Body, &env); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, json.Unmarshal(r.Body, &env))
 	sealed, _ := base64.StdEncoding.DecodeString(env["e"].(string))
-	plain, err := pushcrypto.Open(priv, sealed)
-	if err != nil {
-		t.Fatalf("phone cannot open: %v", err)
-	}
-	var p map[string]any
-	_ = json.Unmarshal(plain, &p)
-	return p
+	return openSealed(t, priv, sealed)
 }
 
 func TestRelayInteractionIsSealed(t *testing.T) {
 	h, f, priv := relayHub(t)
-	if !h.push.ready() {
-		t.Fatal("not ready with a relayed phone")
-	}
+	requireEqual(t, h.push.ready(), true, "not ready with a relayed phone")
 	ix := proto.Interaction{ID: "ix_secret", Kind: proto.IxPermission, MachineID: "m1", SessionID: "sess_secret", SessionTitle: "重构支付", Summary: "Bash: rm -rf build"}
 	h.push.notifyInteraction(ix, "笔记本")
 	r := f.wait(t, 1)[0]
-	if r.PushType != "alert" || r.Token != "a1b2c3d4e5f60718a1b2c3d4e5f60718" || r.Env != "sandbox" {
-		t.Fatalf("request %+v", r)
-	}
+	requireEqual(t, r.PushType == "alert" && r.Token == "a1b2c3d4e5f60718a1b2c3d4e5f60718" && r.Env == "sandbox", true, "request")
 	// Ids with "_", which base64 never has: "s1" turned up by chance in the ciphertext about one run in five.
 	for _, leak := range []string{"重构支付", "rm -rf", "笔记本", "ix_secret", "授权", "INTERACTION", "sess_secret"} {
-		if bytes.Contains(r.Body, []byte(leak)) || strings.Contains(r.CollapseID, leak) {
-			t.Fatalf("relay saw %q: %s", leak, r.Body)
-		}
+		requireEqual(t, bytes.Contains(r.Body, []byte(leak)) || strings.Contains(r.CollapseID, leak), false, "relay leak "+leak)
 	}
-	if r.CollapseID == "" || r.CollapseID == "ix_secret" {
-		t.Fatalf("collapse id %q", r.CollapseID)
-	}
+	requireEqual(t, r.CollapseID != "" && r.CollapseID != "ix_secret", true, "collapse id")
 	p := opened(t, priv, r)
 	aps := p["aps"].(map[string]any)
 	alert := aps["alert"].(map[string]any)
-	if alert["body"] != "Bash: rm -rf build" || aps["category"] != "INTERACTION_PERMISSION" || p["interaction_id"] != "ix_secret" || p["session_id"] != "sess_secret" {
-		t.Fatalf("opened %v", p)
-	}
-	if iat, _ := p["iat"].(float64); time.Since(time.Unix(int64(iat), 0)) > time.Minute {
-		t.Fatalf("iat %v", p["iat"])
-	}
-	// Which hub sent it (its group, for an app paired with several): inside the sealed payload, not before the relay.
-	if p["hub_id"] != h.hubID() || bytes.Contains(r.Body, []byte(h.hubID())) {
-		t.Fatalf("hub_id %v in %v", p["hub_id"], p)
-	}
+	requireEqual(t, alert["body"] == "Bash: rm -rf build" && aps["category"] == "INTERACTION_PERMISSION" && p["interaction_id"] == "ix_secret" && p["session_id"] == "sess_secret", true, "opened")
+	iat, _ := p["iat"].(float64)
+	requireEqual(t, time.Since(time.Unix(int64(iat), 0)) <= time.Minute, true, "iat")
+	requireEqual(t, p["hub_id"] == h.hubID() && !bytes.Contains(r.Body, []byte(h.hubID())), true, "hub_id sealed")
 }
 
 func TestRelayDoneAndWake(t *testing.T) {
 	h, f, priv := relayHub(t)
 	h.push.notifyDone("m1", "笔记本", "s1", "重构支付", "改好了", nil)
-	// A reason with "_", which base64 never has: "tool" turned up by chance in the ciphertext.
 	h.push.wakeDevices("tool_call", map[string]bool{"phone": true})
-	got := f.wait(t, 2)
 	byType := map[string]apns.Request{}
-	for _, r := range got {
+	for _, r := range f.wait(t, 2) {
 		byType[r.PushType] = r
 	}
-	if p := opened(t, priv, byType["alert"]); p["aps"].(map[string]any)["alert"].(map[string]any)["body"] != "改好了" {
-		t.Fatalf("done %v", p)
-	}
+	requireEqual(t, opened(t, priv, byType["alert"])["aps"].(map[string]any)["alert"].(map[string]any)["body"], "改好了", "done")
 	bg := byType["background"]
-	if bg.Priority != "5" || bytes.Contains(bg.Body, []byte("tool_call")) {
-		t.Fatalf("wake %+v %s", bg, bg.Body)
-	}
-	if p := opened(t, priv, bg); p["jarvis_wake"] != nil || p["persona_wake"] != "tool_call" || p["aps"].(map[string]any)["content-available"] != float64(1) {
-		t.Fatalf("wake %v", p)
-	}
+	requireEqual(t, bg.Priority == "5" && !bytes.Contains(bg.Body, []byte("tool_call")), true, "wake")
+	p := opened(t, priv, bg)
+	requireEqual(t, p["jarvis_wake"] == nil && p["persona_wake"] == "tool_call" && p["aps"].(map[string]any)["content-available"] == float64(1), true, "wake payload")
 }
 
 func TestRelayLiveActivity(t *testing.T) {
@@ -181,9 +166,7 @@ func TestRelayLiveActivity(t *testing.T) {
 	h.live.update("phone", func(v *db.LiveActivity) { v.PushToStartToken = "abcdef0123456789abcdef0123456789" })
 	h.live.flush(FleetState{Phase: "working", Working: 1, Items: []FleetItem{{ID: "m/a", Title: "api", Kind: "working"}}}, false, false)
 	r := f.wait(t, 1)[0]
-	if r.PushType != "liveactivity" || r.Token != "abcdef0123456789abcdef0123456789" || !bytes.Contains(r.Body, []byte(`"event":"start"`)) {
-		t.Fatalf("live activity %+v %s", r, r.Body)
-	}
+	requireEqual(t, r.PushType == "liveactivity" && r.Token == "abcdef0123456789abcdef0123456789" && bytes.Contains(r.Body, []byte(`"event":"start"`)), true, "live activity")
 }
 
 func TestRelayGoneForgetsDevice(t *testing.T) {
@@ -191,13 +174,10 @@ func TestRelayGoneForgetsDevice(t *testing.T) {
 	f.gone = true
 	h.push.notifyDone("m1", "笔记本", "s1", "t", "x", nil)
 	f.wait(t, 1)
-	for range 200 {
-		if _, ok := h.push.device("phone"); !ok {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("device kept after the relay said its token is gone")
+	waitUntil(t, "device kept after the relay said its token is gone", func() bool {
+		_, ok := h.push.device("phone")
+		return !ok
+	})
 }
 
 // heldPush holds every push that reaches next until release is closed; arrived gets one value per push held.
@@ -241,28 +221,25 @@ type deviceRows struct {
 
 func (s *deviceRows) UpsertDevice(_ context.Context, d db.Device) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.rows[d.DeviceID] = d
+	s.mu.Unlock()
 	return nil
 }
-
 func (s *deviceRows) SetDevicePrefs(_ context.Context, id, _ string, prefs json.RawMessage) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	d := s.rows[id]
 	d.DeviceID, d.Prefs = id, prefs
 	s.rows[id] = d
+	s.mu.Unlock()
 	return nil
 }
-
 func (s *deviceRows) DeleteDevice(_ context.Context, id string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	delete(s.rows, id)
 	s.deletes++
+	s.mu.Unlock()
 	return nil
 }
-
 func (s *deviceRows) row(id string) (db.Device, bool, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -270,32 +247,28 @@ func (s *deviceRows) row(id string) (db.Device, bool, int) {
 	return d, ok, s.deletes
 }
 
-// lockDetailsOn: the default settings with one changed, to see they survive.
-func lockDetailsOn() NotifyPrefs {
-	p := defaultPrefs()
-	p.LockDetails = true
-	return p
+func capturePushLogs(p *Pusher) (*sync.Mutex, *[]string) {
+	var mu sync.Mutex
+	var logs []string
+	p.logf = func(format string, a ...any) { mu.Lock(); logs = append(logs, fmt.Sprintf(format, a...)); mu.Unlock() }
+	return &mu, &logs
 }
+
+// lockDetailsOn: the default settings with one changed, to see they survive.
+func lockDetailsOn() NotifyPrefs { p := defaultPrefs(); p.LockDetails = true; return p }
 
 // waitGoneHandled waits until the pusher has acted on a gone answer: it logged that it kept the device, or the
 // device is no longer there.
 func waitGoneHandled(t *testing.T, p *Pusher, mu *sync.Mutex, logs *[]string) {
 	t.Helper()
-	for range 500 {
+	waitUntil(t, "the gone answer was never handled", func() bool {
 		if _, ok := p.device("phone"); !ok {
-			return
+			return true
 		}
 		mu.Lock()
-		for _, l := range *logs {
-			if strings.Contains(l, "its old token is gone; kept") {
-				mu.Unlock()
-				return
-			}
-		}
-		mu.Unlock()
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("the gone answer was never handled")
+		defer mu.Unlock()
+		return strings.Contains(strings.Join(*logs, "\n"), "its old token is gone; kept")
+	})
 }
 
 // assertKeptNewToken: the late gone for the old token left the device that registered newTok, in memory and in the
@@ -303,16 +276,10 @@ func waitGoneHandled(t *testing.T, p *Pusher, mu *sync.Mutex, logs *[]string) {
 func assertKeptNewToken(t *testing.T, p *Pusher, rows *deviceRows, newTok string) {
 	t.Helper()
 	d, ok := p.device("phone")
-	if !ok || d.APNSToken != newTok {
-		t.Fatalf("device after the old token's gone: %+v (kept %v)", d, ok)
-	}
-	if !devicePrefs(d.Prefs).LockDetails {
-		t.Fatalf("settings lost: %s", d.Prefs)
-	}
+	requireEqual(t, ok && d.APNSToken == newTok, true, "device kept with new token")
+	requireEqual(t, devicePrefs(d.Prefs).LockDetails, true, "settings kept")
 	row, ok, deletes := rows.row("phone")
-	if !ok || row.APNSToken != newTok || deletes != 0 {
-		t.Fatalf("store row %+v kept %v, %d deletes", row, ok, deletes)
-	}
+	requireEqual(t, ok && row.APNSToken == newTok && deletes == 0, true, "store row kept")
 }
 
 // A relay that says the old token is gone after the app registered a new one does not delete the new registration.
@@ -321,29 +288,18 @@ func TestRelayLateGoneKeepsReregisteredDevice(t *testing.T) {
 	h, f, _ := relayHubVia(t, hp.front("/v1/push"))
 	f.gone = true
 	rows := &deviceRows{rows: map[string]db.Device{}}
-	var logMu sync.Mutex
-	var logs []string
-	h.push.logf = func(format string, a ...any) {
-		logMu.Lock()
-		logs = append(logs, fmt.Sprintf(format, a...))
-		logMu.Unlock()
-	}
+	logMu, logs := capturePushLogs(h.push)
 	h.push.store = rows
-	if err := h.push.setPrefs("phone", lockDetailsOn()); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, h.push.setPrefs("phone", lockDetailsOn()))
 	old, _ := h.push.device("phone")
 	h.push.notifyDone("m1", "笔记本", "s1", "t", "x", nil)
 	hp.waitArrived(t)
-
 	renewed := old
-	renewed.APNSToken = "b2c3d4e5f60718a9b2c3d4e5f60718a9"
-	renewed.Prefs = nil // registration carries the token, not the settings
+	renewed.APNSToken, renewed.Prefs = "b2c3d4e5f60718a9b2c3d4e5f60718a9", nil
 	h.push.register(renewed)
 	close(hp.release)
-
 	f.wait(t, 1)
-	waitGoneHandled(t, h.push, &logMu, &logs)
+	waitGoneHandled(t, h.push, logMu, logs)
 	assertKeptNewToken(t, h.push, rows, renewed.APNSToken)
 }
 
@@ -352,51 +308,31 @@ func TestDirectLateGoneKeepsReregisteredDevice(t *testing.T) {
 	h := newTestHub(t)
 	hp := newHeldPush()
 	direct := &fakeAPNs{gone: map[string]bool{"oldtok": true}}
-	srv := httptest.NewServer(hp.front("/3/device/")(direct))
-	t.Cleanup(srv.Close)
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	h.push.direct = apns.NewWithKey(apnsConfig{KeyID: "K", TeamID: "T", Topic: "app.example"}, key)
-	h.push.direct.Base = srv.URL
+	attachDirectAPNs(t, h, "app.example", hp.front("/3/device/")(direct))
 	rows := &deviceRows{rows: map[string]db.Device{}}
-	var logMu sync.Mutex
-	var logs []string
-	h.push.logf = func(format string, a ...any) {
-		logMu.Lock()
-		logs = append(logs, fmt.Sprintf(format, a...))
-		logMu.Unlock()
-	}
+	logMu, logs := capturePushLogs(h.push)
 	h.push.store = rows
 	h.push.register(Device{DeviceID: "phone", Name: "phone", APNSToken: "oldtok", Topic: "app.example"})
-	if err := h.push.setPrefs("phone", lockDetailsOn()); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, h.push.setPrefs("phone", lockDetailsOn()))
 	h.push.notifyDone("m1", "笔记本", "s1", "t", "x", nil)
 	hp.waitArrived(t)
 	h.push.register(Device{DeviceID: "phone", Name: "phone", APNSToken: "newtok", Topic: "app.example"})
 	close(hp.release)
-
-	if c := direct.calls(t, 1); c[0].Token != "oldtok" {
-		t.Fatalf("pushed to %q", c[0].Token)
-	}
-	waitGoneHandled(t, h.push, &logMu, &logs)
+	requireEqual(t, direct.calls(t, 1)[0].Token, "oldtok", "pushed token")
+	waitGoneHandled(t, h.push, logMu, logs)
 	assertKeptNewToken(t, h.push, rows, "newtok")
-
 	// A 410 for the token the device still has drops it, from the store too.
 	direct.mu.Lock()
 	direct.gone["newtok"] = true
 	direct.mu.Unlock()
 	h.push.notifyDone("m1", "笔记本", "s1", "t", "x", nil)
 	hp.waitArrived(t)
-	for range 300 {
-		if _, ok := h.push.device("phone"); !ok {
-			if _, kept, _ := rows.row("phone"); kept {
-				t.Fatal("store row kept after APNs said the current token is gone")
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("device kept after APNs said its current token is gone")
+	waitUntil(t, "device kept after APNs said its current token is gone", func() bool {
+		_, ok := h.push.device("phone")
+		return !ok
+	})
+	_, kept, _ := rows.row("phone")
+	requireEqual(t, kept, false, "store row kept after APNs said current token is gone")
 }
 
 // flakyRelay stands in front of the relay and fails the first pushes as told: 0 drops the connection unanswered (what a
@@ -457,15 +393,13 @@ func (f *flakyRelay) seen() (int, []string) {
 // waitLog waits for a pusher log line that contains want and returns the log so far.
 func (f *flakyRelay) waitLog(t *testing.T, want string) []string {
 	t.Helper()
-	for range 300 {
-		if _, logs := f.seen(); strings.Contains(strings.Join(logs, "\n"), want) {
-			return logs
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	_, logs := f.seen()
-	t.Fatalf("no log line with %q in %q", want, logs)
-	return nil
+	var got []string
+	waitUntil(t, fmt.Sprintf("no log line with %q", want), func() bool {
+		_, logs := f.seen()
+		got = logs
+		return strings.Contains(strings.Join(logs, "\n"), want)
+	})
+	return got
 }
 
 // A dropped connection to the relay used to lose the push (#2150): it is tried again and arrives.
@@ -473,13 +407,10 @@ func TestRelayTriesAPushAgainAfterTheNetworkDroppedIt(t *testing.T) {
 	fr := &flakyRelay{fail: []int{0, 0}}
 	h, f, priv := fr.hub(t)
 	h.push.notifyDone("m1", "笔记本", "s1", "重构支付", "改好了", nil)
-	if p := opened(t, priv, f.wait(t, 1)[0]); p["aps"].(map[string]any)["alert"].(map[string]any)["body"] != "改好了" {
-		t.Fatalf("opened %v", p)
-	}
+	requireEqual(t, opened(t, priv, f.wait(t, 1)[0])["aps"].(map[string]any)["alert"].(map[string]any)["body"], "改好了", "body")
 	fr.waitLog(t, "alert push went through on try 3")
-	if tries, _ := fr.seen(); tries != 3 {
-		t.Fatalf("tries = %d, want 3", tries)
-	}
+	tries, _ := fr.seen()
+	requireEqual(t, tries, 3, "tries")
 }
 
 func TestRelayTriesALiveActivityAgainWhenTheRelayIsBusy(t *testing.T) {
@@ -488,12 +419,9 @@ func TestRelayTriesALiveActivityAgainWhenTheRelayIsBusy(t *testing.T) {
 	h.store = newFleetStartStore() // push-to-start requires durable authorization, even in a transport test
 	h.live.update("phone", func(v *db.LiveActivity) { v.PushToStartToken = "abcdef0123456789abcdef0123456789" })
 	h.live.flush(FleetState{Phase: "working", Working: 1, Items: []FleetItem{{ID: "m/a", Title: "api", Kind: "working"}}}, false, false)
-	if r := f.wait(t, 1)[0]; r.PushType != "liveactivity" {
-		t.Fatalf("push %+v", r)
-	}
-	if tries, _ := fr.seen(); tries != 2 {
-		t.Fatalf("tries = %d, want 2", tries)
-	}
+	requireEqual(t, f.wait(t, 1)[0].PushType, "liveactivity", "push type")
+	tries, _ := fr.seen()
+	requireEqual(t, tries, 2, "tries")
 }
 
 // Every try failing, the push is given up after the waits, and the log says how many tries it had.
@@ -505,9 +433,9 @@ func TestRelayGivesUpAfterItsTries(t *testing.T) {
 	f.mu.Lock()
 	pushes := len(f.got)
 	f.mu.Unlock()
-	if tries, _ := fr.seen(); tries != 3 || pushes != 0 {
-		t.Fatalf("tries = %d, pushes = %d; want 3 and none", tries, pushes)
-	}
+	tries, _ := fr.seen()
+	requireEqual(t, tries, 3, "tries")
+	requireEqual(t, pushes, 0, "pushes")
 }
 
 // A refusal is the relay's answer: tried once, not again.
@@ -517,9 +445,9 @@ func TestRelayDoesNotTryARefusalAgain(t *testing.T) {
 	h.push.notifyDone("m1", "笔记本", "s1", "t", "x", nil)
 	logs := fr.waitLog(t, "relay phone: 400")
 	time.Sleep(20 * time.Millisecond) // a retry would come after a millisecond
-	if tries, _ := fr.seen(); tries != 1 || strings.Contains(strings.Join(logs, "\n"), "tries") {
-		t.Fatalf("tries = %d, log %q; want one try", tries, logs)
-	}
+	tries, _ := fr.seen()
+	requireEqual(t, tries, 1, "tries")
+	requireEqual(t, strings.Contains(strings.Join(logs, "\n"), "tries"), false, "unexpected retry log")
 }
 
 // APNs' permanent rejection behind the relay is tried once and logged with APNs' reason; its trouble that may pass is
@@ -556,56 +484,35 @@ func TestRelayNeedsAKey(t *testing.T) {
 	d, _ := h.push.device("phone")
 	d.PushKey = ""
 	h.push.register(d)
-	if h.push.ready() {
-		t.Fatal("ready without a key")
-	}
+	requireEqual(t, h.push.ready(), false, "ready without a key")
 	h.push.notifyDone("m1", "笔记本", "s1", "t", "x", nil)
 	d.PushKey = "bm90IGEga2V5" // garbage
 	h.push.register(d)
 	h.push.notifyDone("m1", "笔记本", "s1", "t", "x", nil)
 	time.Sleep(200 * time.Millisecond)
-	if len(f.got) != 0 {
-		t.Fatalf("pushed %d", len(f.got))
-	}
-	// A key that does not parse: the route says the push failed, not that the relay works.
-	if r, _ := h.push.routeOfID("phone"); r.Route != pushRelay || r.Reason != pushFailed || !strings.HasPrefix(r.Detail, "seal: ") {
-		t.Fatalf("route with a garbage key: %+v", r)
-	}
+	requireEqual(t, len(f.got), 0, "no pushes with bad key")
+	r, _ := h.push.routeOfID("phone")
+	requireEqual(t, r.Route == pushRelay && r.Reason == pushFailed && strings.HasPrefix(r.Detail, "seal: "), true, "bad key route")
 }
 
 // A hub with its own key keeps pushing straight to APNs for that key's topic, even if the phone registered with a relay.
 func TestDirectKeyWinsOverRelay(t *testing.T) {
 	h, relayed, _ := relayHub(t)
 	direct := &fakeAPNs{gone: map[string]bool{}}
-	srv := httptest.NewServer(direct)
-	t.Cleanup(srv.Close)
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	h.push.direct = apns.NewWithKey(apnsConfig{KeyID: "K", TeamID: "T", Topic: "app.example"}, key)
-	h.push.direct.Base = srv.URL
+	attachDirectAPNs(t, h, "app.example", direct)
 	h.push.notifyDone("m1", "笔记本", "s1", "t", "改好了", nil)
 	c := direct.calls(t, 1)
-	if c[0].Token != "a1b2c3d4e5f60718a1b2c3d4e5f60718" || c[0].Type != "alert" {
-		t.Fatalf("direct %+v", c[0])
-	}
-	if !strings.Contains(string(c[0].Body), `"hub_id":"`+h.hubID()+`"`) {
-		t.Fatalf("direct push without the hub's hub_id: %s", c[0].Body)
-	}
+	requireEqual(t, c[0].Token == "a1b2c3d4e5f60718a1b2c3d4e5f60718" && c[0].Type == "alert", true, "direct push")
+	requireEqual(t, strings.Contains(string(c[0].Body), `"hub_id":"`+h.hubID()+`"`), true, "hub_id in direct push")
 	time.Sleep(100 * time.Millisecond)
-	if len(relayed.got) != 0 {
-		t.Fatal("went through the relay too")
-	}
+	requireEqual(t, len(relayed.got), 0, "must not also relay")
 }
 
 func TestDirectAndRelayDeliverByTopic(t *testing.T) {
 	h, relayAPNs, priv := relayHub(t)
 	p := h.push
 	direct := &fakeAPNs{gone: map[string]bool{}}
-	srv := httptest.NewServer(direct)
-	t.Cleanup(srv.Close)
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	requireNoError(t, err)
-	p.direct = apns.NewWithKey(apnsConfig{KeyID: "K", TeamID: "T", Topic: "custom.example"}, key)
-	p.direct.Base = srv.URL
+	attachDirectAPNs(t, h, "custom.example", direct)
 	custom := Device{DeviceID: "custom", APNSToken: "custom-token", Topic: "custom.example"}
 	p.register(custom)
 	phone, _ := p.device("phone")
@@ -649,25 +556,118 @@ func TestRelayRenewsAStaleGrant(t *testing.T) {
 	d.RelayGrant = "c3RhbGU" // not this relay's
 	h.push.register(d)
 	h.push.notifyDone("m1", "笔记本", "s1", "t", "改好了", nil)
-	r := f.wait(t, 1)[0]
-	if p := opened(t, priv, r); p["aps"].(map[string]any)["alert"].(map[string]any)["body"] != "改好了" {
-		t.Fatalf("opened %v", p)
-	}
+	requireEqual(t, opened(t, priv, f.wait(t, 1)[0])["aps"].(map[string]any)["alert"].(map[string]any)["body"], "改好了", "body")
 	d2, _ := h.push.device("phone")
-	if d2.RelayGrant == "c3RhbGU" || d2.RelayGrant == "" {
-		t.Fatalf("grant not renewed: %q", d2.RelayGrant)
-	}
-	// The app registers again with the grant it cached: the renewed one stays.
+	requireEqual(t, d2.RelayGrant != "c3RhbGU" && d2.RelayGrant != "", true, "grant renewed")
 	h.push.register(d)
-	if d3, _ := h.push.device("phone"); d3.RelayGrant != d2.RelayGrant {
-		t.Fatalf("app's stale grant undid the renewal: %q", d3.RelayGrant)
-	}
-	// A grant the app newly got (it registered with the relay itself) still replaces it.
+	d3, _ := h.push.device("phone")
+	requireEqual(t, d3.RelayGrant, d2.RelayGrant, "stale grant must not undo renewal")
 	d.RelayGrant = "bmV3"
 	h.push.register(d)
-	if d4, _ := h.push.device("phone"); d4.RelayGrant != "bmV3" {
-		t.Fatalf("new grant ignored: %q", d4.RelayGrant)
+	d4, _ := h.push.device("phone")
+	requireEqual(t, d4.RelayGrant, "bmV3", "new grant accepted")
+}
+
+type relayFCM struct {
+	mu   sync.Mutex
+	got  []relay.FCMRequest
+	gone bool
+}
+
+func (f *relayFCM) Send(_ context.Context, r relay.FCMRequest) (relay.FCMResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.got = append(f.got, r)
+	if f.gone {
+		return relay.FCMResult{Status: http.StatusNotFound, ErrorCode: "UNREGISTERED"}, nil
 	}
+	return relay.FCMResult{Status: http.StatusOK}, nil
+}
+
+func TestAndroidFCMAndUnifiedPushLifecycle(t *testing.T) {
+	priv, err := ecdh.P256().GenerateKey(rand.Reader)
+	requireNoError(t, err)
+	pubB64 := base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes())
+	h := newTestHub(t)
+	h.push.retryWaits = []time.Duration{time.Millisecond}
+	h.push.allowLoopbackUnifiedPush = true
+	mux := h.routes()
+
+	t.Run("fcm_relay_renewal_kind_and_410", func(t *testing.T) {
+		fcm := &relayFCM{}
+		rs, err := relay.New(relay.Config{Topics: []string{"com.example.persona"}}, &relayAPNs{}, bytes.Repeat([]byte{4}, 32), t.Logf)
+		requireNoError(t, err)
+		rs.SetFCM(fcm)
+		srv := httptest.NewServer(rs.Handler())
+		t.Cleanup(srv.Close)
+		tok := "fcm_android_token_0123456789abcdef_XYZ"
+		body, _ := json.Marshal(map[string]any{"device_id": "android-fcm", "name": "Pixel", "kind": "android", "push_service": relayproto.ServiceFCM, "push_token": tok, "topic": "com.example.persona", "relay_url": srv.URL + "/relay", "relay_grant": "c3RhbGU", "push_key": pubB64, "features": []string{"withdraw"}})
+		code, out := call(t, mux, "POST", "/api/v1/devices", h.cfg.Token, string(body))
+		requireEqual(t, code == http.StatusOK && out["push"].(map[string]any)["route"] == "relay" && h.pushReady(), true, "register fcm")
+		// Stale grant -> 401 -> hub renews FCM grant via /v1/register and delivers sealed payloads with explicit kind.
+		h.notifyDoneUnder("", "done", "m1", "box", "s1", "Done", "finished", pushWants{}, "", "", pushPolicy{level: "P0", relatedKey: "k-done"})
+		h.push.sends.Wait()
+		h.notifyDoneUnder("", "assistant", "m1", "box", "s2", "Asst", "alert", pushWants{}, "", "", pushPolicy{level: "P0", relatedKey: "k-asst"})
+		h.notifyReplyFor("", "", "m1", "box", "s3", "Reply", "replied", "k-reply")
+		h.push.sends.Wait()
+		d, ok := h.push.device("android-fcm")
+		requireEqual(t, ok && d.RelayGrant != "c3RhbGU" && d.RelayGrant != "", true, "fcm grant renewed")
+		fcm.mu.Lock()
+		got := append([]relay.FCMRequest(nil), fcm.got...)
+		fcm.mu.Unlock()
+		requireEqual(t, len(got), 3, "fcm deliveries")
+		kinds := map[string]bool{}
+		for _, r := range got {
+			requireEqual(t, r.Token, tok, "fcm token")
+			sealed, err := base64.StdEncoding.DecodeString(r.Data["e"])
+			requireNoError(t, err)
+			p := openSealed(t, priv, sealed)
+			requireEqual(t, p["aps"].(map[string]any)["category"] == "SESSION_DONE" && p["iat"] != nil, true, "sealed payload")
+			kinds[fmt.Sprint(p["kind"])] = true
+		}
+		requireEqual(t, kinds["done"] && kinds["assistant"] && kinds["reply"], true, "explicit kinds")
+		fcm.mu.Lock()
+		fcm.gone = true
+		fcm.mu.Unlock()
+		h.push.send(map[string]any{"aps": map[string]any{"alert": map[string]any{"title": "Gone", "body": "x"}}}, "", nil)
+		h.push.sends.Wait()
+		_, kept := h.push.device("android-fcm")
+		requireEqual(t, kept, false, "410 removes fcm device")
+	})
+	t.Run("unifiedpush_retry_sealed_private_and_404", func(t *testing.T) {
+		var calls atomic.Int32
+		var gotBody []byte
+		var gotCT, gotTTL, gotUrgency, gotTopic string
+		upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch calls.Add(1) {
+			case 1:
+				w.WriteHeader(http.StatusServiceUnavailable)
+			case 2:
+				gotCT, gotTTL, gotUrgency, gotTopic = r.Header.Get("Content-Type"), r.Header.Get("TTL"), r.Header.Get("Urgency"), r.Header.Get("Topic")
+				gotBody, _ = io.ReadAll(r.Body)
+				w.WriteHeader(http.StatusCreated)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(upSrv.Close)
+		h.push.unifiedPush = upSrv.Client()
+		body, _ := json.Marshal(map[string]any{"device_id": "android-up", "name": "Graphene", "kind": "android", "push_service": relayproto.ServiceUnifiedPush, "push_endpoint": upSrv.URL + "/up_1", "push_key": pubB64})
+		code, out := call(t, mux, "POST", "/api/v1/devices", h.cfg.Token, string(body))
+		requireEqual(t, code == http.StatusOK && out["push"].(map[string]any)["route"] == "direct", true, "register up")
+		d, _ := h.push.device("android-up")
+		h.push.privateOnly = true
+		requireEqual(t, h.push.reachable(d), false, "privateOnly blocks up")
+		h.push.privateOnly = false
+		h.push.send(map[string]any{"aps": map[string]any{"alert": map[string]any{"title": "Hi", "body": "Sealed"}}}, "card-up", nil)
+		h.push.sends.Wait()
+		requireEqual(t, calls.Load() == 2 && gotCT == "application/octet-stream" && gotTTL == "86400" && gotUrgency == "high" && gotTopic != "", true, "up retry and headers")
+		requireEqual(t, openSealed(t, priv, gotBody)["iat"] != nil, true, "up iat")
+		h.push.send(map[string]any{"aps": map[string]any{"alert": map[string]any{"title": "Gone", "body": "x"}}}, "", nil)
+		h.push.sends.Wait()
+		_, kept := h.push.device("android-up")
+		requireEqual(t, kept, false, "404 removes up device")
+	})
 }
 
 // A long question or command would not fit the relay's limit: the texts are shortened, the push still goes out.

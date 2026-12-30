@@ -24,7 +24,6 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit"
 	"github.com/nwverse/persona/server/internal/node/assistant/turnend"
-	"github.com/nwverse/persona/server/internal/node/codexqueue"
 	"github.com/nwverse/persona/server/internal/node/codexspare"
 	"github.com/nwverse/persona/server/internal/node/execpolicy"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
@@ -136,7 +135,7 @@ func (n *Node) assistantSessionRoute(id string, pass *listRound) (assistant bool
 	n.mu.Lock()
 	ok := n.processes.Has(id)
 	a := n.panes.View().Agent(id)
-	knownPath := n.paths[id]
+	knownPath := n.localTranscripts.Paths().Path(id)
 	n.mu.Unlock()
 	if ok || n.externalStarts.has(id) || n.isRoundFork(id) {
 		return true, ""
@@ -2592,6 +2591,7 @@ func (n *Node) assistantSessionsIn(pass *listRound) []proto.Session {
 			record.set(&s)
 		}
 		var queueRevision string
+		var queueUnverified bool
 		liveCodex := p.StartedWith().Agent == "codex" && p.Codex() != nil
 		if liveCodex {
 			checklist, threadID := p.Codex().Plan()
@@ -2600,9 +2600,7 @@ func (n *Node) assistantSessionsIn(pass *listRound) []proto.Session {
 			// The persistent Codex queue waits while a turn runs and also while an interrupted
 			// thread is paused, so project it whenever the cache has it (never only while busy).
 			if threadID != "" {
-				texts, revision, _ := n.codexQueues.CachedRevision(p.ID(), time.Now(), codexQueueCacheTTL)
-				queueRevision = revision
-				s.Queued = codexqueue.DisplayTexts(texts)
+				s.Queued, queueRevision, queueUnverified = p.Codex().ProjectCodexQueue(s.SessionID, threadID, codexQueueCacheTTL, func() { n.notifySessionsSoon() })
 			}
 		}
 		// A queue-only capability set would suppress the headless defaults in assistantRewindCaps.
@@ -2610,6 +2608,7 @@ func (n *Node) assistantSessionsIn(pass *listRound) []proto.Session {
 		if s.Capabilities != nil {
 			s.Capabilities.QueueExpected = checksQueue || liveCodex
 			s.Capabilities.QueueRevision = queueRevision
+			s.Capabilities.QueueUnverified = queueUnverified
 		}
 		if liveCodex && s.Capabilities != nil {
 			s.Capabilities.QueueEdit = proto.Bool(true)

@@ -384,3 +384,29 @@ func TestBotStateOfStatus(t *testing.T) {
 		}
 	}
 }
+
+// Of what waits the roster says which chat it was raised in, as far as this computer knows it: its session when a list has it,
+// and its folder while it is open (#50712). Its card may be in the bot's Home Chat instead, whose title that is not.
+func TestBotRosterSaysWhereAQuestionIsFrom(t *testing.T) {
+	f := newRosterFake(t)
+	f.needs = map[string]any{"asks": 3}
+	item := func(id, chat string) map[string]any {
+		return map[string]any{"uid": id, "status": "needs_you", "chat": map[string]any{"id": chat, "title": "About " + id},
+			"question": map[string]any{"eventId": "e1", "gist": "Now?", "text": "Now?", "decisions": []any{}}}
+	}
+	f.items["asks"] = map[string]any{"counts": map[string]any{"needs_you": 3}, "items": []any{item("home", "asks-home"), item("elsewhere", "runs-home"), item("closed", "gone")}}
+	var r BotRoster
+	bots, _ := f.read(t, &r, map[string]string{"asks-home": "persona-asks"})
+	got := map[proto.OrcaRef]proto.OrcaBotWaiting{}
+	for _, w := range bots["asks"].Waiting {
+		got[w.ID] = proto.OrcaBotWaiting{ChatTitle: w.ChatTitle, SessionID: w.SessionID, RaisedIn: w.RaisedIn, RaisedFolder: w.RaisedFolder}
+	}
+	want := map[proto.OrcaRef]proto.OrcaBotWaiting{
+		"home/e1":      {ChatTitle: "About home", SessionID: "persona-asks", RaisedIn: "persona-asks", RaisedFolder: "/home/example/.orca/bots/asks"},
+		"elsewhere/e1": {ChatTitle: "About elsewhere", SessionID: "persona-asks", RaisedFolder: "/home/example/.orca/bots/runs"},
+		"closed/e1":    {ChatTitle: "About closed", SessionID: "persona-asks"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("what waits is from\n%+v\nwant\n%+v", got, want)
+	}
+}

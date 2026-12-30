@@ -42,7 +42,7 @@ func TestManagedCodexToolProgress(t *testing.T) {
 			n.bgScans = map[string]*bgScan{}
 			lines := append([]string{event("task_started"), prompt, tool}, tc.extra...)
 			writeRollout(t, home, id, home, base, base.Add(time.Hour), lines...)
-			n.paths[id] = filepath.Join(home, ".codex", "sessions", "2026", "01", "01", "rollout-2026-01-01T00-00-00-"+id+".jsonl")
+			n.localTranscripts.Paths().SetNow(id, filepath.Join(home, ".codex", "sessions", "2026", "01", "01", "rollout-2026-01-01T00-00-00-"+id+".jsonl"))
 			procAt := base.Add(time.Duration(tc.active) * time.Second)
 			p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "codex", Launcher: "codex", Cwd: home, LastActive: procAt}, agentexec.ProcessRun{Busy: !tc.settled, ParentTextAt: procAt}, modelExecution{})
 			n.processes.Register(id, "", p)
@@ -70,10 +70,10 @@ func TestManagedClaudeToolResultKeepsCallTime(t *testing.T) {
 	n.bgScans = map[string]*bgScan{}
 	const id = "aaaaaaaa-0000-0000-0000-000000000130"
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	n.paths[id] = writeTranscript(t, home, home, id, base.Add(time.Hour),
+	n.localTranscripts.Paths().SetNow(id, writeTranscript(t, home, home, id, base.Add(time.Hour),
 		`{"timestamp":"2026-01-01T00:00:01Z","type":"user","message":{"role":"user","content":"Read the notes"}}`,
 		`{"timestamp":"2026-01-01T00:01:10Z","type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"call","name":"Read","input":{"file_path":"notes.md"}}]}}`,
-		`{"timestamp":"2026-01-01T00:01:17Z","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call","content":"private tool output"}]}}`)
+		`{"timestamp":"2026-01-01T00:01:17Z","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call","content":"private tool output"}]}}`))
 	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude", Cwd: home, LastActive: base.Add(time.Second)}, agentexec.ProcessRun{Busy: true}, modelExecution{})
 	n.processes.Register(id, "", p)
 	row := n.assistantSessionsIn(nil)[0]

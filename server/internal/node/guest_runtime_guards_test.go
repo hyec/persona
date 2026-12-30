@@ -689,10 +689,10 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 			t.Fatal(err)
 		}
 		n.mu.Lock()
-		if n.paths == nil {
-			n.paths = map[string]string{}
+		if n.localTranscripts.Paths().Count() == 0 {
+			n.localTranscripts.Paths().Replace(map[string]string{}, nil)
 		}
-		n.paths[forkTranscriptID] = filepath.Join(projDir, forkTranscriptID+".jsonl")
+		n.localTranscripts.Paths().SetNow(forkTranscriptID, filepath.Join(projDir, forkTranscriptID+".jsonl"))
 		n.mu.Unlock()
 		const rtWrappedID = "agy-55555555-6666-4777-8888-999999999999"
 		h.mu.Lock()

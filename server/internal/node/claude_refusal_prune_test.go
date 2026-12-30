@@ -36,14 +36,14 @@ import (
 func TestHealClearsTheCaches(t *testing.T) {
 	n := assistantNode(t)
 	path := writePruneFile(t, append(refusalTurnLines("one"), pruningLine("summary", `"s":"x"`)))
-	n.paths[pruneID] = path
+	n.localTranscripts.Paths().SetNow(pruneID, path)
 	n.metas[path] = quickMeta{}
 	pruned, hasClean := n.healClaudeRefusalTranscript(pruneID)
 	if !pruned || hasClean {
 		t.Fatalf("pruned=%v hasClean=%v", pruned, hasClean)
 	}
 	n.mu.Lock()
-	_, hasPath := n.paths[pruneID]
+	_, _, _, hasPath := n.localTranscripts.Paths().Get(pruneID)
 	_, hasMeta := n.metas[path]
 	n.mu.Unlock()
 	if hasPath || hasMeta {
@@ -58,7 +58,7 @@ func TestHealClearsTheCaches(t *testing.T) {
 func TestHealLeavesACleanSession(t *testing.T) {
 	n := assistantNode(t)
 	path := writePruneFile(t, cleanTurn("one"))
-	n.paths[pruneID] = path
+	n.localTranscripts.Paths().SetNow(pruneID, path)
 	n.metas[path] = quickMeta{}
 	if pruned, _ := n.healClaudeRefusalTranscript(pruneID); pruned {
 		t.Fatal("a clean session was pruned")
@@ -68,7 +68,7 @@ func TestHealLeavesACleanSession(t *testing.T) {
 	if _, ok := n.metas[path]; !ok {
 		t.Fatal("a clean session's meta was cleared")
 	}
-	if n.paths[pruneID] != path {
+	if n.localTranscripts.Paths().Path(pruneID) != path {
 		t.Fatal("a clean session's path was cleared")
 	}
 }
@@ -95,7 +95,7 @@ func TestAssistantSendHealsTheRefusalAndRestartsTheProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.n.mu.Lock()
-	f.n.paths[id] = path
+	f.n.localTranscripts.Paths().SetNow(id, path)
 	f.n.metas[path] = quickMeta{}
 	f.n.mu.Unlock()
 	if _, err := f.n.assistantSend(context.Background(), id, "", "claude", "second", nil, "", "", cliExec()); err != nil {
@@ -130,7 +130,7 @@ func TestAssistantRecoveryResendKeepsRefusedTurnForFallbackModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.n.mu.Lock()
-	f.n.paths[id] = path
+	f.n.localTranscripts.Paths().SetNow(id, path)
 	f.n.mu.Unlock()
 	rec := f.n.failTurn(f.proc(id)).Recovery()
 

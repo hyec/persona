@@ -25,7 +25,7 @@ func TestAssistantCompactOriginRPCAndHistory(t *testing.T) {
 				return `{"type":"system","subtype":"compact_boundary","uuid":"` + uuid + `","compactMetadata":{"trigger":"manual","preTokens":180902}}` + "\n"
 			}
 			writeFile(t, path, boundary("before"))
-			n.setPath(id, path)
+			n.localTranscripts.Paths().SetNow(id, path)
 			n.state.put(id, sessionState{Launcher: "claude"})
 			n.processes.Register(id, "", testProc(agentexec.ProcessStart{ID: id, Agent: "claude", Stdin: &stdinBuf{}}))
 			if _, err := nodeCall(t, n, "assistant.compact", map[string]any{"session_id": id, "compact_origin": origin}); err != nil {

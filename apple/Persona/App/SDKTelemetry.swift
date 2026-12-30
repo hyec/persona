@@ -584,8 +584,10 @@ nonisolated extension SDKTelemetry {
 
     /// The UIKit controllers the app uses as helpers inside its SwiftUI pages, whose loads the SDK would trace as screens
     /// (matched as a part of the class's name): the one that reaches the tab bar (`TabBarHider.Probe`), the one that owns
-    /// a page's navigation item (`PromptLine.Line`) and a menu island's container (`MenuIslandController`).
-    static let helperControllers: Set<String> = ["TabBarHider", "PromptLine", "MenuIslandController"]
+    /// a page's navigation item (`PromptLine.Line`), a menu island's container (`MenuIslandController`) and the status-bar
+    /// screenshot mark under a chat's header (`PhoneCaptureMarkController`), whose "load" ran until the whole chat it
+    /// opened with had appeared and was reported as a screen of its own.
+    static let helperControllers: Set<String> = ["TabBarHider", "PromptLine", "MenuIslandController", "PhoneCaptureMarkController"]
 
     /// The views that draw their own text, which the SDK's text mask does not know: the terminal and the code editor's
     /// line numbers.

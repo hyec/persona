@@ -73,7 +73,7 @@ func TestCompactDiscussionSocketOwnership(t *testing.T) {
 	nowOf(proc).Cmd.Process = &os.Process{Pid: os.Getpid()}
 	n.processes.Register(sid, "", proc)
 	n.state.put(sid, sessionState{Launcher: "claude", CompactProfile: compaction.Discussion(), CompactInstructions: "discussion"})
-	n.setPath(sid, writeRefusalTranscript(t, n, sid, `{"type":"user","sessionId":"`+sid+`","message":{"content":"Scope?"}}`))
+	n.localTranscripts.Paths().SetNow(sid, writeRefusalTranscript(t, n, sid, `{"type":"user","sessionId":"`+sid+`","message":{"content":"Scope?"}}`))
 	call := func(event string, claimedPID int) any {
 		// Only the parent is registered. The child must authenticate through the kernel peer.
 		req, _ := json.Marshal(map[string]any{"kind": "hook", "agent_pid": claimedPID, "input": map[string]string{"hook_event_name": event, "source": "compact", "session_id": sid}})

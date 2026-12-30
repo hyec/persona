@@ -39,7 +39,7 @@ func TestUltracodeBusyUsesClaudeStatus(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.body+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			n := &Node{paths: map[string]string{id: path}, metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}, hooks: newHookTurns(),
+			n := &Node{metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}, hooks: newHookTurns(),
 				panes: panes.SeededForTest(nil, map[string]host.Agent{id: {Agent: "claude", AgentStatus: tc.status, RawTitle: tc.title}}, nil)}
 			if tc.hookOpen {
 				now := time.Now()
@@ -82,7 +82,7 @@ func TestUltracodeBusyIgnoresBackgroundWork(t *testing.T) {
 				`{"type":"user","uuid":"u1","timestamp":"` + at + `","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"Workflow launched in background. Task ID: w1\nSummary: check\nRun ID: wf_ultra\n"}]}}`,
 				`{"type":"system","subtype":"turn_duration","timestamp":"` + at + `","durationMs":1000,"pendingWorkflowCount":1}`,
 			}, "\n") + "\n"
-			if err := os.WriteFile(n.paths[id], []byte(body), 0o600); err != nil {
+			if err := os.WriteFile(n.localTranscripts.Paths().Path(id), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if !ended {
@@ -105,7 +105,7 @@ func TestUltracodeBusyIgnoresBackgroundWork(t *testing.T) {
 func TestUltracodeBusyIgnoresBackgroundScan(t *testing.T) {
 	n, id, _ := workflowSession(t)
 	n.metas = map[string]quickMeta{}
-	n.bgScans = map[string]*bgScan{n.paths[id]: {pending: true}}
+	n.bgScans = map[string]*bgScan{n.localTranscripts.Paths().Path(id): {pending: true}}
 	seedLiveAgents(n, map[string]host.Agent{id: {Agent: "claude", AgentStatus: proto.StatusIdle}})
 	if n.ultracodeBusy(id) {
 		t.Fatal("a background read not done yet held the switch back")

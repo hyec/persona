@@ -33,7 +33,7 @@ func TestCodexAutomaticCompactOriginSurvivesReload(t *testing.T) {
 					`{"timestamp":"2026-01-01T00:00:04Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ContextCompaction","id":"` + name + `"}}}` + "\n"
 			}
 			writeFile(t, path, `{"timestamp":"2026-01-01T00:00:00Z","type":"session_meta","payload":{"id":"`+id+`","cwd":"/example"}}`+"\n"+boundary("before"))
-			n.setPath(id, path)
+			n.localTranscripts.Paths().SetNow(id, path)
 			n.state.put(id, sessionState{Launcher: "codex"})
 			appendLine := func(s string) {
 				t.Helper()

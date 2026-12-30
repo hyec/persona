@@ -218,6 +218,7 @@ struct ChatLines {
             if item.kind == .toolResult, let id = item.toolUseID { out[id] = item }
         }
         let attentionReply = latestReplyNeedsAttention && foldRoutineRelayReplies ? all.last(where: Supervision.isAnswerText)?.id : nil
+        let nextInputs = NextInputIndex(all)
         var timeline: [ChatLine] = []
         var activity: [ChatLine] = []
         var intervals: [ActivityInterval] = []
@@ -229,15 +230,15 @@ struct ChatLines {
             let quietRelay = foldRoutineRelayReplies && source?.kind == "conversation"
             // Reaction lines were admitted only after validating the complete raw round below.
             guard source?.kind == "reaction" || Supervision.completedSilent(trace.flatMap(Self.lineItems), results: results, live: running, showReply: { item in
-                !quietRelay || item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
+                !quietRelay || item.id == attentionReply || ChatLines.apiError(item.text) != nil
             }, needsAttention: { item in
-                item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
+                item.id == attentionReply || ChatLines.apiError(item.text) != nil
             }, keepsFormalReply: !detachBackground) else {
                 timeline.append(line)
                 continue
             }
             activity.append(line)
-            if let interval = Self.activityInterval(trace: trace, all: all) { intervals.append(interval) }
+            if let interval = Self.activityInterval(trace: trace, nextInputs: nextInputs) { intervals.append(interval) }
         }
         let activityGrouped = Self.groupBackgroundActivity(activity, enabled: foldBackground, open: openSupervision,
                                                            openAll: openAllSupervision, phoneProcess: phoneProcess)
@@ -245,15 +246,44 @@ struct ChatLines {
     }
 
     /// The half-open timestamp span of one silent round in the loaded transcript.
-    private static func activityInterval(trace: [ChatLine], all: [Item]) -> ActivityInterval? {
+    static func activityInterval(trace: [ChatLine], nextInputs: NextInputIndex) -> ActivityInterval? {
         let evidence = trace.flatMap(Self.lineItems)
         guard let start = evidence.first(where: { $0.ts != nil })?.ts else { return nil }
         var end: Date?
         if let last = evidence.max(by: { ($0.seq, $0.part) < ($1.seq, $1.part) }),
-           let next = all.first(where: { ($0.seq, $0.part) > (last.seq, last.part) && $0.isUserInput }) {
+           let next = nextInputs.first(after: (last.seq, last.part)) {
             end = next.ts
         }
         return ActivityInterval(start: start, end: end)
+    }
+
+    /// The transcript's real inputs in order, each with the largest position (seq, part) up to it, so that the first
+    /// input after a position is a binary search. Each quiet round of Persona's conversation looks for the input after
+    /// it; a scan of the whole transcript for each (`Item.part` parsing every id on the way) grew with the square of a
+    /// long conversation, on every page of older history.
+    nonisolated struct NextInputIndex {
+        private var inputs: [Item] = []
+        private var reached: [(seq: Int, part: Int)] = []
+
+        init(_ all: [Item]) {
+            for item in all where item.isUserInput {
+                let position = (seq: item.seq, part: item.part)
+                let before = reached.last ?? position
+                inputs.append(item)
+                reached.append(before > position ? before : position)
+            }
+        }
+
+        /// `all.first { ($0.seq, $0.part) > position && $0.isUserInput }`: the largest position up to an input grows,
+        /// and it first passes `position` exactly at the first input that does.
+        func first(after position: (seq: Int, part: Int)) -> Item? {
+            var low = 0, high = reached.count
+            while low < high {
+                let middle = (low + high) / 2
+                if reached[middle] > position { high = middle } else { low = middle + 1 }
+            }
+            return low < inputs.count ? inputs[low] : nil
+        }
     }
 
     /// The lines of these blocks, before open work lines are unfolded. `streaming`: the running turn's next words are
@@ -396,10 +426,10 @@ struct ChatLines {
             guard let trace = round, let first = trace.first else { return }
             let quietRelay = foldRoutineRelayReplies && source?.kind == "conversation"
             let showsReply: (Item) -> Bool = { item in
-                !quietRelay || item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
+                !quietRelay || item.id == attentionReply || ChatLines.apiError(item.text) != nil
             }
             let needsAttention: (Item) -> Bool = { item in
-                item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
+                item.id == attentionReply || ChatLines.apiError(item.text) != nil
             }
             let keepsFormalReply = !(main && detachBackground)
             let supervisionVisible = Supervision.visible(evidence, results: results, live: running, showReply: showsReply,
@@ -461,7 +491,7 @@ struct ChatLines {
                 if !running { line.backgroundSummary = Self.backgroundSummary(evidence, results: results, source: source) }
                 if collaborationRoles, source == nil, let input = trace.lazy.compactMap(\.supervisionActivity).first {
                     let stopped = evidence.last(where: { $0.role == "assistant" || isTurnInterrupt($0) }).map {
-                        isTurnInterrupt($0) || APIErrorInfo.parse($0.text) != nil
+                        isTurnInterrupt($0) || ChatLines.apiError($0.text) != nil
                     } ?? false
                     line.supervisionActivity = SupervisionActivity(
                         round: input, status: running ? .processing : stopped ? .stopped : .handled,
@@ -854,7 +884,7 @@ struct ChatLines {
                                                  end: Self.workEnd(ending) ?? seg.rows.last?.lastTS)
                         let hasFinalAnswer = tail != nil || (finalAnswerRows != nil && idleCompaction)
                         if minimalReplies, !live, !needsAttention, hasFinalAnswer,
-                           APIErrorInfo.parse(tail.flatMap { seg.rows[$0].errorCandidate?.text }) == nil {
+                           ChatLines.apiError(tail.flatMap { seg.rows[$0].errorCandidate?.text }) == nil {
                             workBelowReply = line
                         } else {
                             out.insert(line, at: workIndex)
@@ -915,7 +945,7 @@ struct ChatLines {
                        seg.user != nil || seg.rows.first?.userInput != nil,
                        !(k == segments.count - 1 && !t.trailing.isEmpty),
                        let answer = seg.rows[finalAnswer].answerItem,
-                       APIErrorInfo.parse(tail.flatMap { seg.rows[$0].errorCandidate?.text }) == nil,
+                       ChatLines.apiError(tail.flatMap { seg.rows[$0].errorCandidate?.text }) == nil,
                        let changes = TurnChanges.of(items, cwd: turnChangesCwd) {
                         let id = "tc-" + (seg.user?.id ?? seg.rows.first?.userInput?.id ?? answer.id)
                         out.append(.turnChanges(id: id, changes: changes))

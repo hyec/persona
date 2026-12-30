@@ -563,7 +563,7 @@ func BenchmarkListAssistantChecks(b *testing.B) {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			b.Fatal(err)
 		}
-		n.setPath(id, path)
+		n.localTranscripts.Paths().SetNow(id, path)
 		n.state.put(id, sessionState{Cwd: cwd})
 		fixture[runtimeCount+i] = proto.Session{SessionID: id, Cwd: cwd, Agent: "claude", Status: proto.StatusOffline}
 	}

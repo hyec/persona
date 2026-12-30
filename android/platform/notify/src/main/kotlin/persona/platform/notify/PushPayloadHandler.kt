@@ -73,7 +73,6 @@ class PushPayloadHandler(
         val machineId = payload.optString("machine_id").trim()
         val sessionId = payload.optString("session_id").trim()
         val session = if (machineId.isNotEmpty() && sessionId.isNotEmpty()) SessionKey(machineId, sessionId) else null
-        val category = aps.optString("category").trim()
         val kind = payload.optString("kind").trim()
         val alertId = payload.optString("id").takeIf { it.isNotBlank() }
         val todoId = payload.optString("todo_id").takeIf { it.isNotBlank() }
@@ -83,8 +82,7 @@ class PushPayloadHandler(
 
         val (channel, tag) = when {
             interactionId != null -> Notifier.CH_INPUT to "interaction:$interactionId"
-            (category == CATEGORY_SESSION_DONE || kind == "done") && session != null ->
-                Notifier.CH_DONE to "done:${session.path}"
+            kind == "done" && session != null -> Notifier.CH_DONE to "done:${session.path}"
             kind == "reply" && session != null -> Notifier.CH_DONE to "reply:${session.path}"
             kind == "assistant" && session != null -> Notifier.CH_ALERT to "assistant:${session.path}"
             alertId != null -> Notifier.CH_ALERT to "alert:id:$alertId"
@@ -166,6 +164,5 @@ class PushPayloadHandler(
 
     companion object {
         const val FALLBACK_TAG = "alert:sealed-fallback"
-        private const val CATEGORY_SESSION_DONE = "SESSION_DONE"
     }
 }

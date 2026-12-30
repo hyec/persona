@@ -152,7 +152,7 @@ esac; done`)
 			if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			f.n.setPath(id, path)
+			f.n.localTranscripts.Paths().SetNow(id, path)
 			if _, err := f.n.assistantSend(context.Background(), id, "", "claude", "try sonnet", nil, "", "", modelExecution{Model: "claude-sonnet-5", Fingerprint: "fp-sonnet"}); err != nil {
 				t.Fatal(err)
 			}

@@ -398,7 +398,7 @@ func TestListPassAssistantChecksForkableRuntime(t *testing.T) {
 	const id = "paseo-" + sidA
 	now := time.Now()
 	path := writeTranscript(t, home, cwd, sidA, now, `{"type":"custom-title","customTitle":"Runtime work"}`)
-	n.setPath(sidA, path)
+	n.localTranscripts.Paths().SetNow(sidA, path)
 	n.state.put(id, sessionState{Cwd: room})
 	n.runtimes = newRuntimeRegistry()
 	h := n.runtimes.add(nil)
@@ -449,7 +449,7 @@ func TestListPassGuestDirCanFork(t *testing.T) {
 		id := "paseo-" + tc.transcriptID
 		// All transcripts are ordinary, so the guest decision comes from the session's cwd.
 		path := writeTranscript(t, home, ordinary, tc.transcriptID, now, `{"type":"custom-title","customTitle":"Runtime work"}`)
-		n.setPath(tc.transcriptID, path)
+		n.localTranscripts.Paths().SetNow(tc.transcriptID, path)
 		n.state.put(id, sessionState{Cwd: tc.cwd})
 		transcripts[id] = tc.transcriptID
 		sessions = append(sessions, proto.Session{

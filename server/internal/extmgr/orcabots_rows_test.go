@@ -18,7 +18,7 @@ func twoBots() proto.OrcaBotRoster {
 	return proto.OrcaBotRoster{Running: true, Bots: []proto.OrcaBot{
 		{BotID: "bot-1", Name: "Helper", Agent: "claude", HomeSessionID: "chat-home", SessionID: "persona-1", LastActiveMs: 1000,
 			Folder: "/home/example/.orca/bots/helper", NeedsYou: 1, Open: 2, State: proto.OrcaBotStateIdle, LastSaid: "The fix is ready.", Ask: "Merge it?",
-			Waiting: []proto.OrcaBotWaiting{{ID: "i1/e1", SessionID: "persona-3", ChatTitle: "Release notes", Ask: "Merge it?"}}},
+			Waiting: []proto.OrcaBotWaiting{{ID: "i1/e1", SessionID: "persona-3", ChatTitle: "Release notes", Ask: "Merge it?", RaisedFolder: "/home/example/.orca/bots/helper"}}},
 		{BotID: "bot-2", Name: "Nightly", Agent: "codex", HomeSessionID: "chat-nightly", SessionID: "persona-2", LastActiveMs: 2000,
 			Folder: "/home/example/.orca/bots/nightly", State: proto.OrcaBotStateWorking, LastSaid: "Looking."}}}
 }

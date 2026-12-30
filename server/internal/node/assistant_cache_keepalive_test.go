@@ -894,7 +894,7 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 			}
 			path := filepath.Join(cwd, id+".jsonl")
 			writeFile(t, path, `{"type":"user","message":{"role":"user","content":"initial turn"}}`+"\n")
-			f.n.setPath(id, path)
+			f.n.localTranscripts.Paths().SetNow(id, path)
 
 			var done chan error
 			if stage == "during compaction" {

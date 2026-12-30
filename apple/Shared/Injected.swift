@@ -87,11 +87,37 @@ nonisolated enum Supervision {
         guard isAnswerText(item), item.narration != true, item.codexHeartbeatQuiet != true, item.isError != true,
               item.modelRefusal == nil else { return false }
         if item.kind == .visualization { return true }
-        let text = (item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasSuffix("（正在重试）") { return false } // i18n-ignore: transcript marker
-        let bare = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".。!！ ")) // i18n-ignore: punctuation
-        return item.fullSize != nil || !["no response requested", "(no content)", "no content", "[no content]"].contains(bare)
+        return formalWords(item.text ?? "", fullSize: item.fullSize != nil)
     }
+
+    /// The words of a formal reply: not the retry marker at the end of the trimmed text, and, without a full size, not
+    /// one of the runtime's empty answers once lowercased and stripped of end punctuation. Reads only the text's ends:
+    /// trimming and lowercasing whole replies, several times for each round of a long conversation on every change,
+    /// copied every reply in it.
+    static func formalWords(_ text: String, fullSize: Bool) -> Bool {
+        let scalars = text.unicodeScalars
+        var start = scalars.startIndex, end = scalars.endIndex
+        while start < end, blank.contains(scalars[start]) { start = scalars.index(after: start) }
+        while end > start, blank.contains(scalars[scalars.index(before: end)]) { end = scalars.index(before: end) }
+        // The marker's few characters decide from the last scalars, with room for what they may join to.
+        if String(String.UnicodeScalarView(scalars[start..<end].suffix(16))).hasSuffix(retryMarker) { return false }
+        if fullSize { return true }
+        var core = start, coreEnd = end
+        while core < coreEnd, replyPunctuation.contains(scalars[core]) { core = scalars.index(after: core) }
+        while coreEnd > core, replyPunctuation.contains(scalars[scalars.index(before: coreEnd)]) {
+            coreEnd = scalars.index(before: coreEnd)
+        }
+        // Lowercasing never makes a text shorter: a longer one is none of the empty answers.
+        guard scalars[core..<coreEnd].prefix(longestEmptyAnswer + 1).count <= longestEmptyAnswer else { return true }
+        let bare = String(String.UnicodeScalarView(scalars[core..<coreEnd])).lowercased()
+        return !emptyAnswers.contains(bare)
+    }
+
+    private static let blank = CharacterSet.whitespacesAndNewlines
+    private static let retryMarker = "（正在重试）" // i18n-ignore: transcript marker
+    private static let replyPunctuation = CharacterSet(charactersIn: ".。!！ ") // i18n-ignore: punctuation
+    private static let emptyAnswers: Set<String> = ["no response requested", "(no content)", "no content", "[no content]"]
+    private static let longestEmptyAnswer = 21
 
     /// The round's closing formal reply. Later work displaces words written before it; the calls that only close a
     /// round do not. Goes by transcript position: display lines can list a tool before words written ahead of it.
@@ -147,7 +173,18 @@ nonisolated enum Supervision {
 
     static func receipt(_ result: Item?) -> JSONValue? {
         guard let result, result.isError != true, let text = result.text else { return nil }
-        return try? JSONDecoder().decode(JSONValue.self, from: Data(HubNaming.stripToolResultTimestampHeaders(text).utf8))
+        guard text.utf8.count <= receiptMemoBytes else { return decodeReceipt(text) }
+        return receipts(text, decodeReceipt)
+    }
+
+    /// A round's receipts are read several times in each projection (whether it is silent, its visibility, its
+    /// summary), and the projection runs on every change of the chat: decoded once per text.
+    private static let receipts = TextMemo<JSONValue?>(limit: 4096)
+    /// Larger results are decoded each time rather than kept.
+    private static let receiptMemoBytes = 64 * 1024
+
+    private static func decodeReceipt(_ text: String) -> JSONValue? {
+        try? JSONDecoder().decode(JSONValue.self, from: Data(HubNaming.stripToolResultTimestampHeaders(text).utf8))
     }
 
     private static func finishVisibility(_ result: Item) -> String? {

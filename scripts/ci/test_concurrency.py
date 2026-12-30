@@ -114,7 +114,7 @@ class ConcurrencyTests(unittest.TestCase):
                 self.assertEqual(strategy['fail-fast'], 'false')
                 self.assertEqual(len(next(iter(strategy['matrix'].values()))), size)
         server_build = workflow('server-test.yml')['jobs']['build']['strategy']
-        self.assertEqual(int(server_build['max-parallel']), 11)
+        self.assertEqual(int(server_build['max-parallel']), 18)
         self.assertEqual(server_build['fail-fast'], 'false')
 
     def test_no_linux_workflows_remain_on_ubuntu_latest(self):

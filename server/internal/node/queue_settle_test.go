@@ -170,7 +170,7 @@ func TestSendQueuedNowClaudeInvalidatesMetaAndWatchesSettle(t *testing.T) {
 
 	p := filepath.Join(t.TempDir(), sidA+".jsonl")
 	writeLines(t, p, []string{`{"type":"queue-operation","operation":"enqueue","content":"Also run the linter at the end."}`})
-	n.paths[sidA] = p
+	n.localTranscripts.Paths().SetNow(sidA, p)
 	st, err := os.Stat(p)
 	if err != nil {
 		t.Fatal(err)

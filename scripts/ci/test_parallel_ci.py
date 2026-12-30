@@ -223,6 +223,49 @@ class ServerModuleBuildsTests(unittest.TestCase):
 
 
 class ServerBuildSubLanesTests(unittest.TestCase):
+    def test_module_build_sharding_partitions_every_module_once(self):
+        modules = [f"mod-{i:02d}" for i in range(10)]
+        seen = []
+        for idx in range(1, 6):
+            slice_i = smb.select_shard(modules, (idx, 5))
+            self.assertEqual(len(slice_i), 2)
+            seen.extend(slice_i)
+        self.assertEqual(sorted(seen), modules)
+        self.assertEqual(len(set(seen)), len(modules))
+
+    def test_module_build_cli_shard_and_archguard_only_modes(self):
+        with tempfile.TemporaryDirectory(prefix="persona-smb-shard-") as tmp_str:
+            root = Path(tmp_str)
+            server_dir = root / "server"
+            for mod in ("alpha", "beta", "gamma", "delta"):
+                p = server_dir / "internal/modules" / mod / "module.json"
+                p.parent.mkdir(parents=True)
+                p.write_text("{}", encoding="utf-8")
+
+            seen = []
+
+            def fake_run(cmd, cwd=None, stdout=None, stderr=None, text=None):
+                seen.append(cmd)
+                return mock.Mock(returncode=0, stdout="ok\n")
+
+            prev_cwd = os.getcwd()
+            os.chdir(root)
+            try:
+                with mock.patch.object(smb.subprocess, "run", side_effect=fake_run):
+                    self.assertEqual(smb.main(["--shard", "1/2", "--skip-archguard"]), 0)
+                    self.assertEqual(smb.main(["--shard", "2/2", "--skip-archguard"]), 0)
+                    self.assertEqual(smb.main(["--archguard-only"]), 0)
+            finally:
+                os.chdir(prev_cwd)
+
+            built_tags = [cmd[cmd.index("-tags") + 1] for cmd in seen if cmd[:2] == ["go", "build"]]
+            self.assertEqual(
+                sorted(built_tags),
+                ["persona_without_alpha", "persona_without_beta", "persona_without_delta", "persona_without_gamma"],
+            )
+            arch_calls = [cmd for cmd in seen if "./internal/archguard" in cmd]
+            self.assertEqual(len(arch_calls), 1)
+
     def test_build_sub_lanes_partition_build_steps_exactly_once(self):
         with tempfile.TemporaryDirectory(prefix="persona-server-sublanes-") as tmp_str:
             root = Path(tmp_str)
@@ -250,16 +293,82 @@ class ServerBuildSubLanesTests(unittest.TestCase):
                 return [line.split("\t", 2) for line in steps.read_text(encoding="utf-8").splitlines()]
 
             full_build = trace("build")
-            sub_lanes = ("build-compile", "build-windows", "build-modules", "build-smoke", "build-samples", "build-n1")
+            non_module_sub_lanes = (
+                "build-compile",
+                "build-windows",
+                "build-tags",
+                "build-smoke",
+                "build-core-sample",
+                "build-schedule-sample",
+                "build-n1",
+            )
             split_rows = []
-            for sub in sub_lanes:
+            for sub in non_module_sub_lanes:
                 rows = trace(sub)
                 self.assertTrue(rows, f"{sub} scheduled no steps")
                 split_rows.extend(rows)
 
-            self.assertEqual(sorted(split_rows), sorted(full_build))
-            self.assertEqual(len(split_rows), len(full_build))
+            full_non_module = [row for row in full_build if row[0] != "Builds without each module"]
+            self.assertEqual(sorted(split_rows), sorted(full_non_module))
             self.assertEqual(len({row[0] for row in split_rows}), len(split_rows))
+
+            for idx in range(1, 6):
+                mod_rows = trace(f"build-modules-{idx}")
+                self.assertEqual(len(mod_rows), 1)
+                self.assertIn(f"--shard {idx}/5 --skip-archguard", mod_rows[0][2])
+            arch_rows = trace("build-archguard")
+            self.assertEqual(len(arch_rows), 1)
+            self.assertIn("--archguard-only", arch_rows[0][2])
+
+    def test_build_tags_runs_both_concurrent_go_builds_inside_server_dir(self):
+        with tempfile.TemporaryDirectory(prefix="persona-build-tags-") as tmp_str:
+            root = Path(tmp_str)
+            for rel in ("scripts/ci/server.sh", "scripts/ci/common.sh", "scripts/ci/run.py", "scripts/test/go_trimpath.sh"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / rel, root / rel)
+            (root / "server").mkdir()
+            (root / "server/build-tags.txt").write_text("ts_omit_aws,ts_omit_kube\n", encoding="utf-8")
+            (root / "bin").mkdir()
+            log = root / "go-calls.log"
+            fake_exe.write(
+                root / "bin/go",
+                '#!/usr/bin/env bash\n'
+                'printf "%s|%s|%s|%s\\n" "$PWD" "${GOOS:-host}" "${GOARCH:-host}" "$*" >> "$MOCK_GO_LOG"\n',
+            )
+            env = dict(
+                os.environ,
+                MOCK_GO_LOG=str(log),
+                PATH=str(root / "bin") + os.pathsep + os.environ.get("PATH", ""),
+                GOFLAGS="-mod=readonly",
+            )
+            env.pop("GOOS", None)
+            env.pop("GOARCH", None)
+            proc = subprocess.run(
+                [host_bash.bash(), str(root / "scripts/ci/server.sh"), "build-tags"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            calls = [
+                line.split("|", 3)
+                for line in log.read_text(encoding="utf-8").splitlines()
+                if not line.endswith("|env GOFLAGS")
+            ]
+            server_dir = str((root / "server").resolve())
+            self.assertEqual(len(calls), 3, calls)
+            for pwd, _goos, _goarch, _args in calls:
+                self.assertEqual(pwd, server_dir, calls)
+            builds = {(goos, goarch, args) for _pwd, goos, goarch, args in calls if args.startswith("build ")}
+            self.assertEqual(
+                builds,
+                {
+                    ("host", "host", "build -tags ts_omit_aws,ts_omit_kube ./cmd/..."),
+                    ("darwin", "arm64", "build -tags ts_omit_aws,ts_omit_kube ./cmd/..."),
+                },
+            )
 
     def test_core_install_uses_parallel_full_build_and_gzip(self):
         text = (ROOT / "scripts/ci/core-install.py").read_text(encoding="utf-8")

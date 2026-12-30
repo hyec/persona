@@ -195,6 +195,8 @@ private class RoutedAssistantManagement(
         override suspend fun usageHours(days: Int) = api().usageHours(days)
         override suspend fun usageProjects() = api().usageProjects()
         override suspend fun usageProjectDetail(key: String) = api().usageProjectDetail(key)
+        override suspend fun usageAnnualReview(year: Int?) = api().usageAnnualReview(year)
+        override suspend fun markAnnualReviewSeen(year: Int) = api().markAnnualReviewSeen(year)
     }
     override suspend fun warm() = api().warm()
     override suspend fun readiness(probe: Boolean) = api().readiness(probe)

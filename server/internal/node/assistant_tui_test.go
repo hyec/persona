@@ -340,7 +340,7 @@ func TestCompactingAStoppedConversationKeepsInteractive(t *testing.T) {
 	if err := os.WriteFile(transcript, []byte(`{"type":"user","message":{"role":"user","content":"hello"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.setPath(id, transcript)
+	n.localTranscripts.Paths().SetNow(id, transcript)
 	n.stopAssistant(id)
 	specFile := fakeTUIBridge(t, n)
 	fh.mu.Lock()

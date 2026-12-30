@@ -117,35 +117,63 @@ class PushPayloadHandlerTest {
         assertEquals(PushHandlingResult.Retracted(1, ""), retractResult)
         assertTrue(manager.activeNotifications.none { it.tag == "interaction:ix_push_1" })
 
-        // 3. Sealed done push (using hub's real aps.category=SESSION_DONE without kind) uses CH_DONE and collapses with WebSocket tag.
-        val donePayload = JSONObject().apply {
-            put("iat", now)
-            put("machine_id", "m1")
-            put("session_id", "s1")
-            put(
-                "aps",
-                JSONObject().apply {
-                    put("category", "SESSION_DONE")
-                    put("sound", "default")
-                    put(
-                        "alert",
-                        JSONObject().apply {
-                            put("title", "Build finished")
-                            put("body", "All tests passed")
-                        },
-                    )
-                },
-            )
+        // 3. Payloads sharing aps.category=SESSION_DONE are routed strictly by explicit kind so assistant and reply
+        // pushes are never misclassified as done alerts.
+        fun makeSessionCategoryPayload(kind: String?, title: String, body: String): ByteArray {
+            val obj = JSONObject().apply {
+                put("iat", now)
+                put("machine_id", "m1")
+                put("session_id", "s1")
+                if (kind != null) put("kind", kind)
+                put(
+                    "aps",
+                    JSONObject().apply {
+                        put("category", "SESSION_DONE")
+                        put("sound", "default")
+                        put(
+                            "alert",
+                            JSONObject().apply {
+                                put("title", title)
+                                put("body", body)
+                            },
+                        )
+                    },
+                )
+            }
+            return PushCrypto.seal(keyPair.public as ECPublicKey, obj.toString().toByteArray(Charsets.UTF_8))
         }
-        val sealedDone = PushCrypto.seal(
-            keyPair.public as ECPublicKey,
-            donePayload.toString().toByteArray(Charsets.UTF_8),
+
+        // 3a. Done push -> CH_DONE, tag done:m1/s1, retracted by retractSeen.
+        assertEquals(
+            PushHandlingResult.Notified("done:m1/s1", ""),
+            handler.handleSealedBytes(makeSessionCategoryPayload("done", "Build finished", "All tests passed")),
         )
-        assertEquals(PushHandlingResult.Notified("done:m1/s1", ""), handler.handleSealedBytes(sealedDone))
         val doneShown = manager.activeNotifications.single { it.tag == "done:m1/s1" }
         assertEquals(Notifier.CH_DONE, doneShown.notification.channelId)
         notifier.retractSeen(SessionKey("m1", "s1"))
         assertTrue(manager.activeNotifications.none { it.tag == "done:m1/s1" })
+
+        // 3b. Assistant push with SESSION_DONE category -> CH_ALERT, tag assistant:m1/s1 (never CH_DONE / done:).
+        assertEquals(
+            PushHandlingResult.Notified("assistant:m1/s1", ""),
+            handler.handleSealedBytes(makeSessionCategoryPayload("assistant", "Assistant", "Need your input")),
+        )
+        val assistantShown = manager.activeNotifications.single { it.tag == "assistant:m1/s1" }
+        assertEquals(Notifier.CH_ALERT, assistantShown.notification.channelId)
+
+        // 3c. Reply push with SESSION_DONE category -> CH_DONE, tag reply:m1/s1 (never done:).
+        assertEquals(
+            PushHandlingResult.Notified("reply:m1/s1", ""),
+            handler.handleSealedBytes(makeSessionCategoryPayload("reply", "Reply", "Agent replied")),
+        )
+        val replyShown = manager.activeNotifications.single { it.tag == "reply:m1/s1" }
+        assertEquals(Notifier.CH_DONE, replyShown.notification.channelId)
+
+        // 3d. Legacy payload without kind and with SESSION_DONE category -> CH_ALERT (not misclassified as done:).
+        val legacyResult = handler.handleSealedBytes(makeSessionCategoryPayload(null, "Alert", "Legacy hub")) as PushHandlingResult.Notified
+        assertTrue(legacyResult.tag.startsWith("alert:sealed:"))
+        val legacyShown = manager.activeNotifications.single { it.tag == legacyResult.tag }
+        assertEquals(Notifier.CH_ALERT, legacyShown.notification.channelId)
 
         // 4. Sealed wake push triggers wake callback without posting a visible alert.
         val wakePayload = JSONObject().apply {

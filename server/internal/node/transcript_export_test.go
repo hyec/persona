@@ -27,7 +27,7 @@ func TestStrictExportRefusesCachedTranscriptWhenTheSourceDisappears(t *testing.T
 	if err := os.WriteFile(path, append(line, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.setPath(id, path)
+	n.localTranscripts.Paths().SetNow(id, path)
 	request := func(method string, values map[string]any) (map[string]any, error) {
 		values["session_id"] = id
 		params, err := json.Marshal(values)

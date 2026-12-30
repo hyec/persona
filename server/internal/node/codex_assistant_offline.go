@@ -236,7 +236,7 @@ func (n *Node) codexAssistantOwnedElsewhere(id string, src codexSource) bool {
 	n.mu.Lock()
 	_, agent := n.panes.View().AgentOK(id)
 	proc := n.processes.Has(id)
-	cachedPath := n.paths[id]
+	cachedPath := n.localTranscripts.Paths().Path(id)
 	n.mu.Unlock()
 	if agent || proc || n.paneOf(id) != "" || n.externalStarts.has(id) ||
 		isClaudeTranscript(cachedPath, id) || n.isRoundFork(id) {

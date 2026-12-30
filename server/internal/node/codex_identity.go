@@ -12,7 +12,7 @@ import (
 func (n *Node) ownedAssistantSource(id string) bool {
 	n.mu.Lock()
 	own := n.processes.Has(id)
-	path := n.paths[id]
+	path := n.localTranscripts.Paths().Path(id)
 	n.mu.Unlock()
 	if own || compat.IsAssistantTranscript(path) {
 		return true
@@ -102,7 +102,7 @@ func (n *Node) otherProduct(id string) bool {
 	n.codices.mu.Unlock()
 	n.mu.Lock()
 	a, live := n.panes.View().AgentOK(id)
-	path := n.paths[id]
+	path := n.localTranscripts.Paths().Path(id)
 	n.mu.Unlock()
 	return codexdaemon.OtherProduct(file, live && a.Agent != "codex", strings.Contains(path, "/projects/"), n.ownedAssistantSource(id))
 }

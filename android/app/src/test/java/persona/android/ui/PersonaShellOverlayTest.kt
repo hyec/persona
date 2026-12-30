@@ -921,6 +921,7 @@ class PersonaShellOverlayTest {
         }
         val management = object : AssistantManagement by unused() {
             override fun forManager(manager: String?) = this
+            override val usageHistory: UsageHistoryApi? = null
             override suspend fun warm() = Unit
         }
         val composer = object : ChatComposerService {

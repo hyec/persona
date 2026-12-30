@@ -298,9 +298,9 @@ func (n *Node) transcriptMoved(h *runtimeConn, id string, attempt runtimereg.Att
 // forgetFile drops what was read of session id's transcript (it moved to another file).
 func (n *Node) forgetFile(id string) {
 	n.mu.Lock()
-	delete(n.files, id)
-	delete(n.paths, id)
-	delete(n.pathsAt, id)
+	n.localTranscripts.Files().Delete(id)
+	n.localTranscripts.Paths().Delete(id)
+	n.localTranscripts.Paths().ForgetFresh(id)
 	n.mu.Unlock()
 }
 

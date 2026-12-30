@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Run server 'Builds without each module' with bounded parallelism.
+"""Run server 'Builds without each module' with bounded parallelism and optional sharding.
 
 Compiles the module-free server and executes ./internal/modules/all/... for every
 server/internal/modules/<id>/module.json with tag persona_without_<id> (hyphens
 mapped to underscores), then runs the untagged ./internal/archguard suite once.
+
+When CI_SERVER_MODULE_SHARD (or --shard) is set to `<index>/<total>` (1-based),
+only that shard's disjoint slice of modules runs, and shard `1/<total>` (or
+`--archguard=only`) runs the untagged `./internal/archguard` suite so hosted CI
+can fan the 10 module builds across parallel runners while preserving 100% coverage.
 """
 from __future__ import annotations
 
+import argparse
 import concurrent.futures
 import os
 from pathlib import Path
@@ -15,8 +21,8 @@ import sys
 import time
 
 
-DEFAULT_JOBS = 6
-DEFAULT_GO_PROCS = 6
+DEFAULT_JOBS = 2
+DEFAULT_GO_PROCS = 4
 
 
 def parse_positive_int(raw, name, default):
@@ -25,6 +31,26 @@ def parse_positive_int(raw, name, default):
     if not text.isdigit() or int(text) < 1:
         raise ValueError(f"{name} must be a positive integer; got {raw!r}")
     return int(text)
+
+
+def parse_shard(raw: str | None) -> tuple[int, int] | None:
+    if raw is None or not str(raw).strip():
+        return None
+    text = str(raw).strip()
+    parts = text.split("/")
+    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        raise ValueError(f"CI_SERVER_MODULE_SHARD must be <index>/<total> (1-based); got {raw!r}")
+    index, total = int(parts[0]), int(parts[1])
+    if total < 1 or index < 1 or index > total:
+        raise ValueError(f"CI_SERVER_MODULE_SHARD out of range: {raw!r}")
+    return index, total
+
+
+def select_shard(modules: list[str], shard: tuple[int, int] | None) -> list[str]:
+    if shard is None:
+        return list(modules)
+    index, total = shard
+    return [m for pos, m in enumerate(modules) if pos % total == index - 1]
 
 
 def discover_modules(server_dir: Path) -> list[str]:
@@ -66,65 +92,108 @@ def run_module_check(server_dir: Path, module_id: str, go_procs: int) -> tuple[s
 
 
 def main(argv: list[str] | None = None) -> int:
-    _ = argv
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--shard", default=None, help="Optional 1-based shard spec <index>/<total>")
+    parser.add_argument(
+        "--skip-archguard",
+        action="store_true",
+        help="Skip running untagged ./internal/archguard after module checks",
+    )
+    parser.add_argument(
+        "--archguard-only",
+        action="store_true",
+        help="Run only untagged ./internal/archguard without module builds",
+    )
+    args = parser.parse_args(argv)
+
     server_dir = Path("server").resolve()
     try:
         jobs = parse_positive_int(os.environ.get("CI_SERVER_MODULE_JOBS"), "CI_SERVER_MODULE_JOBS", DEFAULT_JOBS)
         go_procs = parse_positive_int(os.environ.get("CI_SERVER_MODULE_GO_PROCS"), "CI_SERVER_MODULE_GO_PROCS", DEFAULT_GO_PROCS)
+        shard_spec = args.shard if args.shard is not None else os.environ.get("CI_SERVER_MODULE_SHARD")
+        shard = parse_shard(shard_spec)
     except ValueError as error:
         print(f"server-module-builds: {error}", file=sys.stderr)
         return 2
 
-    modules = discover_modules(server_dir)
-    if not modules:
+    started = time.monotonic()
+    if args.archguard_only:
+        arch_started = time.monotonic()
+        print("=== untagged ./internal/archguard ===", flush=True)
+        arch = subprocess.run(
+            ["go", "test", "-count=1", "-timeout=4m", "./internal/archguard"],
+            cwd=str(server_dir),
+        )
+        if arch.returncode != 0:
+            print(f"server-module-builds: ./internal/archguard failed (exit {arch.returncode})", file=sys.stderr)
+            return arch.returncode
+        print(f"server-module-builds: archguard passed ({time.monotonic() - arch_started:.1f}s)", flush=True)
+        return 0
+
+    all_modules = discover_modules(server_dir)
+    if not all_modules:
         print("server-module-builds: no server/internal/modules/*/module.json found", file=sys.stderr)
         return 1
 
-    workers = min(jobs, len(modules))
-    started = time.monotonic()
-    print(f"server-module-builds: checking {len(modules)} modules with {workers} workers (-p {go_procs} each)", flush=True)
+    modules = select_shard(all_modules, shard)
+    run_archguard = (not args.skip_archguard) and (shard is None or shard[0] == 1)
 
-    results: dict[str, tuple[int, float, str]] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        future_to_module = {
-            pool.submit(run_module_check, server_dir, module_id, go_procs): module_id
-            for module_id in modules
-        }
-        for future in concurrent.futures.as_completed(future_to_module):
-            module_id, rc, elapsed, output = future.result()
-            results[module_id] = (rc, elapsed, output)
-
-    failures: list[str] = []
-    for module_id in modules:
-        rc, elapsed, output = results[module_id]
-        sys.stdout.write(output)
-        verdict = "PASS" if rc == 0 else f"FAIL (exit {rc})"
-        print(f"--- {verdict} module without {module_id} ({elapsed:.1f}s) ---", flush=True)
-        if rc != 0:
-            failures.append(module_id)
-
-    if failures:
+    if modules:
+        workers = min(jobs, len(modules))
+        shard_note = f" [shard {shard[0]}/{shard[1]}]" if shard is not None else ""
         print(
-            f"server-module-builds: {len(failures)} module build(s) failed: {' '.join(failures)}",
-            file=sys.stderr,
+            f"server-module-builds: checking {len(modules)}/{len(all_modules)} modules{shard_note} "
+            f"with {workers} workers (-p {go_procs} each)",
+            flush=True,
         )
-        return 1
 
-    arch_started = time.monotonic()
-    print("=== untagged ./internal/archguard ===", flush=True)
-    arch = subprocess.run(
-        ["go", "test", "-count=1", "-timeout=4m", "./internal/archguard"],
-        cwd=str(server_dir),
-    )
-    if arch.returncode != 0:
-        print(f"server-module-builds: ./internal/archguard failed (exit {arch.returncode})", file=sys.stderr)
-        return arch.returncode
+        results: dict[str, tuple[int, float, str]] = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            future_to_module = {
+                pool.submit(run_module_check, server_dir, module_id, go_procs): module_id
+                for module_id in modules
+            }
+            for future in concurrent.futures.as_completed(future_to_module):
+                module_id, rc, elapsed, output = future.result()
+                results[module_id] = (rc, elapsed, output)
 
-    print(
-        f"server-module-builds: all {len(modules)} module-omission checks + archguard passed "
-        f"(archguard {time.monotonic() - arch_started:.1f}s, total {time.monotonic() - started:.1f}s)",
-        flush=True,
-    )
+        failures: list[str] = []
+        for module_id in modules:
+            rc, elapsed, output = results[module_id]
+            sys.stdout.write(output)
+            verdict = "PASS" if rc == 0 else f"FAIL (exit {rc})"
+            print(f"--- {verdict} module without {module_id} ({elapsed:.1f}s) ---", flush=True)
+            if rc != 0:
+                failures.append(module_id)
+
+        if failures:
+            print(
+                f"server-module-builds: {len(failures)} module build(s) failed: {' '.join(failures)}",
+                file=sys.stderr,
+            )
+            return 1
+
+    if run_archguard:
+        arch_started = time.monotonic()
+        print("=== untagged ./internal/archguard ===", flush=True)
+        arch = subprocess.run(
+            ["go", "test", "-count=1", "-timeout=4m", "./internal/archguard"],
+            cwd=str(server_dir),
+        )
+        if arch.returncode != 0:
+            print(f"server-module-builds: ./internal/archguard failed (exit {arch.returncode})", file=sys.stderr)
+            return arch.returncode
+        print(
+            f"server-module-builds: all {len(modules)} module-omission checks + archguard passed "
+            f"(archguard {time.monotonic() - arch_started:.1f}s, total {time.monotonic() - started:.1f}s)",
+            flush=True,
+        )
+    else:
+        print(
+            f"server-module-builds: all {len(modules)} module-omission checks passed "
+            f"(total {time.monotonic() - started:.1f}s)",
+            flush=True,
+        )
     return 0
 
 

@@ -16,7 +16,7 @@ import (
 func benchFanoutNode(b *testing.B, rootsN, pidsN int) *Node {
 	b.Helper()
 	home := b.TempDir()
-	n := &Node{home: home, dir: b.TempDir(), paths: map[string]string{}}
+	n := &Node{home: home, dir: b.TempDir()}
 	testSetScan(n, func() map[int]claude.ProcEnv { return map[int]claude.ProcEnv{} })
 	roots := make([]string, 0, rootsN)
 	byPID := make(map[int]string, pidsN)

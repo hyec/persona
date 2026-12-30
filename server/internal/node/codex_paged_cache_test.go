@@ -272,11 +272,11 @@ func TestSessionListInMixedSessionsConstantTraexLookups(t *testing.T) {
 			t.Fatal(err)
 		}
 		seedLiveAgent(n, id, host.Agent{Agent: agent, AgentStatus: proto.StatusIdle, Cwd: home})
-		n.paths[id] = transcript
-		if n.pathsAt == nil {
-			n.pathsAt = map[string]time.Time{}
+		n.localTranscripts.Paths().SetNow(id, transcript)
+		if n.localTranscripts.Paths().Count() == 0 {
+			n.localTranscripts.Paths().ReplaceTimestamps(map[string]time.Time{})
 		}
-		n.pathsAt[id] = time.Now()
+		n.localTranscripts.Paths().SetTimestamp(id, time.Now())
 	}
 	n.mu.Unlock()
 
@@ -373,7 +373,7 @@ func BenchmarkFindOwnTranscriptPathMixed500(b *testing.B) {
 			b.Fatal(err)
 		}
 		seedLiveAgent(n, id, host.Agent{Agent: kind})
-		n.setPath(id, transcript)
+		n.localTranscripts.Paths().SetNow(id, transcript)
 		pass.agentKinds[id] = kind
 	}
 	b.ResetTimer()

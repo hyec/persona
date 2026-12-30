@@ -81,7 +81,7 @@ func TestAssistantResumeKeepsARunningProcessProfile(t *testing.T) {
 	ageTranscript(t, private, id)
 	writeProfileTranscript(t, filepath.Join(real, ".claude"), cwd, id)
 	n.mu.Lock()
-	delete(n.pathsAt, id) // past the half minute the remembered path is trusted for
+	n.localTranscripts.Paths().ForgetFresh(id) // past the half minute the remembered path is trusted for
 	n.mu.Unlock()
 	if got := n.transcriptPath(id); !sameScopePath(got, filepath.Join(real, ".claude", "projects", "-assistant", id+".jsonl")) {
 		t.Fatalf("newest copy found at %q, want the one in ~/.claude", got)

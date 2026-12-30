@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
+import {
+  resolveHTMLDocumentPath,
+  resolveHTMLSiblingRequestPath
+} from '../entry/src/main/ets/core/HTMLFileResources.ts';
 
 const sourcePath = new URL('../entry/src/main/ets/components/RemoteDocumentPage.ets', import.meta.url);
 
@@ -64,6 +68,8 @@ function loadRemoteDocHarness(overrides = {}) {
     segment: (s) => encodeURIComponent(s),
     isArchiveFile: (p) => /\.(zip|tar|gz)$/i.test(p || ''),
     archiveBaseName: (p) => (p || '').split('/').pop() || 'archive',
+    resolveHTMLDocumentPath,
+    resolveHTMLSiblingRequestPath,
     matchReviewSnapshotForFile: () => undefined,
     remoteDocumentShareTitle: (doc, row) => (doc && doc.name) || row.title || 'doc',
     decodeBase64ForResource: () => new Uint8Array([1, 2, 3]),
@@ -91,7 +97,7 @@ function loadRemoteDocHarness(overrides = {}) {
   return { RemoteDocumentPage: factory(...Object.values(deps)), reviewStore };
 }
 
-function makeRow(path, machine = 'mac-1', manager = 'mgr-1', group = 'hub-1') {
+function makeRow(path, machine = 'mac-1', manager = 'mgr-1', group = 'hub-1', cwd = '') {
   return {
     id: path,
     path,
@@ -100,6 +106,7 @@ function makeRow(path, machine = 'mac-1', manager = 'mgr-1', group = 'hub-1') {
     manager,
     session: '',
     group,
+    readData: () => (cwd ? { cwd } : {}),
     key: () => JSON.stringify([group, 'file', manager, machine, path])
   };
 }
@@ -275,5 +282,51 @@ test('fetchSiblingResource drops late bytes when row switches to another documen
   const bytes = await fetchPromise;
 
   assert.equal(bytes, undefined, 'late sibling resource bytes for Document A must be discarded after switching to Document B');
+  page.aboutToDisappear();
+});
+
+test('fetchSiblingResource preserves cwd for relative HTML links and reloads when only cwd changes', async () => {
+  const requestedUrls = [];
+  const loadedTargets = [];
+  const { RemoteDocumentPage } = loadRemoteDocHarness({
+    loadRemoteDocument: async (_model, row) => {
+      loadedTargets.push({ path: row.path, cwd: row.readData().cwd || '' });
+      return { name: row.title, mime: 'text/html', text: '<img src="logo.png">', data: new ArrayBuffer(4) };
+    }
+  });
+
+  const model = makeModel({
+    requestBytes: async (url) => {
+      requestedUrls.push(url);
+      return { data: new Uint8Array([1, 2, 3]).buffer };
+    }
+  });
+
+  const page = new RemoteDocumentPage();
+  page.model = model;
+  page.row = makeRow('docs/guide.html', 'mac-1', 'mgr-1', 'hub-1', '/repo');
+  page.active = true;
+
+  page.aboutToAppear();
+  await flushMicrotasks();
+
+  assert.equal(page.resolvedDocumentPath(), '/repo/docs/guide.html');
+  const bytes = await page.fetchSiblingResource('/repo/docs/logo.png');
+  assert.deepEqual(Array.from(bytes), [1, 2, 3]);
+  assert.equal(
+    requestedUrls[0],
+    '/api/v1/machines/mac-1/file/download?path=%2Frepo%2Fdocs%2Flogo.png&cwd=%2Frepo'
+  );
+
+  // Switching cwd on the same relative path must trigger a fresh load instead of reusing stale repo content.
+  page.row = makeRow('docs/guide.html', 'mac-1', 'mgr-1', 'hub-1', '/other-repo');
+  page.changed();
+  await flushMicrotasks();
+  assert.deepEqual(loadedTargets, [
+    { path: 'docs/guide.html', cwd: '/repo' },
+    { path: 'docs/guide.html', cwd: '/other-repo' }
+  ]);
+  assert.equal(page.resolvedDocumentPath(), '/other-repo/docs/guide.html');
+
   page.aboutToDisappear();
 });

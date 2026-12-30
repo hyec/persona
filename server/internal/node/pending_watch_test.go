@@ -22,7 +22,7 @@ func startingNoTranscript(t *testing.T) (n *Node, write func()) {
 			t.Fatal(err)
 		}
 		n.mu.Lock()
-		n.paths["s1"] = tp
+		n.localTranscripts.Paths().SetNow("s1", tp)
 		n.mu.Unlock()
 	}
 }

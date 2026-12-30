@@ -32,7 +32,9 @@ func TestOmpLiveAttachesToHerdrAndRuntime(t *testing.T) {
 	n.hosts = herdrHosts(herdr.New()) // HERDR_SOCKET_PATH selects the explicitly isolated real server.
 	n.dir = filepath.Join(home, ".persona")
 	n.panePIDs, n.modes, n.driving = map[string]panePID{}, map[string]sessionModes{}, map[string]bool{}
-	n.files, n.metas, n.bgScans = map[string]*transcript.File{}, map[string]quickMeta{}, map[string]*bgScan{}
+	n.localTranscripts.Files().Replace(map[string]*transcript.File{})
+	n.metas = map[string]quickMeta{}
+	n.bgScans = map[string]*bgScan{}
 	n.claudeDirs, n.codices = newTestClaudeDirs(n), newCodexRegistry()
 	testSetScan(n, func() map[int]claude.ProcEnv { return nil }) // only the explicitly attached herdr, not unrelated processes
 	n.logger = log.New(io.Discard, "", 0)

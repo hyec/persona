@@ -225,7 +225,7 @@ func (n *Node) pushItems(id string, items []proto.Item, span transcript.Span) er
 		return err
 	}
 	n.mu.Lock()
-	f := n.files[id]
+	f := n.localTranscripts.Files().Get(id)
 	w := n.watches[id]
 	n.mu.Unlock()
 	items = n.applyBotmuxTurnsCached(id, f, items)

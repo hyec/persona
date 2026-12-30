@@ -976,7 +976,7 @@ func TestMeetingRoomTwelveToolsLocalGates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	n.setPath(roomID, roomTranscript)
+	n.localTranscripts.Paths().SetNow(roomID, roomTranscript)
 	if err := n.assistantCompact(context.Background(), roomID, false); err != nil {
 		t.Fatalf("cold assistantCompact on 12-tool meeting room failed: %v", err)
 	}
@@ -989,7 +989,7 @@ func TestMeetingRoomTwelveToolsLocalGates(t *testing.T) {
 		t.Fatalf("cold assistantCompact state = %+v, want running", st.Compaction)
 	}
 	n.stopAssistant(roomID)
-	n.setPath(badGuestID, badTranscript)
+	n.localTranscripts.Paths().SetNow(badGuestID, badTranscript)
 	if err := n.assistantCompact(context.Background(), badGuestID, false); !errors.Is(err, errGuestAgent) {
 		t.Fatalf("cold assistantCompact on 12-tool ordinary guest: %v, want errGuestAgent", err)
 	}

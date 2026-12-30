@@ -125,8 +125,8 @@ func TestClaudeStatusSessionListHealsStaleBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusBlocked, "w1:p1", "w1:t1", "w1", home, ""))
-	n.paths = map[string]string{sidA: p}
-	n.pathsAt = map[string]time.Time{sidA: now}
+	n.localTranscripts.Paths().Replace(map[string]string{sidA: p}, nil)
+	n.localTranscripts.Paths().ReplaceTimestamps(map[string]time.Time{sidA: now})
 	f.setScreen("w1:p1", boxed("Working"))
 	if row := paneRow(t, n, sidA); row.Status != proto.StatusBlocked {
 		t.Fatalf("initial blocked must remain during grace: %+v", row)

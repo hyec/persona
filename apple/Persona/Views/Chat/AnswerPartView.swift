@@ -1,4 +1,5 @@
 import MarkdownUI
+import os
 import PersonaKit
 import SwiftUI
 import PersonaWire
@@ -6,7 +7,21 @@ import PersonaWire
 /// A long finished answer's parts (#4970, `AnswerParts`), worked out once per text: the chat's lines ask on every
 /// rebuild, and the rows' memos are prewarmed with them off the main thread (`RowMemo.prewarm`).
 nonisolated enum AnswerPartMemo {
-    private static let memo = TextMemo<[AnswerParts.Part]>(limit: 64)
+    /// Every long answer of a long chat. `TextMemo` empties itself when it is full: at 64, a chat with more long
+    /// answers than that emptied it part of the way through each projection and split every one of them again on the
+    /// main thread, on each page of older history and each change while a reply streamed.
+    static let capacity = 1_024
+    private static let memo = TextMemo<[AnswerParts.Part]>(limit: capacity)
+
+    #if DEBUG
+    /// While set (tests): how many answers starting with `prefix` were split. Projecting the same answers again splits
+    /// none of them.
+    nonisolated struct SplitLog: Sendable {
+        var prefix: String
+        var count = 0
+    }
+    static let splitLog = OSAllocatedUnfairLock<SplitLog?>(initialState: nil)
+    #endif
 
     /// Below this many bytes an answer is never cut (`AnswerParts.minimumBytes` and `minimumLines` decide above it);
     /// it saves hashing every answer's text.
@@ -32,7 +47,14 @@ nonisolated enum AnswerPartMemo {
 
     static func parts(_ text: String) -> [AnswerParts.Part] {
         guard !whole, text.utf8.count >= floor else { return [] }
-        return memo(text) { AnswerParts.split($0, lines: target.lines, bytes: target.bytes) }
+        return memo(text) { text in
+            #if DEBUG
+            splitLog.withLock { log in
+                if let prefix = log?.prefix, text.hasPrefix(prefix) { log?.count += 1 }
+            }
+            #endif
+            return AnswerParts.split(text, lines: target.lines, bytes: target.bytes)
+        }
     }
 
     /// The row memo key of part `index` of the message whose key is `message` (`RowMemo.renderKey`).

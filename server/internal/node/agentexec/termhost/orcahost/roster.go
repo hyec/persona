@@ -333,8 +333,8 @@ func cardSession(sessions map[string]string, raised, home string) string {
 	return firstOf(sessions[raised], sessions[home])
 }
 
-// place says of each of waits in which session's chat its card is, newest activity first. A chat that stands on a request
-// and has raised an item is named once: whoever opens it for the item sees both.
+// place says of each of waits in which session's chat its card is, and which chat it is from, newest activity first. A chat
+// that stands on a request and has raised an item is named once: whoever opens it for the item sees both.
 func (chats botChats) place(waits []botWait, sessions map[string]string, home string) []proto.OrcaBotWaiting {
 	raised := map[string]bool{}
 	var out []proto.OrcaBotWaiting
@@ -344,8 +344,11 @@ func (chats botChats) place(waits []botWait, sessions map[string]string, home st
 		}
 		raised[w.chat] = true
 		session := cardSession(sessions, w.chat, home)
-		_, open := chats.bySession[w.chat]
+		from, open := chats.bySession[w.chat]
 		w.SessionID, w.Closed = wireids.SessionID(session), session != "" && session == sessions[w.chat] && !open
+		if w.RaisedIn = wireids.SessionID(sessions[w.chat]); open {
+			w.RaisedFolder = from.tree.Path
+		}
 		out = append(out, w.OrcaBotWaiting)
 	}
 	slices.SortStableFunc(out, func(a, b proto.OrcaBotWaiting) int {

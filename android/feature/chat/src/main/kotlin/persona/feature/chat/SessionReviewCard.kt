@@ -3,6 +3,7 @@ package persona.feature.chat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
@@ -116,6 +117,7 @@ internal fun SessionReviewCard(
     modifier: Modifier = Modifier,
     onStop: (() -> Unit)? = null,
     stopping: Boolean = false,
+    bodyHeader: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     key(model.uid) {
         val palette = PersonaTheme.palette
@@ -152,6 +154,9 @@ internal fun SessionReviewCard(
             else model.reportMarkdown
         }
 
+        val canInterrupt = !expired && !readOnly && !linkVisible && blockedReason == null &&
+            !interaction.isSupervisorHeld && !interaction.isTerminalOnly && interaction.canInterruptQueuedAnswer
+
         Column(
             modifier = modifier
                 .then(if (full) Modifier.fillMaxHeight() else Modifier)
@@ -166,6 +171,7 @@ internal fun SessionReviewCard(
                     .testTag("session-review-body"),
                 verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
             ) {
+                bodyHeader?.invoke(this)
                 if (showHeader) {
                     Text(
                         text = sessionReviewKicker(model),
@@ -213,6 +219,11 @@ internal fun SessionReviewCard(
                 blockedReason?.let { reason ->
                     Text(reason, style = type.callout, color = palette.cautionText)
                 }
+                AnswerDeliveryLine(
+                    interaction,
+                    onInterrupt = if (canInterrupt) ({ onResolve(Resolution(action = AnswerDelivery.INTERRUPT_AND_DELIVER_ACTION)) }) else null,
+                    interrupting = busy,
+                )
 
                 Column(
                     modifier = Modifier
@@ -280,14 +291,6 @@ internal fun SessionReviewCard(
                     modifier = Modifier.fillMaxWidth().testTag("session-review-actions"),
                 )
             }
-            val canInterrupt = !expired && !readOnly && !linkVisible && blockedReason == null &&
-                !interaction.isSupervisorHeld && !interaction.isTerminalOnly && interaction.canInterruptQueuedAnswer
-            AnswerDeliveryLine(
-                interaction,
-                Modifier.padding(top = Tokens.Space.xs),
-                onInterrupt = if (canInterrupt) ({ onResolve(Resolution(action = AnswerDelivery.INTERRUPT_AND_DELIVER_ACTION)) }) else null,
-                interrupting = busy,
-            )
         }
     }
 }

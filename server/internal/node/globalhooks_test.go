@@ -459,7 +459,7 @@ func TestReportOnlyReportsAndNeverAsks(t *testing.T) {
 		}
 	}
 	n.mu.Lock()
-	path := n.paths[reportSession]
+	path := n.localTranscripts.Paths().Path(reportSession)
 	n.mu.Unlock()
 	if path != "/work/t.jsonl" {
 		t.Errorf("transcript path = %q", path)

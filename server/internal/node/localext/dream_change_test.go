@@ -88,7 +88,7 @@ func (f dreamChangeFixture) partial(c dreamDiskChange, r *dreamReceipt, slot int
 	if err := r.save(c.ledger, c.id); err != nil {
 		f.t.Fatal(err)
 	}
-	if err := c.publish(slot, before[slot], after[slot], stage); err != nil {
+	if err := c.publish(r, slot, before[slot], after[slot], stage); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -388,15 +388,26 @@ func TestMemoryDreamPublishNewWithoutRenameNoReplace(t *testing.T) {
 		{"free name", false, nil, func(err error) bool { return err == nil }},
 		{"taken name", true, nil, func(err error) bool { return errors.Is(err, os.ErrExist) }},
 		{"no hard links", false, &os.LinkError{Op: "link", Old: "stage", New: "note", Err: errors.New("operation not supported")},
-			func(err error) bool { return err != nil && !dreamConflict(err) }},
+			func(err error) bool { return errors.Is(err, errDreamPublishUnsupported) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			base := t.TempDir()
+			dir, ledgerDir := filepath.Join(base, "memory"), filepath.Join(base, "receipts")
+			for _, d := range []string{dir, ledgerDir} {
+				if err := os.MkdirAll(d, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
 			root, err := os.OpenRoot(dir)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer root.Close()
+			ledger, err := os.OpenRoot(ledgerDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ledger.Close()
 			if err := os.WriteFile(filepath.Join(dir, "stage"), []byte("new\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -410,7 +421,9 @@ func TestMemoryDreamPublishNewWithoutRenameNoReplace(t *testing.T) {
 				dreamLink = func(*os.Root, string, string) error { return tc.linkErr }
 				t.Cleanup(func() { dreamLink = previousLink })
 			}
-			err = dreamDiskChange{memory: root}.publishNew("note", "stage")
+			r := &dreamReceipt{Phase: dreamApplying}
+			c := dreamDiskChange{memory: root, ledger: ledger, id: "0100000000000-0000000000000000"}
+			err = c.publishNew(r, dreamNote, "note", "stage")
 			if !tc.want(err) {
 				t.Fatalf("publishNew = %v", err)
 			}
@@ -421,6 +434,9 @@ func TestMemoryDreamPublishNewWithoutRenameNoReplace(t *testing.T) {
 				return
 			}
 			if err != nil {
+				if !r.Linking[dreamNote] {
+					t.Fatalf("linking mark not kept for an unsupported link: %+v", r.Linking)
+				}
 				return
 			}
 			if data, rerr := os.ReadFile(filepath.Join(dir, "note")); rerr != nil || string(data) != "new\n" {
@@ -431,4 +447,81 @@ func TestMemoryDreamPublishNewWithoutRenameNoReplace(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A file system with neither a rename-no-replace nor a hard link cannot publish the first note. The
+// operation must still roll back its partial write, settle its receipt and report the file system
+// error, rather than leave the receipt pending and lock out every later operation.
+func TestMemoryDreamChangeSettlesUnsupportedPublish(t *testing.T) {
+	f := newDreamChangeFixture(t)
+	const original = "# Memory\n"
+	f.write(memoryIndexName, original)
+	previousRename := dreamRenameNoReplace
+	dreamRenameNoReplace = func(*os.Root, string, string) error { return ErrNoReplaceRename }
+	previousLink := dreamLink
+	linkErr := &os.LinkError{Op: "link", Old: "stage", New: DreamNoteName, Err: errors.New("operation not supported")}
+	dreamLink = func(*os.Root, string, string) error { return linkErr }
+	t.Cleanup(func() { dreamRenameNoReplace = previousRename; dreamLink = previousLink })
+
+	op := f.op(17, "Keep answers short.")
+	if got, err := RunMemoryDreamChange(f.dir, f.ledger, op, f.now); err == nil || !errors.Is(err, errDreamPublishUnsupported) {
+		t.Fatalf("apply without publish primitives = %+v, %v", got, err)
+	}
+	got := f.read()
+	if got["index"] != original || got["note"].(*string) != nil {
+		t.Fatalf("failed publish left a partial change: %+v", got)
+	}
+	f.noStages()
+	// The receipt is settled: the same operation now reports a conflict, and a later one is admitted.
+	f.run(op, "conflict")
+	next := f.op(18, "Use metric units.")
+	if _, err := RunMemoryDreamChange(f.dir, f.ledger, next, f.now); err == nil || !errors.Is(err, errDreamPublishUnsupported) {
+		t.Fatalf("next apply = %v", err)
+	}
+	if got := f.read(); got["index"] != original || got["note"].(*string) != nil {
+		t.Fatalf("next failed publish left a partial change: %+v", got)
+	}
+	f.noStages()
+}
+
+// If the owner deletes the note after an interrupted link and before the retry, the retry must not
+// bring it back: the linking mark in the receipt says the link already happened.
+func TestMemoryDreamChangeDoesNotRestoreNoteDeletedAfterLink(t *testing.T) {
+	f := newDreamChangeFixture(t)
+	previousRename := dreamRenameNoReplace
+	dreamRenameNoReplace = func(*os.Root, string, string) error { return ErrNoReplaceRename }
+	t.Cleanup(func() { dreamRenameNoReplace = previousRename })
+
+	op := f.op(19, "Reply briefly.")
+	disk := f.disk(op)
+	r, err := disk.prepareApply(dreamDigest(op.Revision+":"+op.Content), op.Revision, op.Content)
+	if err != nil || r.Phase != dreamApplying {
+		t.Fatalf("prepare apply = %+v, %v", r, err)
+	}
+	f.partial(disk, r, dreamIndex, r.Original, &r.Applied)
+	// Publish the note through the link fallback and stop before its stage cleanup.
+	stage := disk.stage(dreamNote, r.Phase)
+	staged, err := disk.readyStage(stage, dreamNoteLimit, r.Applied[dreamNote].text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Applied[dreamNote] = staged
+	r.Linking[dreamNote] = true
+	if err := r.save(disk.ledger, disk.id); err != nil {
+		t.Fatal(err)
+	}
+	if err := disk.memory.Link(stage, DreamNoteName); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(f.dir, DreamNoteName)); err != nil {
+		t.Fatal(err)
+	}
+	resume := op
+	resume.ResumeOnly = true
+	f.run(resume, "conflict")
+	got := f.read()
+	if got["index_present"] != false || got["note"].(*string) != nil {
+		t.Fatalf("retry restored a deleted linked note or left its index: %+v", got)
+	}
+	f.noStages()
 }

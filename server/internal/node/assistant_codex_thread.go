@@ -247,15 +247,12 @@ func (n *Node) openAssistantCodex(ctx context.Context, c *nodeassistant.CodexCon
 		approval, kind := codex.TurnPolicy(mode)
 		policy = nodekit.ConfirmThread(sessionID, res.Thread().ID, mode, approval, kind, res.ApprovalPolicy(), res.SandboxType())
 	}
+	c.BeginQueue(sessionID, resume)
 	c.Opened(res.Thread().ID, permissions, policy, res.Effort(), res.Model(), transcript.CodexServiceTier(res.ServiceTier()), !resume && c.Process().StartedWith().Agent == "codex")
 	n.mu.Lock()
 	c.Process().Named(sessionID)
 	if threadPath != "" {
-		n.paths[sessionID] = threadPath // Codex said so (CODEX_HOME may not be ~/.codex)
-		if n.pathsAt == nil {
-			n.pathsAt = map[string]time.Time{}
-		}
-		n.pathsAt[sessionID] = time.Now()
+		n.localTranscripts.Paths().Set(sessionID, threadPath, time.Now()) // Codex said so (CODEX_HOME may not be ~/.codex)
 	}
 	n.mu.Unlock()
 	if c.Process().StartedWith().Agent == "codex" {
@@ -364,7 +361,7 @@ func (n *Node) deliverCodex(ctx context.Context, c *nodeassistant.CodexConn, liv
 			// Optimistic projection until the thread/queue/changed refresh lands: the list must
 			// show the queued message immediately (#40262). Keep the full wire text (context
 			// included) so Send-now planning matches; projection strips the context block.
-			n.appendCodexQueueText(sessionID, nodeassistant.CodexInputTextRaw(inputRaw))
+			c.AppendQueuedText(nodeassistant.CodexInputTextRaw(inputRaw), codexQueueCacheTTL)
 			n.refreshAssistantCodexQueue(c, thread)
 			return nil
 		}

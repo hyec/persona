@@ -35,7 +35,7 @@ func TestClaudeTranscriptIndexMatchesGlob(t *testing.T) {
 		t.Skipf("symlinks: %v", err)
 	}
 
-	n := &Node{home: home, dir: filepath.Join(home, "node"), paths: map[string]string{}}
+	n := &Node{home: home, dir: filepath.Join(home, "node")}
 
 	testSetScan(n, func() map[int]claude.ProcEnv { return map[int]claude.ProcEnv{} })
 
@@ -83,8 +83,8 @@ func TestFindOwnTranscriptPathUsesIndex(t *testing.T) {
 	// The first lookup populated the node-level path cache; drop it so the pass
 	// lookup reaches the index path.
 	n.mu.Lock()
-	delete(n.paths, id)
-	delete(n.pathsAt, id)
+	n.localTranscripts.Paths().Delete(id)
+	n.localTranscripts.Paths().ForgetFresh(id)
 	n.mu.Unlock()
 	pass := newListRound()
 	cached := n.findOwnTranscriptPath(id, pass)

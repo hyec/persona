@@ -94,7 +94,7 @@ func TestAssistantStyleInstructionsStartupResumeAndClear(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.n.mu.Lock()
-		f.n.paths[id] = path
+		f.n.localTranscripts.Paths().SetNow(id, path)
 		f.n.mu.Unlock()
 	}
 

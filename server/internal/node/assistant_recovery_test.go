@@ -87,7 +87,7 @@ done
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	f.n.setPath(id, filepath.Join(f.dir, "transcript.jsonl"))
+	f.n.localTranscripts.Paths().SetNow(id, filepath.Join(f.dir, "transcript.jsonl"))
 	if _, err := f.n.assistantSend(context.Background(), id, t.TempDir(), "claude", "next request", nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ done
 		t.Fatal(err)
 	}
 	f.n.mu.Lock()
-	f.n.paths[id] = filepath.Join(f.dir, "transcript.jsonl")
+	f.n.localTranscripts.Paths().SetNow(id, filepath.Join(f.dir, "transcript.jsonl"))
 	f.n.mu.Unlock()
 	f.idle(t, id)
 	if got := f.file("user.jsonl"); strings.Count(got, `"type":"user"`) != 1 {
@@ -1068,7 +1068,7 @@ func TestClaudeResultKindsReadTheTranscript(t *testing.T) {
 		if err := os.WriteFile(path, []byte(line(tc.extra)), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		n.paths[id] = path
+		n.localTranscripts.Paths().SetNow(id, path)
 		got := ""
 		if kinds := n.claudeResultKinds(id); len(kinds) > 0 {
 			got = kinds[0]

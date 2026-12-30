@@ -72,7 +72,7 @@ func TestClaudeDesktopOpenFailureNeverResumesTerminal(t *testing.T) {
 			n, terminal, home := herdrNode(t)
 			noPaneEnv(t)
 			first, _ := useDesktopDirs(t)
-			n.paths[sidA] = writeTranscript(t, home, home, sidA, time.Now(), fmt.Sprintf(`{"type":"user","cwd":%q,"sessionId":%q,"message":{"role":"user","content":"hello"}}`, home, sidA))
+			n.localTranscripts.Paths().SetNow(sidA, writeTranscript(t, home, home, sidA, time.Now(), fmt.Sprintf(`{"type":"user","cwd":%q,"sessionId":%q,"message":{"role":"user","content":"hello"}}`, home, sidA)))
 			if pending {
 				n.state.put(sidA, sessionState{Launcher: claudeDesktopLauncher, Cwd: home})
 			} else {

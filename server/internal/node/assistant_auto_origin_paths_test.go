@@ -21,7 +21,7 @@ func TestMainAutomaticCompactionPathsRecordOrigin(t *testing.T) {
 			})
 			history := filepath.Join(t.TempDir(), "history.jsonl")
 			writeFile(t, history, "")
-			n.setPath(p.ID(), history)
+			n.localTranscripts.Paths().SetNow(p.ID(), history)
 			var done chan error
 			if path == "idle release" {
 				n.sweepAssistants()

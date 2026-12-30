@@ -173,6 +173,13 @@ nonisolated struct MessageSource: Hashable, Sendable {
     /// (prompts.ParseRelayQuoteID / web `hasOwnerRequestContext`). Such a round carries the owner's own directed words
     /// and stays visible instead of folding as background activity.
     static func hasOwnerRequestContext(_ raw: String) -> Bool {
+        ownerRequestMemo(raw, findOwnerRequestContext)
+    }
+
+    /// Asked of each input several times in every projection of a chat (whether its round folds): parsed once per text.
+    private static let ownerRequestMemo = TextMemo<Bool>(limit: 4096)
+
+    private static func findOwnerRequestContext(_ raw: String) -> Bool {
         let blocks = HubNaming.findLeadingContextBlocks(raw).blocks
         var relay = false
         for block in blocks {

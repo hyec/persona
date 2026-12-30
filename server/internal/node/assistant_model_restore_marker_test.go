@@ -37,7 +37,7 @@ func TestRestoreModelHonorsTheNodeRecoveryMarker(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"type":"user","message":{"role":"user","content":"hi"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.paths[id] = path
+	n.localTranscripts.Paths().SetNow(id, path)
 	// No transcript fallback: the only evidence is the node's own marker, exactly the 23:20 situation.
 	n.putModelRecovery(id, &proto.ModelRecovery{From: "primary-model", To: "fallback-model", Reason: proto.ModelRecoveryReasonSafeguards})
 	// A reconnect keeps the persisted marker and the keeper's hold, but not the recoveryMarks map.
@@ -80,7 +80,7 @@ func TestRestoreModelHonorsLauncherDefaultRecovery(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"type":"user","message":{"role":"user","content":"hi"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.paths[id] = path
+	n.localTranscripts.Paths().SetNow(id, path)
 	n.putModelRecovery(id, &proto.ModelRecovery{From: "", ProbeFrom: "primary-model", To: "fallback-model", Reason: proto.ModelRecoveryReasonServer})
 	n.holdFallback(id, "claude", modelExecution{Model: ""}, modelExecution{Model: "fallback-model"})
 	n.processes.ModelUnavailable("claude", time.Now(), "primary-model")

@@ -43,8 +43,11 @@ func terminalRewindNode(t *testing.T, sim *claudeSim, lines []string) (*Node, st
 	}
 	n := rewindNode(t, sim, "claude", proto.StatusDone)
 	seedLiveAgents(n, map[string]host.Agent{terminalRewindID: {Agent: "claude", PaneID: "w1:p1", Cwd: "/work/repo", AgentStatus: proto.StatusDone}})
-	n.paths, n.metas, n.bgScans = map[string]string{terminalRewindID: p}, map[string]quickMeta{}, map[string]*bgScan{}
-	n.files, n.watches = map[string]*transcript.File{}, map[string]*watch{}
+	n.localTranscripts.Paths().Replace(map[string]string{terminalRewindID: p}, nil)
+	n.metas = map[string]quickMeta{}
+	n.bgScans = map[string]*bgScan{}
+	n.localTranscripts.Files().Replace(map[string]*transcript.File{})
+	n.watches = map[string]*watch{}
 	row := func() proto.Session {
 		t.Helper()
 		for _, s := range n.sessionList(context.Background(), false) {
@@ -85,7 +88,7 @@ func TestTerminalRewindLeavesTheTurnOutOfTheList(t *testing.T) {
 	if s.LastText != "答一" || s.TurnError != "" {
 		t.Fatalf("after the rewind: %q (turn error %q)", s.LastText, s.TurnError)
 	}
-	f := n.files[terminalRewindID]
+	f := n.localTranscripts.Files().Get(terminalRewindID)
 	items, _, span := f.Page(0, 100)
 	if got := itemTexts(items); got != "一|答一" || !strings.HasSuffix(span.History, ".r1") {
 		t.Fatalf("transcript: %q, history %q", got, span.History)
@@ -127,7 +130,7 @@ func TestTerminalRewindNotSeenOnLookalikes(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		n.mu.Lock()
-		f := n.files[terminalRewindID]
+		f := n.localTranscripts.Files().Get(terminalRewindID)
 		n.mu.Unlock()
 		if f != nil {
 			if _, _, span := f.Page(0, 100); strings.Contains(span.History, ".r") {
@@ -168,8 +171,8 @@ func TestTerminalRewindUndoneWhenClaudeGoesOn(t *testing.T) {
 	if s.LastText != "好了" {
 		t.Fatalf("after Claude went on: %q", s.LastText)
 	}
-	n.refresh(terminalRewindID, n.files[terminalRewindID])
-	if items, _, span := n.files[terminalRewindID].Page(0, 100); itemTexts(items) != "一|答一|按这个做|API Error: the reply ended during reasoning|再试一次|好了" || strings.Contains(span.History, ".r") {
+	n.refresh(terminalRewindID, n.localTranscripts.Files().Get(terminalRewindID))
+	if items, _, span := n.localTranscripts.Files().Get(terminalRewindID).Page(0, 100); itemTexts(items) != "一|答一|按这个做|API Error: the reply ended during reasoning|再试一次|好了" || strings.Contains(span.History, ".r") {
 		t.Fatalf("transcript: %q, history %q", itemTexts(items), span.History)
 	}
 }

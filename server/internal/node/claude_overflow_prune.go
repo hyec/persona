@@ -49,8 +49,8 @@ func (n *Node) healClaudeContextOverflowTranscript(id string) (pruned bool, hasC
 	n.mu.Lock()
 	delete(n.metas, path)
 	if !hasCleanTurns { // the file is gone: no path to resume or list
-		delete(n.paths, id)
-		delete(n.pathsAt, id)
+		n.localTranscripts.Paths().Delete(id)
+		n.localTranscripts.Paths().ForgetFresh(id)
 	}
 	n.mu.Unlock()
 	forgetOfflineScan()

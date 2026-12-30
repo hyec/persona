@@ -110,10 +110,10 @@ func TestUltracodeObservationsOfTheUsersSessionWriteNoRecord(t *testing.T) {
 	puts := recordPuts(n.state)
 	cwd := mkdir(t, filepath.Join(home, "project"))
 	at := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
-	n.paths[sidA] = writeTranscript(t, home, cwd, sidA, time.Now(),
+	n.localTranscripts.Paths().SetNow(sidA, writeTranscript(t, home, cwd, sidA, time.Now(),
 		`{"type":"user","timestamp":"`+at+`","cwd":"`+cwd+`","message":{"role":"user","content":"hi"}}`,
 		`{"type":"attachment","timestamp":"`+at+`","attachment":{"type":"ultra_effort_enter","reminderType":"full"}}`,
-		`{"type":"system","subtype":"turn_duration","timestamp":"`+at+`","durationMs":1000}`)
+		`{"type":"system","subtype":"turn_duration","timestamp":"`+at+`","durationMs":1000}`))
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, ""))
 	if s := byID(listSessions(t, n))[sidA]; s.Ultracode == nil || !*s.Ultracode || s.StartedByPersona {
 		t.Fatalf("row: %+v", s)
@@ -306,7 +306,7 @@ func TestUltracodeStateLoadsFromTheHub(t *testing.T) {
 			lines = append(lines, `{"type":"attachment","timestamp":"`+recent+`","attachment":{"type":"ultra_effort_enter","reminderType":"full"}}`)
 		}
 		lines = append(lines, `{"type":"system","subtype":"turn_duration","timestamp":"`+recent+`","durationMs":1000}`)
-		n.paths[sidA] = writeTranscript(t, home, cwd, sidA, time.Now(), lines...)
+		n.localTranscripts.Paths().SetNow(sidA, writeTranscript(t, home, cwd, sidA, time.Now(), lines...))
 		h = withLoadHub(t, n)
 		n.state.beginLoad() // Serve does, before anything lists or takes a hook
 		seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, ""))
@@ -343,7 +343,7 @@ func TestUltracodeStateLoadsFromTheHub(t *testing.T) {
 
 	t.Run("a new process while it loads", func(t *testing.T) {
 		n, h, cwd, done := start(t, true)
-		n.ultracodeHook(sockRequest{}, hookInput{SessionID: sidA, TranscriptPath: n.paths[sidA], HookEventName: "SessionStart", Source: "resume"})
+		n.ultracodeHook(sockRequest{}, hookInput{SessionID: sidA, TranscriptPath: n.localTranscripts.Paths().Path(sidA), HookEventName: "SessionStart", Source: "resume"})
 		cachedSessions(n)
 		if got := h.putsOf(t, n, sidA); len(got) != 0 {
 			t.Fatalf("written before the state loaded: %+v", got)
@@ -367,7 +367,7 @@ func TestUltracodeStateLoadsFromTheHub(t *testing.T) {
 
 	t.Run("the session is not in it", func(t *testing.T) {
 		n, h, _, done := start(t, true)
-		n.ultracodeHook(sockRequest{}, hookInput{SessionID: sidA, TranscriptPath: n.paths[sidA], HookEventName: "SessionStart", Source: "startup"})
+		n.ultracodeHook(sockRequest{}, hookInput{SessionID: sidA, TranscriptPath: n.localTranscripts.Paths().Path(sidA), HookEventName: "SessionStart", Source: "startup"})
 		h.answer <- func() (any, error) { return map[string]any{"sessions": map[string]sessionState{}}, nil }
 		finish(t, done)
 		if _, ours := n.state.get(sidA); ours || n.state.isLoading() {
@@ -426,9 +426,9 @@ func TestUltracodeStoredObservationSurvivesALateLoad(t *testing.T) {
 	n, f, home := herdrNode(t)
 	n.logger = log.New(io.Discard, "", 0)
 	cwd := mkdir(t, filepath.Join(home, "project"))
-	n.paths[sidA] = writeTranscript(t, home, cwd, sidA, time.Now(),
+	n.localTranscripts.Paths().SetNow(sidA, writeTranscript(t, home, cwd, sidA, time.Now(),
 		`{"type":"user","timestamp":"`+recent+`","cwd":"`+cwd+`","message":{"role":"user","content":"hi"}}`,
-		`{"type":"system","subtype":"turn_duration","timestamp":"`+recent+`","durationMs":1000}`)
+		`{"type":"system","subtype":"turn_duration","timestamp":"`+recent+`","durationMs":1000}`))
 	h := withLoadHub(t, n)
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, ""))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -783,7 +783,7 @@ func TestUltracodeVersionGateWaitsForThisProcess(t *testing.T) {
 	n, f, home := herdrNode(t)
 	cwd := mkdir(t, filepath.Join(home, "project"))
 	oldLine := `{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","version":"2.1.283","message":{"model":"opus","content":[{"type":"text","text":"Done"}]}}`
-	n.paths[sidA] = writeTranscript(t, home, cwd, sidA, time.Now(), oldLine)
+	n.localTranscripts.Paths().SetNow(sidA, writeTranscript(t, home, cwd, sidA, time.Now(), oldLine))
 	n.claudeV.set("2.1.318")
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusDone, "w1:p1", "w1:t1", "w1", cwd, ""))
 	n.beginUltracodeProcess(sidA, true, false, time.Now()) // resumed by a CLI that has written nothing yet
@@ -795,7 +795,7 @@ func TestUltracodeVersionGateWaitsForThisProcess(t *testing.T) {
 		t.Fatalf("refused on the old process's version: %v", err)
 	}
 	newLine := `{"type":"assistant","timestamp":"` + time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano) + `","version":"2.1.283","message":{"model":"opus","content":[{"type":"text","text":"Done"}]}}`
-	n.paths[sidA] = writeTranscript(t, home, cwd, sidA, time.Now().Add(time.Second), oldLine, newLine)
+	n.localTranscripts.Paths().SetNow(sidA, writeTranscript(t, home, cwd, sidA, time.Now().Add(time.Second), oldLine, newLine))
 	n.mu.Lock()
 	n.metas = map[string]quickMeta{}
 	n.mu.Unlock()

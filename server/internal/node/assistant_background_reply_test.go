@@ -28,7 +28,7 @@ func TestAssistantBackgroundedCallKeepsTheFinalReply(t *testing.T) {
 	const final = "The doc update waits for your approval on the card; once you approve it, it goes through."
 	n.state.put(id, sessionState{Launcher: "claude", Cwd: "/home/u/.persona/assistant"})
 	path := filepath.Join(n.home, "transcript.jsonl")
-	n.files[id] = transcript.NewFile(path)
+	n.localTranscripts.Files().Put(id, transcript.NewFile(path))
 	n.watches = map[string]*watch{id: {cancel: func() {}}}
 	p := testProc(agentexec.ProcessStart{ID: id})
 

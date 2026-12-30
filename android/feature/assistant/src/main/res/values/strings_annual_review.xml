@@ -17,6 +17,9 @@
     <string name="assistant_annual_review_months_hint">Tap a month to see its breakdown</string>
     <string name="assistant_annual_review_month_detail">%1$s · %2$s tokens</string>
     <string name="assistant_annual_review_month_bar_desc">%1$s: %2$s tokens</string>
+    <string name="assistant_annual_review_month_previous">Previous month</string>
+    <string name="assistant_annual_review_month_next">Next month</string>
+    <string name="assistant_annual_review_month_select">Select month</string>
     <string name="assistant_annual_review_agents_title">Top harnesses</string>
     <string name="assistant_annual_review_machines_title">Top computers</string>
     <string name="assistant_annual_review_models_title">Top models</string>

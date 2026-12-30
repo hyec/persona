@@ -80,6 +80,8 @@ export type Route =
   | { name: "agents"; id?: string }
   // the phone's "Agents" page (#1996): the sidebar's Agents block on a page of its own, next to the assistant
   | { name: "agent-list" }
+  // standalone Persona Annual Review editorial spread (/annual-review?year=YYYY)
+  | { name: "annual-review"; year?: number }
   // the staged new-agent conversation page (/agents/new)
   | { name: "agent-new" }
   // the agents archived from the Agents list (lib/agent-archives.ts), to find and restore
@@ -190,6 +192,10 @@ export function parse(path: string, search = "", hash = ""): Route {
   if (assistantPath(p[0])) return p[1] === "new" && !p[2] ? { name: "persona-new" } : p[1] ? { name: "persona", sid: p[1], ...conversationQuery(search) } : { name: "persona" };
   if (p[0] === "workspace-board") return { name: "workspace-board" };
   if (p[0] === "requests" && p[1]) return { name: "request", id: p[1] };
+  if (p[0] === "annual-review" && !p[1]) {
+    const y = Number(new URLSearchParams(search).get("year"));
+    return Number.isInteger(y) && y >= 2000 && y <= 2100 ? { name: "annual-review", year: y } : { name: "annual-review" };
+  }
   if (p[0] === "overview") return { name: "home" };
   if (p[0] === "lark-oauth" && !p[1]) return { name: "lark-oauth" };
   if (p[0] === "authorize-browser" && !p[1]) return authorizeBrowserRoute(search);
@@ -433,6 +439,8 @@ export function routePath(r: Route): string {
       return r.id ? `/a/${encodeURIComponent(r.id)}` : "/a";
     case "agent-list":
       return "/agents";
+    case "annual-review":
+      return r.year ? `/annual-review?year=${r.year}` : "/annual-review";
     case "agent-new":
       return "/agents/new";
     case "agent-archives":

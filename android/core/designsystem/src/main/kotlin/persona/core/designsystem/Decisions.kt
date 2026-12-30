@@ -210,12 +210,143 @@ fun Fields(values: List<String>, modifier: Modifier = Modifier) {
 }
 
 /**
+ * Header block of [DecisionDock]: collapsed one-line preview, or expanded kicker/expiry + multi-line headline +
+ * expand/collapse/custom icon controls. Can be rendered pinned by [DecisionDock] (`pinHeader = true`) or placed inside
+ * a card's own scrollable body (`pinHeader = false`) so tall multi-line headers scroll with content on short viewports.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DecisionDockHeader(
+    kind: DecisionKind,
+    headline: String,
+    modifier: Modifier = Modifier,
+    expires: String? = null,
+    collapsed: Boolean = false,
+    onCollapsedChange: ((Boolean) -> Unit)? = null,
+    preview: String? = null,
+    onExpand: (() -> Unit)? = null,
+    kicker: String? = null,
+    wholeLinks: Boolean = false,
+    headerActions: (@Composable () -> Unit)? = null,
+) {
+    val palette = PersonaTheme.palette
+    val type = PersonaTheme.type
+    val style = PersonaTheme.style
+    val fold by rememberUpdatedState(onCollapsedChange?.let { change -> { change(!collapsed) } })
+    val folds = if (onCollapsedChange == null) modifier else modifier.pointerInput(Unit) { detectTapGestures { fold?.invoke() } }
+    val kindIcon: @Composable () -> Unit = {
+        when (style) {
+            AppStyle.Glass -> JIcon(kind.icon, null, size = Tokens.Size.badge, tint = palette.needsYou.dot, selected = true)
+            AppStyle.Brief -> JIcon(kind.icon, null, size = Tokens.Size.badge, tint = palette.ink2)
+            AppStyle.Board -> JIcon(PhIcons.Hand, null, size = Tokens.Size.badge, tint = palette.needsYou.dot, selected = true)
+        }
+    }
+    val actionButtons: @Composable () -> Unit = {
+        if (!collapsed) onExpand?.let { JIconButton(PhIcons.ArrowSquareOut, stringResource(R.string.designsystem_decision_open_full), it, tint = palette.ink2) }
+        onCollapsedChange?.let { change -> JIconButton(if (collapsed) PhIcons.CaretUp else PhIcons.CaretDown, stringResource(if (collapsed) R.string.designsystem_expand else R.string.designsystem_collapse), { change(!collapsed) }, tint = palette.ink2) }
+        headerActions?.invoke()
+    }
+    val ink = when (style) {
+        AppStyle.Glass -> palette.needsYou.text
+        AppStyle.Brief -> if (collapsed) palette.ink2 else palette.ink
+        AppStyle.Board -> palette.ink
+    }
+    val headlineAnnotated = cardLinkAnnotatedString(headline, whole = wholeLinks, inlineCodeStyle = true)
+    if (collapsed) {
+        // Folded, what it asks follows the title on the same line and gives way first (iOS `previewText`).
+        val previewShown = !preview.isNullOrBlank()
+        val linkColor = palette.link
+        val codeFill = palette.inlineCodeFill
+        val collapsedText = if (!previewShown) headlineAnnotated else remember(headline, preview, wholeLinks, linkColor, codeFill, type.callout, palette.ink) {
+            val linkStyles = TextLinkStyles(SpanStyle(color = linkColor, fontWeight = FontWeight.Medium, textDecoration = TextDecoration.Underline))
+            val codeStyle = SpanStyle(fontFamily = FontFamily.Monospace, background = codeFill)
+            buildAnnotatedString {
+                appendCardLinks(headline, linkStyles = linkStyles, codeStyle = codeStyle, whole = wholeLinks, inlineCodeStyle = true)
+                append("  ")
+                withStyle(type.callout.toSpanStyle().copy(color = palette.ink)) {
+                    appendCardLinks(preview.orEmpty(), linkStyles = linkStyles, codeStyle = codeStyle, whole = wholeLinks, inlineCodeStyle = false)
+                }
+            }
+        }
+        Row(folds.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            kindIcon()
+            Spacer(Modifier.width(Tokens.Space.s))
+            ExactLinkTouchBounds {
+                Text(
+                    collapsedText,
+                    style = if (style == AppStyle.Brief) type.caption else type.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).semantics { heading() }, color = ink,
+                )
+            }
+            expires?.let {
+                Spacer(Modifier.width(Tokens.Space.xs))
+                Text(it, style = type.micro, color = palette.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            actionButtons()
+        }
+    } else if (kicker != null) {
+        // Expanded card with a status kicker: keep kicker, expiry and icon controls on the top row so the
+        // tool/request headline spans the full card width below and wraps cleanly instead of ellipsizing mid-word.
+        Column(folds.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(
+                    Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(kicker, style = type.caption, color = palette.ink2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    expires?.let { Text(it, style = type.micro, color = palette.ink3, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) { actionButtons() }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Box(Modifier.padding(top = Tokens.Space.xxs)) { kindIcon() }
+                Spacer(Modifier.width(Tokens.Space.s))
+                ExactLinkTouchBounds {
+                    Text(
+                        headlineAnnotated,
+                        style = type.label,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                        color = ink,
+                    )
+                }
+            }
+        }
+    } else {
+        // Expanded card without a kicker: keep expiry quiet below the headline so icon controls never squeeze
+        // the title, and allow multi-line wrapping for long titles or large accessibility text.
+        Row(folds.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.Top) {
+                Box(Modifier.padding(top = Tokens.Space.xxs)) { kindIcon() }
+                Spacer(Modifier.width(Tokens.Space.s))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+                    ExactLinkTouchBounds {
+                        Text(
+                            headlineAnnotated,
+                            style = type.label,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.semantics { heading() },
+                            color = ink,
+                        )
+                    }
+                    expires?.let { Text(it, style = type.micro, color = palette.ink3, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) { actionButtons() }
+        }
+    }
+}
+
+/**
  * One pending request above a conversation's composer, a card of [DecisionStack] (iOS `InteractionPanel`): a floating glass
  * card inset like the composer, a rounded paper card with a light shadow (brief), or a bordered card under an amber rule
  * (board). With [onCollapsedChange] a tap anywhere on its header folds it to that line, [preview] after the headline, and
  * opens it again; the caret is the control TalkBack reads.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DecisionDock(
     kind: DecisionKind,
@@ -235,125 +366,34 @@ fun DecisionDock(
     grabber: (@Composable () -> Unit)? = null,
     /** Keep bare web addresses verbatim instead of shortening long URLs (e.g. outward confirmation copy). */
     wholeLinks: Boolean = false,
+    /** When false and expanded, the caller places [DecisionDockHeader] inside its own scrollable body (#50396). */
+    pinHeader: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = PersonaTheme.palette
-    val type = PersonaTheme.type
     val style = PersonaTheme.style
-    val fold by rememberUpdatedState(onCollapsedChange?.let { change -> { change(!collapsed) } })
-    val folds = if (onCollapsedChange == null) Modifier else Modifier.pointerInput(Unit) { detectTapGestures { fold?.invoke() } }
-    val kindIcon: @Composable () -> Unit = {
-        when (style) {
-            AppStyle.Glass -> JIcon(kind.icon, null, size = Tokens.Size.badge, tint = palette.needsYou.dot, selected = true)
-            AppStyle.Brief -> JIcon(kind.icon, null, size = Tokens.Size.badge, tint = palette.ink2)
-            AppStyle.Board -> JIcon(PhIcons.Hand, null, size = Tokens.Size.badge, tint = palette.needsYou.dot, selected = true)
-        }
-    }
-    val actionButtons: @Composable () -> Unit = {
-        if (!collapsed) onExpand?.let { JIconButton(PhIcons.ArrowSquareOut, stringResource(R.string.designsystem_decision_open_full), it, tint = palette.ink2) }
-        onCollapsedChange?.let { change -> JIconButton(if (collapsed) PhIcons.CaretUp else PhIcons.CaretDown, stringResource(if (collapsed) R.string.designsystem_expand else R.string.designsystem_collapse), { change(!collapsed) }, tint = palette.ink2) }
-        headerActions?.invoke()
-    }
-    val header: @Composable () -> Unit = {
-        val ink = when (style) {
-            AppStyle.Glass -> palette.needsYou.text
-            AppStyle.Brief -> if (collapsed) palette.ink2 else palette.ink
-            AppStyle.Board -> palette.ink
-        }
-        val headlineAnnotated = cardLinkAnnotatedString(headline, whole = wholeLinks, inlineCodeStyle = true)
-        if (collapsed) {
-            // Folded, what it asks follows the title on the same line and gives way first (iOS `previewText`).
-            val previewShown = !preview.isNullOrBlank()
-            val linkColor = palette.link
-            val codeFill = palette.inlineCodeFill
-            val collapsedText = if (!previewShown) headlineAnnotated else remember(headline, preview, wholeLinks, linkColor, codeFill, type.callout, palette.ink) {
-                val linkStyles = TextLinkStyles(SpanStyle(color = linkColor, fontWeight = FontWeight.Medium, textDecoration = TextDecoration.Underline))
-                val codeStyle = SpanStyle(fontFamily = FontFamily.Monospace, background = codeFill)
-                buildAnnotatedString {
-                    appendCardLinks(headline, linkStyles = linkStyles, codeStyle = codeStyle, whole = wholeLinks, inlineCodeStyle = true)
-                    append("  ")
-                    withStyle(type.callout.toSpanStyle().copy(color = palette.ink)) {
-                        appendCardLinks(preview.orEmpty(), linkStyles = linkStyles, codeStyle = codeStyle, whole = wholeLinks, inlineCodeStyle = false)
-                    }
-                }
-            }
-            Row(folds.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                kindIcon()
-                Spacer(Modifier.width(Tokens.Space.s))
-                ExactLinkTouchBounds {
-                    Text(
-                        collapsedText,
-                        style = if (style == AppStyle.Brief) type.caption else type.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).semantics { heading() }, color = ink,
-                    )
-                }
-                expires?.let {
-                    Spacer(Modifier.width(Tokens.Space.xs))
-                    Text(it, style = type.micro, color = palette.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                actionButtons()
-            }
-        } else if (kicker != null) {
-            // Expanded card with a status kicker: keep kicker, expiry and icon controls on the top row so the
-            // tool/request headline spans the full card width below and wraps cleanly instead of ellipsizing mid-word.
-            Column(folds.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    FlowRow(
-                        Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
-                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(kicker, style = type.caption, color = palette.ink2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        expires?.let { Text(it, style = type.micro, color = palette.ink3, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) { actionButtons() }
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                    Box(Modifier.padding(top = Tokens.Space.xxs)) { kindIcon() }
-                    Spacer(Modifier.width(Tokens.Space.s))
-                    ExactLinkTouchBounds {
-                        Text(
-                            headlineAnnotated,
-                            style = type.label,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).semantics { heading() },
-                            color = ink,
-                        )
-                    }
-                }
-            }
-        } else {
-            // Expanded card without a kicker: keep expiry quiet below the headline so icon controls never squeeze
-            // the title, and allow multi-line wrapping for long titles or large accessibility text.
-            Row(folds.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.Top) {
-                    Box(Modifier.padding(top = Tokens.Space.xxs)) { kindIcon() }
-                    Spacer(Modifier.width(Tokens.Space.s))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
-                        ExactLinkTouchBounds {
-                            Text(
-                                headlineAnnotated,
-                                style = type.label,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.semantics { heading() },
-                                color = ink,
-                            )
-                        }
-                        expires?.let { Text(it, style = type.micro, color = palette.ink3, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) { actionButtons() }
-            }
-        }
-    }
     val showGrabber = !collapsed && grabber != null
+    val showPinnedHeader = collapsed || pinHeader
     val body: @Composable ColumnScope.() -> Unit = {
         if (showGrabber) grabber?.invoke()
-        header()
-        if (!collapsed) { Spacer(Modifier.height(10.dp.dense)); content() }
+        if (showPinnedHeader) {
+            DecisionDockHeader(
+                kind = kind,
+                headline = headline,
+                expires = expires,
+                collapsed = collapsed,
+                onCollapsedChange = onCollapsedChange,
+                preview = preview,
+                onExpand = onExpand,
+                kicker = kicker,
+                wholeLinks = wholeLinks,
+                headerActions = headerActions,
+            )
+        }
+        if (!collapsed) {
+            if (showPinnedHeader) Spacer(Modifier.height(10.dp.dense))
+            content()
+        }
     }
     val shape = PersonaTheme.shapes.panelShape
     // Each style inset from the page's sides as its composer is.

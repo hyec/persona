@@ -516,6 +516,50 @@ private struct PhoneCaptureMarkHost<Cover: View>: UIViewControllerRepresentable 
     }
 }
 
+/// What the status-bar mark is drawn with (`PersonaScreenshotRepoLockup`, whose type size is fixed): the mark is built
+/// and measured again only when this changes. The bar it sits under updates many times while a chat opens and on
+/// every change of its header, and each update used to build both hosted views again and lay the mark out on the spot
+/// (`sizeThatFits`); every chat opened made a new controller that measured the same mark again.
+nonisolated struct PhoneCaptureMarkLook: Hashable, Sendable {
+    var style: UIUserInterfaceStyle
+    var colorScheme: ColorScheme
+    var contrast: ColorSchemeContrast
+    var legibilityWeight: LegibilityWeight?
+    var layoutDirection: LayoutDirection
+
+    @MainActor init(style: UIUserInterfaceStyle, environment: EnvironmentValues) {
+        self.style = style
+        colorScheme = environment.colorScheme
+        contrast = environment.colorSchemeContrast
+        legibilityWeight = environment.legibilityWeight
+        layoutDirection = environment.layoutDirection
+    }
+}
+
+/// The mark's measured size for each look (`PhoneCaptureMarkLook`), kept for the app's life: a handful of looks at most.
+enum PhoneCaptureMarkSizes {
+    private static var sizes: [PhoneCaptureMarkLook: CGSize] = [:]
+    #if DEBUG
+    /// How many times a mark was measured, for tests.
+    static var measured = 0
+    #endif
+
+    /// The size of the mark in `look`, measured (`measure`) until it comes out usable, then kept.
+    static func size(for look: PhoneCaptureMarkLook, measure: () -> CGSize) -> CGSize {
+        if let known = sizes[look] { return known }
+        #if DEBUG
+        measured += 1
+        #endif
+        let size = measure()
+        if usable(size) { sizes[look] = size }
+        return size
+    }
+
+    static func usable(_ size: CGSize) -> Bool {
+        size.width.isFinite && size.width > 0 && size.height.isFinite && size.height > 0
+    }
+}
+
 private final class PhoneCaptureMarkController: UIViewController {
     private let container = HiddenAccessibilityView()
     private let markHost = UIHostingController(rootView: AnyView(EmptyView()))
@@ -527,6 +571,8 @@ private final class PhoneCaptureMarkController: UIViewController {
     private var environment = EnvironmentValues()
     private weak var watched: UIWindow?
     private var watching: UITraitChangeRegistration?
+    /// The look the mark was last built in (nil: never built).
+    private var markLook: PhoneCaptureMarkLook?
     private var measuredLockupSize = CGSize(width: PhoneScreenshotStatusBarLayout.minimumCenterWidth,
                                             height: PhoneScreenshotStatusBarLayout.slotHeight)
 
@@ -615,18 +661,24 @@ private final class PhoneCaptureMarkController: UIViewController {
         for host in [markHost, coverHost] where host.overrideUserInterfaceStyle != style {
             host.overrideUserInterfaceStyle = style
         }
-        markHost.rootView = AnyView(
-            PersonaScreenshotRepoLockup()
-                .modifier(CaptureEnvironment(look))
-        )
+        // The bar's cover can change with any update (it is the bar's own background); the mark only with its look.
         coverHost.rootView = AnyView(
             cover
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .modifier(CaptureEnvironment(look))
         )
-        let fit = markHost.sizeThatFits(in: CGSize(width: 400, height: PhoneScreenshotStatusBarLayout.slotHeight))
-        if fit.width.isFinite, fit.width > 0, fit.height.isFinite, fit.height > 0 {
+        let markLook = PhoneCaptureMarkLook(style: style, environment: look)
+        guard markLook != self.markLook else { return }
+        markHost.rootView = AnyView(
+            PersonaScreenshotRepoLockup()
+                .modifier(CaptureEnvironment(look))
+        )
+        let fit = PhoneCaptureMarkSizes.size(for: markLook) {
+            markHost.sizeThatFits(in: CGSize(width: 400, height: PhoneScreenshotStatusBarLayout.slotHeight))
+        }
+        if PhoneCaptureMarkSizes.usable(fit) {
             measuredLockupSize = CGSize(width: ceil(fit.width), height: min(ceil(fit.height), PhoneScreenshotStatusBarLayout.slotHeight))
+            self.markLook = markLook // built and measured: the next update in this look leaves it alone
         }
     }
 

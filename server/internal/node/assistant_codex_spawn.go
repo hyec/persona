@@ -238,8 +238,7 @@ type codexSparePort struct{ n *Node }
 func (p codexSparePort) AbandonFreshStart(id string) {
 	p.n.state.abandonStart(id)
 	p.n.mu.Lock()
-	delete(p.n.paths, id)
-	delete(p.n.pathsAt, id)
+	p.n.localTranscripts.Paths().Delete(id)
 	delete(p.n.modes, id)
 	p.n.mu.Unlock()
 }

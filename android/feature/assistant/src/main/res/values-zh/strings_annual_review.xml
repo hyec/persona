@@ -17,6 +17,9 @@
     <string name="assistant_annual_review_months_hint">点击任意月份查看明细</string>
     <string name="assistant_annual_review_month_detail">%1$s · %2$s Token</string>
     <string name="assistant_annual_review_month_bar_desc">%1$s：%2$s Token</string>
+    <string name="assistant_annual_review_month_previous">上一个月</string>
+    <string name="assistant_annual_review_month_next">下一个月</string>
+    <string name="assistant_annual_review_month_select">选择该月份</string>
     <string name="assistant_annual_review_agents_title">常用 Harness</string>
     <string name="assistant_annual_review_machines_title">常用电脑</string>
     <string name="assistant_annual_review_models_title">常用模型</string>

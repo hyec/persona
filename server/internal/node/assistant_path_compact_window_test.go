@@ -304,7 +304,7 @@ func TestAssistantPathLauncherCompactWindowRPC(t *testing.T) {
 	coldID, coldCwd := newUUID(), t.TempDir()
 	coldPath := filepath.Join(coldCwd, coldID+".jsonl")
 	writeFile(t, coldPath, `{"type":"user","message":{"role":"user","content":"previous turn"}}`+"\n")
-	f.n.setPath(coldID, coldPath)
+	f.n.localTranscripts.Paths().SetNow(coldID, coldPath)
 	f.n.state.put(coldID, sessionState{Launcher: "customcc", Cwd: coldCwd, ConfigDir: "default", OriginKnown: true})
 	if err := f.n.assistantCompact(context.Background(), coldID, false); err != nil {
 		t.Fatalf("cold assistantCompact on PATH launcher: %v", err)

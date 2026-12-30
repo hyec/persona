@@ -730,7 +730,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable, Sendable {
     var hasAnswerContent: Bool {
         guard isAnswer else { return false }
         switch kind {
-        case .text: return !(text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .text: return VisibleText.any(text)
         case .visualization: return true
         default: return false
         }

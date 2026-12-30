@@ -30,6 +30,16 @@ import {
   resolveHubReaderLink
 } from '../entry/src/main/ets/core/HubFileLinks.ts';
 import {
+  inlineHTMLFileResources,
+  parentDirectoryOf,
+  resolveHTMLDocumentPath,
+  resolveHTMLSiblingRequestPath
+} from '../entry/src/main/ets/core/HTMLFileResources.ts';
+import {
+  buildArchiveEntryPath,
+  buildArchiveListPath
+} from '../entry/src/main/ets/core/FileArchive.ts';
+import {
   containsSensitiveShareData,
   sanitizeShareText,
   sanitizeShareUrl,
@@ -789,4 +799,237 @@ test('HarmonyOS sources never append durable device tokens to HTTP/WS URLs and w
   assert.match(clientSrc, /createClientUrlSigner\(/);
   assert.match(clientSrc, /this\.urlSigner\?\.clearCache\(\)/);
   assert.equal(URL_SIGN_ENDPOINT, '/api/v1/auth/url-sign');
+});
+
+// ---------------------------------------------------------------------------
+// 8. ArkUI V2 @Param compliance & cwd-scoped HTML/archive auxiliary loads
+// ---------------------------------------------------------------------------
+
+test('ArkUI V2 @Param declarations across harmony/components either declare @Require or initialize locally', () => {
+  const etsFiles = walkFiles(ETS_ROOT).filter((f) => f.endsWith('.ets'));
+  const uninitialized = [];
+  // Match a real initializer '=' while ignoring arrow '=>' and comparison operators.
+  const hasInitializerRe = /(?<![=!<>])=(?![=>])/;
+  for (const file of etsFiles) {
+    const lines = readFileSync(file, 'utf8').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const trimmed = lines[i].trim();
+      if (!/@Param\b/.test(trimmed) || trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+      let decl = trimmed;
+      let j = i + 1;
+      while (!decl.includes(';') && j < lines.length && j < i + 5) {
+        decl += ' ' + lines[j].trim();
+        j++;
+      }
+      if (!decl.includes('@Require') && !hasInitializerRe.test(decl)) {
+        uninitialized.push(`${path.relative(ETS_ROOT, file)}:${i + 1}: ${decl}`);
+      }
+    }
+  }
+  assert.deepEqual(uninitialized, [], `Found ArkUI V2 @Param missing @Require or local initializer: ${uninitialized.join('; ')}`);
+
+  // Specifically confirm LinkReader.onResign is initialized to undefined
+  const linkReaderSrc = readFileSync(path.join(ETS_ROOT, 'components/LinkReader.ets'), 'utf8');
+  assert.match(linkReaderSrc, /@Param\s+onResign\s*:\s*\(\(\)\s*=>\s*Promise<string>\)\s*\|\s*undefined\s*=\s*undefined\s*;/);
+});
+
+test('HTMLFileResources resolves cwd-scoped HTML sibling paths under cwd and blocks traversal', async () => {
+  // 1. Relative path + POSIX cwd anchors under /repo/docs (never /docs)
+  const docPath = resolveHTMLDocumentPath('docs/guide.html', '/repo');
+  assert.equal(docPath, '/repo/docs/guide.html');
+  const dir = parentDirectoryOf(docPath);
+  assert.equal(dir, '/repo/docs');
+
+  const enc = (s) => new TextEncoder().encode(s);
+  const fetched = [];
+  const files = new Map([
+    ['/repo/docs/logo.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47])],
+    ['/repo/docs/css/theme.css', enc('@import "tokens.css"; body { background: url("../img/bg.png"); }')],
+    ['/repo/docs/css/tokens.css', enc(':root { --accent: blue; }')],
+    ['/repo/docs/img/bg.png', new Uint8Array([1, 2, 3, 4])],
+    ['/repo/secret.png', new Uint8Array([9, 9, 9])]
+  ]);
+
+  const html = '<html><head><link rel="stylesheet" href="css/theme.css"></head>' +
+    '<body><img src="logo.png"><img src="../secret.png"></body></html>';
+  const inlined = await inlineHTMLFileResources(html, dir, async (p) => {
+    fetched.push(p);
+    return files.get(p);
+  });
+
+  assert.equal(inlined.loaded, 4);
+  assert.equal(inlined.missing, 0);
+  assert.deepEqual(
+    fetched,
+    [
+      '/repo/docs/css/theme.css',
+      '/repo/docs/css/tokens.css',
+      '/repo/docs/img/bg.png',
+      '/repo/docs/logo.png'
+    ]
+  );
+  assert.equal(fetched.some((p) => p.startsWith('/docs/')), false, 'must never escape /repo into /docs');
+  assert.equal(fetched.includes('/repo/secret.png'), false, 'must block parent traversal outside /repo/docs');
+  assert.match(inlined.html, /--accent: blue/);
+  assert.match(inlined.html, /data:image\/png;base64,/);
+
+  // 2. Root-level relative file in POSIX cwd
+  assert.equal(resolveHTMLDocumentPath('guide.html', '/repo/'), '/repo/guide.html');
+  assert.equal(parentDirectoryOf(resolveHTMLDocumentPath('guide.html', '/repo/')), '/repo');
+  assert.equal(resolveHTMLSiblingRequestPath('/repo/logo.png', 'guide.html', '/repo/'), '/repo/logo.png');
+
+  // 3. Absolute document path ignores cwd
+  assert.equal(resolveHTMLDocumentPath('/abs/docs/guide.html', '/repo'), '/abs/docs/guide.html');
+  assert.equal(resolveHTMLSiblingRequestPath('/abs/docs/logo.png', '/abs/docs/guide.html', '/repo'), '/abs/docs/logo.png');
+
+  // 4. Empty or Windows cwd strips synthetic leading '/' so server resolves relative to cwd
+  assert.equal(resolveHTMLDocumentPath('docs/guide.html', ''), 'docs/guide.html');
+  assert.equal(resolveHTMLSiblingRequestPath('/docs/logo.png', 'docs/guide.html', ''), 'docs/logo.png');
+  assert.equal(resolveHTMLDocumentPath('docs/guide.html', 'C:\\repo'), 'docs/guide.html');
+  assert.equal(resolveHTMLSiblingRequestPath('/docs/logo.png', 'docs/guide.html', 'C:\\repo'), 'docs/logo.png');
+
+  // 5. Home-relative path (~) is not prefixed with cwd and keeps ~/
+  assert.equal(resolveHTMLDocumentPath('~/docs/guide.html', '/repo'), '~/docs/guide.html');
+  assert.equal(resolveHTMLSiblingRequestPath('/~/docs/logo.png', '~/docs/guide.html', '/repo'), '~/docs/logo.png');
+});
+
+test('RemoteDocumentPage forwards cwd to HTML fetchSiblingResource and ArchivePreviewView', async () => {
+  const src = readFileSync(path.join(ETS_ROOT, 'components/RemoteDocumentPage.ets'), 'utf8');
+
+  // Static wiring checks on build(): ArchivePreviewView receives this.rowCwd(), RichFileContentView receives resolvedDocumentPath()
+  assert.match(src, /ArchivePreviewView\(\{[\s\S]*?cwd:\s*this\.rowCwd\(\)/, 'ArchivePreviewView must receive row cwd');
+  assert.doesNotMatch(src, /ArchivePreviewView\(\{[\s\S]*?cwd:\s*''/, 'ArchivePreviewView must not hardcode empty cwd');
+  assert.match(src, /RichFileContentView\(\{[\s\S]*?filePath:\s*this\.resolvedDocumentPath\(\)\s*\|\|\s*this\.row\.path/);
+
+  // Relative archive list/entry paths preserve cwd=/repo
+  assert.equal(
+    buildArchiveListPath('mac-1', 'archives/bundle.zip', '/repo'),
+    '/api/v1/machines/mac-1/file/archive?path=archives%2Fbundle.zip&cwd=%2Frepo'
+  );
+  assert.equal(
+    buildArchiveEntryPath('mac-1', 'archives/bundle.zip', 'docs/readme.md', '/repo', 'rev-1', true),
+    '/api/v1/machines/mac-1/file/archive/entry?path=archives%2Fbundle.zip&cwd=%2Frepo&entry=docs%2Freadme.md&revision=rev-1&inline=1'
+  );
+
+  // Live execution harness of RemoteDocumentPage methods (Node 24 + 26 compatible 'strip' mode)
+  const start = src.indexOf('export struct RemoteDocumentPage {');
+  const buildStart = src.indexOf('\n  build() {', start);
+  let body = src.slice(start + 'export struct RemoteDocumentPage {'.length, buildStart);
+  body = body
+    .replace(/@Builder\s+shareReviewSheetBuilder\(\)\s*\{[\s\S]*?\n  \}\n/g, '')
+    .replace(/@Builder\s+reviewCenterSheetBuilder\(\)\s*\{[\s\S]*?\n  \}\n/g, '')
+    .replace(/@Monitor\([^)]*\)\s*/g, '')
+    .replace(/@Require\s+/g, '')
+    .replace(/@Param\s+/g, '')
+    .replace(/@Event\s+/g, '')
+    .replace(/@Local\s+/g, '')
+    .replace(/:\s*ReviewCenterStore\s*=\s*reviewCenterStore;/g, ': any = reviewCenterStore;')
+    .replace(/:\s*Visibility\b/g, ': number');
+  const jsCode = stripTypeScriptTypes(`class RemoteDocumentPage {\n${body}\n}`);
+
+  const deps = {
+    reviewCenterStore: { reviews: [], attach: () => () => {}, configure: () => {} },
+    Visibility: { Visible: 0, None: 2 },
+    Wire: { text: (r, k, fb = '') => (r && typeof r[k] === 'string' ? r[k] : fb) },
+    segment: (s) => encodeURIComponent(s),
+    isArchiveFile: (p) => /\.(zip|tar|gz)$/i.test(p || ''),
+    archiveBaseName: (p) => (p || '').split('/').pop() || 'archive',
+    resolveHTMLDocumentPath,
+    resolveHTMLSiblingRequestPath,
+    matchReviewSnapshotForFile: () => undefined,
+    remoteDocumentShareTitle: (doc, row) => (doc && doc.name) || row.title || 'doc',
+    decodeBase64ForResource: () => new Uint8Array([7, 8]),
+    encodeUtf8ForResource: (t) => new TextEncoder().encode(t),
+    loadRemoteDocument: async (_m, row) => ({ name: row.title, mime: 'text/html', text: '<img src="logo.png">', data: new ArrayBuffer(4) }),
+    previewDocument: async () => {},
+    picker: { DocumentSaveOptions: class {}, DocumentViewPicker: class { async save() { return []; } } },
+    fileIo: { OpenMode: { READ_WRITE: 2 }, open: async () => ({ fd: 1 }), write: async () => 0, close: async () => {} }
+  };
+  const RemoteDocumentPage = new Function(...Object.keys(deps), `${jsCode}\nreturn RemoteDocumentPage;`)(...Object.values(deps));
+
+  const liveRequests = [];
+  const demoRequests = [];
+  const makeRow = (filePath, cwd) => ({
+    id: filePath,
+    path: filePath,
+    title: filePath.split('/').pop(),
+    machine: 'mac-1',
+    manager: 'mgr-1',
+    session: '',
+    group: 'hub-1',
+    readData: () => (cwd ? { cwd } : {}),
+    key: () => JSON.stringify(['hub-1', 'file', 'mgr-1', 'mac-1', filePath])
+  });
+  const makeModel = (demo = false) => {
+    const repoObj = {
+      call: async (url) => {
+        demoRequests.push(url);
+        return { text: 'body { color: red; }' };
+      },
+      transport: {
+        requestBytes: async (url) => {
+          liveRequests.push(url);
+          return { data: new Uint8Array([0x89, 0x50]).buffer };
+        }
+      }
+    };
+    return {
+      connected: true,
+      demo,
+      features: ['file_download'],
+      profile: { id: 'hub-1', hubId: 'hub-1', manager: 'mgr-1' },
+      scope: () => 'hub-1|mgr-1',
+      connectionGeneration: () => 1,
+      owns: (g, s) => g === 1 && s === 'hub-1|mgr-1',
+      repo: () => repoObj,
+      isExternalReviewModuleAllowed: () => true
+    };
+  };
+
+  // Live mode: docs/guide.html + cwd=/repo -> inlines sibling under /repo/docs/ with &cwd=%2Frepo
+  const livePage = new RemoteDocumentPage();
+  livePage.model = makeModel(false);
+  livePage.row = makeRow('docs/guide.html', '/repo');
+  livePage.active = true;
+  livePage.aboutToAppear();
+  await Promise.resolve();
+
+  const effectivePath = livePage.resolvedDocumentPath();
+  assert.equal(effectivePath, '/repo/docs/guide.html');
+  const htmlRes = await inlineHTMLFileResources(
+    '<img src="logo.png">',
+    parentDirectoryOf(effectivePath),
+    (p) => livePage.fetchSiblingResource(p)
+  );
+  assert.equal(htmlRes.loaded, 1);
+  assert.deepEqual(liveRequests, ['/api/v1/machines/mac-1/file/download?path=%2Frepo%2Fdocs%2Flogo.png&cwd=%2Frepo']);
+
+  // Live mode with Windows cwd: strips synthetic leading '/' and sends &cwd=C%3A%5Crepo
+  livePage.row = makeRow('docs/guide.html', 'C:\\repo');
+  livePage.changed();
+  await Promise.resolve();
+  const winDir = parentDirectoryOf(livePage.resolvedDocumentPath());
+  assert.equal(winDir, 'docs');
+  await inlineHTMLFileResources('<img src="logo.png">', winDir, (p) => livePage.fetchSiblingResource(p));
+  assert.equal(
+    liveRequests[1],
+    '/api/v1/machines/mac-1/file/download?path=docs%2Flogo.png&cwd=C%3A%5Crepo'
+  );
+  livePage.aboutToDisappear();
+
+  // Demo mode: also carries &cwd=%2Frepo on /file
+  const demoPage = new RemoteDocumentPage();
+  demoPage.model = makeModel(true);
+  demoPage.row = makeRow('docs/guide.html', '/repo');
+  demoPage.active = true;
+  demoPage.aboutToAppear();
+  await Promise.resolve();
+  const cssRes = await inlineHTMLFileResources(
+    '<link rel="stylesheet" href="theme.css">',
+    parentDirectoryOf(demoPage.resolvedDocumentPath()),
+    (p) => demoPage.fetchSiblingResource(p)
+  );
+  assert.equal(cssRes.loaded, 1);
+  assert.deepEqual(demoRequests, ['/api/v1/machines/mac-1/file?path=%2Frepo%2Fdocs%2Ftheme.css&cwd=%2Frepo']);
+  demoPage.aboutToDisappear();
 });

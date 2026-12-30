@@ -85,10 +85,23 @@ ci_run_step() {
                         self.assertEqual([label for label, *_ in actual_checks(rows)], [tested])
                         remote += rows
                     local = trace("full.sh", *("server-" + lane for lane in normal))
+                    # Hosted CI fans 'Builds without each module' across 5 disjoint shard lanes + 1 archguard lane;
+                    # normalize those 6 hosted steps back to the single unsharded portable step when comparing sets.
+                    remote_checks = actual_checks(remote)
+                    sharded_mod_keys = [
+                        k for k in remote_checks
+                        if re.fullmatch(r"Builds without each module \([1-5]/5\)", k[0])
+                        or k[0] == "Untagged server archguard"
+                    ]
+                    self.assertEqual(len(sharded_mod_keys), 6, sharded_mod_keys)
+                    for k in sharded_mod_keys:
+                        self.assertEqual(remote_checks.pop(k), 1)
+                    remote_checks[("Builds without each module", "900", "-trimpath", "python3 scripts/ci/server-module-builds.py")] = 1
+
                     # server.sh all and full.sh run 'Server vet' beside the shards; each lane here runs alone.
                     self.assertEqual(sorted(label for label, _, _, cmd in together if "--vetted" in cmd.split()),
                                      sorted(f"Server {lane} tests with Postgres" for lane in normal[1:]))
-                    self.assertEqual(actual_checks(remote), without_vetted(together))
+                    self.assertEqual(remote_checks, without_vetted(together))
                     self.assertEqual(actual_checks(local), together)
                     self.assertTrue(all(n == 1 for n in together.values()))
                     where = {label: lane for lane, label, *_ in remote}
@@ -103,10 +116,14 @@ ci_run_step() {
                     self.assertEqual(where["Builds without the speech modules"], "core-node")
                     self.assertEqual(where["Core-only hub smoke"], "build-smoke")
                     self.assertEqual(where["Core-only install from packages"], "core-other")
-                    self.assertEqual(where["Builds without each module"], "build-modules")
+                    for idx in range(1, 6):
+                        self.assertEqual(where[f"Builds without each module ({idx}/5)"], f"build-modules-{idx}")
+                    self.assertEqual(where["Untagged server archguard"], "build-archguard")
                     self.assertEqual(where["Server vet"], "build-compile")
                     self.assertEqual(where["Windows node build and vet"], "build-windows")
-                    self.assertEqual(where["Core-only sample extension"], "build-samples")
+                    self.assertEqual(where["Server programs with build-tags.txt"], "build-tags")
+                    self.assertEqual(where["Core-only sample extension"], "build-core-sample")
+                    self.assertEqual(where["Scheduled job sample"], "build-schedule-sample")
                     self.assertEqual(where["N-1 compatibility"], "build-n1")
                     self.assertEqual(where["Non-root extension container isolation"], "other")
                     node_step = "Builds without the node modules"

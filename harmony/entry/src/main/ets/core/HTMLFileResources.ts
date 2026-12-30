@@ -99,6 +99,68 @@ export function parentDirectoryOf(path: string): string {
   return path.slice(0, idx);
 }
 
+function isAbsoluteOrHomeDocumentPath(path: string): boolean {
+  if (!path) return false;
+  if (path.startsWith('/')) return true;
+  if (path === '~' || path.startsWith('~/') || path.startsWith('~\\')) return true;
+  if (/^[a-zA-Z]:[\\/]/.test(path) || path.startsWith('\\\\')) return true;
+  return false;
+}
+
+/**
+ * Resolve a document path against an optional POSIX cwd so HTML sibling
+ * resolution anchors under the intended directory (e.g. path=docs/guide.html
+ * with cwd=/repo resolves to /repo/docs/guide.html).
+ */
+export function resolveHTMLDocumentPath(filePath: string, cwd: string = ''): string {
+  const rawPath = (filePath || '').trim();
+  if (!rawPath) return '';
+  if (isAbsoluteOrHomeDocumentPath(rawPath)) {
+    return rawPath;
+  }
+  const rawCwd = (cwd || '').trim();
+  const posixRel = rawPath.replace(/\\/g, '/');
+  if (rawCwd.startsWith('/')) {
+    const parts = normalizePosixDir(rawCwd).split('/').filter((seg: string) => seg.length > 0);
+    const relParts = posixRel.split('/');
+    for (let i = 0; i < relParts.length; i++) {
+      const seg = relParts[i];
+      if (!seg || seg === '.') continue;
+      if (seg === '..') {
+        if (parts.length > 0) parts.pop();
+      } else {
+        parts.push(seg);
+      }
+    }
+    return '/' + parts.join('/');
+  }
+  return posixRel;
+}
+
+/**
+ * Map a virtual POSIX path produced by HTMLFileResources back to the exact
+ * path parameter for /api/v1/machines/<id>/file[download]?path=...&cwd=...
+ * Keeps true POSIX absolute paths intact and strips the synthetic leading '/'
+ * when the original document path is relative (with empty/relative/Windows cwd)
+ * or home-relative (~).
+ */
+export function resolveHTMLSiblingRequestPath(resolvedPath: string, documentPath: string, cwd: string = ''): string {
+  const raw = (resolvedPath || '').trim();
+  if (!raw) return '';
+  const rawDoc = (documentPath || '').trim();
+  const rawCwd = (cwd || '').trim();
+  if (rawDoc.startsWith('/')) {
+    return raw;
+  }
+  const docIsHomeOrWindows =
+    rawDoc === '~' || rawDoc.startsWith('~/') || rawDoc.startsWith('~\\') ||
+    /^[a-zA-Z]:[\\/]/.test(rawDoc) || rawDoc.startsWith('\\\\');
+  if (!docIsHomeOrWindows && rawCwd.startsWith('/')) {
+    return raw;
+  }
+  return raw.startsWith('/') ? raw.slice(1) : raw;
+}
+
 export function mimeTypeForResourcePath(path: string): string {
   const slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
   const base = slash >= 0 ? path.slice(slash + 1) : path;

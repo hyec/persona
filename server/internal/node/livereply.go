@@ -478,7 +478,7 @@ func (n *Node) watchedFile(id string) *transcript.File {
 	if _, ok := n.watches[id]; !ok {
 		return nil
 	}
-	return n.files[id]
+	return n.localTranscripts.Files().Get(id)
 }
 
 // exchange is the transcript's items from the message that opened the exchange under way on (a prompt of the user's,

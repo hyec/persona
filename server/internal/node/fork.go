@@ -78,7 +78,7 @@ func (n *Node) claudeTranscript(id string, look bool) string {
 		p = n.transcriptPath(id)
 	} else {
 		n.mu.Lock()
-		p = n.paths[id]
+		p = n.localTranscripts.Paths().Path(id)
 		n.mu.Unlock()
 	}
 	if p == "" || filepath.Base(p) != id+".jsonl" {
@@ -521,7 +521,7 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 
 // forkMade lists a new branch at once: its transcript, however short, and its first message starting it.
 func (n *Node) forkMade(newID, dst string) {
-	n.setPath(newID, dst)
+	n.localTranscripts.Paths().SetNow(newID, dst)
 	n.mu.Lock()
 	if n.forked == nil {
 		n.forked = map[string]bool{}

@@ -49,6 +49,30 @@ extension ChatLines {
         }
     }
 
+    /// `APIErrorInfo.parse(text)`, asked only of a text that can be an API error (`mayBeAPIError`). The projection asks
+    /// it of every reply in the chat each time the chat changes, and `parse` trims every text and lowercases each one
+    /// that does not start with "API Error:" before it says no: a copy of every message, twice, on each page of older
+    /// history in a long chat.
+    nonisolated static func apiError(_ text: String?) -> APIErrorInfo? {
+        guard let text, mayBeAPIError(text) else { return nil }
+        return APIErrorInfo.parse(text)
+    }
+
+    /// False only for a text `APIErrorInfo.parse` turns down: every text it accepts starts, after white space, with
+    /// "API Error:", the hub's Chinese form of it or, in any case, "This conversation was compacted natively by ".
+    /// Only the first characters are read, never the whole text.
+    nonisolated static func mayBeAPIError(_ text: String) -> Bool {
+        let blank = CharacterSet.whitespacesAndNewlines
+        var head = String.UnicodeScalarView()
+        head.append(contentsOf: text.unicodeScalars.drop(while: { blank.contains($0) }).prefix(apiErrorHeadScalars))
+        let start = String(head)
+        return start.hasPrefix("API Error:") || start.hasPrefix("API 错误：") // i18n-ignore: the hub's notice, as `parse` matches it
+            || start.lowercased().hasPrefix("this conversation was compacted natively by ")
+    }
+
+    /// Longer than the longest start `mayBeAPIError` looks for, so a prefix decides as the whole text would.
+    nonisolated static let apiErrorHeadScalars = 64
+
     /// Claude Code's "API Error: …" answers and the hub's API error notices become error cards; the same error
     /// again right after, with nothing but a retry ("Continue") between, folds into the first with a count.
     static func foldAPIErrors(_ lines: [ChatLine]) -> [ChatLine] {
@@ -68,7 +92,7 @@ extension ChatLines {
             #else
             let line = original
             #endif
-            guard case .row(let r) = line.content, let item = r.errorCandidate, let info = APIErrorInfo.parse(item.text) else {
+            guard case .row(let r) = line.content, let item = r.errorCandidate, let info = ChatLines.apiError(item.text) else {
                 #if os(iOS)
                 if line.questionRead != nil, line.questionReadPart == nil { receiptInput = out.count }
                 #endif
@@ -106,7 +130,7 @@ extension ChatLines {
         guard collaborationRoles, case .user(let item) = row,
               let source = MessageSource.of(item), source.isCollaborationRole else { return line }
         let stopped = !live && (Self.interrupted(replies, trailing: trailing, following: following)
-            || APIErrorInfo.parse(replies.last(where: { $0.errorCandidate != nil })?.errorCandidate?.text) != nil)
+            || ChatLines.apiError(replies.last(where: { $0.errorCandidate != nil })?.errorCandidate?.text) != nil)
         let model = replies.reversed().lazy.flatMap(Self.transcriptItems).first { $0.model != nil }?.model
         line.supervisionActivity = SupervisionActivity(item: item, status: live ? .processing : stopped ? .stopped : .handled,
                                                        modelName: Fmt.model(model).map(replyModelName), sourceConversation: source.conversationID)
@@ -464,6 +488,15 @@ extension ChatLines {
                 return nil
             }
         }
+        // The timeline's evidence for dispatch cards, indexed once per pass rather than for each card.
+        var builtEvidence: FeedEvidence??
+        func dispatchEvidence() -> FeedEvidence? {
+            if let feedEvidence { return feedEvidence }
+            if let built = builtEvidence { return built }
+            let evidence = timelineEntries.isEmpty ? nil : FeedEvidence(timelineEntries, enabled: true, pending: nil)
+            builtEvidence = .some(evidence)
+            return evidence
+        }
         func isGroupable(_ line: ChatLine) -> Bool {
             guard !line.inFoldedRound else { return false }
             switch line.content {
@@ -482,22 +515,14 @@ extension ChatLines {
                     return true
                 }
                 guard item.kind == .plan || item.kind == .task else { return false }
-                let evidence: FeedEvidence?
-                if let feedEvidence {
-                    evidence = feedEvidence
-                } else if !timelineEntries.isEmpty {
-                    evidence = FeedEvidence(timelineEntries, enabled: true, pending: nil)
-                } else {
-                    evidence = nil
-                }
-                guard let evidence else { return false }
+                guard let evidence = dispatchEvidence() else { return false }
                 return evidence.certifiesSettledDispatch(item, policy: timelinePolicy)
                     && evidence.allows(item, policy: timelinePolicy)
             default: return false
             }
         }
-        func canJoin(_ candidate: ChatLine, run: [ChatLine]) -> Bool {
-            guard let first = run.first else { return true }
+        func canJoin(_ candidate: ChatLine, first: ChatLine?) -> Bool {
+            guard let first else { return true }
             guard let grouping = timelinePolicy?.grouping else { return true }
             switch grouping {
             case .adjacent: return true
@@ -591,17 +616,24 @@ extension ChatLines {
             return rows
         }
         var out: [ChatLine] = []
+        // The ids of the lines already out, kept as they go out: a set of them all for each group grew with the square
+        // of a long conversation's background rounds.
+        var outIDs: Set<String> = []
+        func emit(_ line: ChatLine) {
+            out.append(line)
+            outIDs.insert(line.id)
+        }
         var index = 0
         while index < lines.count {
             let line = lines[index]
             guard isGroupable(line) else {
-                out.append(line)
+                emit(line)
                 index += 1
                 continue
             }
             var units: [(line: ChatLine, children: [ChatLine])] = []
             while index < lines.count, isGroupable(lines[index]),
-                  canJoin(lines[index], run: units.map(\.line)) {
+                  canJoin(lines[index], first: units.first?.line) {
                 let candidate = lines[index]
                 index += 1
                 var children: [ChatLine] = []
@@ -615,7 +647,7 @@ extension ChatLines {
             let only = run.count == 1 ? run[0] : nil
             if let only, case .feed(let item) = only.content, isAutomatedFeed(item) {
                 // A lone automated feed receipt keeps its existing line.
-                out.append(only)
+                emit(only)
                 continue
             }
             let merged = members(of: run)
@@ -623,7 +655,7 @@ extension ChatLines {
             let summary = BackgroundFoldSummary.make(members: merged, live: resolvedLive)
             // Keep an existing group's id when a feed receipt beside it joins it, so the open state stays on the
             // same header on every render. The id must never equal any child row's id.
-            var reserved = Set(out.map(\.id))
+            var reserved: Set<String> = []
             for unit in units {
                 for child in unit.children { reserved.insert(child.id) }
                 if case .feed(let item) = unit.line.content { reserved.insert("feed-" + item.id) }
@@ -647,20 +679,21 @@ extension ChatLines {
             } else {
                 baseID = line.id
             }
+            func isReserved(_ id: String) -> Bool { outIDs.contains(id) || reserved.contains(id) }
             let id: String
-            if !reserved.contains(baseID) {
+            if !isReserved(baseID) {
                 id = baseID
             } else {
                 var attempt = baseID + "-group"
                 var suffix = 2
-                while reserved.contains(attempt) {
+                while isReserved(attempt) {
                     attempt = baseID + "-group-\(suffix)"
                     suffix += 1
                 }
                 id = attempt
             }
-            out.append(.backgroundGroup(id: id, members: merged, live: resolvedLive, summary: summary))
-            out += groupChildren(units, id: id, members: merged, open: isGroupOpen(id, members: merged))
+            emit(.backgroundGroup(id: id, members: merged, live: resolvedLive, summary: summary))
+            for child in groupChildren(units, id: id, members: merged, open: isGroupOpen(id, members: merged)) { emit(child) }
         }
         return out
     }
@@ -854,7 +887,7 @@ extension ChatLines {
                 guard collaborationRoles, case .call(let call) = step else { return true }
                 return CollaborationCall.handle(call) == nil
             }
-        case .thinking(let item): return !(item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .thinking(let item): return VisibleText.any(item.text)
         case .notice(let item): return item.compact == nil && !SubagentDelivery.isWake(row) && !Self.isEnglishInterrupt(row)
         default: return false
         }
@@ -930,7 +963,7 @@ extension ChatLines {
         for r in rows {
             switch r {
             case .thinking(let i):
-                if !(i.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { items.append(.step(.thought(i))) }
+                if VisibleText.any(i.text) { items.append(.step(.thought(i))) }
             case .tools(let steps): items += steps.map { .step($0) }
             case .notice(let i):
                 if !SubagentDelivery.isWake(r) { items.append(.step(.thought(i))) }

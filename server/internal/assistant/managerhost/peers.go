@@ -163,9 +163,9 @@ type titlePolicy interface {
 // titleRulesWait bounds the read of a computer's folder rules, which is from memory but for the first one.
 const titleRulesWait = 2 * time.Second
 
-// keepsChatTitle is policy for the chats of the bots, which run in the bot's home folder (agents.KeepsChatTitle): a title is
-// kept back also where the policy cannot tell. It goes by the folder rules as they were read last, so they are read first;
-// while that fails it cannot tell.
+// keepsChatTitle is policy for the chats of the bots (agents.KeepsChatTitle): a title is kept back also where the policy
+// cannot tell. A chat that a list has is judged as its card is, by what the list says of it; folder is for one no list has. It
+// goes by the folder rules as they were read last, so they are read first; while that fails it cannot tell.
 func keepsChatTitle(policy titlePolicy, rules func(ctx context.Context, machine string) ([]proto.HiddenAgentDir, string, error)) agents.KeepsChatTitle {
 	return func(machine, session, folder string) bool {
 		ctx, cancel := context.WithTimeout(context.Background(), titleRulesWait)
@@ -173,7 +173,10 @@ func keepsChatTitle(policy titlePolicy, rules func(ctx context.Context, machine 
 		if _, _, err := rules(ctx, machine); err != nil {
 			return true
 		}
-		_, _, known, kept := policy.TitlePolicy(machine, session, folder)
+		_, listed, known, kept := policy.TitlePolicy(machine, session, "")
+		if !listed {
+			_, _, known, kept = policy.TitlePolicy(machine, session, folder)
+		}
 		return kept || !known
 	}
 }

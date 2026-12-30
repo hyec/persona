@@ -19,7 +19,7 @@ func TestToolLoopIncrementalAndListPush(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{paths: map[string]string{"s": path}, metas: map[string]quickMeta{}}
+	n := &Node{metas: map[string]quickMeta{}}
 	appendText := func(s string) {
 		t.Helper()
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
@@ -132,7 +132,7 @@ func TestToolLoopHeadlessSession(t *testing.T) {
 	appendFile(t, path, body.String())
 	p := testProcAt(agentexec.ProcessStart{ID: sidA, Cwd: cwd, Agent: "claude"}, agentexec.ProcessRun{Busy: true}, modelExecution{})
 	n.mu.Lock()
-	n.paths[sidA] = path
+	n.localTranscripts.Paths().SetNow(sidA, path)
 	n.processes.Register(sidA, "", p)
 	n.mu.Unlock()
 	row := func() proto.Session {
@@ -169,7 +169,7 @@ func TestToolLoopRetriesAfterReadFailure(t *testing.T) {
 			if err := os.WriteFile(path, nil, 0600); err != nil {
 				t.Fatal(err)
 			}
-			n := &Node{paths: map[string]string{"s": path}, metas: map[string]quickMeta{}}
+			n := &Node{metas: map[string]quickMeta{}}
 			var records [4]string
 			for i := range records {
 				records[i] = fmt.Sprintf(`{"type":"assistant","timestamp":"2026-01-01T00:00:0%dZ","message":{"content":[{"type":"tool_use","id":"%d","name":"Read","input":{}}]}}`+"\n"+`{"type":"user","timestamp":"2026-01-01T00:00:0%dZ","message":{"content":[{"type":"tool_result","tool_use_id":"%d","content":"ok"}]}}`+"\n", i, i, i, i)
@@ -202,7 +202,7 @@ func TestToolLoopLargeResultsIncremental(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{paths: map[string]string{"s": path}, metas: map[string]quickMeta{}}
+	n := &Node{metas: map[string]quickMeta{}}
 	for i := 0; i < 4; i++ {
 		at := fmt.Sprintf("2026-01-01T00:00:0%dZ", i)
 		call := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"content":[{"type":"tool_use","id":%q,"name":"Read","input":{}}]}}`+"\n", at, fmt.Sprint(i))
@@ -231,7 +231,7 @@ func TestToolLoopLargeTailAndRewrites(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{paths: map[string]string{"s": path}, metas: map[string]quickMeta{}}
+	n := &Node{metas: map[string]quickMeta{}}
 	if got := n.toolLoopOfIn("s", nil); got == nil || got.Count != 4 {
 		t.Fatalf("tail missed large results: %+v", got)
 	}
@@ -259,7 +259,7 @@ func TestToolLoopSkipsOverlongPartialLine(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Repeat("x", toolLoopReadLimit+1)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{paths: map[string]string{"s": path}, metas: map[string]quickMeta{}}
+	n := &Node{metas: map[string]quickMeta{}}
 	if got := n.toolLoopOfIn("s", nil); got != nil {
 		t.Fatalf("unexpected candidate: %+v", got)
 	}
@@ -288,7 +288,7 @@ func TestToolLoopLargeGapDoesNotReuseOldCandidate(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{paths: map[string]string{"s": path}, metas: map[string]quickMeta{}}
+	n := &Node{metas: map[string]quickMeta{}}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		t.Fatal(err)

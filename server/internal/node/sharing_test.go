@@ -93,12 +93,6 @@ func TestShareProjectionRefusesAssistantSessions(t *testing.T) {
 	n := &Node{
 		home:  home,
 		state: newState(),
-		paths: map[string]string{
-			agentSID:          agentPath,
-			assistantProcSID:  procPath,
-			assistantDirSID:   dirPath,
-			assistantStateSID: statePath,
-		},
 	}
 	n.processes.Register(assistantProcSID, "", testProc(agentexec.ProcessStart{}))
 	n.state.put(assistantStateSID, sessionState{RuntimeAssistant: true, Cwd: filepath.Join(home, ".persona", "assistant")})

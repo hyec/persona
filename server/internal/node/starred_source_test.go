@@ -23,7 +23,7 @@ func TestPositionalItemRemovalIsNotFoundAfterRefresh(t *testing.T) {
 		}
 	}
 	write(kept + saved)
-	n.setPath(session, path)
+	n.localTranscripts.Paths().SetNow(session, path)
 	read := func(strict bool) (any, error) {
 		params, err := json.Marshal(map[string]any{"session_id": session, "item_id": "line2#0", "strict_read": strict})
 		if err != nil {

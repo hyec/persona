@@ -46,7 +46,7 @@ func TestAssistantSessionsReportsGoal(t *testing.T) {
 	nextFire := time.Now().UTC().Add(time.Hour)
 	transcriptPath := filepath.Join(proj, id+".jsonl")
 	writeFile(t, transcriptPath, goalPlanLoopTranscript(cwd, "keep checking until tests pass", "all tests pass", "Running tests", nextFire))
-	n.setPath(id, transcriptPath)
+	n.localTranscripts.Paths().SetNow(id, transcriptPath)
 	n.processes.Register(id, "", testProc(agentexec.ProcessStart{ID: id, Cwd: cwd, Launcher: "claude", Agent: "claude", LastActive: time.Now()}))
 
 	found := findListedSession(t, "assistantSessionsIn", n.assistantSessionsIn(nil), id)

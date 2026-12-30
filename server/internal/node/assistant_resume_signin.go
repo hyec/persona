@@ -71,7 +71,7 @@ func (n *Node) signedInResume(ctx context.Context, id, launcher, selected string
 				short(id), launcher, profile, n.assistantConfigPath(to), err)
 			return selected
 		}
-		n.setPath(id, filepath.Join(dst, id+".jsonl"))
+		n.localTranscripts.Paths().SetNow(id, filepath.Join(dst, id+".jsonl"))
 		n.logf("assistant %s: %s is signed out of %s: resumes in %s, where it is signed in (transcript copied)",
 			short(id), launcher, profile, n.assistantConfigPath(to))
 		return to

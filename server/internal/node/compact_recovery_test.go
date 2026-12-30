@@ -255,7 +255,7 @@ func TestDiscussionCommitLockRecheck(t *testing.T) {
 	n2.state.put(id, sessionState{Launcher: "claude", CompactProfile: compaction.Discussion()})
 	captureWrites := countingPersist(n2)
 	path := writeRefusalTranscript(t, n2, id, `{"type":"user","sessionId":"`+id+`","message":{"content":"Tail?"}}`)
-	n2.setPath(id, path)
+	n2.localTranscripts.Paths().SetNow(id, path)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	st, _ := n2.state.get(id)

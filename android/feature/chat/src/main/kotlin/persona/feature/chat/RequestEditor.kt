@@ -1,6 +1,7 @@
 package persona.feature.chat
 
 import android.content.Context
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
@@ -130,6 +131,7 @@ fun RequestEditor(
     onInterrupt: (() -> Unit)? = null,
     onStop: (() -> Unit)? = null,
     stopping: Boolean = false,
+    bodyHeader: (@Composable ColumnScope.() -> Unit)? = null,
     onAnswer: (AnswerAction, AnswerDraft, Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -176,7 +178,24 @@ fun RequestEditor(
         if (storageScope != null) store.save(storageScope, request, next)
     }
     // Password, field, hand-off, supervisor-held, and terminal-only cards have no general reply draft (#1137, #4641, #3962, #17453, #41220).
-    if (storageScope == null && !request.isSupervisorHeld && !request.isTerminalOnly && request.secret != true && !request.isSecretRun && !request.isSecretHandoff && !request.hasFieldsForm) Text(stringResource(R.string.chat_request_draft_page_only), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
+    // Keep the page-only draft note inside the scrollable body so it never eats pinned card chrome (#50396).
+    val showDraftPageOnly = storageScope == null && !request.isSupervisorHeld && !request.isTerminalOnly &&
+        request.secret != true && !request.isSecretRun && !request.isSecretHandoff && !request.hasFieldsForm
+    val mergedBodyHeader: (@Composable ColumnScope.() -> Unit)? =
+        if (bodyHeader == null && !showDraftPageOnly) {
+            null
+        } else {
+            @Composable {
+                bodyHeader?.invoke(this)
+                if (showDraftPageOnly) {
+                    Text(
+                        stringResource(R.string.chat_request_draft_page_only),
+                        style = PersonaTheme.type.caption,
+                        color = PersonaTheme.palette.ink2,
+                    )
+                }
+            }
+        }
     val items by remember(services, request.sessionKey, request.kind) {
         if (request.kind == "screen") services.chats().observe(request.sessionKey) else flowOf(ChatSnapshot())
     }
@@ -198,5 +217,5 @@ fun RequestEditor(
             }
         }, onTerminal, onExpand, items.items, readOnly, linkVisible,
         blockedReason = if (request.isTerminalOnly) null else requestBlock, showTerminalHelp = terminalHelp,
-        refusal = refusal, onInterrupt = onInterrupt, onStop = onStop, stopping = stopping)
+        refusal = refusal, onInterrupt = onInterrupt, onStop = onStop, stopping = stopping, bodyHeader = mergedBodyHeader)
 }

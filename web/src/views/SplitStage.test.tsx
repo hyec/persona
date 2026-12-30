@@ -318,3 +318,14 @@ it("hides the ready-made layouts in the bar and in the menu, and brings them bac
   draw();
   expect(presets()).toBe(6);
 });
+
+it("hides the header sidebar toggle on wide screens and invokes onToggleSidebar when clicked", () => {
+  const onToggleSidebar = vi.fn();
+  act(() => root.render(<SplitStage onToggleSidebar={onToggleSidebar} />));
+  const button = host.querySelector<HTMLButtonElement>("[data-split-sidebar-toggle]");
+  expect(button).not.toBeNull();
+  expect(button!.getAttribute("aria-label")).toBe(t("split-stage.sidebar"));
+  expect(button!.className.split(/\s+/)).toContain("lg:hidden");
+  act(() => button!.click());
+  expect(onToggleSidebar).toHaveBeenCalledTimes(1);
+});

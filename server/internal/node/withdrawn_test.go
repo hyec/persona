@@ -202,7 +202,7 @@ func TestNotWithdrawn(t *testing.T) {
 				t.Fatalf("look decided %v, want %v", decided, !c.again)
 			}
 			for _, line := range []string{"u2", "u3"} {
-				if f := n.files[withdrawID]; f != nil && f.IsWithdrawn(line) {
+				if f := n.localTranscripts.Files().Get(withdrawID); f != nil && f.IsWithdrawn(line) {
 					t.Fatalf("%s marked withdrawn", line)
 				}
 			}

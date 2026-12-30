@@ -202,7 +202,7 @@ func TestAssistantSupervisionStartupResumeIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.n.mu.Lock()
-	f.n.paths[id] = path
+	f.n.localTranscripts.Paths().SetNow(id, path)
 	f.n.mu.Unlock()
 	clearStartup()
 	sendMethod = "session.send" // internal manager messages must refresh roles too
@@ -397,7 +397,7 @@ func TestAssistantSupervisionStoppedCompactionRefreshesRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.n.mu.Lock()
-	f.n.paths[id] = path
+	f.n.localTranscripts.Paths().SetNow(id, path)
 	f.n.mu.Unlock()
 	f.n.stopAssistant(id)
 	f.fh.mu.Lock()

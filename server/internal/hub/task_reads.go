@@ -85,8 +85,8 @@ func (h *Hub) forwardTaskRead(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// taskReaders forwards a single requested manager directly, including its validators.
-// The Hub owns the validators for an aggregate, even with just one eligible manager.
+// taskReaders forwards a single requested manager directly, including its validators. The Hub owns the validators
+// for an aggregate, even with just one eligible manager, and asks each manager with its own (federation.Validators).
 func (h *Hub) taskReaders(w http.ResponseWriter, r *http.Request) []federation.Reader {
 	ids, body, ok := h.mergedAsk(w, r)
 	if !ok {
@@ -116,11 +116,9 @@ func (h *Hub) taskReaders(w http.ResponseWriter, r *http.Request) []federation.R
 		readers[index] = func(ctx context.Context) (assistantwire.TaskManagerID, assistantwire.HTTPResponse) {
 			output := newBufferedWriter()
 			asked := withBody(r.WithContext(ctx), body)
-			asked.Header.Del("If-None-Match")
+			federation.Ask(ctx, asked.Header, assistantwire.TaskManagerID(target.conn.ident.ID))
 			h.taskReadOn(output, asked, target)
-			return assistantwire.TaskManagerID(target.conn.ident.ID), assistantwire.HTTPResponse{
-				Status: cmp.Or(output.status, http.StatusOK), Header: output.header, Body: output.body.Bytes(),
-			}
+			return assistantwire.TaskManagerID(target.conn.ident.ID), assistantwire.HTTPResponse{Status: cmp.Or(output.status, http.StatusOK), Header: output.header, Body: output.body.Bytes()}
 		}
 	}
 	return readers
@@ -133,7 +131,7 @@ func (h *Hub) mergeTaskList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if readers := h.taskReaders(w, r); len(readers) != 0 {
-		federation.List(w, r, page, readers)
+		h.assistant.tasks.List(w, r, page, readers)
 	}
 }
 

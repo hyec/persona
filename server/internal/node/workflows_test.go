@@ -28,7 +28,9 @@ func workflowSession(t *testing.T) (*Node, string, string) {
 	if err := os.WriteFile(tp, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return &Node{home: home, paths: map[string]string{parent: tp}}, parent, sess
+	n := &Node{home: home}
+	n.localTranscripts.Paths().Replace(map[string]string{parent: tp}, nil)
+	return n, parent, sess
 }
 
 func writeRun(t *testing.T, sess, run, journal string, agents map[string]string, age time.Duration) {
@@ -161,7 +163,7 @@ func TestWorkflowFromTranscript(t *testing.T) {
 	n, parent, sess := workflowSession(t)
 	n.bgScans, n.metas = map[string]*bgScan{}, map[string]quickMeta{}
 	writeRun(t, sess, "wf_t", `{"type":"started","agentId":"t1","label":"a","phase":"P"}`+"\n", map[string]string{"t1": "…"}, time.Second)
-	tp := n.paths[parent]
+	tp := n.localTranscripts.Paths().Path(parent)
 	launch := `"Workflow launched in background. Task ID: wt1\nSummary: s\nRun ID: wf_t\n"`
 	body := `{"type":"assistant","uuid":"a1","timestamp":"` + time.Now().UTC().Format(time.RFC3339) + `","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu1","name":"Workflow","input":{"name":"saved-one"}}]}}` + "\n" +
 		`{"type":"user","uuid":"u1","timestamp":"` + time.Now().UTC().Format(time.RFC3339) + `","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":` + launch + `}]}}` + "\n" +
@@ -208,7 +210,7 @@ func TestWorkflowLongLaunchLine(t *testing.T) {
 			result, _ := json.Marshal(map[string]any{"type": "user", "uuid": "u1", "timestamp": at, "message": map[string]any{
 				"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "tu1", "content": launch}}},
 				"toolUseResult": map[string]any{"status": "async_launched", "taskId": "wg1", "taskType": "local_workflow", "runId": run}})
-			tp := n.paths[parent]
+			tp := n.localTranscripts.Paths().Path(parent)
 			if err := os.WriteFile(tp, []byte(string(call)+"\n"+string(result)+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -246,7 +248,8 @@ func TestWorkflowLongLaunchLine(t *testing.T) {
 			// A node that starts after the run ended reads the whole transcript, in the background when it is big.
 			defer func(v int64) { bgSyncLimit = v }(bgSyncLimit)
 			bgSyncLimit = 1 << 10
-			fresh := &Node{home: n.home, paths: n.paths, bgScans: map[string]*bgScan{}}
+			fresh := &Node{home: n.home, bgScans: map[string]*bgScan{}}
+			fresh.localTranscripts.Paths().Replace(n.localTranscripts.Paths().Snapshot(), nil)
 			deadline := time.Now().Add(5 * time.Second)
 			poll := time.NewTicker(10 * time.Millisecond)
 			defer poll.Stop()

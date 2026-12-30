@@ -8,14 +8,14 @@ import (
 )
 
 // The names of the chats that wait are in a bot's row only as the title policy of their cards lets them be (#50636): the
-// policy is asked with the computer, the session and the bot's folder, so that the same ids on another computer have an
+// policy is asked with the computer, the session and the folder of the chat, so that the same ids on another computer have an
 // answer of their own, and a chat that no list has is judged by the folder. All else a row says is the same either way: the
 // entries, where they lead, what they ask, the counts and the status.
 func TestHeldBotsNameAChatAsTheTitlePolicyLetsThem(t *testing.T) {
 	bot := helperBot()
 	bot.BotID, bot.Folder = "a", "/bots/helper"
-	bot.Waiting = []proto.OrcaBotWaiting{{ID: "i1/e1", SessionID: "side", ChatTitle: "Release *notes*", Ask: "Merge it?", LastActiveMs: 3},
-		{ID: "i2/e1", ChatTitle: "Colors", Ask: "Which blue?", Closed: true}, {ID: "chat/x", SessionID: "side-2", OnlyInOrca: true}}
+	bot.Waiting = []proto.OrcaBotWaiting{{ID: "i1/e1", SessionID: "side", ChatTitle: "Release *notes*", Ask: "Merge it?", LastActiveMs: 3, RaisedIn: "side", RaisedFolder: "/bots/helper"},
+		{ID: "i2/e1", ChatTitle: "Colors", Ask: "Which blue?", Closed: true, RaisedFolder: "/bots/helper"}, {ID: "chat/x", SessionID: "side-2", OnlyInOrca: true}}
 	roster := proto.OrcaBotRoster{Bots: []proto.OrcaBot{bot}, Chats: true}
 	sources := map[string]map[proto.OrcaRef][]string{"studio": {"a": {"bot_a", "bot_by_hand"}}, "laptop": {"a": {"bot_a_laptop"}}}
 	type asked struct{ machine, session, folder string }
@@ -82,5 +82,47 @@ func TestHeldBotsNameAChatAsTheTitlePolicyLetsThem(t *testing.T) {
 	without.Hold("studio", "", roster, true, sources["studio"])
 	if row, _ := without.Row("studio", "a"); row.bot.Waiting[0].ChatTitle != "" || row.bot.Waiting[0].Ask != "Merge it?" {
 		t.Errorf("without a policy: %+v", row.bot.Waiting[0])
+	}
+}
+
+// The title of a chat is judged by that chat, wherever its card is (#50712): the open Home Chat has the card of a chat that no
+// list has, and may be shown while that one may not. The computer says which chat it is and where it runs, as far as it knows;
+// while neither is known there is no title. An older one says it only of a chat that is not the Home Chat.
+func TestAWaitingTitleIsJudgedByTheChatItIsOf(t *testing.T) {
+	bot := helperBot()
+	bot.BotID, bot.Folder, bot.SessionID = "a", "/bots/helper", "home"
+	for name, tc := range map[string]struct {
+		w      proto.OrcaBotWaiting
+		hidden string // the session or the folder the policy keeps back
+		asked  [2]string
+		shown  bool
+	}{
+		"in the Home Chat":                             {w: proto.OrcaBotWaiting{SessionID: "home", RaisedIn: "home", RaisedFolder: "/bots/helper"}, asked: [2]string{"home", "/bots/helper"}, shown: true},
+		"in another chat":                              {w: proto.OrcaBotWaiting{SessionID: "side", RaisedIn: "side", RaisedFolder: "/bots/helper"}, asked: [2]string{"side", "/bots/helper"}, shown: true},
+		"in one no list has, elsewhere":                {w: proto.OrcaBotWaiting{SessionID: "home", RaisedFolder: "/work/app"}, asked: [2]string{"", "/work/app"}, shown: true},
+		"in one no list has, in a hidden folder":       {w: proto.OrcaBotWaiting{SessionID: "home", RaisedFolder: "/work/secret"}, hidden: "/work/secret", asked: [2]string{"", "/work/secret"}},
+		"in one nothing is known of, the card at home": {w: proto.OrcaBotWaiting{SessionID: "home"}},
+		"in one nothing is known of, the card nowhere": {w: proto.OrcaBotWaiting{}},
+		"a hidden one that is listed":                  {w: proto.OrcaBotWaiting{SessionID: "side", RaisedIn: "side"}, hidden: "side", asked: [2]string{"side", ""}},
+		"an older computer's, in another chat":         {w: proto.OrcaBotWaiting{SessionID: "side"}, asked: [2]string{"side", ""}, shown: true},
+		"an older computer's, hidden, in another chat": {w: proto.OrcaBotWaiting{SessionID: "side"}, hidden: "side", asked: [2]string{"side", ""}},
+	} {
+		tc.w.ID, tc.w.ChatTitle, tc.w.Ask = "i1/e1", "Release notes", "Merge it?"
+		bot.Waiting = []proto.OrcaBotWaiting{tc.w}
+		var held HeldBots
+		var asked [2]string
+		look := held.UseTitles(func(_, session, folder string) bool {
+			asked = [2]string{session, folder}
+			return session == "" && folder == "" || tc.hidden != "" && (session == tc.hidden || folder == tc.hidden)
+		})
+		held.Hold("studio", "", proto.OrcaBotRoster{Bots: []proto.OrcaBot{bot}}, true, map[proto.OrcaRef][]string{"a": {"bot_a"}})
+		row, _ := look("studio", "a")
+		w := row.bot.Waiting[0]
+		if asked != tc.asked || (w.ChatTitle != "") != tc.shown {
+			t.Errorf("%s: the policy was asked of %q, want %q, and the title is %q", name, asked, tc.asked, w.ChatTitle)
+		}
+		if w.Ask != "Merge it?" || w.SessionID != tc.w.SessionID {
+			t.Errorf("%s: the entry itself changed: %+v", name, w)
+		}
 	}
 }

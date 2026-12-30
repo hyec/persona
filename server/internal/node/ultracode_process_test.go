@@ -23,7 +23,7 @@ func ultracodeProcessNode(t *testing.T) (*Node, string) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.paths[ultraProcessTestID] = path
+	n.localTranscripts.Paths().SetNow(ultraProcessTestID, path)
 	seedLiveAgent(n, ultraProcessTestID, host.Agent{Agent: "claude", PaneID: "test-pane"})
 	return n, path
 }

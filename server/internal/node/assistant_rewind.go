@@ -343,10 +343,9 @@ func (n *Node) prepareClaudePendingRewind(ctx context.Context, id string, p *nod
 				}
 			}
 			n.mu.Lock()
-			delete(n.paths, id)
-			delete(n.pathsAt, id)
+			n.localTranscripts.Paths().Delete(id)
 			delete(n.metas, origPath)
-			delete(n.files, id)
+			n.localTranscripts.Files().Delete(id)
 			n.mu.Unlock()
 			forgetOfflineScan()
 		}
@@ -362,9 +361,8 @@ func (n *Node) restorePendingRewindReset(id, origPath, backupPath string) {
 	}
 	if err := os.Rename(backupPath, origPath); err == nil {
 		n.mu.Lock()
-		delete(n.paths, id)
-		delete(n.pathsAt, id)
-		delete(n.files, id)
+		n.localTranscripts.Paths().Delete(id)
+		n.localTranscripts.Files().Delete(id)
 		n.mu.Unlock()
 	}
 }

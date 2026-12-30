@@ -40,6 +40,8 @@ var (
 	dreamOperationID = lazyre.New(`^[0-9]{13}-[a-fA-F0-9]{16,64}$`)
 	errDreamChanged  = errors.New("memory changed during organization")
 	errDreamFileKind = errors.New("invalid file for memory organization")
+	// errDreamPublishUnsupported says the file system can neither rename nor link without replacing an existing name.
+	errDreamPublishUnsupported = errors.New("file system cannot publish a new memory file")
 
 	// The publish primitives; tests replace them to stand in for a file system without one of them.
 	dreamRenameNoReplace = rootRenameNoReplace
@@ -100,6 +102,9 @@ type dreamReceipt struct {
 	Original  dreamFilePair     `json:"original"`
 	Applied   dreamFilePair     `json:"applied"`
 	Restored  dreamFilePair     `json:"restored"`
+	// Linking marks a slot whose new file was linked from its stage; the stage survives a stop before
+	// the cleanup, so without the mark a retry cannot tell an absent target was never linked or deleted later.
+	Linking [dreamFileCount]bool `json:"linking,omitempty"`
 }
 
 func (p dreamReceiptPhase) MarshalJSON() ([]byte, error) { return json.Marshal(p.word) }
@@ -530,13 +535,19 @@ func (c dreamDiskChange) settle(r *dreamReceipt) error {
 		order = [dreamFileCount]int{dreamNote, dreamIndex}
 		mutating, finished, reverting, conflicted = dreamUndoing, dreamUndone, dreamUndoReverting, dreamUndoConflict
 	}
+	var unsupported error
 	if r.Phase != reverting {
 		err := c.publishPair(r, *from, to, order, mutating)
-		if err != nil && !dreamConflict(err) {
+		if err != nil && !dreamConflict(err) && !errors.Is(err, errDreamPublishUnsupported) {
 			return err
 		}
 		if err == nil {
 			return c.finish(r, finished)
+		}
+		// A file system without either publish primitive still rolls back and settles its receipt
+		// like a conflict; the distinct error is reported once the receipt is settled.
+		if errors.Is(err, errDreamPublishUnsupported) {
+			unsupported = err
 		}
 		r.Phase = reverting
 		if err := r.save(c.ledger, c.id); err != nil {
@@ -553,11 +564,15 @@ func (c dreamDiskChange) settle(r *dreamReceipt) error {
 				continue
 			}
 		}
-		if err := c.revert(i, (*from)[i], (*to)[i], mutating, reverting); err != nil && !dreamConflict(err) {
+		if err := c.revert(r, i, (*from)[i], (*to)[i], mutating, reverting); err != nil &&
+			!dreamConflict(err) && !errors.Is(err, errDreamPublishUnsupported) {
 			return err
 		}
 	}
-	return c.finish(r, conflicted)
+	if err := c.finish(r, conflicted); err != nil {
+		return err
+	}
+	return unsupported
 }
 
 // Do not drop the index entry of a surviving note that the user changed while the operation was unsettled.
@@ -601,6 +616,11 @@ func (c dreamDiskChange) publishPair(r *dreamReceipt, from dreamFilePair, to *dr
 		if actual.Stamp != from[i].Stamp {
 			return errDreamChanged
 		}
+		if r.Linking[i] && actual.Content == nil && target.Content != nil && target.Stamp != "" {
+			// The mark was saved before the link: an absent target then means the owner deleted
+			// what was linked, not that the link never happened.
+			return errDreamChanged
+		}
 		if target.Content != nil && target.Stamp == "" {
 			prepared, err := c.readyStage(stage, file.limit, target.text())
 			if err != nil {
@@ -611,7 +631,7 @@ func (c dreamDiskChange) publishPair(r *dreamReceipt, from dreamFilePair, to *dr
 				return err
 			}
 		}
-		if err := c.publish(i, actual, *target, stage); err != nil {
+		if err := c.publish(r, i, actual, *target, stage); err != nil {
 			return err
 		}
 	}
@@ -657,7 +677,7 @@ func (c dreamDiskChange) verifyStage(i int, name string, expected dreamFileImage
 	return nil
 }
 
-func (c dreamDiskChange) publish(i int, expected, target dreamFileImage, stage string) error {
+func (c dreamDiskChange) publish(r *dreamReceipt, i int, expected, target dreamFileImage, stage string) error {
 	f := dreamFiles[i]
 	if err := c.verifyStage(i, stage, target); err != nil {
 		return err
@@ -684,7 +704,7 @@ func (c dreamDiskChange) publish(i int, expected, target dreamFileImage, stage s
 	case expected.Content == nil:
 		// Consuming the stage and publishing the file are one operation. If the owner deletes the file
 		// before a retry, the absent stage witnesses that we must leave the file absent.
-		err = c.publishNew(f.name, stage)
+		err = c.publishNew(r, i, f.name, stage)
 	default:
 		err = c.memory.Rename(stage, f.name)
 	}
@@ -698,20 +718,29 @@ func (c dreamDiskChange) publish(i int, expected, target dreamFileImage, stage s
 // never replaces (RENAME_NOREPLACE returns EINVAL, as on GPFS): there a hard link refuses an existing
 // name the same way, and removing the stage afterwards consumes it as the witness retries rely on.
 // Both names exist only between the link and that removal; a retry recognizes the target by its
-// receipt stamp first and only cleans the stage up. Where the file system has neither primitive,
-// its error is reported as it is rather than as a conflict.
-func (c dreamDiskChange) publishNew(name, stage string) error {
+// receipt stamp first and only cleans the stage up. The receipt marks the slot before the link, so a
+// retry that finds the target absent treats it as deleted by the owner instead of linking it again.
+// Where the file system has neither primitive, the error goes through the conflict rollback and is
+// reported once the receipt is settled.
+func (c dreamDiskChange) publishNew(r *dreamReceipt, i int, name, stage string) error {
 	err := dreamRenameNoReplace(c.memory, stage, name)
 	if !errors.Is(err, ErrNoReplaceRename) {
 		return err
 	}
-	if err := dreamLink(c.memory, stage, name); err != nil {
+	r.Linking[i] = true
+	if err := r.save(c.ledger, c.id); err != nil {
 		return err
+	}
+	if err := dreamLink(c.memory, stage, name); err != nil {
+		if dreamConflict(err) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", errDreamPublishUnsupported, err)
 	}
 	return c.memory.Remove(stage)
 }
 
-func (c dreamDiskChange) revert(i int, previous, owned dreamFileImage, phase, reverting dreamReceiptPhase) error {
+func (c dreamDiskChange) revert(r *dreamReceipt, i int, previous, owned dreamFileImage, phase, reverting dreamReceiptPhase) error {
 	if previous.Stamp == owned.Stamp || owned.Stamp == "" && owned.Content != nil {
 		return nil
 	}
@@ -732,11 +761,12 @@ func (c dreamDiskChange) revert(i int, previous, owned dreamFileImage, phase, re
 			return err
 		}
 	}
-	return c.publish(i, owned, previous, stage)
+	return c.publish(r, i, owned, previous, stage)
 }
 
 func (c dreamDiskChange) finish(r *dreamReceipt, phase dreamReceiptPhase) error {
 	r.Phase = phase
+	r.Linking = [dreamFileCount]bool{}
 	if phase != dreamApplied && phase != dreamUndoConflict {
 		r.Original, r.Applied, r.Restored = dreamFilePair{}, dreamFilePair{}, dreamFilePair{}
 	}

@@ -49,7 +49,7 @@ func TestAWatchedSessionFollowsItsNewestCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.mu.Lock()
-	n.pathsAt[id] = time.Now().Add(-time.Minute) // the hook's word is old: the node looks again
+	n.localTranscripts.Paths().SetTimestamp(id, time.Now().Add(-time.Minute)) // the hook's word is old: the node looks again
 	n.mu.Unlock()
 
 	waitFor(t, "the new copy's reply", func() bool {
@@ -57,7 +57,7 @@ func TestAWatchedSessionFollowsItsNewestCopy(t *testing.T) {
 	})
 	listed := n.transcriptPath(id) // what the session list's rev and updated_at read
 	n.mu.Lock()
-	streamed := n.files[id].Where()
+	streamed := n.localTranscripts.Files().Get(id).Where()
 	n.mu.Unlock()
 	if listed != cur || streamed != cur {
 		t.Fatalf("the list reads %s, the stream %s; want both %s", listed, streamed, cur)

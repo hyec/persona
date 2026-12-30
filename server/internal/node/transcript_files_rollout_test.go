@@ -15,7 +15,7 @@ import (
 // age makes the path transcriptPath found for id older than pathRecheck, so the next lookup looks again.
 func age(n *Node, id string) {
 	n.mu.Lock()
-	n.pathsAt[id] = time.Now().Add(-2 * pathRecheck)
+	n.localTranscripts.Paths().SetTimestamp(id, time.Now().Add(-2*pathRecheck))
 	n.mu.Unlock()
 }
 
@@ -23,7 +23,7 @@ func age(n *Node, id string) {
 // directory, since a rollout has no copy there. One that is gone is looked up afresh.
 func TestTranscriptPathKeepsAFoundRolloutWithoutReadingProjects(t *testing.T) {
 	n, home := testNode(t)
-	n.pathsAt = map[string]time.Time{}
+	n.localTranscripts.Paths().ReplaceTimestamps(map[string]time.Time{})
 	const thread = "0e000000-0000-4000-8000-0000000000a1"
 	writeTranscript(t, home, "/work/other", "0e000000-0000-4000-8000-0000000000a2", time.Now())
 	writeMetaRollout(t, n.traexHome(), thread, `{"id":"`+thread+`","cwd":"/work/app","source":"cli"}`, time.Now())
@@ -54,7 +54,7 @@ func TestTranscriptPathKeepsAFoundRolloutWithoutReadingProjects(t *testing.T) {
 // reading the projects directories even the first time.
 func TestTranscriptPathOfARolloutAgentReadsNoProjects(t *testing.T) {
 	n, home := testNode(t)
-	n.pathsAt = map[string]time.Time{}
+	n.localTranscripts.Paths().ReplaceTimestamps(map[string]time.Time{})
 	writeTranscript(t, home, "/work/other", "0e000000-0000-4000-8000-0000000000b0", time.Now())
 	const traex, codex, gone = "0e000000-0000-4000-8000-0000000000b1", "0e000000-0000-4000-8000-0000000000b2", "0e000000-0000-4000-8000-0000000000b3"
 	writeMetaRollout(t, n.traexHome(), traex, `{"id":"`+traex+`","cwd":"/work/app","source":"cli"}`, time.Now())
@@ -80,7 +80,7 @@ func TestTranscriptPathOfARolloutAgentReadsNoProjects(t *testing.T) {
 // A cached base rollout must not hide a newer continuation (#7354).
 func TestTranscriptPathFollowsContinuationForRolloutAgent(t *testing.T) {
 	n, home := testNode(t)
-	n.pathsAt = map[string]time.Time{}
+	n.localTranscripts.Paths().ReplaceTimestamps(map[string]time.Time{})
 	const thread = "0e000000-0000-4000-8000-0000000000f1"
 	// The base was last written before the continuation began. Not dated time.Now(): Linux stamps a write with its
 	// coarse clock, up to a tick behind time.Now(), so the continuation written next read as the older file (#7381).
@@ -107,7 +107,9 @@ func TestTranscriptPathFollowsContinuationForRolloutAgent(t *testing.T) {
 // number of times however often it is built, once their paths are known.
 func TestSessionListOfParkedRolloutRowsReadsProjectsOnce(t *testing.T) {
 	n, home := testNode(t)
-	n.pathsAt, n.metas, n.bgScans = map[string]time.Time{}, map[string]quickMeta{}, map[string]*bgScan{}
+	n.localTranscripts.Paths().ReplaceTimestamps(map[string]time.Time{})
+	n.metas = map[string]quickMeta{}
+	n.bgScans = map[string]*bgScan{}
 	writeTranscript(t, home, "/work/other", "0e000000-0000-4000-8000-0000000000e0", time.Now())
 	ids := make([]string, 0, 200)
 	for i := range 200 {

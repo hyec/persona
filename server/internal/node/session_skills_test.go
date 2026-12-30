@@ -29,7 +29,7 @@ func TestOrdinaryClaudeSkillsCatalogAndSend(t *testing.T) {
 	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, ConfigDir: profile})
 	transcript := filepath.Join(profile, "projects", "-example", sidA+".jsonl")
 	writeFile(t, transcript, `{"type":"user","message":{"content":"Example"}}`+"\n")
-	n.paths[sidA] = transcript
+	n.localTranscripts.Paths().SetNow(sidA, transcript)
 	file := filepath.Join(profile, "skills", "review", "SKILL.md")
 	writeFile(t, file, "---\nname: review\ndescription: Inspect boundaries\n---\n!`never-run`\n")
 	owner := "agents:helper"
@@ -64,7 +64,7 @@ func TestOrdinaryClaudeSkillsCatalogAndSend(t *testing.T) {
 			otherProfile := t.TempDir()
 			otherTranscript := filepath.Join(otherProfile, "projects", "-example", sidA+".jsonl")
 			writeFile(t, otherTranscript, `{"type":"user","message":{"content":"Another profile"}}`+"\n")
-			n.paths[sidA] = otherTranscript
+			n.localTranscripts.Paths().SetNow(sidA, otherTranscript)
 			n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, ConfigDir: otherProfile})
 		}
 		other, err := n.sessionSkillCatalog(context.Background(), otherOwner, otherID)
@@ -75,7 +75,7 @@ func TestOrdinaryClaudeSkillsCatalogAndSend(t *testing.T) {
 		}
 		seedLiveAgent(n, sidA, a)
 		n.machineID = machine
-		n.paths[sidA] = transcript
+		n.localTranscripts.Paths().SetNow(sidA, transcript)
 		n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, ConfigDir: profile})
 	}
 	o.SetScreen("term_1", "❯ \n")

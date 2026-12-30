@@ -88,7 +88,7 @@ func TestAssistantFirstMessageHasNoInterjectNote(t *testing.T) {
 // a Lark turn that ends meanwhile is held for the turn that work starts, instead of closing on the first answer.
 func TestAssistantSessionsListBackgroundWork(t *testing.T) {
 	n := codexTestNode(t)
-	n.paths = map[string]string{}
+	n.localTranscripts.Paths().Replace(map[string]string{}, nil)
 	id := "0e000000-0000-4000-8000-0000000000c1"
 	fakeAssistant(n, id, "")
 	path := filepath.Join(t.TempDir(), id+".jsonl")
@@ -101,7 +101,7 @@ func TestAssistantSessionsListBackgroundWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.mu.Lock()
-	n.paths[id] = path
+	n.localTranscripts.Paths().SetNow(id, path)
 	n.mu.Unlock()
 	for _, s := range n.assistantSessionsIn(nil) {
 		if s.SessionID == id {

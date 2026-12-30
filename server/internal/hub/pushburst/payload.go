@@ -270,6 +270,30 @@ func DonePayloadIn(l i18n.Lang, machineID, machine, sessionID, title, text strin
 	}
 }
 
+// WithKind wraps a localized push payload builder so sealed push payloads carry the same explicit
+// event kind discriminator ("done", "reply", "assistant") as WebSocket notifications, even when
+// they share the iOS SESSION_DONE action category.
+func WithKind(kind string, build func(i18n.Lang) map[string]any) func(i18n.Lang) map[string]any {
+	if kind == "" || build == nil {
+		return build
+	}
+	return func(l i18n.Lang) map[string]any {
+		p := build(l)
+		if p == nil {
+			return nil
+		}
+		if _, exists := p["kind"]; exists {
+			return p
+		}
+		out := make(map[string]any, len(p)+1)
+		for k, v := range p {
+			out[k] = v
+		}
+		out["kind"] = kind
+		return out
+	}
+}
+
 // DecideCategory is the category of a decision's push (#2056): the app registers it with one action, OK, which takes the
 // recommendation (POST /api/v1/todos/{id}/accept with the push's todo.asked_at; apple/Persona/App/NotificationActions.swift).
 // DecideOpenCategory is the one of a decision that is answered only after a look (lockscreen open_only, #10465): no app

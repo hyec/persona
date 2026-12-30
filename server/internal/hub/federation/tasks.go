@@ -39,28 +39,22 @@ func collect(ctx context.Context, readers []Reader) []answer {
 	return answers
 }
 
+// List merges the managers' task pages without validators of its own (Validators.List keeps them).
 func List(w http.ResponseWriter, request *http.Request, page assistantwire.TaskPage, readers []Reader) {
-	answers := collect(request.Context(), readers)
+	mergeList(w, request, page, collect(request.Context(), readers), nil)
+}
+
+// mergeList merges answers into one page; served, when set, learns the merged ETag and the answers it was built from.
+func mergeList(w http.ResponseWriter, request *http.Request, page assistantwire.TaskPage, answers []answer, served func(string, []answer)) {
 	result := assistantwire.WaitingCardList{TaskList: assistantwire.TaskList{Tasks: []assistantwire.TaskSummary{}}}
 	more := false
 	singleSnap := ""
-	// Every manager must prove it honored include=owner_rows; an older peer that
-	// ignores the parameter returns the default-pure set without the marker, in
-	// which case the merged answer stays unmarked so the reader falls back.
-	ownerRowsHonored := page.OwnerRows() && len(answers) > 0
-	closeGuardHonored := len(answers) > 0
 	for _, reply := range answers {
 		if reply.Status >= http.StatusMultipleChoices && reply.Status != http.StatusNotModified {
 			maps.Copy(w.Header(), reply.Header)
 			w.WriteHeader(reply.Status)
 			_, _ = w.Write(reply.Body)
 			return
-		}
-		if page.OwnerRows() && http.Header(reply.Header).Get(assistantwire.TaskOwnerRowsHeader) != "1" {
-			ownerRowsHonored = false
-		}
-		if http.Header(reply.Header).Get(assistantwire.TaskCloseGuardHeader) != "1" {
-			closeGuardHonored = false
 		}
 		var list assistantwire.WaitingCardList
 		if reply.Status != http.StatusOK || json.Unmarshal(reply.Body, &list) != nil || list.Tasks == nil {
@@ -107,18 +101,34 @@ func List(w http.ResponseWriter, request *http.Request, page assistantwire.TaskP
 		return
 	}
 	result.Cards = assistantwire.CardsOf(result.Tasks, result.Cards)
-	if ownerRowsHonored {
-		w.Header().Set(assistantwire.TaskOwnerRowsHeader, "1")
-	}
-	if closeGuardHonored {
-		w.Header().Set(assistantwire.TaskCloseGuardHeader, "1")
-	}
 	raw, err := json.Marshal(result)
 	if err != nil {
 		apierr.Write(w, http.StatusBadGateway, err)
 		return
 	}
-	writeTagged(w, request, raw, assistantwire.TaskListETag(raw), mergedRevision(answers))
+	tag := assistantwire.TaskListETag(raw)
+	if served != nil {
+		served(tag, answers)
+	}
+	markHonored(w.Header(), page, answers)
+	writeTagged(w, request, raw, tag, mergedRevision(answers, http.StatusOK))
+}
+
+// markHonored marks the merged answer with what every manager proved it honored. An older manager that ignores
+// include=owner_rows returns the default set without the marker, and then the merged answer stays unmarked so the
+// reader falls back.
+func markHonored(header http.Header, page assistantwire.TaskPage, answers []answer) {
+	ownerRows, closeGuard := page.OwnerRows() && len(answers) > 0, len(answers) > 0
+	for _, reply := range answers {
+		ownerRows = ownerRows && http.Header(reply.Header).Get(assistantwire.TaskOwnerRowsHeader) == "1"
+		closeGuard = closeGuard && http.Header(reply.Header).Get(assistantwire.TaskCloseGuardHeader) == "1"
+	}
+	if ownerRows {
+		header.Set(assistantwire.TaskOwnerRowsHeader, "1")
+	}
+	if closeGuard {
+		header.Set(assistantwire.TaskCloseGuardHeader, "1")
+	}
 }
 
 func appendTasks(rows []assistantwire.TaskSummary, manager assistantwire.TaskManagerID, tasks []assistantwire.TaskSummary) []assistantwire.TaskSummary {
@@ -137,7 +147,8 @@ func appendTasks(rows []assistantwire.TaskSummary, manager assistantwire.TaskMan
 	return rows
 }
 
-func mergedRevision(answers []answer) string {
+// mergedRevision combines the managers' revisions when every answer has one and the status asked for.
+func mergedRevision(answers []answer, status int) string {
 	if len(answers) == 0 {
 		return ""
 	}
@@ -148,7 +159,7 @@ func mergedRevision(answers []answer) string {
 	entries := make([]entry, 0, len(answers))
 	for _, reply := range answers {
 		tag := http.Header(reply.Header).Get(assistantwire.TaskRevisionHeader)
-		if reply.Status != http.StatusOK || tag == "" {
+		if reply.Status != status || tag == "" {
 			return ""
 		}
 		entries = append(entries, entry{manager: reply.manager.String(), tag: tag})
@@ -167,7 +178,7 @@ func mergedRevision(answers []answer) string {
 }
 
 func Revision(w http.ResponseWriter, request *http.Request, readers []Reader) {
-	tag := mergedRevision(collect(request.Context(), readers))
+	tag := mergedRevision(collect(request.Context(), readers), http.StatusOK)
 	if tag == "" {
 		apierr.WriteCode(w, http.StatusConflict, assistantwire.CodeTaskRevisionUnavailable, i18n.Err("assistant-task_reads.revision_unavailable"))
 		return

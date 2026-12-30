@@ -102,7 +102,7 @@ func TestColdAssistantCompactionUsesCurrentManagedWindow(t *testing.T) {
 			id, cwd := newUUID(), t.TempDir()
 			path := filepath.Join(cwd, id+".jsonl")
 			writeFile(t, path, `{"type":"user","message":{"role":"user","content":"previous turn"}}`+"\n")
-			f.n.setPath(id, path)
+			f.n.localTranscripts.Paths().SetNow(id, path)
 			f.n.state.put(id, sessionState{Launcher: launcher, Cwd: cwd, ConfigDir: "default", IsMain: true, MainCompactWindow: 200_000, OriginKnown: true})
 
 			if err := f.n.assistantCompact(t.Context(), id, false); err != nil {
@@ -264,7 +264,7 @@ func TestCompactDiscussionReload(t *testing.T) {
 	const id = reportSession
 	st := sessionState{Launcher: "claude", CompactProfile: compaction.Discussion()}
 	n.state.put(id, st)
-	n.setPath(id, writeRefusalTranscript(t, n, id, `{"type":"user","sessionId":"`+id+`","message":{"content":"Tail?"}}`))
+	n.localTranscripts.Paths().SetNow(id, writeRefusalTranscript(t, n, id, `{"type":"user","sessionId":"`+id+`","message":{"content":"Tail?"}}`))
 	n.state.beginLoad()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
@@ -298,7 +298,7 @@ func TestCompactIdleRequiresDiscussionCheckpoint(t *testing.T) {
 	proc = startedLike(proc, func(v *procNow) { v.Stdin, v.LastActive = buf, time.Now().Add(-2*nodeassistant.IdleTimeout) })
 	n.processes.Register(id, "", proc)
 	n.dir = t.TempDir()
-	n.setPath(id, writeRefusalTranscript(t, n, id, `{"type":"user","sessionId":"`+id+`","message":{"content":"Check guide.md:42?"}}`))
+	n.localTranscripts.Paths().SetNow(id, writeRefusalTranscript(t, n, id, `{"type":"user","sessionId":"`+id+`","message":{"content":"Check guide.md:42?"}}`))
 	req := sockRequest{Input: json.RawMessage(`{"hook_event_name":"PreCompact","session_id":"` + id + `"}`)}
 	owns := func(session string) bool { return session == id }
 	if leaked, _ := n.handleHookWithResult(t.Context(), req, func(string) bool { return false }, nil); leaked != nil || compaction.Load(n.dir, id) != "" {
@@ -330,7 +330,7 @@ func TestCompactIdleRequiresDiscussionCheckpoint(t *testing.T) {
 	if got := compaction.Load(n.dir, id); strings.Contains(got, "guide.md:42") || !strings.Contains(got, "next.md:10") {
 		t.Fatal(got)
 	}
-	n.setPath(id, file)
+	n.localTranscripts.Paths().SetNow(id, file)
 	out, err = n.handleHookWithResult(t.Context(), req, owns, nil)
 	merged, ok := out.(string)
 	if !ok || err != nil || strings.Count(merged, "guide.md:42") != 2 || !strings.Contains(merged, "next.md:10") {
@@ -355,7 +355,7 @@ func TestDiscussionCompactionWithEmptyInstructions(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555556"
 	n.dir = t.TempDir()
 	n.state.put(id, sessionState{Launcher: "claude", CompactProfile: compaction.Discussion(), CompactInstructions: ""})
-	n.setPath(id, writeRefusalTranscript(t, n, id, `{"type":"user","sessionId":"`+id+`","message":{"content":"Check guide.md:42?"}}`))
+	n.localTranscripts.Paths().SetNow(id, writeRefusalTranscript(t, n, id, `{"type":"user","sessionId":"`+id+`","message":{"content":"Check guide.md:42?"}}`))
 	buf := &stdinBuf{}
 	proc := testProc(agentexec.ProcessStart{ID: id, Agent: "claude", Stdin: buf, Cmd: &exec.Cmd{}, LastActive: time.Now().Add(-2 * nodeassistant.IdleTimeout)})
 	n.processes.Register(id, "", proc)
@@ -410,7 +410,7 @@ func TestCompactingAStoppedRoomKeepsItsRestrictions(t *testing.T) {
 	if err := os.WriteFile(transcript, []byte(`{"type":"user","message":{"role":"user","content":"the meeting's header"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.setPath(room, transcript)
+	n.localTranscripts.Paths().SetNow(room, transcript)
 	n.stopAssistant(room) // idle long enough: let go
 
 	// The hub compacting it asks only_running: refused, nothing starts, no compaction is recorded.
@@ -520,7 +520,7 @@ func TestCompactingAGuestOnAnotherAgentIsRefused(t *testing.T) {
 		if err := os.WriteFile(transcript, []byte(`{"type":"user","message":{"role":"user","content":"x"}}`+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		n.setPath(id, transcript)
+		n.localTranscripts.Paths().SetNow(id, transcript)
 		if err := n.assistantCompact(context.Background(), id, false); !errors.Is(err, errGuestAgent) {
 			t.Fatalf("%s on a Codex launcher compacted: %v", id, err)
 		}
@@ -554,7 +554,7 @@ func TestCompactingOnlyRunningLeavesAStoppedOneAlone(t *testing.T) {
 	if err := os.WriteFile(transcript, []byte(`{"type":"user","message":{"role":"user","content":"x"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.setPath(room, transcript)
+	n.localTranscripts.Paths().SetNow(room, transcript)
 	err := n.assistantCompact(context.Background(), room, true)
 	if code := refusalCode(err); code != "not_running" {
 		t.Fatalf("only_running on a room that is not running: %v", err)
@@ -593,7 +593,7 @@ func TestColdAssistantCompactionPullsWithheldManagedSecretsAndSanitizes(t *testi
 		id, cwd := newUUID(), t.TempDir()
 		path := filepath.Join(cwd, id+".jsonl")
 		writeFile(t, path, `{"type":"user","message":{"role":"user","content":"previous turn"}}`+"\n")
-		f.n.setPath(id, path)
+		f.n.localTranscripts.Paths().SetNow(id, path)
 		f.n.state.put(id, sessionState{
 			Launcher:         launcher,
 			Cwd:              cwd,
@@ -633,7 +633,7 @@ func TestColdAssistantCompactionPullsWithheldManagedSecretsAndSanitizes(t *testi
 		id, cwd := newUUID(), t.TempDir()
 		path := filepath.Join(cwd, id+".jsonl")
 		writeFile(t, path, `{"type":"user","message":{"role":"user","content":"previous turn"}}`+"\n")
-		f.n.setPath(id, path)
+		f.n.localTranscripts.Paths().SetNow(id, path)
 		f.n.state.put(id, sessionState{
 			Launcher:         launcher,
 			Cwd:              cwd,
@@ -666,7 +666,7 @@ func TestColdAssistantCompactionPullsWithheldManagedSecretsAndSanitizes(t *testi
 		id, cwd := newUUID(), t.TempDir()
 		path := filepath.Join(cwd, id+".jsonl")
 		writeFile(t, path, `{"type":"user","message":{"role":"user","content":"previous turn"}}`+"\n")
-		f.n.setPath(id, path)
+		f.n.localTranscripts.Paths().SetNow(id, path)
 		f.n.state.put(id, sessionState{
 			Launcher:         launcher,
 			Cwd:              cwd,
@@ -710,7 +710,7 @@ func TestColdAssistantCompactionPullsWithheldManagedSecretsAndSanitizes(t *testi
 		id, cwd := newUUID(), t.TempDir()
 		path := filepath.Join(cwd, id+".jsonl")
 		writeFile(t, path, `{"type":"user","message":{"role":"user","content":"previous turn"}}`+"\n")
-		f.n.setPath(id, path)
+		f.n.localTranscripts.Paths().SetNow(id, path)
 		f.n.state.put(id, sessionState{
 			Launcher:    launcher,
 			Cwd:         cwd,

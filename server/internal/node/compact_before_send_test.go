@@ -32,7 +32,7 @@ func (h *compactTestHost) Read(context.Context, host.PaneRef, host.ReadOpts) (st
 func newCompactTestNode(screen string, err error) (*Node, *compactTestHost) {
 	h := &compactTestHost{bareHost: bareHost{kind: host.Herdr}, screen: screen, err: err}
 	a := host.Agent{Agent: "codex", PaneID: "w1:p1", AgentStatus: proto.StatusIdle}
-	return &Node{hosts: host.NewRegistry(h), panes: panes.SeededForTest(nil, map[string]host.Agent{"s1": a}, nil), paths: map[string]string{}}, h
+	return &Node{hosts: host.NewRegistry(h), panes: panes.SeededForTest(nil, map[string]host.Agent{"s1": a}, nil)}, h
 }
 
 func TestCompactLivenessLiveScreenNotQuit(t *testing.T) {
@@ -62,8 +62,8 @@ func TestCompactTurnCollisionFromRollout(t *testing.T) {
 		dir, at := t.TempDir(), time.Now().Add(-age)
 		start := `{"timestamp":"` + at.UTC().Format(time.RFC3339Nano) + `","type":"event_msg","payload":{"type":"task_started","turn_id":"t1","turn_attribution":{"turn_trigger":"goal"}}}`
 		p := writeCodexTestRollout(t, dir, "s1", dir, "codex-tui", nil, at, start)
-		n := &Node{home: dir, paths: map[string]string{}, metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
-		n.setPath("s1", p)
+		n := &Node{home: dir, metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+		n.localTranscripts.Paths().SetNow("s1", p)
 		if n.compactRolloutFresh(t.Context(), "s1") != (age == 0) || n.compactTurnCollisionNow(t.Context(), "s1", "") != (age == 0) {
 			t.Fatalf("unexpected freshness or collision for open turn aged %s", age)
 		}
@@ -108,7 +108,7 @@ func TestSendAfterTurnReleasesInputDuringRetryWait(t *testing.T) {
 		n, h := newCompactTestNode("", nil)
 		p := filepath.Join(t.TempDir(), "s1.jsonl")
 		st := statFile(t, p, "")
-		n.setPath("s1", p)
+		n.localTranscripts.Paths().SetNow("s1", p)
 		n.metas = map[string]quickMeta{p: {mtime: st.ModTime(), contextTokens: 99000, contextWindow: 100000}}
 		done := make(chan time.Time, 1)
 		go func() { n.sendAfterTurn("s1", "held", nil, sendOpts{}); done <- time.Now() }()
@@ -154,7 +154,7 @@ func TestAHeldMessageIsReportedBeforeItGoesIn(t *testing.T) {
 	h := &compactTypingHost{compactTestHost: compactTestHost{bareHost: bareHost{kind: host.Herdr}, screen: cxReady}}
 	h.transcript = filepath.Join(t.TempDir(), "s1.jsonl")
 	c.hosts, c.peer, c.logger = host.NewRegistry(h), n.peer, n.logger
-	c.setPath("s1", h.transcript)
+	c.localTranscripts.Paths().SetNow("s1", h.transcript)
 	c.metas = map[string]quickMeta{h.transcript: {mtime: statFile(t, h.transcript, "").ModTime(), contextTokens: 99000, contextWindow: 100000}}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()

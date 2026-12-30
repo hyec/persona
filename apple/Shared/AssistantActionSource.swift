@@ -14,6 +14,9 @@ nonisolated enum AssistantActionSource {
     private static let pattern = try! NSRegularExpression(pattern: #"(?:\r\n|\n|\r)<persona-action view="([^"<>\r\n]+)" action="([^"<>\r\n]+)">(\{[^\r\n]*\})</persona-action>[ \t\r\n]*\z"#)
 
     static func parse(_ text: String) -> Parsed? {
+        // The pattern ends with the closing tag and white space; read from the end, a message without one is not
+        // searched through (the chat asks this of every message of the user's on each change).
+        guard endsWithClosingTag(text) else { return nil }
         let whole = NSRange(text.startIndex..., in: text)
         guard let match = pattern.firstMatch(in: text, range: whole), let range = Range(match.range, in: text),
               let viewRange = Range(match.range(at: 1), in: text), let actionRange = Range(match.range(at: 2), in: text),
@@ -32,6 +35,21 @@ nonisolated enum AssistantActionSource {
         return Parsed(text: prefix, view: view, action: action, values: values, html: html)
     }
     static func stripping(_ text: String) -> String { parse(text)?.text ?? text }
+
+    /// Whether `text` ends with `</persona-action>` and then only spaces, tabs and line breaks, as `pattern` requires.
+    static func endsWithClosingTag(_ text: String) -> Bool {
+        let scalars = text.unicodeScalars
+        var end = scalars.endIndex
+        trailing: while end > scalars.startIndex {
+            switch scalars[scalars.index(before: end)] {
+            case " ", "\t", "\r", "\n": end = scalars.index(before: end)
+            default: break trailing
+            }
+        }
+        return scalars[..<end].reversed().starts(with: closingTag.unicodeScalars.reversed())
+    }
+
+    private static let closingTag = "</persona-action>"
 
     private static func attribute(_ text: String) -> String? {
         let entities = ["&amp;": "&", "&lt;": "<", "&gt;": ">", "&#34;": "\"", "&#39;": "'", "&quot;": "\"", "&apos;": "'"]

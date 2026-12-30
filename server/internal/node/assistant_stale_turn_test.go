@@ -227,7 +227,7 @@ func TestStaleTurnRejectionLogs(t *testing.T) {
 	p := testProc(agentexec.ProcessStart{ID: agentexec.SessionID(newUUID()), Agent: "claude", Born: time.Now().Add(-time.Hour)})
 	path := writeAssistantTranscript(t, n.home, p.ID())
 	writeFile(t, path, staleEnded)
-	n.setPath(p.ID(), path)
+	n.localTranscripts.Paths().SetNow(p.ID(), path)
 	check := func(want string, timing nodeassistant.StaleTurnTiming) {
 		t.Helper()
 		logs.Reset()

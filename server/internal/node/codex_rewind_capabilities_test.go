@@ -32,7 +32,7 @@ func TestCodexRewindPreservesNativePaneOperations(t *testing.T) {
 					t.Fatalf("rollout: %v %v", rollouts, err)
 				}
 				n.mu.Lock()
-				n.paths[remoteRaw] = rollouts[0]
+				n.localTranscripts.Paths().SetNow(remoteRaw, rollouts[0])
 				n.mu.Unlock()
 			}
 			n.mu.Lock()

@@ -2053,7 +2053,10 @@ extension ChatView {
     }
 
     @inline(never) func resolveScrollLines() -> [ChatLine] {
-        VisibleScenePolicy.permits(scenePhase) && scratch.presentationActive ? currentLines() : scratch.lines
+        _ = linesHydration.round // the rest of a chat opened with its newest blocks (`ChatTailFirst`)
+        let lines = VisibleScenePolicy.permits(scenePhase) && scratch.presentationActive ? currentLines() : scratch.lines
+        scratch.showsTail = scratch.tailWindow != nil
+        return lines
     }
 
     @inline(never) func chatScroll() -> AnyView {
@@ -2097,7 +2100,11 @@ extension ChatView {
         .onScrollTargetVisibilityChange(idType: String.self, threshold: drawnThreshold) { ids in
             guard scratch.presentationActive else { return }
             scratch.drawnLines = ids
-            if !ids.isEmpty { SDKOperations.chatDrawn(shownKey, lines: lines.count, streaming: liveShown) } // #40918
+            if !ids.isEmpty { // #40918
+                SDKOperations.chatDrawn(shownKey, lines: scratch.tailWindow?.estimatedLines(drawnLines: lines.count) ?? lines.count,
+                                        streaming: liveShown)
+                hydrateTail() // the newest blocks are on screen: now the rest of the chat
+            }
             // The oldest dozen lines start loading the page before them: by the time you reach the top it is usually
             // there (pages with screenshots run to megabytes and take seconds). Here, not an `onAppear` on every row:
             // each row the lazy list made while scrolling then ran an action and an update of the page for nothing.

@@ -83,8 +83,11 @@ func TestClaudePaneUsageLimitRow(t *testing.T) {
 	sim := newClaudeSim(simPrompt{"run the checks", noCode})
 	n := rewindNode(t, sim, "claude", proto.StatusIdle)
 	seedLiveAgents(n, map[string]host.Agent{id: n.panes.View().Agent("s1")})
-	n.paths, n.metas, n.bgScans = map[string]string{id: p}, map[string]quickMeta{}, map[string]*bgScan{}
-	n.files, n.watches = map[string]*transcript.File{}, map[string]*watch{}
+	n.localTranscripts.Paths().Replace(map[string]string{id: p}, nil)
+	n.metas = map[string]quickMeta{}
+	n.bgScans = map[string]*bgScan{}
+	n.localTranscripts.Files().Replace(map[string]*transcript.File{})
+	n.watches = map[string]*watch{}
 	row := func() proto.Session {
 		t.Helper()
 		for _, s := range n.sessionList(context.Background(), false) {

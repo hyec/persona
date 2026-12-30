@@ -41,6 +41,13 @@ void preloadConnectionDetails().catch(() => {});
 // Start owner-scoped UI placement usage counting off the first screen (#40301).
 whenFirstMessages(() => {
   void import("./lib/ui-placement-usage").then((m) => m.startPlacementUsage()).catch(() => {});
+  // Persona Annual Review idle probe: off-window days (~341/yr) load zero chunks and send zero requests.
+  const now = new Date();
+  const month = now.getMonth();
+  const day = now.getDate();
+  if ((month === 11 && day >= 19) || (month === 0 && day <= 11)) {
+    void import("./lib/annual-review-probe").then((m) => m.startAnnualReviewProbe()).catch(() => {});
+  }
 });
 
 // Load the device-prefs catalog and setters only when a live request arrives, keeping them off the first screen.

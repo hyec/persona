@@ -24,7 +24,7 @@ func TestTranscriptSessionNavigationRPC(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
-	n.files[sid] = transcript.NewFile(path)
+	n.localTranscripts.Files().Put(sid, transcript.NewFile(path))
 
 	raw, err := nodeCall(t, n, "session.items", map[string]any{"session_id": sid, "user_inputs": true, "meta_only": true, "before_seq": 3})
 	var index proto.UserInputIndex

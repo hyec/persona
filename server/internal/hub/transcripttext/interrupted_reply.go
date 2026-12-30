@@ -28,7 +28,23 @@ type NodeCall func(ctx context.Context, method string, params any, out any) erro
 // the nearest user input before that placeholder, so a two-turn page cannot attribute the current turn to the first
 // prompt on it. A page without that input is not eligible.
 func MarkSettled(ctx context.Context, machineID, sessionID string, items []proto.Item, call ManagerCall) []proto.Item {
-	if call == nil || machineID == "" || sessionID == "" || len(items) == 0 {
+	if call == nil {
+		return items
+	}
+	return markSettled(ctx, machineID, sessionID, items, probeFeed(call))
+}
+
+// noticeProbe says whether the recovery notice of owner's exchange exists (hasRecoveryNotice, or Notices' answer).
+type noticeProbe func(ctx context.Context, machineID, sessionID string, owner proto.Item) (bool, error)
+
+func probeFeed(call ManagerCall) noticeProbe {
+	return func(ctx context.Context, machineID, sessionID string, owner proto.Item) (bool, error) {
+		return hasRecoveryNotice(ctx, machineID, sessionID, owner, call)
+	}
+}
+
+func markSettled(ctx context.Context, machineID, sessionID string, items []proto.Item, probe noticeProbe) []proto.Item {
+	if probe == nil || machineID == "" || sessionID == "" || len(items) == 0 {
 		return items
 	}
 	last := candidateIndex(items)
@@ -39,7 +55,7 @@ func MarkSettled(ctx context.Context, machineID, sessionID string, items []proto
 	if !ok {
 		return items
 	}
-	settled, err := hasRecoveryNotice(ctx, machineID, sessionID, owner, call)
+	settled, err := probe(ctx, machineID, sessionID, owner)
 	if err != nil || !settled {
 		return items
 	}
@@ -52,6 +68,13 @@ func MarkSettled(ctx context.Context, machineID, sessionID string, items []proto
 // MarkItem handles a single-item response by checking the latest turn page. The full-item route has no page owner and
 // must not match a notice from an older exchange.
 func MarkItem(ctx context.Context, machineID, sessionID string, item proto.Item, nodeCall NodeCall, call ManagerCall) proto.Item {
+	if call == nil {
+		return item
+	}
+	return markItem(ctx, machineID, sessionID, item, nodeCall, probeFeed(call))
+}
+
+func markItem(ctx context.Context, machineID, sessionID string, item proto.Item, nodeCall NodeCall, probe noticeProbe) proto.Item {
 	if item.Role != "assistant" || !item.RuntimePlaceholder || !transcript.ReplyPlaceholder(item.Text) || nodeCall == nil {
 		return item
 	}
@@ -63,7 +86,7 @@ func MarkItem(ctx context.Context, machineID, sessionID string, item proto.Item,
 	}, &page); err != nil || len(page.Items) == 0 {
 		return item
 	}
-	marked := MarkSettled(ctx, machineID, sessionID, page.Items, call)
+	marked := markSettled(ctx, machineID, sessionID, page.Items, probe)
 	for i := range marked {
 		if marked[i].ID == item.ID {
 			return marked[i]
@@ -75,7 +98,14 @@ func MarkItem(ctx context.Context, machineID, sessionID string, item proto.Item,
 // MarkPage is MarkSettled for one HTTP page. A catch-up page can start after the user's message; the placeholder's
 // owner is then looked up on the latest turn, so that filling a gap cannot undo an interruption already shown.
 func MarkPage(ctx context.Context, machineID, sessionID string, items []proto.Item, nodeCall NodeCall, call ManagerCall) []proto.Item {
-	marked := MarkSettled(ctx, machineID, sessionID, items, call)
+	if call == nil {
+		return items
+	}
+	return markPage(ctx, machineID, sessionID, items, nodeCall, probeFeed(call))
+}
+
+func markPage(ctx context.Context, machineID, sessionID string, items []proto.Item, nodeCall NodeCall, probe noticeProbe) []proto.Item {
+	marked := markSettled(ctx, machineID, sessionID, items, probe)
 	last := candidateIndex(marked)
 	if last < 0 {
 		return marked
@@ -83,7 +113,7 @@ func MarkPage(ctx context.Context, machineID, sessionID string, items []proto.It
 	if _, ok := ownerBeforeCandidate(marked, last); ok {
 		return marked // judged by its own owner
 	}
-	found := MarkItem(ctx, machineID, sessionID, marked[last], nodeCall, call)
+	found := markItem(ctx, machineID, sessionID, marked[last], nodeCall, probe)
 	if found.Kind == marked[last].Kind {
 		return marked
 	}

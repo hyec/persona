@@ -62,7 +62,7 @@ func TestUltracodeResumeRecoversLostFromLargeColdHistory(t *testing.T) {
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
-	n.paths[sidA] = path
+	n.localTranscripts.Paths().SetNow(sidA, path)
 	n.state.put(sidA, sessionState{Ultracode: &ultracodeRecord{Since: since}})
 	bgSlot <- struct{}{}
 	n.beginUltracodeProcess(sidA, true, false, boundary)
@@ -95,7 +95,7 @@ func TestDelayedUltracodeHistoryDoesNotReviveDismissedNotice(t *testing.T) {
 			if err := os.WriteFile(path, []byte(ultracodeHistoryLine(t, since.Add(time.Minute), true, false)), 0600); err != nil {
 				t.Fatal(err)
 			}
-			n.paths[sidA] = path
+			n.localTranscripts.Paths().SetNow(sidA, path)
 			n.mu.Lock()
 			u := n.ultracodeLocked(sidA)
 			u.ultracodeRecord = ultracodeRecord{Since: boundary, At: boundary, Value: ultraBool(false)}

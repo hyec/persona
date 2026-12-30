@@ -103,7 +103,7 @@ func (h *Hub) notifyAcrossTransports(owner, kind string, build localized, policy
 		}
 	}
 	fn, quiet := wants.fn(), wants.quiet()
-	selected, reachable, held, tracker, burstRes := h.push.sendFromPolicyTracked(owner, policy, build, collapse, fn, quiet, to.push(nil), sent, true, h.pushZeroAccepted)
+	selected, reachable, held, tracker, burstRes := h.push.sendFromPolicyTracked(owner, policy, pushburst.WithKind(kind, build), collapse, fn, quiet, to.push(nil), sent, true, h.pushZeroAccepted)
 	return h.finishNotify(owner, kind, build, fn, quiet, selected, reachable, held, tracker, burstRes, policy.cardLog, to)
 }
 

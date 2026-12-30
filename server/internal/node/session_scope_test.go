@@ -50,7 +50,7 @@ func TestNodeSessionScopeProfilesAndHistory(t *testing.T) {
 	if got := n.transcriptPath(own); got != ownPath {
 		t.Fatalf("own history: %q", got)
 	}
-	n.paths[original] = originalPath // a late hook must not introduce the primary node's history.
+	n.localTranscripts.Paths().SetNow(original, originalPath) // a late hook must not introduce the primary node's history.
 	if got := n.transcriptPath(original); got != "" {
 		t.Fatalf("original history leaked: %q", got)
 	}

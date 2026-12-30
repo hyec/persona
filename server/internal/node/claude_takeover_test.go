@@ -30,7 +30,7 @@ func claudeTakeoverFixture(t *testing.T) (*Node, *fakeHerdr, string, string, str
 	project := mkdir(t, filepath.Join(profile, "projects", nodeassistant.W122GuestClaudeProjectName(cwd)))
 	path := filepath.Join(project, startID+".jsonl")
 	writeFile(t, path, strings.ReplaceAll(strings.Replace(forkLines, `"uuid":"u1"`, `"uuid":"u1","cwd":`+strconv.Quote(cwd), 1), `"S"`, strconv.Quote(startID)))
-	n.setPath(startID, path)
+	n.localTranscripts.Paths().SetNow(startID, path)
 	n.claudeV.set("2.1.320")
 	writeFile(t, filepath.Join(n.hooksPlugin("claude"), "hooks", "hooks.json"), `{"hooks":{}}`)
 	setManagedEntries(n, map[string]proto.ManagedLauncher{"work-claude": {Name: "work-claude"}})

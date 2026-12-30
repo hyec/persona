@@ -17,6 +17,9 @@
     <string name="assistant_annual_review_months_hint">月をタップして内訳を見る</string>
     <string name="assistant_annual_review_month_detail">%1$s · %2$s トークン</string>
     <string name="assistant_annual_review_month_bar_desc">%1$s：%2$s トークン</string>
+    <string name="assistant_annual_review_month_previous">前の月</string>
+    <string name="assistant_annual_review_month_next">次の月</string>
+    <string name="assistant_annual_review_month_select">この月を選択</string>
     <string name="assistant_annual_review_agents_title">よく使ったハーネス</string>
     <string name="assistant_annual_review_machines_title">よく使ったパソコン</string>
     <string name="assistant_annual_review_models_title">よく使ったモデル</string>

@@ -26,8 +26,8 @@ func clearOfflineCodexSources(n *Node) {
 	clear(n.codices.threads)
 	n.codices.mu.Unlock()
 	n.mu.Lock()
-	clear(n.paths)
-	clear(n.pathsAt)
+	n.localTranscripts.Paths().Clear()
+	n.localTranscripts.Paths().Clear()
 	clear(n.oldCache)
 	n.mu.Unlock()
 }
@@ -131,7 +131,7 @@ func TestOfflineCodexAssistantSameThreadInTwoHomes(t *testing.T) {
 	requireOfflineCodexFrame(t, trace, "thread-resume", map[string]string{"threadId": raw})
 	requireOfflineCodexFrame(t, trace, "turn-start", map[string]string{"threadId": raw})
 	n.mu.Lock()
-	path := n.paths[raw]
+	path := n.localTranscripts.Paths().Path(raw)
 	n.mu.Unlock()
 	if path != sessionScopePathIn(pathA, nil) {
 		t.Fatalf("resumed path = %q, want %q", path, pathA)

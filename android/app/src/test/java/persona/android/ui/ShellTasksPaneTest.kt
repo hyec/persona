@@ -77,6 +77,7 @@ import persona.core.contracts.api.MainConversationSender
 import persona.core.contracts.api.MessageSender
 import persona.core.contracts.api.OutboxMessage
 import persona.core.contracts.api.SessionsRepository
+import persona.core.contracts.api.UsageHistoryApi
 import persona.core.designsystem.AppFeedback
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.LocalReduceMotion
@@ -192,6 +193,7 @@ class ShellTasksPaneTest {
         }
         val management = object : AssistantManagement by unused() {
             override fun forManager(manager: String?) = this
+            override val usageHistory: UsageHistoryApi? = null
             override suspend fun warm() = Unit
         }
         val composer = object : ChatComposerService {

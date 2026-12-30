@@ -54,6 +54,8 @@ type codexPlanDecision struct {
 }
 
 type remoteThread struct {
+	queueEpoch                                                    *byte
+	queueClosed                                                   bool
 	id, publicID, title, cwd, path, status, turn, parent, partial string
 	liveItemID, liveTurnID, liveKind, livePhase                   string
 	liveStreaming                                                 bool
@@ -104,6 +106,7 @@ type remoteAsk struct {
 }
 
 type codexRemote struct {
+	queues                codexqueue.WireCache[*codexRemote]
 	n                     *Node
 	spec                  proto.CodexServer
 	generation            string
@@ -201,6 +204,9 @@ func (n *Node) ensureCodexRemote(ctx context.Context, spec proto.CodexServer) {
 	cctx, cancel := context.WithCancel(ctx)
 	c := &codexRemote{n: n, spec: spec, generation: newUUID(), ctx: cctx, cancel: cancel, done: make(chan struct{}), threads: map[string]remoteThread{}, asks: map[string]*remoteAsk{}, finished: map[string]bool{}}
 	c.turns = codexdaemon.NewTurnDriver(c)
+	if old != nil {
+		old.queues.Retire()
+	}
 	r.remotes[spec.ID] = c
 	r.mu.Unlock()
 	if old != nil {
@@ -336,6 +342,7 @@ func (c *codexRemote) close() {
 		defer c.delivery.Unlock()
 		c.cancel()
 		c.mu.Lock()
+		c.queues.Retire()
 		c.ready = false
 		socket := c.socket
 		wire := c.wire
@@ -762,6 +769,7 @@ dispatch:
 	// Preserve events that arrived during metadata RPCs; metadata never overwrites a joined thread's current turn.
 	for raw, t := range next {
 		if old, ok := c.threads[raw]; ok {
+			t.queueEpoch, t.queueClosed = old.queueEpoch, old.queueClosed
 			t.personaTurn, t.startingPersonaTurn, t.externalTurn = old.personaTurn, old.startingPersonaTurn, old.externalTurn
 			t.permissions = old.permissions
 			t.plan = old.plan
@@ -815,7 +823,14 @@ dispatch:
 	for raw, t := range c.threads {
 		if _, ok := next[raw]; !ok {
 			t.plan.stop()
+			c.queues.Forget(t.publicID)
 			gone = append(gone, t)
+		}
+	}
+	for raw, t := range next {
+		if t.queueEpoch == nil {
+			t.queueEpoch = new(byte)
+			next[raw] = t
 		}
 	}
 	c.threads = next
@@ -979,7 +994,7 @@ func (c *codexRemote) coldResume(ctx context.Context, id string, src codexSource
 		c.threads[src.thread] = cur
 	} else {
 		readyCh = make(chan struct{})
-		c.threads[src.thread] = remoteThread{
+		c.threads[src.thread] = remoteThread{queueEpoch: new(byte),
 			id:          src.thread,
 			publicID:    id,
 			cwd:         cwd,
@@ -1008,6 +1023,7 @@ func (c *codexRemote) coldResume(ctx context.Context, id string, src codexSource
 		c.mu.Lock()
 		if cur, ok := c.threads[src.thread]; ok {
 			if cur.provisional || !wasLoaded {
+				c.queues.Forget(cur.publicID)
 				delete(c.threads, src.thread)
 			} else {
 				cur.joined = false
@@ -1340,8 +1356,12 @@ func (n *Node) sendCodexInput(ctx context.Context, id, text string, images []pro
 		if clientID != "" {
 			n.noteCodexQueued(id, c.spec.Home, t.id, clientID, codexqueue.SourceWire)
 		}
-		n.appendCodexQueueText(id, text)
-		n.refreshCodexQueueFromWire(c, t.id)
+		c.mu.Lock()
+		if cur, ok := c.threads[t.id]; ok && cur.queueEpoch == t.queueEpoch && !cur.queueClosed && !cur.archived {
+			c.queues.Append(id, text, time.Now(), codexQueueCacheTTL)
+			c.refreshQueueLocked(cur)
+		}
+		c.mu.Unlock()
 	}
 	if took.LeavesReadOnly {
 		n.state.leaveCodexReadonly(id, decision.afterMode)
@@ -1576,7 +1596,7 @@ func (c *codexRemote) message(m agentexec.CodexMessage) {
 	deltaItemID := ""
 	emit := false
 	refresh := false
-	refreshQueue := false
+
 	dropSuggest := false
 	sampleTurnID := ""
 	sampleOK := false
@@ -1631,7 +1651,7 @@ func (c *codexRemote) message(m agentexec.CodexMessage) {
 		refresh = true
 	case "thread/queue/changed":
 		refresh = true
-		refreshQueue = true // project the queue for Web rows (#21867)
+		c.refreshQueueLocked(t)
 	case "turn/plan/updated":
 		if !codexdaemon.ChecklistTurn(ev.TurnID, t.turn, t.ended) || !t.checklist.Update(json.RawMessage(m.Params)) {
 			c.mu.Unlock()
@@ -1852,6 +1872,14 @@ func (c *codexRemote) message(m agentexec.CodexMessage) {
 			}
 		}
 	}
+	switch m.Method {
+	case "thread/closed", "thread/archived":
+		t.queueClosed = true
+		t.queueEpoch = new(byte)
+		c.queues.Forget(t.publicID)
+	case "thread/started", "thread/unarchived", "turn/started":
+		t.queueClosed = false
+	}
 	t.revision++
 	c.threads[ev.ThreadID] = t
 	c.mu.Unlock()
@@ -1860,9 +1888,6 @@ func (c *codexRemote) message(m agentexec.CodexMessage) {
 	}
 	if sampleOK {
 		c.maybeSampleThread(t, sampleTurnID, true)
-	}
-	if refreshQueue {
-		c.n.refreshCodexQueueFromWire(c, ev.ThreadID)
 	}
 	if refresh {
 		c.refreshWG.Add(1)

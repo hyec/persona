@@ -199,7 +199,7 @@ exit 1
 	n := authNode(t, "2.1.308")
 	n.state = newState()
 
-	n.paths = map[string]string{}
+	n.localTranscripts.Paths().Replace(map[string]string{}, nil)
 	testSetScan(n, func() map[int]claude.ProcEnv { return nil })
 	private := filepath.Join(n.dir, "profiles", "claude")
 	if err := os.MkdirAll(private, 0o700); err != nil {

@@ -22,7 +22,7 @@ func TestLiveSendQueuedNow(t *testing.T) {
 		t.Skip("PERSONA_LIVE_PANE not set")
 	}
 	n := &Node{hosts: herdrHosts(herdr.New()), panes: panes.SeededForTest(nil, map[string]host.Agent{"live": {Agent: "claude", PaneID: pane}}, nil),
-		paths: map[string]string{}, metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+		metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
 	text, err := n.readPane(context.Background(), pane, "visible", 80)
 	if err != nil {
 		t.Fatal(err)

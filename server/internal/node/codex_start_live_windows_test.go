@@ -87,7 +87,7 @@ func TestCodexStartWindowsLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &Node{dir: root, home: home, bin: bin, panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil),
-		paths: map[string]string{}, state: newState()}
+		state: newState()}
 
 	prompt := codexLivePrompt()
 	// What startCodex writes on Windows (codex_start.go): line breaks as \n, controls inert.

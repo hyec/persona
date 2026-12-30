@@ -73,3 +73,24 @@ func TestFolderRulesReachTheBotsRows(t *testing.T) {
 	opts = (&Peers{}).devices(devices.Options{})
 	opts.HiddenAgentDirsChanged("studio") // nobody to tell
 }
+
+// listedPolicy knows the chat "side" of no folder: its list has it, and the list says neither where it runs nor its space.
+type listedPolicy struct{}
+
+func (listedPolicy) TitlePolicy(_, session, cwd string) (proto.Session, bool, bool, bool) {
+	return proto.Session{SessionID: session}, session == "side", cwd != "", cwd == ""
+}
+
+// A chat that a list has is judged as its card is, by what the list says of it (#50712): one whose folder the list does not
+// know has no title, whatever else is known. The folder told with it is for a chat that no list has.
+func TestAListedChatIsJudgedAsItsCardIs(t *testing.T) {
+	keeps := keepsChatTitle(listedPolicy{}, func(context.Context, string) ([]proto.HiddenAgentDir, string, error) { return nil, "", nil })
+	for _, tc := range []struct {
+		session, folder string
+		want            bool
+	}{{"side", "/bots/helper", true}, {"side", "", true}, {"gone", "/bots/helper", false}, {"gone", "", true}, {"", "/bots/helper", false}, {"", "", true}} {
+		if got := keeps("studio", tc.session, tc.folder); got != tc.want {
+			t.Errorf("%q in %q is kept back: %t, want %t", tc.session, tc.folder, got, tc.want)
+		}
+	}
+}

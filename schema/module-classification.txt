@@ -1493,6 +1493,7 @@ web web/src/lib/visual-templates core
 web web/src/lib/testdata core
 web web/src/modules core
 web web/src/pages core
+web web/src/pages/annual-review core
 web web/src/pages/background-ai core
 web web/src/pages/direction-outline core
 web web/src/pages/direction-summary core

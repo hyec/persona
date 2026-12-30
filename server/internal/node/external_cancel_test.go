@@ -190,7 +190,7 @@ func TestColdCompactionFailureDropsStartOfRefusedOnlyConversation(t *testing.T) 
 	started := time.Now().Add(-time.Hour).UTC()
 	f.n.state.put(id, sessionState{Launcher: launcher, Cwd: cwd, IsMain: true, StartedAt: started})
 	path := writeTranscript(t, f.n.home, cwd, id, started, refusalTurnLines("one")...)
-	f.n.setPath(id, path)
+	f.n.localTranscripts.Paths().SetNow(id, path)
 	externalMergeModelReply(f, launcher, execution)
 
 	// initialize is acknowledged only after the native process closed its stdin, so spawn returns to a deterministic

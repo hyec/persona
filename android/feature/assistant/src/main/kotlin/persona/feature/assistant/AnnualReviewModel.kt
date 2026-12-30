@@ -22,9 +22,9 @@ internal data class AnnualReviewUiState(
     val canReenter: Boolean get() = annualReviewCanReenter(review)
 }
 
-/** Local-date gate matching the Dec 20 - Jan 10 review window so off-season launches skip the network. */
+/** Local-date gate with a +/-1 day buffer around Dec 20 - Jan 10 for timezone boundaries while skipping off-season launches. */
 internal fun isLocalAnnualReviewWindow(date: LocalDate): Boolean =
-    (date.monthValue == 12 && date.dayOfMonth >= 20) || (date.monthValue == 1 && date.dayOfMonth <= 10)
+    (date.monthValue == 12 && date.dayOfMonth >= 19) || (date.monthValue == 1 && date.dayOfMonth <= 11)
 
 internal fun annualReviewCanReenter(review: AnnualReview?): Boolean =
     review != null && review.inWindow && review.totalTokens > 0L

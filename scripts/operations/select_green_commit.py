@@ -22,9 +22,10 @@ WORKFLOW = re.compile(r"[A-Za-z0-9_.-]+\Z")
 WORKFLOW_FILE = "ci.yml"
 # Every job a release candidate's CI run must have passed, by its exact name (#28097). A run that lacks one is not green,
 # whatever else passed: the routine dispatch runs the server's compile checks only ("Server build-compile (no tests)",
-# "Server build-windows (no tests)", "Server build-modules (no tests)", "Server build-smoke (no tests)",
-# "Server build-samples (no tests)", "Server build-n1 (no tests)", "Server core-other (no tests)") and none of the
-# server test shards below, so only a run dispatched with server_tests counts (ci-server-tests.yml dispatches one a day).
+# "Server build-windows (no tests)", "Server build-tags (no tests)", "Server build-modules-1 (no tests)".."5",
+# "Server build-archguard (no tests)", "Server build-smoke (no tests)", "Server build-core-sample (no tests)",
+# "Server build-schedule-sample (no tests)", "Server build-n1 (no tests)", "Server core-other (no tests)") and none of
+# the server test shards below, so only a run dispatched with server_tests counts (ci-server-tests.yml dispatches one a day).
 # Keep this in step with the workflows: a job renamed there leaves no run green until it is renamed here too, so the
 # schedule then finds no commit rather than a wrong one. The iOS 18.6 and Vision Pro lanes are not here: a full run skips them.
 REQUIRED_JOBS = (
@@ -41,9 +42,16 @@ REQUIRED_JOBS = (
     "server / Server core-other",
     "server / Server build-compile (no tests)",
     "server / Server build-windows (no tests)",
-    "server / Server build-modules (no tests)",
+    "server / Server build-tags (no tests)",
+    "server / Server build-modules-1 (no tests)",
+    "server / Server build-modules-2 (no tests)",
+    "server / Server build-modules-3 (no tests)",
+    "server / Server build-modules-4 (no tests)",
+    "server / Server build-modules-5 (no tests)",
+    "server / Server build-archguard (no tests)",
     "server / Server build-smoke (no tests)",
-    "server / Server build-samples (no tests)",
+    "server / Server build-core-sample (no tests)",
+    "server / Server build-schedule-sample (no tests)",
     "server / Server build-n1 (no tests)",
     "server / Server node (no tests)",
     "server / Server managers (no tests)",

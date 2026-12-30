@@ -296,7 +296,7 @@ func (n *Node) scanOffline() []proto.Session {
 		if !ok {
 			continue
 		}
-		n.setPath(id, c.path)
+		n.localTranscripts.Paths().SetNow(id, c.path)
 		s := proto.Session{
 			SessionID: id, Title: title, Cwd: cwd, Status: proto.StatusOffline, Model: n.shownModel(id, m.model),
 			Agent: "claude", AgentSurface: m.surface,

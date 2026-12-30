@@ -117,7 +117,7 @@ func replyNode(t *testing.T, watched bool) (*Node, *transcript.File, string, *li
 	dir := mkdir(t, filepath.Join(home, ".claude", "projects", "-work"))
 	path := filepath.Join(dir, liveSession+".jsonl")
 	writeFile(t, path, livePromptLine("Write six lines about the sea, list the folder, then six about mountains.")+"\n")
-	n.paths[liveSession] = path
+	n.localTranscripts.Paths().SetNow(liveSession, path)
 	f, err := n.file(liveSession)
 	if err != nil {
 		t.Fatal(err)
@@ -470,7 +470,7 @@ func rewatch(n *Node) {
 	mu := n.pushLock(liveSession)
 	mu.Lock()
 	defer mu.Unlock()
-	if f := n.files[liveSession]; f != nil {
+	if f := n.localTranscripts.Files().Get(liveSession); f != nil {
 		_, _ = f.Refresh()
 	}
 	n.mu.Lock()

@@ -63,13 +63,15 @@ class AnnualReviewModelTest {
     }
 
     @Test
-    fun localWindowMatchesDec20ThroughJan10Boundaries() {
-        assertFalse(isLocalAnnualReviewWindow(LocalDate.of(2026, 12, 19)))
+    fun localWindowMatchesDec19ThroughJan11TimezoneBufferedBoundaries() {
+        assertFalse(isLocalAnnualReviewWindow(LocalDate.of(2026, 12, 18)))
+        assertTrue(isLocalAnnualReviewWindow(LocalDate.of(2026, 12, 19)))
         assertTrue(isLocalAnnualReviewWindow(LocalDate.of(2026, 12, 20)))
         assertTrue(isLocalAnnualReviewWindow(LocalDate.of(2026, 12, 31)))
         assertTrue(isLocalAnnualReviewWindow(LocalDate.of(2027, 1, 1)))
         assertTrue(isLocalAnnualReviewWindow(LocalDate.of(2027, 1, 10)))
-        assertFalse(isLocalAnnualReviewWindow(LocalDate.of(2027, 1, 11)))
+        assertTrue(isLocalAnnualReviewWindow(LocalDate.of(2027, 1, 11)))
+        assertFalse(isLocalAnnualReviewWindow(LocalDate.of(2027, 1, 12)))
         assertFalse(isLocalAnnualReviewWindow(LocalDate.of(2026, 7, 15)))
     }
 

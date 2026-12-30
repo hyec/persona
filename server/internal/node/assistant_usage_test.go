@@ -64,7 +64,7 @@ func TestCheckTurnUsageRetriesARefusedMessageOnce(t *testing.T) {
 	const id = "11111111-2222-3333-4444-000000000002"
 	path := filepath.Join(t.TempDir(), id+".jsonl")
 	_ = os.WriteFile(path, []byte(gatewayTranscript(t)), 0o600)
-	n.paths[id] = path
+	n.localTranscripts.Paths().SetNow(id, path)
 	var sent []string
 	resend := func(_ context.Context, _ *Node, sid, cwd, launcher, text string, _ modelExecution) error {
 		sent = append(sent, sid+" "+cwd+" "+launcher+" "+text)
@@ -124,7 +124,7 @@ func TestCheckTurnUsageAfterAFinishedTurn(t *testing.T) {
 	n := assistantNode(t)
 	const id = "11111111-2222-3333-4444-000000000003"
 	path := filepath.Join(t.TempDir(), id+".jsonl")
-	n.paths[id] = path
+	n.localTranscripts.Paths().SetNow(id, path)
 	resend := func(context.Context, *Node, string, string, string, string, modelExecution) error {
 		t.Error("a finished turn is not sent again")
 		return nil
@@ -149,7 +149,7 @@ func TestCheckTurnUsageLeavesABusyProcess(t *testing.T) {
 	const id = "11111111-2222-3333-4444-000000000004"
 	path := filepath.Join(t.TempDir(), id+".jsonl")
 	_ = os.WriteFile(path, []byte(gatewayTranscript(t)), 0o600)
-	n.paths[id] = path
+	n.localTranscripts.Paths().SetNow(id, path)
 	resend := func(context.Context, *Node, string, string, string, string, modelExecution) error {
 		t.Error("sent again over a turn being answered")
 		return nil
