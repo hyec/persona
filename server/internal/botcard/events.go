@@ -4,15 +4,15 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // Envelope is an event or callback as delivered (schema 2.0).
@@ -558,11 +558,11 @@ const (
 )
 
 var (
-	cardFontTagRe    = regexp.MustCompile(`(?i)<font\b[^<>]*>|</font\s*>`)
-	cardAtTagRe      = regexp.MustCompile(`(?is)<at\b([^<>]*?)(?:/>|>(.*?)</at\s*>)`)
-	cardAtAttrRe     = regexp.MustCompile(`(?i)\b([a-z_][a-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>` + "`" + `/]+))`)
-	cardMentionKeyRe = regexp.MustCompile(`@_user_\d+$`)
-	cardLineBreakRe  = regexp.MustCompile(`[\r\n]+`)
+	cardFontTagRe    = lazyre.New(`(?i)<font\b[^<>]*>|</font\s*>`)
+	cardAtTagRe      = lazyre.New(`(?is)<at\b([^<>]*?)(?:/>|>(.*?)</at\s*>)`)
+	cardAtAttrRe     = lazyre.New(`(?i)\b([a-z_][a-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>` + "`" + `/]+))`)
+	cardMentionKeyRe = lazyre.New(`@_user_\d+$`)
+	cardLineBreakRe  = lazyre.New(`[\r\n]+`)
 )
 
 // cardText reads a card someone sent or forwarded. Real-time events may wrap the authored card
